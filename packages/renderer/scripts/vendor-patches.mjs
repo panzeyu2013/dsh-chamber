@@ -147,6 +147,7 @@ import { accountPatch, settingsDividerPatches } from './vendor-settings-patches.
 import { SHORTCUT_DOM_EDITS } from './vendor-shortcut-patches.mjs'
 import { navigationPatches } from './vendor-navigation-patches.mjs'
 import { layoutPatch } from './vendor-layout-patch.mjs'
+import { chamberBasePathLookup, chamberFileApiBase, normalizeChamberBasePath } from './chamber-base-path-snippet.mjs'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
@@ -261,8 +262,8 @@ export const VENDOR_PATCHES = Object.freeze([
           + '    // (`/api/i/<id>/`; empty when the chamber fact is absent). ctx.get returns\n'
           + '    // undefined for an unprovided service (the cordis proxy THROWS on a\n'
           + '    // property read, so never read it as a property).\n'
-          + '    const chamberBasePath = (ctx.get(\'chamberSourceBoundBasePath\') ?? ctx.get(\'chamberBasePath\') ?? \'\') as string\n'
-          + '    const chamberFileApiBase = chamberBasePath === \'\' ? \'\' : `${chamberBasePath}/`\n'
+          + '    const chamberBasePath = ' + normalizeChamberBasePath() + ' as string\n'
+          + '    const chamberFileApiBase = ' + chamberFileApiBase('chamberBasePath') + '\n'
           + '    this.transport = hook === undefined ? workerTransport(chamberFileApiBase) : customTransport(hook.fetch, chamberFileApiBase)',
       }),
       Object.freeze({
@@ -314,8 +315,19 @@ export const VENDOR_PATCHES = Object.freeze([
     edits: Object.freeze([
       Object.freeze({
         expect: '  const controller = new SessionLogDownloadController()',
-        replace: '  const chamberBasePath = (ctx.get(\'chamberSourceBoundBasePath\') ?? ctx.get(\'chamberBasePath\') ?? \'\') as string\n'
-          + '  const controller = new SessionLogDownloadController(undefined, undefined, chamberBasePath === \'\' ? \'\' : `${chamberBasePath}/`)',
+        replace: '  const chamberBasePath = ' + normalizeChamberBasePath() + ' as string\n'
+          + '  const chamberFileApiBase = ' + chamberFileApiBase('chamberBasePath') + '\n'
+          + '  const controller = new SessionLogDownloadController(undefined, undefined, chamberFileApiBase)',
+      }),
+      Object.freeze({
+        expect: '  const copyController = new SessionMarkdownCopyController()',
+        replace: '  const prefixChamberRoute = (route: string | URL): string | URL => typeof route === \'string\'\n'
+          + '    ? `${chamberFileApiBase}${route.replace(/^\\/+/, \'\')}`\n'
+          + '    : route\n'
+          + '  const copyFetcher = chamberFileApiBase === \'\'\n'
+          + '    ? undefined\n'
+          + '    : (input: string | URL, init?: RequestInit) => fetch(prefixChamberRoute(input), init)\n'
+          + '  const copyController = new SessionMarkdownCopyController(copyFetcher)',
       }),
     ]),
   }),
@@ -438,8 +450,9 @@ export const VENDOR_PATCHES = Object.freeze([
           + ' * Scope the key to the /api/i/<id> base path of this entry (provided per entry' + '\n'
           + ' * by the shell); the fallback keeps an official-layout deployment unscoped. */' + '\n'
           + 'function chamberSelectionScope(ctx: Context): string {' + '\n'
-          + "  const scope = ctx.get('chamberSourceBoundBasePath') ?? ctx.get('chamberBasePath')" + '\n'
-          + "  return typeof scope === 'string' && scope !== '' ? '.' + scope : ''" + '\n'
+          + '  const chamberRawBasePath = ' + chamberBasePathLookup() + '\n'
+          + "  const scope = typeof chamberRawBasePath === 'string' ? " + normalizeChamberBasePath({ value: 'chamberRawBasePath' }) + " : ''\n"
+          + "  return scope === '' ? '' : '.' + scope" + '\n'
           + '}' + '\n' + '\n'
           + '/** Structured directory failure exposed to directory UI consumers. */',
       }),

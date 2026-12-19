@@ -58,6 +58,7 @@ interface HealthDsh {
   status?: string
   port?: number
   error?: string
+  blockedReason?: string
 }
 interface HealthResponse {
   ok: boolean
@@ -461,15 +462,14 @@ async function hostStatusCommand(flags: FlagMap) {
     console.log(JSON.stringify(health, null, 2))
     return
   }
-  printTable(
-    ['项目', '值'],
-    [
-      ['控制面', health?.ok === true ? 'ok' : 'error'],
-      ['dsh 状态', health?.dsh?.status ?? 'unknown'],
-      ['dsh 端口', String(health?.dsh?.port ?? '')],
-      ['错误', health?.dsh?.error ?? ''],
-    ],
-  )
+  const rows: string[][] = [
+    ['控制面', health?.ok === true ? 'ok' : 'error'],
+    ['dsh 状态', health?.dsh?.status ?? 'unknown'],
+    ['dsh 端口', String(health?.dsh?.port ?? '')],
+  ]
+  if (health?.dsh?.blockedReason) rows.push(['阻断', health.dsh.blockedReason])
+  rows.push(['错误', health?.dsh?.error ?? ''])
+  printTable(['项目', '值'], rows)
 }
 
 const LOG_FOLLOW_INTERVAL_MS = 2000

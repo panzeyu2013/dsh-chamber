@@ -60,7 +60,9 @@ import type { PlaneHandle } from '@dsh-chamber/control-plane';
 import { verifyRuntimeClientClosure } from '../runtime-tree-check.ts';
 import { createTrustedIpc, isAllowedBrowserFrameUrl, isExternalLinkUrl, isTrustedIpcSender, isTrustedRendererUrl } from '../renderer-trust.ts';
 import type { TrustedIpc } from '../renderer-trust.ts';
-import { atomicWritePrivateFileNoFollow, createControlPlane, ensurePrivateDirectoryNoFollow, HTML_PREVIEW_PATH, readPrivateFileNoFollow, startLoginShellEnvironment } from '../control-plane-module.ts';
+import { atomicWritePrivateFileNoFollow, createControlPlane, createLoginShellHostEnv, ensurePrivateDirectoryNoFollow, HTML_PREVIEW_PATH, readPrivateFileNoFollow, startLoginShellEnvironment } from '../control-plane-module.ts';
+import { getHeldStateRootLease } from '../control-plane-module.ts';
+import { resolveCleanupWriterProven } from '../cleanup-writer-proven.ts';
 import { attemptDeepLinkProtocolRegistration, canRestoreMainWindow, decideDeepLinkProtocolRegistration, describeUnknownError } from '../deep-link.ts';
 import { createUpdateController, flashUpdateAttentionWindow, normalizeSealedChannel } from '../updater.ts';
 import type { InstallAuthorizationResult } from '../updater.ts';
@@ -578,8 +580,9 @@ async function performLocalProfileRecovery(): Promise<RecoveryActionOutcome> {
   if (preparation.status === 'failed') return { status: 'failed', message: preparation.message };
   console.log('[dsh-chamber] 本地插件恢复：任务保护已准备（含定时提醒），执行清理链并离线重置 Web profile');
   recoveryCleanupInProgress = true;
+  let cleanup: { writerProven: boolean; reproveWriterQuiescence?: () => Promise<boolean> } | null = null;
   try {
-    await runQuitCleanupChain();
+    cleanup = await runQuitCleanupChain();
   } finally {
     recoveryCleanupInProgress = false;
   }
@@ -587,7 +590,13 @@ async function performLocalProfileRecovery(): Promise<RecoveryActionOutcome> {
   if (quitRequested || quitConfirmed) return { status: 'finished' };
   let result;
   try {
-    result = await recoverLocalProfile(app.getPath('userData'), builtinDshWorkspace, undefined, { flavor: 'desktop' });
+    result = await recoverLocalProfile(app.getPath('userData'), builtinDshWorkspace, undefined, {
+      flavor: 'desktop',
+      writerProven: cleanup?.writerProven === true,
+      ...(cleanup?.reproveWriterQuiescence === undefined
+        ? {}
+        : { reproveWriterQuiescence: cleanup.reproveWriterQuiescence }),
+    });
   } catch (error) {
     console.error('[dsh-chamber] 本地插件恢复异常：', describeUnknownError(error));
     return { status: 'failed', message: copy().recoveryProfileFailed };
@@ -874,7 +883,8 @@ async function relaunchForRecovery(safeMode: boolean): Promise<void> {
  * 兜底：清理链挂起则超时强制退出，绝不留下「窗口已关、进程仍在」的半退出态。
  * @returns 清理链 settle 后的 promise。
  */
-function runQuitCleanupChain(): Promise<void> {
+type QuitCleanupResult = { writerProven: boolean; reproveWriterQuiescence?: () => Promise<boolean> };
+function runQuitCleanupChain(): Promise<QuitCleanupResult> {
   if (quitCleanupPromise !== null) return quitCleanupPromise;
   shellLog.append('[shell] 退出清理链开始');
   // D-06: late dialog responses after quit/relaunch must not hide or write the marker.
@@ -891,20 +901,62 @@ function runQuitCleanupChain(): Promise<void> {
   }, QUIT_CLEANUP_TIMEOUT_MS);
   const cp = controlPlane;
   controlPlane = null;
+  const cpExistedBeforeStop = cp !== null;
   const assembly = hostAssembly;
   const guests = browserGuests;
   browserGuests = null;
   endTimedKeepAwake();
   const sharedTextures = sharedTextureRuntime;
   sharedTextureRuntime = null;
+  let stopResolved = false;
+  const stopLeg = cp === null
+    ? Promise.resolve()
+    : cp.stop().then(() => {
+      stopResolved = true;
+    }).catch((err) => {
+      console.error('[dsh-chamber] 控制面停止失败：', err);
+    });
   quitCleanupPromise = Promise.allSettled([
     disposeForwardService(),
     disposeFileTransfers(),
     assembly === null ? Promise.resolve() : assembly.dispose(),
-    cp?.stop().catch((err) => console.error('[dsh-chamber] 控制面停止失败：', err)),
+    stopLeg,
     Promise.resolve().then(() => { guests?.dispose(); }),
     sharedTextures === null ? Promise.resolve() : sharedTextures.dispose(),
-  ]).then(() => undefined).finally(() => {
+  ]).then(() => {
+    const stateRoot = stateRootDir(app.getPath('userData'));
+    const heldLease = getHeldStateRootLease(stateRoot) !== null;
+    const writerScanRan = cp?.writerScanRan;
+    const localWritersQuiescent = cp?.localWritersQuiescent === true;
+    const writerProven = resolveCleanupWriterProven({
+      cpExistedBeforeStop,
+      controlPlaneEverCreated,
+      stopResolved,
+      writerScanRan,
+      localWritersQuiescent,
+      heldLease,
+    });
+    let reproveWriterQuiescence: (() => Promise<boolean>) | undefined;
+    if (!writerProven && cp !== null && cp.reproveLocalWriters !== undefined) {
+      const reprove = cp.reproveLocalWriters;
+      const readQuiescent = () => cp.localWritersQuiescent === true;
+      reproveWriterQuiescence = async () => {
+        try {
+          await reprove();
+          // The state-root lease is released by step ④ of recoverLocalProfile
+          // after its independent reaper verdict; requiring lease release here
+          // would make the same-process held-lease reproof path unreachable.
+          return readQuiescent();
+        } catch {
+          return false;
+        }
+      };
+    }
+    return {
+      writerProven,
+      ...(reproveWriterQuiescence === undefined ? {} : { reproveWriterQuiescence }),
+    };
+  }).finally(() => {
     // Gateway 会话与 pre-expiry 刷新计时器已在 assembly.dispose() 内丢弃；
     // 这里只剩计时器与退出簿记。
     clearTimeout(cleanupTimer);
@@ -1095,6 +1147,8 @@ let browserDownloadGateInstalled = false;
 // rc.2 官方 shortcuts 客户端的原生键盘桥（协议来自活动 runtime 树；null = 未接线）。
 let shortcutsBridge: DesktopShortcutsBridge | null = null;
 let controlPlane: PlaneHandle | null = null;
+/** Never-created marker (G-08): distinguishes a plane that never existed from one whose stop failed. */
+let controlPlaneEverCreated = false;
 // 退出任务事实（design 14 D2）：before-quit 向本地宿主取 activeTasks/scheduledTasks；
 // 与 Swift sidecar projectQuitFacts 同一 createLocalTaskProtection 实现。
 const quitTaskProtection = createLocalTaskProtection(() => controlPlane);
@@ -1224,7 +1278,7 @@ let recoveryOperation: Promise<void> | null = null;
 // 本地插件恢复的清理链会把 assembly.dispose() 的 markQuitting 触达 quitRequested；
 // 该标记只用于清理期间区分“正在拆解”与用户退出，避免恢复失败时被误判为已退出而吞掉恢复框。
 let recoveryCleanupInProgress = false;
-let quitCleanupPromise: Promise<void> | null = null;
+let quitCleanupPromise: Promise<QuitCleanupResult> | null = null;
 // host-root 租约（L2）句柄：普通退出经 app 'quit' 事件释放；恢复重启/退出腿在 app.exit()
 // 前必须显式释放（app.exit 不保证 'quit'；release 幂等，避免残留 owner.json 的瞬时假冲突）。
 let hostRootLeaseHandle: { release(): void } | null = null;
@@ -3662,6 +3716,9 @@ if (!gotTheLock) {
         message => { console.warn(`[dsh-chamber] ${message}`); },
         { signal: loginShellAbort.signal },
       );
+      // Early start only (prefetch/perf overlap); every host spawn resolves the provider
+      // afresh so a failed early read retries instead of being cached for the lifetime.
+      void loginShellEnvironment;
       controlPlane = createControlPlane({
         remoteAccountLogin: true,
         port: controlPlanePort,
@@ -3669,9 +3726,11 @@ if (!gotTheLock) {
         stateDir: stateRootDir(app.getPath('userData')),
         // 宿主 PATH 无 pnpm 时供给随包 launcher（design 02 §3.1）；与 sidecar-entry 同参。
         pnpmEntry,
-        // 托管宿主继承登录 shell 环境；传入口早已发起的读取 promise，由
-        // spawn-dsh 在首次 spawn 前 await（与 Swift sidecar 同一契约）。
-        hostEnv: loginShellEnvironment,
+        // 托管宿主继承登录 shell 环境：每次 spawn 重新解析 provider（成功缓存/失败重试）。
+        hostEnv: createLoginShellHostEnv(
+          message => { console.warn(`[dsh-chamber] ${message}`); },
+          { signal: loginShellAbort.signal },
+        ),
         localConnectionOptions: {
           ...sharedTextureConnection,
           observeHostSpawn: child => {
@@ -3688,6 +3747,8 @@ if (!gotTheLock) {
         // blocked; keep its HTTP/WS and ready projection quarantined until the full
         // probe verdict opens runtimeState.startBlocked.
         canExposeLocal: () => assembly.localSpawnGates.canExposeLocal(),
+        ensureLocalStartable: () => assembly.ensureLocalStartable(),
+        localExposureBlockedReason: () => assembly.localExposureBlockedReason(),
         // The built dsh frontend served by the control plane: <pkg>/dist/web in
         // dev and packaged alike (renderer owns dist/web only; preload and host
         // packages live beside it in dist/).
@@ -3728,6 +3789,7 @@ if (!gotTheLock) {
             : path.join(pkgDir, 'resources', 'office-skills'),
         },
       });
+      controlPlaneEverCreated = true;
       // Recovery observer binds before start so startup/restart-exhausted states are seen.
       localRecovery.bind(controlPlane);
       // plane 先绑定再 start：writers-quiescent 门启动期即读同一实例，

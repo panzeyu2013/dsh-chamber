@@ -22,6 +22,7 @@ import { createHmac, randomBytes, scryptSync, timingSafeEqual } from 'node:crypt
 import {
   atomicWritePrivateFileNoFollow,
   ensurePrivateDirectoryNoFollow,
+  ownerPrivateReadOptions,
   removePrivateFileNoFollow,
   type PrivateFileIdentity,
   type StateRootLease,
@@ -58,8 +59,10 @@ function readSecret(file: string): string | null {
 }
 
 /** `readSecret` plus the opened file's mtime (legacy v1 credentials carry no
- * `updatedAt`). `migrateMode:false` skips the fchmod but still requires 0600 —
- * a loose credential file is rejected, never silently accepted. */
+ * `updatedAt`). `migrateMode:false` skips the fchmod but still requires 0600 on
+ * POSIX — a loose credential file is rejected, never silently accepted. Windows
+ * mode bits are synthetic (ACL-owned), so ownerPrivateReadOptions omits the
+ * POSIX required-mode check there and no fchmod runs on either platform's read. */
 function readSecretFile(
   file: string,
   migrateMode = true,
@@ -67,8 +70,7 @@ function readSecretFile(
   let read: { value: string; mtimeMs: number; identity: PrivateFileIdentity } | null
   try {
     read = readPrivateEntryOrNull(file, {
-      requiredMode: 0o600,
-      ...(migrateMode ? { tightenMode: 0o600 } : {}),
+      ...ownerPrivateReadOptions(0o600, { tighten: migrateMode }),
       maxBytes: MAX_PRIVATE_CREDENTIAL_BYTES,
     })
   } catch (error) {
@@ -147,9 +149,10 @@ function parseCredential(text: string | null, field: 'verifier' | 'hash', mtimeM
 /**
  * Read-only, LOCK-FREE credential projection for CLI/ops use: the same
  * no-follow/inode/0600 read discipline as the store internals, but no stateDir
- * lock and no write or migration. Corrupt, unreadable or missing files project
- * as `null` — this function never throws (a CLI status must not fail on a
- * damaged stateDir).
+ * lock and no write or migration. Corrupt, unreadable, loose-mode (POSIX) or
+ * missing files project as `null` — this function never throws (a CLI status
+ * must not fail on a damaged stateDir). On Windows the ACL is the boundary and
+ * the synthetic mode is not rejected (ownerPrivateReadOptions).
  */
 export function readCredentialProjection(stateDir: string): CredentialProjection {
   return {
@@ -300,18 +303,22 @@ export function createGatewayStore(
   // State root converges to 0700 on POSIX: fresh directories are created 0700,
   // a pre-existing one is tightened via its pinned no-follow descriptor
   // (installers/upgrades must not crash-loop on a legacy 0755 root). One loud
-  // warning per process — silent permission mutation confuses audits.
-  try {
-    const stat = lstatSync(stateDir)
-    if (stat.isDirectory() && (stat.mode & 0o777) !== 0o700) {
-      warnOnce(
-        'state-root-tighten',
-        `gateway state root ${stateDir} exists with mode ${(stat.mode & 0o777).toString(8)}; tightening to 0700`,
-        logger,
-      )
+  // warning per process — silent permission mutation confuses audits. Windows
+  // mode bits are synthetic and ACL-owned (the directory is never tightened),
+  // so comparing them to 0700 would emit a misleading warning on every boot.
+  if (process.platform !== 'win32') {
+    try {
+      const stat = lstatSync(stateDir)
+      if (stat.isDirectory() && (stat.mode & 0o777) !== 0o700) {
+        warnOnce(
+          'state-root-tighten',
+          `gateway state root ${stateDir} exists with mode ${(stat.mode & 0o777).toString(8)}; tightening to 0700`,
+          logger,
+        )
+      }
+    } catch {
+      // ENOENT: the store creates it 0700 below.
     }
-  } catch {
-    // ENOENT: the store creates it 0700 below.
   }
   ensurePrivateDirectoryNoFollow(stateDir, 0o700)
   ensurePrivateDirectoryNoFollow(root, 0o700)

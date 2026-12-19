@@ -78,7 +78,7 @@ legacy 回退）；`data.settings` **带既有 `$DSH_HOME` profile 数据 boot +
 - **known-good 维护**：探针通过 + **连续健康 24h 且至少 1 次成功 boot** 才推进（离线墙钟时间不算健康时间）；「上一可运行版本」= 最近 known-good。**回退连续失败一次即落内建树 + 响亮终态**。
 - **延迟崩溃**：探针通过后 30s 才崩——**restart-exhausted（窗口内 M=5 次重启，设计 02 §3.6；注意与连续探活失败阈值 N=20 区分）且激活树是 override →触发一次自动回退**（复用本路径），作为状态机分支；前提是 `restart-exhausted` 已发布，即本代托管 dsh 的进程组退出已证明。
 
-**回退的退出证明前提与延后语义（安全优先）**：自动回退只在 gate 已发布 `restart-exhausted` 之后起跑，而 `restart-exhausted` 只在**本代托管 dsh 的 detached 进程组退出已证明**后发布（02 §3.6）；被 stop()/start() 取消的耗尽代不发布 `restart-exhausted`（02 §3.6 第三判据），因此也不会触发回退。退出证明 unknown（suspect / 粘滞闩锁）⇒ 本会话状态落 `error`、**不触发回退**：写者可能仍在写 DSH_HOME，此时快照、指针切换与数据恢复会与未证明的写者并发，正是本设计要消灭的数据面路径；这是有意的安全优先行为，不是漏触发。延后语义：activation journal 保留 `applied-monitoring` 与 `nextIntent`，下次应用/gateway 启动的启动事务按 journal 恢复/重试该回退（目标裁决复用 §3.4/§3.5），本会话的恢复入口是人工操作（幂等启动 / 恢复内建）。**被否替代**：unknown 时照旧回退（直接用快照覆盖 DSH_HOME）——把「可能仍在写的进程」与数据恢复并发，改为延后到下次启动由 journal 恢复。
+**回退的退出证明前提与延后语义（安全优先）**：自动回退只在 gate 已发布 `restart-exhausted` 之后起跑，而 `restart-exhausted` 只在**本代托管 dsh 的 detached 进程组退出已证明**后发布（02 §3.6）；被 stop()/start() 取消的耗尽代不发布 `restart-exhausted`（02 §3.6 第三判据），因此也不会触发回退。退出证明 unknown（保留写者证据）⇒ 本会话状态落 `error`、**不触发回退**：写者可能仍在写 DSH_HOME，此时快照、指针切换与数据恢复会与未证明的写者并发，正是本设计要消灭的数据面路径；这是有意的安全优先行为，不是漏触发。延后语义：activation journal 保留 `applied-monitoring` 与 `nextIntent`，下次应用/gateway 启动的启动事务按 journal 恢复/重试该回退（目标裁决复用 §3.4/§3.5），本会话的恢复入口是人工操作（幂等启动 / 恢复内建）。**被否替代**：unknown 时照旧回退（直接用快照覆盖 DSH_HOME）——把「可能仍在写的进程」与数据恢复并发，改为延后到下次启动由 journal 恢复。
 
 - **激活门控边界（诚实声明）**：探针是 **host 侧**探测；**渲染侧**（chamber 前端 boot实例 web 资产）不在门控内——渲染侧不兼容以首屏 boot 结果呈现（boot 容错降级，设计 09§3.5/§4），boot 失败出 fatal 覆盖层，用户经 settings 换版本恢复。
 - **兼容下限（硬性）**：探针 wire 形状随壳重基代漂移（rc.8 `commands.execute` 增 `images` 参数先例——方向是新宿主拒旧客户端，反方向新客户端探旧宿主同样有拒收面）。下限的单一来源 = 打包内建 dsh 版本（desktop 由已提交运行期锁派生；gateway = `packages/gateway/package.json` 的 `dshAnchorVersion` 字段），源码不写版本字面量。低于 floor 的版本**不可选用**：版本选择/安装在选择器入口拒绝（写 error，不写 pending/override）；激活事务在任何 snapshot/换指针之前拒绝 pending 目标（`target-invalid` + `retainPending`，不改数据）；恢复中的 journal 目标低于 floor 同样拒绝（保留证据，指针已切时 `runtimeBlocked`）；current/env 树在 spawn 前拒绝；env 策略**显式不对称**：desktop `DSH_CHAMBER_DSH_PATH` 开发树版本不可读时 loud warn 后放行（保开发流），gateway `DSH_GATEWAY_DSH_PATH`／生产 env 覆盖 fail-closed（server shape 不允许未知版本跨过 floor，落 `env-probe-failed`）。gateway 正常 boot（无 pending）在启动事务后、首个 `startLocal()` 前用 `resolveWorkspace()` 的实际版本对比 floor（缺省 = `dshAnchorVersion`）；低于 floor 或选择不可读时写合成 blocked 理由 `runtime-below-floor` + `operationError` 并保持 managed dsh stopped（不扩共享 `StartupBlockedReason` union，`index.ts` 的 blocked 分支不再 `startLocal`）。等于 floor 通过；非法/缺失版本 fail-closed。远端侧的「兼容下限」是**代次级**（`isCompatibleHostIdentityArm`，03 §2.2）：命中 previous 处理即拒绝，不做版本比较；本节的版本 floor 只约束本地受管运行时树与 gateway 内建锚。
@@ -87,7 +87,7 @@ legacy 回退）；`data.settings` **带既有 `$DSH_HOME` profile 数据 boot +
 
 ### 3.5 `resolveDshWorkspace` 与失效规则
 
-优先级：`DSH_CHAMBER_DSH_PATH`（env）→ userData override（未失效时）→`resourcesPath/vendor/dsh`（dev：ref-dsh → pkgDir/vendor/dsh → null）。override记录 `{shellVersion, chosenVersion, resolvedVersion, pending, swapAttempted, selectedOnly?}`。
+优先级：`DSH_CHAMBER_DSH_PATH`（env）→ userData override（未失效时）→`resourcesPath/vendor/dsh`（dev：ref-dsh → pkgDir/vendor/dsh → null）。override记录 `{shellVersion, chosenVersion, resolvedVersion, pending, swapAttempted, selectedOnly?}`。 开发环境显式指定工作区时，尚未生成清单的内建目录不阻断启动。可读的精确内建版本仍作为兼容性下限。打包应用始终要求有效的内建版本，否则拒绝启动。
 
 **gateway 解析链（§9.3）**：`DSH_GATEWAY_DSH_PATH`（env，恒最高）→override（未失效时）→ 内建锚（`--dsh-path` ?? `findDshWorkspace`）。失效基准`shellVersion` = gateway 包版本；"恢复内建" = 经 §3.3/§3.7 完整激活事务回落锚链，成功裁决才删除 override/journal。既有"仅设 `DSH_GATEWAY_DSH_PATH`"的部署行为不变（env 恒最高）。
   - **gateway update 的内建锚同步（部署纪律）**：gateway 发行与其配套 dsh基线（内建锚版本）同代发布，基线随资产携带（`packages/gateway/package.json` 的 `dshAnchorVersion`；install-gateway.sh 常量 = release.yml env = 该字段，release-preflight 硬断言）。`install-gateway.sh update` 默认（`--dsh-upgrade`）热切换 gateway 后把 dsh-anchor **staging + 原子交换**升级到该基线——首启 F4 回落即落到新基线；`--no-dsh-upgrade` 或交互拒绝保持升级前锚版本（pin），旧资产无该字段时回退运行脚本常量；失败随 update 统一回滚（旧锚换回先于重启旧服务）。
@@ -126,6 +126,7 @@ applied → 下一周期 checking；rollback/failed → 终态（回滚后可再
 - **applying 相位门控**：applying（快照分钟级）期间本地卡片「启动」与任何 spawn 入口禁用（状态行「应用 dsh vY…」），杜绝与「未决切换前绝不 spawn」竞态。
 - **快照失败中止态**：中止本次 + 置「快照失败」标记（settings 可见 + [重试应用]/[恢复内建]），不自动每启重试。
 - **settings 落点（per-server）**：「dsh 运行时」段挂在每个服务器自己的设置段列表（注册/顺序见下方组件树；本地 = 完整管理面，gateway = 经反代触达 `/chamber/runtime`，§9.3；dsh 本体 ssh/http 直连不挂载）。
+- **应用相位与启动门同源**：`failed/rollback/applied/snapshot-failed/available/pending/error` 到 `applying` 的相位由唯一启动门投影；`idle` 不被自动强进 `applying`；`checking/downloading/installing` 等忙相位在 `setRuntimeGate(true)` 前 join/pending，不新增状态机边。启动阻断统一为 `blocked { reason, cause, retryable }`（cause 五值见 design 02 §3.6），automatic retry/ensure 仅消费 writer-quiescence/runtime-gate 的 retryable=true；终态元数据损坏与 incomplete 不自动重试。`RUNTIME_RETRY_RESTORE` 只对 `half` 开放；`incomplete` 永久，`corrupt`/`unknown` 清除为 `restoreOutcome:none`，不提供 `recover-metadata` 退路。`runRuntimeStartup` 的 incomplete 事务分支同样写 `canRetryRestore:false`。 只读、env 和受管启动路径在恢复完成后立即发布本次恢复结果并关闭恢复重试，后续兼容性探针失败也不会重新显示上一次的 `half`。
 - **结果文案按分支**：完整恢复「已回退 vX，数据已恢复」；半态「运行时已回退 vX，**数据恢复失败**（保留现场 .old）」；启动补完失败「数据恢复未完成（现场保留），请勿删除 dsh-runtime 目录」+ [重试恢复]；绝不无条件宣称「数据已恢复」。
 - **「状态 × 可见动作 × 文案」矩阵（UI 验收契约）**：覆盖全部状态（含 error/swap-attempted/快照失败/半态/恢复失败），每行 = 该状态可见动作与状态行文案；纯矩阵与主进程合法转移边表同源；损坏元数据恢复能力由主进程权威投影，renderer 不能伪造路径/版本/capability。
 - **版本来源双读**：「内建 vA」（resourcesPath；gateway = 部署锚）+「激活 vX」（resolve 结果）；connections 本地卡回显「dsh 运行时 vX」。
@@ -225,6 +226,8 @@ applied → 下一周期 checking；rollback/failed → 终态（回滚后可再
 - **已知限制（运行时闭包目录）**：打包门不逐包校验 runtime lock 的闭包目录；新增包缺目录只能由安装失败或运行期首用暴露。候选只读断言（release 预检/打包腿，clean checkout 跳过；不进 static）见 [TODO](../../progress/TODO.md)。
 - **已接受让步**：无验证 + 自由选版本 = 壳可能跑在未重基的 dsh 上；不做「已验证/未验证」徽标、不区别对待版本。安全网 = §3.4 探针门控（含延迟裁决）+known-good 终态 + §3.7 快照/两阶段恢复/pre-rollback 暂存/一键恢复 + 失败记录引导「升级应用求兼容」。
 - **平台范围**：macOS/Linux 为 mutation 契约目标；Windows 仅展示只读状态，安装、切换、回滚、清理等动作由 controller/main/UI 三层拒绝；只读为默认口径，不把未经Windows 实机验证的恢复与进程组语义声明为可用。验证门`DSH_CHAMBER_WINDOWS_RUNTIME_MUTATIONS=1`（严格 `'1'`、默认关、开发/CI 验证专用）可开放 mutation，正式解锁待真实 Windows 验证记录（design 23 §3）。
+- **Rejected alternatives（平台/恢复读路径）**：Win32 读取时仍 tighten/quarantine（只读操作污染状态）；把 corrupt/unsafe 失败记录省略成空摘要（丢失证据且误导 UI）；对 `restoreOutcome:"incomplete"` 保持可重试或对 corrupt/unknown 省略字段（残留旧投影/永久循环）；为平台能力新增跨包 leaf bundle（包边界与 parity 成本大于收益）。
+- **平台能力与只读读取**：`private-fs` 的平台策略是唯一能力来源；win32 读路径不做 `fchmod`/`chmod`，目录不 `fchmod`/`fsync`，写句柄不 `fchmod`，rename 使用有界重试；POSIX 保留 mode 检查与收紧。只读快照/元数据/恢复预读（`inspectInterruptedRestoreState`、`readStorePruneRequestState`、`listRuntimeFailuresState`、`readOverrideState`、known-good 读取）不得创建目录/文件、不得 quarantine/写 marker。`RuntimeFailuresState` 增 `corrupt/unsafe` 条目（稳定 basename/file/version/detail/reason）与 `summary.corrupt`；读取损坏按 fail-closed 记录，不用空状态伪装成功。A7 旧 API 保留兼容；A8 readOnly 不 quarantine；A9 读不创建；A10 写/rename 失败不丢证据。真实 Windows EPERM、目录 fsync 与安装包路径仍归 Windows CI/真机验证。
 
 ## 7. 版本管理与数据兼容
 

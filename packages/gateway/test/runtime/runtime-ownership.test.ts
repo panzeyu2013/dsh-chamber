@@ -34,7 +34,8 @@ import {
 } from '../support/runtime-routes-harness.ts'
 
 const leaseFile = (stateDir: string): string => join(stateDir, STATE_ROOT_LEASE_FILENAME)
-const readLease = (stateDir: string): Record<string, unknown> => JSON.parse(readFileSync(leaseFile(stateDir), 'utf8')) as Record<string, unknown>
+const readLease = (stateDir: string): Record<string, unknown> =>
+  JSON.parse(readFileSync(leaseFile(stateDir), 'utf8')) as Record<string, unknown>
 
 test('gateway runtime ownership fails closed when dsh-runtime root is a symlink', () => {
   const stateDir = mkdtempSync(join(tmpdir(), 'gw-rt-root-link-'))
@@ -108,12 +109,13 @@ test('a stateLease for a different root is refused before any runtime write', ()
     const lease = acquireStateRootLease(otherDir, { scope: 'state-root', flavor: 'gateway' })
     try {
       assert.throws(
-        () => createGatewayRuntimeManager({
-          config: config(stateDir),
-          plane: fakePlane(),
-          logger: silentLogger,
-          stateLease: lease,
-        }),
+        () =>
+          createGatewayRuntimeManager({
+            config: config(stateDir),
+            plane: fakePlane(),
+            logger: silentLogger,
+            stateLease: lease,
+          }),
         /does not match the state-root lease/,
       )
     } finally {
@@ -134,7 +136,11 @@ test('same-process duplicate managers cannot share one runtime stateDir', async 
       (error: unknown) => error instanceof StateRootLeaseError && error.code === 'state_root_duplicate',
     )
     await manager.dispose()
-    const replacement = createGatewayRuntimeManager({ config: config(stateDir), plane: fakePlane(), logger: silentLogger })
+    const replacement = createGatewayRuntimeManager({
+      config: config(stateDir),
+      plane: fakePlane(),
+      logger: silentLogger,
+    })
     await replacement.dispose()
     assert.ok(!existsSync(leaseFile(stateDir)))
   } finally {
@@ -146,22 +152,36 @@ test('constructor and scheduler cancellation failures release ownership safely',
   const constructDir = mkdtempSync(join(tmpdir(), 'gw-rt-scheduler-construct-'))
   try {
     const abandonedTicks: Array<() => void> = []
-    assert.throws(() => createGatewayRuntimeManager({
+    assert.throws(
+      () =>
+        createGatewayRuntimeManager({
+          config: config(constructDir),
+          plane: fakePlane(),
+          logger: silentLogger,
+          scheduleKnownGoodPromotion: callback => {
+            abandonedTicks.push(callback)
+            throw new Error('scheduler setup failed')
+          },
+        }),
+      /scheduler setup failed/,
+    )
+    assert.equal(
+      existsSync(leaseFile(constructDir)),
+      false,
+      'a constructor tail failure releases the exact acquired lease',
+    )
+    assert.equal(abandonedTicks.length, 1)
+    abandonedTicks[0]!()
+    assert.equal(
+      existsSync(leaseFile(constructDir)),
+      false,
+      'a scheduler callback retained by a throwing adapter is permanently fenced',
+    )
+    const replacement = createGatewayRuntimeManager({
       config: config(constructDir),
       plane: fakePlane(),
       logger: silentLogger,
-      scheduleKnownGoodPromotion: callback => {
-        abandonedTicks.push(callback)
-        throw new Error('scheduler setup failed')
-      },
-    }), /scheduler setup failed/)
-    assert.equal(existsSync(leaseFile(constructDir)), false,
-      'a constructor tail failure releases the exact acquired lease')
-    assert.equal(abandonedTicks.length, 1)
-    abandonedTicks[0]!()
-    assert.equal(existsSync(leaseFile(constructDir)), false,
-      'a scheduler callback retained by a throwing adapter is permanently fenced')
-    const replacement = createGatewayRuntimeManager({ config: config(constructDir), plane: fakePlane(), logger: silentLogger })
+    })
     await replacement.dispose()
   } finally {
     rmSync(constructDir, { recursive: true, force: true })
@@ -173,11 +193,16 @@ test('constructor and scheduler cancellation failures release ownership safely',
       config: config(cancelDir),
       plane: fakePlane(),
       logger: silentLogger,
-      scheduleKnownGoodPromotion: () => () => { throw new Error('scheduler cancel failed') },
+      scheduleKnownGoodPromotion: () => () => {
+        throw new Error('scheduler cancel failed')
+      },
     })
     await manager.dispose()
-    assert.equal(existsSync(leaseFile(cancelDir)), false,
-      'a fenced stale callback cannot make cancellation failure skip writer drain/release')
+    assert.equal(
+      existsSync(leaseFile(cancelDir)),
+      false,
+      'a fenced stale callback cannot make cancellation failure skip writer drain/release',
+    )
   } finally {
     rmSync(cancelDir, { recursive: true, force: true })
   }
@@ -190,12 +215,21 @@ test('Windows read-only projection never enters POSIX runtime-root writer primit
     const gatewayConfig = config(stateDir)
     const sentinel = join(external, 'sentinel')
     writeFileSync(sentinel, 'untouched', { mode: 0o644 })
+    // Corrupt runtime authority on the shared (symlinked) root: the Windows
+    // read-only projection must neither read nor quarantine/skip-write any of it.
+    const corruptOverride = join(external, 'override.json')
+    const corruptPruneMarker = join(external, 'store-prune-needed.json')
+    writeFileSync(corruptOverride, '{corrupt', { mode: 0o600 })
+    writeFileSync(corruptPruneMarker, '{corrupt', { mode: 0o600 })
+    const corruptOverrideMode = statSync(corruptOverride).mode & 0o777
+    const corruptPruneMode = statSync(corruptPruneMarker).mode & 0o777
     symlinkSync(external, join(stateDir, 'dsh-runtime'), process.platform === 'win32' ? 'junction' : 'dir')
     let schedulerCalled = false
+    const warnings: string[] = []
     const manager = createGatewayRuntimeManager({
       config: gatewayConfig,
       plane: fakePlane(),
-      logger: silentLogger,
+      logger: { log() {}, warn: (message: unknown) => warnings.push(String(message)), error() {} },
       platform: 'win32',
       scheduleKnownGoodPromotion: () => {
         schedulerCalled = true
@@ -210,12 +244,33 @@ test('Windows read-only projection never enters POSIX runtime-root writer primit
     assert.equal(status.mutationsAllowed, false)
     assert.equal(status.activeVersion, TEST_BUILTIN_VERSION)
     assert.equal(manager.getRegistry().origin, 'https://registry.npmjs.org')
-    await assert.rejects(manager.setRegistry('https://registry.npmmirror.com'), (error: unknown) => (
-      (error as Error & { code?: string }).code === 'platform_read_only'
-    ))
+    await assert.rejects(
+      manager.setRegistry('https://registry.npmmirror.com'),
+      (error: unknown) => (error as Error & { code?: string }).code === 'platform_read_only',
+    )
+    // A7: the store-prune consumer is a no-op on Windows (no marker read, no prune).
+    await manager.pruneStoreIfNeeded()
+    assert.equal(
+      warnings.some(line => line.includes('store prune marker')),
+      false,
+      'the Windows prune short-circuit never reaches the marker reader',
+    )
     assert.equal(schedulerCalled, false, 'the POSIX sustained-health writer is not scheduled on Windows')
     assert.equal(readFileSync(sentinel, 'utf8'), 'untouched')
     assert.equal(statSync(sentinel).mode & 0o777, 0o644)
+    assert.equal(readFileSync(corruptOverride, 'utf8'), '{corrupt', 'the corrupt override is never quarantined')
+    assert.equal(
+      readFileSync(corruptPruneMarker, 'utf8'),
+      '{corrupt',
+      'the corrupt prune marker is never read or removed',
+    )
+    assert.equal(statSync(corruptOverride).mode & 0o777, corruptOverrideMode)
+    assert.equal(statSync(corruptPruneMarker).mode & 0o777, corruptPruneMode)
+    assert.equal(
+      readdirSync(external).some(name => name.includes('.corrupt')),
+      false,
+      'Windows read-only reads never quarantine authority evidence',
+    )
     assert.equal(existsSync(join(external, 'owner.json')), false)
     assert.equal(existsSync(leaseFile(stateDir)), false, 'the Windows read-only projection owns no state-root lease')
     await manager.dispose()
@@ -228,27 +283,44 @@ test('Windows read-only projection never enters POSIX runtime-root writer primit
 test('a disposed manager cannot read/quarantine authority owned by its replacement', async () => {
   const stateDir = mkdtempSync(join(tmpdir(), 'gw-rt-disposed-reader-'))
   try {
-    const oldManager = createGatewayRuntimeManager({ config: config(stateDir), plane: fakePlane(), logger: silentLogger })
+    const oldManager = createGatewayRuntimeManager({
+      config: config(stateDir),
+      plane: fakePlane(),
+      logger: silentLogger,
+    })
     await oldManager.dispose()
-    const replacement = createGatewayRuntimeManager({ config: config(stateDir), plane: fakePlane(), logger: silentLogger })
+    const replacement = createGatewayRuntimeManager({
+      config: config(stateDir),
+      plane: fakePlane(),
+      logger: silentLogger,
+    })
     const registry = join(stateDir, 'dsh-runtime', 'registry.json')
     writeFileSync(registry, '{replacement-owned-broken-json', { mode: 0o644 })
     assert.equal(statSync(registry).mode & 0o777, 0o644)
 
-    await assert.rejects(oldManager.status(), (error: unknown) => (
-      (error as Error & { code?: string }).code === 'runtime_disposed'
-    ))
-    assert.throws(() => oldManager.getRegistry(), (error: unknown) => (
-      (error as Error & { code?: string }).code === 'runtime_disposed'
-    ))
-    assert.throws(() => oldManager.resolveWorkspace(), (error: unknown) => (
-      (error as Error & { code?: string }).code === 'runtime_disposed'
-    ))
+    await assert.rejects(
+      oldManager.status(),
+      (error: unknown) => (error as Error & { code?: string }).code === 'runtime_disposed',
+    )
+    assert.throws(
+      () => oldManager.getRegistry(),
+      (error: unknown) => (error as Error & { code?: string }).code === 'runtime_disposed',
+    )
+    assert.throws(
+      () => oldManager.resolveWorkspace(),
+      (error: unknown) => (error as Error & { code?: string }).code === 'runtime_disposed',
+    )
     assert.equal(readFileSync(registry, 'utf8'), '{replacement-owned-broken-json')
-    assert.equal(statSync(registry).mode & 0o777, 0o644,
-      'the old object cannot chmod a new owner\'s authority while pretending to read')
-    assert.equal(readdirSync(join(stateDir, 'dsh-runtime')).some(name => name.startsWith('registry.json.corrupt-')), false,
-      'the old object cannot quarantine the new owner\'s authority')
+    assert.equal(
+      statSync(registry).mode & 0o777,
+      0o644,
+      "the old object cannot chmod a new owner's authority while pretending to read",
+    )
+    assert.equal(
+      readdirSync(join(stateDir, 'dsh-runtime')).some(name => name.startsWith('registry.json.corrupt-')),
+      false,
+      "the old object cannot quarantine the new owner's authority",
+    )
     await replacement.dispose()
   } finally {
     rmSync(stateDir, { recursive: true, force: true })
@@ -261,21 +333,29 @@ test('dispose() aborts and drains an apply-now probe before releasing runtime ow
     armPendingSwitch(stateDir, '1.0.0')
 
     let probeEntered!: () => void
-    const entered = new Promise<void>(resolve => { probeEntered = resolve })
+    const entered = new Promise<void>(resolve => {
+      probeEntered = resolve
+    })
     let releaseProbe!: () => void
-    const probeGate = new Promise<void>(resolve => { releaseProbe = resolve })
+    const probeGate = new Promise<void>(resolve => {
+      releaseProbe = resolve
+    })
     let probeSignal: AbortSignal | undefined
     let starts = 0
     const quarantineEdges: boolean[] = []
     const plane = fakePlane({
-      startLocal: async () => { starts += 1 },
+      startLocal: async () => {
+        starts += 1
+      },
     })
     plane._state.connectionState = 'ready'
     const manager = createGatewayRuntimeManager({
       config: config(stateDir),
       plane,
       logger: silentLogger,
-      onActivationQuarantineChange: active => { quarantineEdges.push(active) },
+      onActivationQuarantineChange: active => {
+        quarantineEdges.push(active)
+      },
       probeCandidate: async ({ signal }) => {
         probeSignal = signal
         probeEntered()
@@ -288,7 +368,9 @@ test('dispose() aborts and drains an apply-now probe before releasing runtime ow
     await entered
 
     let disposeSettled = false
-    const disposal = manager.dispose().then(() => { disposeSettled = true })
+    const disposal = manager.dispose().then(() => {
+      disposeSettled = true
+    })
     await new Promise(resolve => setImmediate(resolve))
     assert.equal(disposeSettled, false, 'dispose waits for the complete detached activation job')
     assert.equal(manager.activationInProgress(), true, 'dispose immediately enters a sticky exposure quarantine')
@@ -298,11 +380,18 @@ test('dispose() aborts and drains an apply-now probe before releasing runtime ow
     releaseProbe()
     await disposal
     assert.equal(manager.activationInProgress(), true, 'a disposed manager can never reopen exposure')
-    assert.equal(quarantineEdges.includes(false), false,
-      'the rollback activation tail cannot publish an open edge after disposal begins')
+    assert.equal(
+      quarantineEdges.includes(false),
+      false,
+      'the rollback activation tail cannot publish an open edge after disposal begins',
+    )
     assert.equal(starts, 1, 'dispose prevents the apply-now recovery tail from spawning after abort')
     assert.ok(!existsSync(ownerPath), 'ownership is released only after the activation job and final stop settle')
-    const replacement = createGatewayRuntimeManager({ config: config(stateDir), plane: fakePlane(), logger: silentLogger })
+    const replacement = createGatewayRuntimeManager({
+      config: config(stateDir),
+      plane: fakePlane(),
+      logger: silentLogger,
+    })
     await replacement.dispose()
   } finally {
     rmSync(stateDir, { recursive: true, force: true })
@@ -313,9 +402,13 @@ test('dispose() drains the full select promise and forwards abort to registry me
   const stateDir = mkdtempSync(join(tmpdir(), 'gw-rt-dispose-select-'))
   try {
     let fetchEntered!: () => void
-    const entered = new Promise<void>(resolve => { fetchEntered = resolve })
+    const entered = new Promise<void>(resolve => {
+      fetchEntered = resolve
+    })
     let releaseFetch!: () => void
-    const fetchGate = new Promise<void>(resolve => { releaseFetch = resolve })
+    const fetchGate = new Promise<void>(resolve => {
+      releaseFetch = resolve
+    })
     let fetchSignal: AbortSignal | undefined
     const manager = createGatewayRuntimeManager({
       config: config(stateDir),
@@ -332,7 +425,9 @@ test('dispose() drains the full select promise and forwards abort to registry me
     const selection = manager.select('2.0.0')
     await entered
     let disposeSettled = false
-    const disposal = manager.dispose().then(() => { disposeSettled = true })
+    const disposal = manager.dispose().then(() => {
+      disposeSettled = true
+    })
     await new Promise(resolve => setImmediate(resolve))
     assert.equal(disposeSettled, false, 'the registry phase is part of the manager writer promise')
     assert.equal(fetchSignal?.aborted, true)
@@ -351,7 +446,11 @@ test('dispose() retains runtime ownership when final process quiescence cannot b
   try {
     const manager = createGatewayRuntimeManager({
       config: config(stateDir),
-      plane: fakePlane({ stopLocal: async () => { throw new Error('stop ownership unsafe') } }),
+      plane: fakePlane({
+        stopLocal: async () => {
+          throw new Error('stop ownership unsafe')
+        },
+      }),
       logger: silentLogger,
     })
     const ownerPath = leaseFile(stateDir)
@@ -373,20 +472,25 @@ test('dispose() releases only its exact lease token and inode', async () => {
     const manager = createGatewayRuntimeManager({ config: config(stateDir), plane: fakePlane(), logger: silentLogger })
     const ownerPath = leaseFile(stateDir)
     rmSync(ownerPath)
-    const replacementPayload = JSON.stringify({
-      schemaVersion: 1,
-      pid: process.pid,
-      startedAt: 2,
-      token: 'b'.repeat(48),
-      scope: 'state-root',
-      flavor: 'gateway',
-    }) + '\n'
+    const replacementPayload =
+      JSON.stringify({
+        schemaVersion: 1,
+        pid: process.pid,
+        startedAt: 2,
+        token: 'b'.repeat(48),
+        scope: 'state-root',
+        flavor: 'gateway',
+      }) + '\n'
     writeFileSync(ownerPath, replacementPayload, { mode: 0o600 })
-    await assert.rejects(manager.dispose(), (error: unknown) => (
-      error instanceof StateRootLeaseError && error.code === 'state_root_not_owner'
-    ))
-    assert.equal(readFileSync(ownerPath, 'utf8'), replacementPayload,
-      'an old manager never unlinks a replacement lease')
+    await assert.rejects(
+      manager.dispose(),
+      (error: unknown) => error instanceof StateRootLeaseError && error.code === 'state_root_not_owner',
+    )
+    assert.equal(
+      readFileSync(ownerPath, 'utf8'),
+      replacementPayload,
+      'an old manager never unlinks a replacement lease',
+    )
   } finally {
     rmSync(stateDir, { recursive: true, force: true })
   }

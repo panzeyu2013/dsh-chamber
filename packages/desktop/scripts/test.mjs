@@ -91,6 +91,8 @@ export const GROUPS = {
     'test/transport/host-key-manager.test.ts',
     'test/transport/ssh-config.test.ts',
     'test/transport/free-port.test.ts',
+    // G-11.3: ready-edge gateway plugin sync bounded retry scheduler.
+    'test/transport/transport-ready-retry.test.ts',
   ],
   // forward: remote-browser port forwards (design 28, W0/S1): wire contract,
   // ssh argv golden, browserNamespace/alias allocator, manager state machine,
@@ -159,6 +161,18 @@ export const GROUPS = {
     'test/runtime/authority-fail-closed.test.ts',
     // M02/M07 T10: the spawn-seam floor refusal and the env warn-pass asymmetry.
     'test/runtime/runtime-startup-host.test.ts',
+    // G-01/G-04/G-06/G-07: single startup gate (revision/single-flight/auto retry/pending rollback).
+    'test/runtime/runtime-startup-gate.test.ts',
+    // G-08: quit-cleanup writer-proof truth table (pure).
+    'test/runtime/cleanup-writer-proven.test.ts',
+    // G-11.1: reset-builtin read-only restore-state precheck + applying queue bypass.
+    'test/runtime/runtime-ipc-reset-builtin.test.ts',
+    // A6: clear-failure direct managementSupported gate (read-only never deletes evidence).
+    'test/runtime/runtime-ipc-clear-failure.test.ts',
+    // A10: parity of the three Windows rename-retry copies.
+    'test/runtime/windows-rename-parity.test.ts',
+    // G-05: /health + public listener blockedReason through the desktop gate.
+    'test/runtime/runtime-health.test.ts',
     // B1 §2.6 restore blocked+cause 路径：真实 throw 必须走错误分支（不静默吞掉）
     'test/runtime/restore-pre-rollback-cause.test.ts',
     // swift-side runtime probe diagnostics pure module (flat path, same reason
@@ -256,6 +270,8 @@ export const GROUPS = {
     'test/desktop-shell/renderer-frame-watchdog.test.ts',
     'shell-locale.test.ts',
     'test/desktop-shell/startup-recovery.test.ts',
+    // P-01 A10: shell-log rotation through the bounded Windows rename retry helper.
+    'test/desktop-shell/shell-log-rename.test.ts',
     'test/desktop-shell/updater-channel-seal.test.ts',
     'test/desktop-shell/updater-main-wiring.test.ts',
   ],
@@ -281,6 +297,8 @@ export const GROUPS = {
     'test/local-state/file-actions.test.ts',
     'test/local-state/file-drag.test.ts',
     'test/local-state/crash-report.test.ts',
+    // P-01 A10: local-recovery-observer atomic replace through the Windows rename retry helper.
+    'test/local-state/local-recovery-observer.test.ts',
   ],
   // scripts: package build/packaging helper tests (stay in scripts/ by design)
   scripts: [
@@ -342,6 +360,19 @@ export const WIN32_FILES = [
   // a dedicated forward-win32 suite is not in the default suite; do not move the other
   // forward files here — they would then stop running on the POSIX legs.
   'test/forward/ssh-forward-args.test.ts',
+  // Platform-injected/new platform-neutral suites (G-07/G-08/G-11.x + A10).
+  'test/transport/transport-ready-retry.test.ts',
+  'test/runtime/runtime-startup-gate.test.ts',
+  'test/runtime/cleanup-writer-proven.test.ts',
+  'test/runtime/runtime-ipc-reset-builtin.test.ts',
+  'test/runtime/runtime-ipc-clear-failure.test.ts',
+  'test/runtime/windows-rename-parity.test.ts',
+  'test/runtime/runtime-health.test.ts',
+  'test/desktop-shell/shell-log-rename.test.ts',
+  'test/local-state/local-recovery-observer.test.ts',
+  // G-07/A6-A8: startup-host + restore/task-protection wiring (G-02 seams are platform-neutral).
+  'test/runtime/runtime-startup-host.test.ts',
+  'test/runtime/local-task-protection.test.ts',
 ]
 
 /** macOS release packaging suites (`test:macos` / `--macos`). */

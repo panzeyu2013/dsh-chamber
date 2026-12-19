@@ -131,10 +131,10 @@ export function post<T = unknown>(path: string, body: unknown): Promise<T> {
   return request<T>(path, { method: 'POST', body: JSON.stringify(body ?? {}) })
 }
 
-/** GET /health → {ok, dsh:{status, port, error?}}（port 0 = 未就绪）。 */
+/** GET /health → {ok, dsh:{status, port, error?, blockedReason?}}（port 0 = 未就绪）。 */
 export interface HealthResponse {
   ok: boolean
-  dsh: { status: string; port: number; error?: string | null }
+  dsh: { status: string; port: number; error?: string | null; blockedReason?: string }
 }
 
 /** host 健康流的页面通道句柄（design 26）：与消费者原本用的 EventSource 三件套同形——
@@ -191,19 +191,34 @@ export interface LocalWriterBlockerWire {
   pid: number | null
   reason: string
   takeOverAvailable: boolean
+  /** Optional structured cause (termination-unknown/spawn-unknown/error-unknown/probe-error). */
+  cause?: string
+  /** Optional human-readable detail (suspect lastError / probe error). */
+  detail?: string
 }
 
 export interface LocalWriterDiagnosisWire {
   quiescent: boolean
   writers: LocalWriterBlockerWire[]
   errors: string[]
+  /** Server-computed sticky/restart-only verdict (absent on legacy surfaces: fail-closed). */
+  restartRequired?: boolean
+  writerCause?: string
+  writerDetail?: string
 }
 
 /** 规范化诊断响应：只保留 blocking（kept）条目并把缺字段补成安全默认；不提供该路由的
  *  控制面让调用方拿到 null，页面就不渲染该块。 */
 export function toLocalWriterDiagnosis(wire: unknown): LocalWriterDiagnosisWire | null {
   if (wire === null || typeof wire !== 'object') return null
-  const raw = wire as { quiescent?: unknown; writers?: unknown; errors?: unknown }
+  const raw = wire as {
+    quiescent?: unknown
+    writers?: unknown
+    errors?: unknown
+    restartRequired?: unknown
+    writerCause?: unknown
+    writerDetail?: unknown
+  }
   if (typeof raw.quiescent !== 'boolean' || !Array.isArray(raw.writers)) return null
   const writers = raw.writers.flatMap(entry => {
     if (entry === null || typeof entry !== 'object') return []
@@ -216,6 +231,8 @@ export function toLocalWriterDiagnosis(wire: unknown): LocalWriterDiagnosisWire 
         pid: typeof row.pid === 'number' ? row.pid : null,
         reason: row.reason,
         takeOverAvailable: row.takeOverAvailable === true,
+        ...(typeof row.cause === 'string' && row.cause !== '' ? { cause: row.cause } : {}),
+        ...(typeof row.detail === 'string' && row.detail !== '' ? { detail: row.detail } : {}),
       } satisfies LocalWriterBlockerWire,
     ]
   })
@@ -223,6 +240,9 @@ export function toLocalWriterDiagnosis(wire: unknown): LocalWriterDiagnosisWire 
     quiescent: raw.quiescent,
     writers,
     errors: Array.isArray(raw.errors) ? raw.errors.filter((line): line is string => typeof line === 'string') : [],
+    ...(typeof raw.restartRequired === 'boolean' ? { restartRequired: raw.restartRequired } : {}),
+    ...(typeof raw.writerCause === 'string' && raw.writerCause !== '' ? { writerCause: raw.writerCause } : {}),
+    ...(typeof raw.writerDetail === 'string' && raw.writerDetail !== '' ? { writerDetail: raw.writerDetail } : {}),
   }
 }
 

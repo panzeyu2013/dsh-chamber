@@ -34,6 +34,8 @@ const GROUPS = {
     'test/trigger/plugin-navigation-wiring.test.ts',
     'test/trigger/plugin-refresh-wiring.test.ts',
     'test/trigger/manager-inject-signature.test.ts',
+    // N-1: bundle-detail detailImage URL lands on this entry's API base (pure helper + face wiring).
+    'test/trigger/detail-image-url.test.ts',
   ],
 }
 

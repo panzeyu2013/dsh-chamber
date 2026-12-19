@@ -24,6 +24,9 @@ import { clearAuthCookie } from './browser-auth-cookie.ts'
 import { probeHostIdentity as probeHostIdentityFn } from './dsh-client.ts'
 import { createHostLogWriter } from './host-logs.ts'
 import { errorMessage } from './error-text.ts'
+import { readPidRecord } from './pid-record.ts'
+import { managedTreeAlive } from './managed-tree.ts'
+import type { HostEnvProvider } from './login-shell-env.ts'
 import type { Logger } from './types.ts'
 
 /** The connection state machine vocabulary (the REST dsh.status contract). */
@@ -75,6 +78,27 @@ export interface LocalWriterSuspect {
   readonly pid: number | null
   readonly since: number
   readonly lastError: string
+  /** Which failure produced the suspect (structured diagnosis; no text parsing). */
+  readonly cause: LocalWriterSuspectCause
+  /** Which proof path can still clear it: same child handle vs matching record/pid probe. */
+  readonly source: LocalWriterSuspectSource
+  /** The captured child handle when one exists (same-handle re-proof); null for identity-less suspects. */
+  readonly child: SpawnedDsh | null
+  /** Durable identity facts when known (pid, record startedAt/name). */
+  readonly identity: {
+    readonly pid: number | null
+    readonly startedAt?: string
+    readonly recordName?: string
+  }
+}
+
+export type LocalWriterSuspectCause = 'termination-unknown' | 'spawn-unknown' | 'error-unknown'
+export type LocalWriterSuspectSource = 'current-child' | 'spawned-child' | 'error-pid'
+
+export interface LocalWriterSuspectDetails {
+  cause?: LocalWriterSuspectCause
+  source?: LocalWriterSuspectSource
+  child?: SpawnedDsh | null
 }
 
 /** Unified host-identity probe seam. Resolution = the host answered the identity
@@ -96,8 +120,8 @@ export interface LocalConnectionDeps {
     ownerInstanceId?: string
     dshHome: string
     dshWorkspacePath: string
-    /** Desktop login-shell merge (value or its early-started promise) handed to the host spawn. */
-    hostEnv?: NodeJS.ProcessEnv | Promise<NodeJS.ProcessEnv>
+    /** Desktop login-shell merge provider (resolved per spawn) handed to the host spawn. */
+    hostEnv?: HostEnvProvider
     logger: Logger
     /** Optional `--patch` overlay for the dsh launcher (design 09 module B); null/absent when none. */
     patchPath?: string | null
@@ -112,6 +136,7 @@ export interface LocalConnectionDeps {
     observeHostSpawn?: SpawnDshOptions['observeHostSpawn']
   }) => Promise<SpawnedDsh>
   probeHostIdentity?: ProbeIdentityFn
+  managedTreeAlive?: typeof managedTreeAlive
   /**
    * Spawn scheduling seam, invoked on BOTH spawn paths after the public entry gate
    * but before any DSH_HOME seed or process spawn. The gateway wires it in
@@ -122,7 +147,7 @@ export interface LocalConnectionDeps {
 }
 
 /** A dynamic spawn fence shared by manual starts and automatic restarts. */
-export type LocalSpawnGate = () => { ok: true } | { ok: false; reason: string }
+export type LocalSpawnGate = () => { ok: true } | { ok: false; reason: string; cause?: string; retryable?: boolean }
 
 type LocalPatchWriter = (assertCurrent: () => void) => Promise<string | null>
 
@@ -147,8 +172,10 @@ export interface LocalConnectionOptions {
    * earlier management-entry check.
    */
   canSpawn?: LocalSpawnGate
-  /** Permanently close the owning plane's writer-safety latch on ambiguity. */
-  onWriterQuiescenceUnknown?: (error: Error) => void
+  /** Report an unproven writer suspect (identity-less includes pid:null/child:null). */
+  onWriterQuiescenceUnknown?: (suspect: LocalWriterSuspect, error: Error) => void
+  /** Notify once a suspect was cleared by a same-handle/record proof (drives writerScan edge). */
+  onWriterSuspectCleared?: (suspect: LocalWriterSuspect) => void
   /**
    * Optional host-graph patch overlay passed to every spawn as `--patch`. A
    * synchronous resolver may seed immediately. Async preparation can only read
@@ -162,11 +189,11 @@ export interface LocalConnectionOptions {
    */
   pnpmEntry?: string | null
   /**
-   * Desktop login-shell environment (login-shell-env.ts) every managed host
-   * inherits — the early-started read promise or its resolved value. Set only
-   * by the two desktop entries; absent keeps process.env.
+   * Desktop login-shell environment provider (login-shell-env.ts), resolved per
+   * spawn (success is memoized; failure retries). Set only by the two desktop
+   * entries; absent keeps process.env.
    */
-  hostEnv?: NodeJS.ProcessEnv | Promise<NodeJS.ProcessEnv>
+  hostEnv?: HostEnvProvider
   /** Opt in to the managed host's private Node parent channel. */
   parentIpc?: boolean
   installedHostArgs?: SpawnDshOptions['installedHostArgs']
@@ -197,6 +224,12 @@ export interface LocalConnection {
    * process group may still be writing DSH_HOME: stop() must not report quiescence.
    */
   getWriterSuspect(): LocalWriterSuspect | null
+  writerRestartRequired(): boolean
+  /**
+   * Re-prove the recorded writer suspect (same-handle stop or matching record + liveness
+   * probe). Resolves true only with a proof; no handle and no record stays fail-closed.
+   */
+  reproveWriterSuspect(): Promise<boolean>
   /**
    * Whether a NEW request may be admitted to the managed local instance. False only while
    * the SINGLE reclamation primitive is proving the current generation's detached process
@@ -262,8 +295,7 @@ export const MAX_RESTARTS_IN_WINDOW = 5
  * an unproven writer or another terminal loop failure. The quarantine projection may show
  * it while the writer latch is closed; the raw cause stays in the host log.
  */
-const RESTART_TERMINAL_FAILURE =
-  'local dsh restart failed: the host did not reach ready; restart the app to re-prove writer quiescence'
+const RESTART_TERMINAL_FAILURE = 'local dsh restart failed: the host did not reach ready'
 
 /** Create the local connection adapter (options + injectable deps). */
 export function createLocalConnection({
@@ -303,9 +335,20 @@ export function createLocalConnection({
   const spawnDshFn = (deps.spawnDsh ?? spawnDsh) as NonNullable<LocalConnectionDeps['spawnDsh']>
   const probeHostIdentity = deps.probeHostIdentity ?? probeHostIdentityFn
 
-  function connectionBusy(reason: string): Error & { code: string } {
-    const busy = new Error(reason) as Error & { code: string }
+  function connectionBusy(
+    reason: string,
+    details: { cause?: string; retryable?: boolean; detail?: unknown } = {},
+  ): Error & { code: string; cause?: string; retryable?: boolean; details?: unknown } {
+    const busy = new Error(reason) as Error & {
+      code: string
+      cause?: string
+      retryable?: boolean
+      details?: unknown
+    }
     busy.code = 'connection_busy'
+    busy.cause = details.cause ?? 'local-busy'
+    busy.retryable = details.retryable === true
+    if (details.detail !== undefined) busy.details = details.detail
     return busy
   }
 
@@ -333,6 +376,17 @@ export function createLocalConnection({
   }
 
   /** Coded writer-unknown error built from the recorded suspect (pid/details for the API). */
+  function writerSuspectDetails(suspect: LocalWriterSuspect): Record<string, unknown> {
+    return {
+      pid: suspect.pid,
+      since: suspect.since,
+      reason: suspect.lastError,
+      cause: suspect.cause,
+      source: suspect.source,
+      identity: suspect.identity,
+    }
+  }
+
   function writerUnknownError(suspect: LocalWriterSuspect, cause?: unknown): Error & { code: string } {
     const failure = new SpawnLifecycleError(
       DSH_WRITER_QUIESCENCE_UNKNOWN_CODE,
@@ -340,7 +394,8 @@ export function createLocalConnection({
       cause,
       suspect.pid,
     ) as Error & { code: string; details?: unknown }
-    failure.details = { pid: suspect.pid, since: suspect.since, reason: suspect.lastError }
+    // The 409 detail carries the same structured identity the DELETE mapping exposes.
+    failure.details = writerSuspectDetails(suspect)
     return failure
   }
 
@@ -356,34 +411,132 @@ export function createLocalConnection({
   /** Errors already recorded as an unproven writer (a retry rethrows the same object). */
   const recordedWriterUnknowns = new WeakSet<Error>()
 
+  function suspectFromUnknown(value: unknown, details: LocalWriterSuspectDetails): LocalWriterSuspect {
+    const childRef = details.child ?? null
+    const pid = (childRef === null ? null : childPid(childRef)) ?? errorPid(value)
+    const lastError = errorMessage(value)
+    const source: LocalWriterSuspectSource = details.source ?? (childRef === null ? 'error-pid' : 'current-child')
+    const cause: LocalWriterSuspectCause =
+      details.cause ?? (source === 'error-pid' ? 'spawn-unknown' : 'termination-unknown')
+    const previous = writerSuspect
+    const rawDetails = (value as { details?: unknown } | null)?.details
+    const meta = rawDetails !== null && typeof rawDetails === 'object' ? (rawDetails as Record<string, unknown>) : null
+    const startedAt =
+      meta !== null && typeof meta.startedAt === 'string'
+        ? meta.startedAt
+        : source === 'error-pid' && pid !== null
+          ? ownedRecord(pid)?.startedAt
+          : undefined
+    const recordName = meta !== null && typeof meta.recordName === 'string' ? meta.recordName : undefined
+    return {
+      pid,
+      since:
+        previous !== null && previous.pid === pid && previous.source === source && previous.cause === cause
+          ? previous.since
+          : Date.now(),
+      lastError,
+      cause,
+      source,
+      child: childRef,
+      identity: {
+        pid,
+        ...(startedAt === undefined ? {} : { startedAt }),
+        ...(recordName === undefined ? {} : { recordName }),
+      },
+    }
+  }
+
+  function emitWriterSuspectCleared(suspect: LocalWriterSuspect): void {
+    if (writerSuspect === suspect) writerSuspect = null
+    try {
+      options.onWriterSuspectCleared?.(suspect)
+    } catch (callbackError) {
+      logger.error(`writer-suspect cleared callback failed: ${String(callbackError)}`)
+    }
+  }
+
   /**
-   * Record an unproven process-group termination, latch the owning plane and report whether
-   * the value was that coded failure. Evidence rules: a captured child handle is evidence
-   * even when no pid is known; a childless failure is evidence only when the spawn layer
-   * attached the pid of the group it could not prove gone — an unknown identity still
-   * latches/errors, it just cannot claim a named live process.
+   * Record an unproven process-group termination (structured identity, including
+   * identity-less pid:null/child:null suspects) and report whether the value was that
+   * coded failure. A suspect is never cleared by an unrelated retire/start/empty scan;
+   * only reproveWriterSuspect()/same-handle proof clears it.
    */
-  function noteWriterQuiescenceUnknown(value: unknown, childRef: SpawnedDsh | null = null): boolean {
+  function noteWriterQuiescenceUnknown(value: unknown, details: LocalWriterSuspectDetails = {}): boolean {
     if (!isWriterQuiescenceUnknown(value)) return false
     if (recordedWriterUnknowns.has(value)) return true
     recordedWriterUnknowns.add(value)
-    const pid = (childRef === null ? null : childPid(childRef)) ?? errorPid(value)
-    const lastError = errorMessage(value)
-    const previous = writerSuspect
-    if (childRef !== null || pid !== null) {
-      writerSuspect = {
-        pid,
-        since: previous !== null && previous.pid === pid ? previous.since : Date.now(),
-        lastError,
-      }
-    }
+    const nextSuspect = suspectFromUnknown(value, details)
+    writerSuspect = nextSuspect
+    // Attach the structured suspect detail to the coded error itself so every REST/stop
+    // surface (POST, DELETE, coded 409) carries the same identity without replacing the error.
+    ;(value as { details?: unknown }).details = writerSuspectDetails(nextSuspect)
     try {
-      options.onWriterQuiescenceUnknown?.(
-        writerUnknownError(writerSuspect ?? { pid, since: Date.now(), lastError }, value),
-      )
+      options.onWriterQuiescenceUnknown?.(nextSuspect, writerUnknownError(nextSuspect, value))
     } catch (callbackError) {
       logger.error(`writer-quiescence latch callback failed: ${String(callbackError)}`)
     }
+    return true
+  }
+
+  function ownedRecord(pid: number) {
+    const record = readPidRecord(stateDir, pid)
+    if (record === null || record.ownerPid !== process.pid) return null
+    if (
+      ownerInstanceId !== undefined &&
+      record.ownerInstanceId !== undefined &&
+      record.ownerInstanceId !== ownerInstanceId
+    )
+      return null
+    return record
+  }
+
+  function writerRestartRequired(): boolean {
+    if (writerSuspect === null || writerSuspect.child !== null) return false
+    const { pid, identity } = writerSuspect
+    return pid === null || identity.startedAt === undefined || ownedRecord(pid)?.startedAt !== identity.startedAt
+  }
+
+  /**
+   * Re-prove a recorded suspect: same-handle sources re-run child.stop(); error-pid
+   * sources need a matching durable record AND an explicit liveness probe that proves
+   * the entire tree gone. No handle and no record is fail-closed (returns false forever).
+   */
+  async function reproveWriterSuspect(): Promise<boolean> {
+    const suspect = writerSuspect
+    if (suspect === null) return true
+    if (suspect.source === 'current-child' || suspect.source === 'spawned-child') {
+      const handle = suspect.child
+      if (handle === null) return false
+      if (handle === child) detachChildExit(handle)
+      try {
+        await handle.stop()
+      } catch (retireError) {
+        const pid = childPid(handle) ?? errorPid(retireError)
+        const typed = annotateWriterUnknown(
+          isWriterQuiescenceUnknown(retireError)
+            ? (retireError as Error)
+            : writerUnknownError({ ...suspect, pid, lastError: errorMessage(retireError) }, retireError),
+          pid,
+        )
+        noteWriterQuiescenceUnknown(typed, { cause: 'termination-unknown', source: suspect.source, child: handle })
+        logger.error(
+          `local connection: writer re-proof could not prove the dsh process group is gone: ${errorMessage(typed)}`,
+        )
+        return false
+      }
+      if (child === handle) child = null
+      emitWriterSuspectCleared(suspect)
+      acceptingNewRequests = true
+      return true
+    }
+    // error-pid: only a matching durable record plus an explicit liveness probe proves absence.
+    if (suspect.pid === null || writerRestartRequired()) return false
+    try {
+      if ((deps.managedTreeAlive ?? managedTreeAlive)(suspect.pid) !== false) return false
+    } catch {
+      return false
+    }
+    emitWriterSuspectCleared(suspect)
     return true
   }
 
@@ -398,7 +551,9 @@ export function createLocalConnection({
     const current = child
     if (current === null) {
       if (writerSuspect === null) return null
-      return writerUnknownError(writerSuspect)
+      const proven = await reproveWriterSuspect()
+      if (proven) return null
+      return writerUnknownError(writerSuspect ?? suspectFromUnknown(new Error('writer suspect remained'), {}))
     }
     // Reclamation owns the teardown: detach the exit hook first so a late exit event can
     // neither schedule another restart nor race this proof.
@@ -416,15 +571,28 @@ export function createLocalConnection({
       const typed = annotateWriterUnknown(
         isWriterQuiescenceUnknown(retireError)
           ? (retireError as Error)
-          : writerUnknownError({ pid, since: Date.now(), lastError: errorMessage(retireError) }, retireError),
+          : writerUnknownError(
+              suspectFromUnknown(retireError, {
+                cause: 'termination-unknown',
+                source: 'current-child',
+                child: current,
+              }),
+              retireError,
+            ),
         pid,
       )
-      noteWriterQuiescenceUnknown(typed, current)
+      noteWriterQuiescenceUnknown(typed, { cause: 'termination-unknown', source: 'current-child', child: current })
       logger.error(`local connection: ${context} could not prove the dsh process group is gone: ${errorMessage(typed)}`)
       return typed
     }
     child = null
-    writerSuspect = null
+    const remaining = writerSuspect
+    if (remaining !== null && remaining.child !== current) {
+      // The current child was proven gone, but a different suspect is still unproven:
+      // never report success (fail-closed). Same-suspect proof is the only clearing path.
+      return writerUnknownError(remaining)
+    }
+    if (remaining !== null) emitWriterSuspectCleared(remaining)
     // The proof succeeded: new requests are admitted again BEFORE any terminal state is
     // published (the terminal 503 keeps details.state; an unproven retire stays closed).
     acceptingNewRequests = true
@@ -440,13 +608,21 @@ export function createLocalConnection({
       const typed = annotateWriterUnknown(
         isWriterQuiescenceUnknown(retireError)
           ? (retireError as Error)
-          : writerUnknownError({ pid, since: Date.now(), lastError: errorMessage(retireError) }, retireError),
+          : writerUnknownError(
+              suspectFromUnknown(retireError, {
+                cause: 'termination-unknown',
+                source: 'spawned-child',
+                child: spawned,
+              }),
+              retireError,
+            ),
         pid,
       )
-      noteWriterQuiescenceUnknown(typed, spawned)
+      noteWriterQuiescenceUnknown(typed, { cause: 'termination-unknown', source: 'spawned-child', child: spawned })
       logger.error(`local connection: ${context} could not prove the dsh process group is gone: ${errorMessage(typed)}`)
       return typed
     }
+    if (writerSuspect !== null && writerSuspect.child === spawned) emitWriterSuspectCleared(writerSuspect)
     return null
   }
 
@@ -517,10 +693,17 @@ export function createLocalConnection({
    */
   function assertSpawnAllowed(expectedEpoch: number): void {
     if (stopping || epoch !== expectedEpoch) {
-      throw connectionBusy('local start was invalidated by stop')
+      throw connectionBusy('local start was invalidated by stop', { cause: 'local-busy' })
     }
     const gate = options.canSpawn?.()
-    if (gate?.ok === false) throw connectionBusy(gate.reason)
+    if (gate?.ok === false) {
+      const cause = gate.cause ?? 'runtime-gate'
+      throw connectionBusy(gate.reason, {
+        cause,
+        retryable: gate.retryable === true,
+        detail: { reason: gate.reason, cause, retryable: gate.retryable === true },
+      })
+    }
   }
 
   /**
@@ -868,7 +1051,6 @@ export function createLocalConnection({
             dshPort = spawned.port
             consecutiveFailures = 0
             healthResultCache = null
-            writerSuspect = null
             attachChildExit(spawned)
             setState('ready')
             startHealthTimer()
@@ -879,7 +1061,7 @@ export function createLocalConnection({
               // Retire/cancel failures were recorded by the reclamation primitive; a spawn
               // layer writer-unknown arrives unrecorded and is recorded here (its coded pid
               // rides the error). A restart leg never folds this into resolve.
-              noteWriterQuiescenceUnknown(restartError)
+              noteWriterQuiescenceUnknown(restartError, { cause: 'spawn-unknown', source: 'error-pid' })
               startFailure = RESTART_TERMINAL_FAILURE
               stopHealthTimer()
               setState('error', restartError.message)
@@ -988,7 +1170,7 @@ export function createLocalConnection({
         try {
           await restartPromise
         } catch (restartError) {
-          noteWriterQuiescenceUnknown(restartError)
+          noteWriterQuiescenceUnknown(restartError, { cause: 'spawn-unknown', source: 'error-pid' })
         }
       }
       if (stopping || epoch !== startEpoch) {
@@ -1031,7 +1213,6 @@ export function createLocalConnection({
         child = spawned
         dshPort = spawned.port
         startFailure = null
-        writerSuspect = null
         healthResultCache = null
         attachChildExit(spawned)
         setState('ready')
@@ -1039,7 +1220,7 @@ export function createLocalConnection({
         return
       } catch (spawnError) {
         const failureMessage = spawnError instanceof Error ? spawnError.message : String(spawnError)
-        if (noteWriterQuiescenceUnknown(spawnError)) {
+        if (noteWriterQuiescenceUnknown(spawnError, { cause: 'spawn-unknown', source: 'error-pid' })) {
           startFailure = failureMessage
           setState('error', failureMessage)
           throw spawnError
@@ -1099,10 +1280,14 @@ export function createLocalConnection({
       return isChildAlive(child) || writerSuspect !== null
     },
 
+    writerRestartRequired,
+
     /** The unproven writer record (see LocalWriterSuspect); null when quiescence is proven. */
     getWriterSuspect(): LocalWriterSuspect | null {
       return writerSuspect
     },
+
+    reproveWriterSuspect,
 
     getHostIpc() {
       return acceptingNewRequests && isChildAlive(child) ? (child?.ipc ?? null) : null
@@ -1121,6 +1306,8 @@ export function createLocalConnection({
     /** Why the last start/restart attempt terminally failed before reaching ready (null when
      *  none, in flight, or stopped). /health may surface this through a closed latch. */
     getStartFailure(): string | null {
+      if (startFailure === RESTART_TERMINAL_FAILURE && writerRestartRequired())
+        return startFailure + '; restart the app to re-prove writer quiescence'
       return startFailure
     },
 
@@ -1220,7 +1407,9 @@ export function createLocalConnection({
           }
           hostLogWriterPort = null
         } catch (stopError) {
-          if (noteWriterQuiescenceUnknown(stopError)) {
+          if (isWriterQuiescenceUnknown(stopError)) {
+            if (writerSuspect === null)
+              noteWriterQuiescenceUnknown(stopError, { cause: 'termination-unknown', source: 'error-pid' })
             setState('error', errorMessage(stopError))
           }
           throw stopError
@@ -1249,21 +1438,37 @@ export function createLocalConnection({
      * A writer-quiescence-unknown rejection is propagated (never folded into resolve).
      */
     restartLocal(): Promise<void> {
-      if (stopping) return Promise.reject(connectionBusy('local restart was invalidated by stop'))
+      if (stopping)
+        return Promise.reject(connectionBusy('local restart was invalidated by stop', { cause: 'local-busy' }))
       if (startPromise !== null || state === 'starting') {
-        return Promise.reject(connectionBusy('local start in progress; wait for readiness before restarting'))
+        return Promise.reject(
+          connectionBusy('local start in progress; wait for readiness before restarting', { cause: 'local-busy' }),
+        )
       }
       // The dynamic spawn gate stays authoritative across every state: an
       // applying/restore window must report its own reason even from stopped.
       const gate = options.canSpawn?.()
-      if (gate?.ok === false) return Promise.reject(connectionBusy(gate.reason))
+      if (gate?.ok === false) {
+        const cause = gate.cause ?? 'runtime-gate'
+        return Promise.reject(
+          connectionBusy(gate.reason, {
+            cause,
+            retryable: gate.retryable === true,
+            detail: { reason: gate.reason, cause, retryable: gate.retryable === true },
+          }),
+        )
+      }
       if (state === 'stopped' || state === 'error') {
-        return Promise.reject(connectionBusy('local dsh is not running; start() before restarting'))
+        return Promise.reject(
+          connectionBusy('local dsh is not running; start() before restarting', { cause: 'local-busy' }),
+        )
       }
       if (restartPromise !== null) return restartPromise
       if (state === 'restart-exhausted') {
         return Promise.reject(
-          connectionBusy('restart-exhausted: automatic restarting stopped; recover with start() before restarting'),
+          connectionBusy('restart-exhausted: automatic restarting stopped; recover with start() before restarting', {
+            cause: 'local-busy',
+          }),
         )
       }
       return triggerRestart('user-requested dsh restart')

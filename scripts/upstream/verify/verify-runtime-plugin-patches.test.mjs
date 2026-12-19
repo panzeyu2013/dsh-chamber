@@ -34,6 +34,7 @@ const GATE = fileURLToPath(new URL('./verify-runtime-plugin-patches.mjs', import
 const PATCH_MODULE = pathToFileURL(join(HERE, '../../../packages/renderer/src/client-plugin-patches.ts')).href
 const PATCH_MODULE_PATH = fileURLToPath(PATCH_MODULE)
 const SOURCES_PATH = join(HERE, '../../../packages/renderer/src/runtime-plugin-patch-sources.ts')
+const SNIPPET_PATH = join(HERE, '../../../packages/renderer/src/chamber-base-path-snippet.ts')
 const patchModule = await import(PATCH_MODULE)
 const patch = patchModule.CLIENT_PLUGIN_PATCHES.find(entry => entry.packageId === patchModule.CHAT_IMPORT_PACKAGE_ID)
 
@@ -70,10 +71,22 @@ function documentPreviewFixture() {
   ].join('\n')
 }
 
+/** Independently written pinned-shape fixture for the plugin-market entry. */
+function pluginMarketFixture() {
+  return [
+    'window.__ModuleLoader__.load({id:`@deepseek-ai/dsh-client-ui-plugin-market`,factory:require=>{',
+    'var module={exports:{}};var exports=module.exports;',
+    'function apply(ctx){const controller=new DiscoverController(ctx,()=>document.baseURI);return controller}',
+    'exports.apply=apply;return module.exports}});',
+    '//# sourceMappingURL=/plugins/??@deepseek-ai/dsh-client-ui-plugin-market/client.js.map&rev=abc',
+  ].join('\n')
+}
+
 const fixturePayloads = new Map([
   [patch.packageId, positiveFixture()],
   [patchModule.DOCUMENT_PREVIEW_PACKAGE_ID, documentPreviewFixture()],
   ['@deepseek-ai/dsh-experimental-client-ui-forge', FORGE_REVIEW_STORAGE_FIXTURE],
+  [patchModule.PLUGIN_MARKET_PACKAGE_ID, pluginMarketFixture()],
 ])
 
 function writeFixturePayloads(vendorRoot, omittedPackageId) {
@@ -141,6 +154,9 @@ test('the served fixture passes the same contract (trailer shape does not shift 
 const documentPreviewPatch = patchModule.CLIENT_PLUGIN_PATCHES.find(
   entry => entry.packageId === patchModule.DOCUMENT_PREVIEW_PACKAGE_ID,
 )
+const pluginMarketPatch = patchModule.CLIENT_PLUGIN_PATCHES.find(
+  entry => entry.packageId === patchModule.PLUGIN_MARKET_PACKAGE_ID,
+)
 
 test('the document-preview entry passes raw+served with its own probe token/count', () => {
   const fixture = documentPreviewFixture()
@@ -172,6 +188,33 @@ test('entry shape: registered fixtures, anchorMiss/probe validation and the core
   assert.match(validatePatchEntry(anchorMismatch, 'mismatch').join('\n'), /!== anchorTexts.length/u)
 })
 
+test('the plugin-market entry passes raw+served with its own probe and the executed provider returns an absolute base', () => {
+  const fixture = pluginMarketFixture()
+  for (const [label, text] of [['raw', fixture], ['served', toServedComboText(fixture)]]) {
+    const outcome = verifyPatchText(pluginMarketPatch, text, 'plugin-market [' + label + ']')
+    assert.deepEqual(outcome.problems, [])
+    assert.equal(countOccurrences(outcome.patched, 'chamberSourceBoundBasePath'), 1)
+    let provider
+    class DiscoverController {
+      constructor(_ctx, makeBase) { provider = makeBase }
+    }
+    let factory
+    const window = { __ModuleLoader__: { load: (entry) => { factory = entry.factory } } }
+    const document = { baseURI: 'http://127.0.0.1:30800/' }
+    const register = new Function('window', 'document', 'DiscoverController', outcome.patched + ';return window.__ModuleLoader__.load')
+    register(window, document, DiscoverController)
+    const exports = factory(() => { throw new Error('unexpected import') })
+    exports.apply({ get: (name) => name === 'chamberBasePath' ? '/api/i/local' : undefined })
+    assert.equal(provider(), 'http://127.0.0.1:30800/api/i/local/', 'the per-entry prefix becomes an absolute base URL')
+    exports.apply({ get: () => undefined })
+    assert.equal(provider(), 'http://127.0.0.1:30800/', 'a missing chamber fact keeps document.baseURI')
+  }
+  // The provider expression is the shared normalized absolute base.
+  const probe = { ...pluginMarketPatch, probe: { token: 'chamberSourceBoundBasePath', count: 2 } }
+  const wrong = verifyPatchText(probe, fixture, 'plugin-market [probe]')
+  assert.match(wrong.problems.join('\n'), /chamberSourceBoundBasePath 1 times \(expected 2\)/u)
+})
+
 /**
  * Materialize one isolated gate root: the real (or mutated) patch module at the path the
  * gate imports, plus the fixture payloads at the vendor root it reads. This is a full
@@ -184,6 +227,8 @@ function gateFixtureRoot(patchSource, sourcesSource = readFileSync(SOURCES_PATH,
   writeFileSync(join(root, 'packages/renderer/src/client-plugin-patches.ts'), patchSource)
   // The patch module imports the authored declaration list (explicit .ts specifier).
   writeFileSync(join(root, 'packages/renderer/src/runtime-plugin-patch-sources.ts'), sourcesSource)
+  // And the shared base-path snippet the patch table imports.
+  writeFileSync(join(root, 'packages/renderer/src/chamber-base-path-snippet.ts'), readFileSync(SNIPPET_PATH, 'utf8'))
   writeFixturePayloads(join(root, 'vendor'))
   return root
 }

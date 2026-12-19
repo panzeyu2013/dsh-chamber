@@ -10,6 +10,7 @@ import {
   RETRY_APPLY_REASONS,
   RETRY_RESTORE_REASONS,
 } from './runtime-refusals.ts'
+import { overrideMetadataRefusal } from './runtime/guards.ts'
 import { writerBusyRefusal, type RuntimeWriterFlags } from './runtime-gate.ts'
 import { codedError } from './http-utils.ts'
 import { sanitizeRouteError } from './sanitize-route-error.ts'
@@ -44,22 +45,17 @@ export interface RuntimeActionGuards {
 
 export function createRuntimeActionGuards(deps: RuntimeActionGuardDeps): RuntimeActionGuards {
   const { platform, baseDir, shellVersion } = deps
+  // Captured before the win32 early return below narrows `platform`.
+  const readOnlyPlatform = platform === 'win32'
   /** ONE authority read per guard call: both projections consume the SAME
    *  OverrideRecord, so a durable change cannot reach only one of them; null
    *  means no pending in force. */
   function readPendingSelection(): { pending: string; record: OverrideRecord } | null {
     if (deps.getEnvPath() !== null || platform === 'win32') return null
-    const state = readOverrideState(baseDir)
+    const state = readOverrideState(baseDir, { readOnly: readOnlyPlatform })
     if (state.kind === 'corrupt' || state.kind === 'unknown') {
       // Coded refusal: runtime_recovery_required maps to 409 (a bare Error would be 500).
-      throw Object.assign(
-        new Error(
-          state.kind === 'corrupt'
-            ? 'gateway runtime override metadata is corrupt'
-            : 'gateway runtime override metadata is unreadable: ' + state.detail,
-        ),
-        { code: 'runtime_recovery_required' as const },
-      )
+      throw overrideMetadataRefusal(state)
     }
     if (state.kind !== 'valid' || shouldInvalidate(state.record, shellVersion) || state.record.pending === null)
       return null

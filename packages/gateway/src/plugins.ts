@@ -19,6 +19,7 @@ import {
   assertHostSeedInsertNaming,
   atomicWritePrivateFileNoFollow,
   ensurePrivateDirectoryNoFollow,
+  ownerPrivateReadOptions,
 } from '@dsh-chamber/control-plane'
 import type { HostPackageSeedFile, Logger } from '@dsh-chamber/control-plane'
 import { HOST_DOMAIN_PROBE_NAMES } from '@dsh-chamber/dsh-runtime'
@@ -41,8 +42,7 @@ const HOST_PACKAGE_PROBE_DOMAINS: Readonly<Record<string, string>> = Object.from
 )
 
 // Fail-fast drift pin: the map's domain VALUES must equal the dsh-runtime
-// authoritative set (HOST_DOMAIN_PROBE_NAMES), so a typo'd or one-sided domain
-// aborts the gateway at load instead of passing a mounted chamber domain unprobed.
+// authoritative set (HOST_DOMAIN_PROBE_NAMES), or a mounted domain would pass unprobed.
 const mappedProbeDomains = new Set<string>(Object.values(HOST_PACKAGE_PROBE_DOMAINS))
 if (
   mappedProbeDomains.size !== HOST_DOMAIN_PROBE_NAMES.length ||
@@ -103,9 +103,9 @@ function unsyncableMessage(name: string): string {
   return `unsyncable package ${JSON.stringify(name)} (this gateway release cannot cache it — it may predate the package; update the gateway to match the connecting desktop)`
 }
 
-/** Read one cache file (0600 no-follow, bounded); null when absent. */
+/** Read one cache file (0600 no-follow on POSIX / ACL boundary on Windows, bounded); null when absent. */
 function readCacheFile(path: string, maxBytes: number): string | null {
-  return readPrivateTextOrNull(path, { tightenMode: 0o600, requiredMode: 0o600, maxBytes })
+  return readPrivateTextOrNull(path, { ...ownerPrivateReadOptions(0o600, { tighten: true }), maxBytes })
 }
 
 export function createChamberPlugins(stateDir: string, logger: Logger): ChamberPlugins {

@@ -93,7 +93,7 @@ wrapper 准备失败只响亮记一行、PATH 原样保留（上游的ENOENT/127
 - **Rejected alternatives**　逐文件同步等待落盘会推迟首页响应。并发写入遇到首个错误就返回会让停止或恢复过程与剩余写入重叠。用环境变量注入缓存会让用户终端和任务的 Node 子进程继承宿主缓存路径。
 - **日志**：stdout/stderr 管道接入控制面 host-logs 滚动日志（§3.8），同时是启动诊断与就绪失败的证据（登记字段：binary、args、cwd、env 键数、PATH 项数；spawn-dsh 以注册表字段承载，非独立结构化 `lastSpawnDiagnostics` 对象）。
 
-- **登录 shell 环境（rc.2 对齐；控制面 `login-shell-env.ts`）**：Dock/Finder/桌面启动只继承session manager 的环境，用户写在 `~/.zprofile`/`~/.zshrc` 的 PATH、代理与 API key 不会进入托管宿主与它的 agent shell/终端（与随包 pnpm shim 同一病根）。两个桌面入口（Windows Electron main、Swift sidecar）**各发起一次** `startLoginShellEnvironment(log, { signal })`（`login-shell-env.ts` 的共享接线：内部走进程级一次读取 `readLoginShellEnvironmentOnce(process.env)`，逐条失败交给入口的 log、异常回退继承环境），把它作为 `hostEnv` 选项交下去：控制面与窗口构造不等它，`spawn-dsh` 在**首次 spawn 前才 await**（上游同序）。候选 = 账号记录的登录 shell → `/bin/zsh` → `/bin/bash` → `/bin/sh`，各跑一次`<shell> -ilc`，以两个标记包住 `command env -0 || exit` 的输出（不等待 stdout 关闭；cwd = 用户home）。shell 值覆盖继承值，但**探测环境键集（PROBE_ENVIRONMENT：DISABLE_AUTO_UPDATE /ZSH_TMUX_AUTOSTART / ZSH_TMUX_AUTOSTARTED，绝不泄进宿主）**、探测会话变量（PWD/OLDPWD/SHLVL/_）与 `DSH_*`/`ELECTRON_*` 命名空间除外。单候选预算默认 10s，可用 `DSH_DESKTOP_LOGIN_SHELL_TIMEOUT_MS`覆盖（非 1000..2147483647 的整数 = 配置错误，入口告警并回退）；超时/中止杀**进程组**后换下一候选，**成功候选不杀**（让它自行退出，不动用户 rc 拉起的后台作业）。全部失败返回继承环境并逐条告警（含 exit/signal），绝不阻塞启动；Windows 跳过。gateway/standalone 不调用（服务由服务管理器供给环境）。失败列表进启动日志；托管宿主 env 的其余卫生规则（DSH_HOME 显式 pin 等）不变。
+- **登录 shell 环境（rc.2 对齐；控制面 `login-shell-env.ts`）**：Dock/Finder/桌面启动只继承session manager 的环境，用户写在 `~/.zprofile`/`~/.zshrc` 的 PATH、代理与 API key 不会进入托管宿主与它的 agent shell/终端（与随包 pnpm shim 同一病根）。两个桌面入口（Windows Electron main、Swift sidecar）**各发起一次** `startLoginShellEnvironment(log, { signal })`（`login-shell-env.ts` 的共享接线：内部走进程级一次读取 `readLoginShellEnvironmentOnce(process.env)`，逐条失败交给入口的 log、异常回退继承环境），把它作为 `hostEnv` 选项交下去：控制面与窗口构造不等它，`spawn-dsh` 在**首次 spawn 前才 await**（上游同序）。候选 = 账号记录的登录 shell → `/bin/zsh` → `/bin/bash` → `/bin/sh`，各跑一次`<shell> -ilc`，以两个标记包住 `command env -0 || exit` 的输出（不等待 stdout 关闭；cwd = 用户home）。shell 值覆盖继承值，但**探测环境键集（PROBE_ENVIRONMENT：DISABLE_AUTO_UPDATE /ZSH_TMUX_AUTOSTART / ZSH_TMUX_AUTOSTARTED，绝不泄进宿主）**、探测会话变量（PWD/OLDPWD/SHLVL/_）与 `DSH_*`/`ELECTRON_*` 命名空间除外。单候选预算默认 10s，可用 `DSH_DESKTOP_LOGIN_SHELL_TIMEOUT_MS`覆盖（非 1000..2147483647 的整数 = 配置错误，入口告警并回退）；超时/中止杀**进程组**后换下一候选，**成功候选不杀**（让它自行退出，不动用户 rc 拉起的后台作业）。全部失败返回继承环境并逐条告警（含 exit/signal），绝不阻塞启动；Windows 跳过。gateway/standalone 不调用（服务由服务管理器供给环境）。失败列表进启动日志；托管宿主 env 的其余卫生规则（DSH_HOME 显式 pin 等）不变。读取结果携带 `resolved`：只有 `resolved=true` 进入进程级缓存，false 不缓存并清理 in-flight；配置错误、全部候选失败、超时/中止均 `resolved:false` 并回退继承环境，配置错误的 failure 记为 `shell:"config"`。Windows 跳过真实探测，继承环境视为 `resolved:true`。
 
 #### Rejected alternatives（宿主登录 shell 环境）
 
@@ -185,7 +185,7 @@ ready
 **闩锁的两种关闭原因与会话内再证明**：启动扫描只在"零 kept 且零 errors"时打开 `localWritersQuiescent`；关闭原因两类，只一类可再证明：
 
 - **扫描判定**（记录被保留：身份探测不可用、身份不匹配、端口不可核对、残留进程组…）——可被**再一次扫描**推翻，故拒绝启动前做一次有界再证明（单飞行 + 2s 冷却）：孤儿在此期间退出的常见情形**无需用户动作**、也无需重启应用即恢复。取消启动被拒时抛 409，结构化阻塞清单（`writers[]`：pid/原因/`takeOverAvailable`）随 `detail` 上浮。
-- **写入期终止失败**（`onWriterQuiescenceUnknown`：刚杀过的进程组无法证实已退出）——本平面把这次失败记录为 `writerSuspect{pid, since, lastError}`（`LocalWriterSuspect`）：**`hasLiveProcess()` 把"存活子进程 或 suspect 非空"一律判为可能仍在写 DSH_HOME**（退出确认、写租约释放与下一次 start 的闸都用这一判据；失败路径丢掉 child 引用不等于写者已静止），`/api/connections/local/writers` 投影结构化 suspect；**任何扫描都无法证明它不在**，故该闩锁对本平面生命周期**粘滞**，只有重启应用重走启动扫描才可能恢复；诊断文本明确点名"需重启应用"。
+- **写入期终止失败**时，控制面记录 `writerSuspect` 并保留写租约。`hasLiveProcess()` 将未查明的写者视为仍在运行。有子进程句柄时对原句柄重试停止。启动失败只留下 PID 时，先核对本次启动记录的所有者和启动时间，再确认整棵进程树退出。普通扫描即使没有发现其他写者，也不能清除此记录。缺少可核对的记录和句柄时，诊断返回 `restartRequired:true`。
 
 **显式接管（`takeover` 模式，入口 04 §3.2 `POST /api/connections/local/reclaim`）**：默认扫描 fail-closed 保留的条目里，两类属于**本状态目录自己的**陈旧/孤儿写者，由用户显式点击「清理并接管」时清除（`runReaper({takeover:true})`）：
 
@@ -278,15 +278,25 @@ stopped ──spawn──► starting ──ready(§3.2)──► ready ──fa
    start→stop→start 会创建全新 spawn，不复用旧 promise，也不被旧代反写。
 ```
 
-**退出证明 unknown 的语义（fail-closed）**：回收原语只在 detached 进程组退出已证实时返回成功；无法证明（终止调用抛错、组存活轮询超预算、取消代的孩子无法确认）⇒ 记录 `writerSuspect`（`LocalWriterSuspect`）、置粘滞闩锁、向调用方抛 typed 错误 `dsh_writer_quiescence_unknown`（`DSH_WRITER_QUIESCENCE_UNKNOWN_CODE`），且**不清 `child`/`dshPort`、不改状态、不发布 `restart-exhausted`/ready/stopped**。调用方语义：start 预清理失败 ⇒ `error` 并让启动请求失败；restart 失败 ⇒ `error`，`restartLocal()`/`stop()` 的等待者看到拒绝；耗尽分支失败 ⇒ `error`（不是 restart-exhausted，故自动运行时回退不触发，见设计 18 §3.4）；stop 失败 ⇒ 拒绝（永不报告 `stopped`），`PlaneHandle` 不释放写租约、闩锁保持关闭。逃生阀维持"重启应用重走启动扫描"，不提供强制回收入口。
+**无法证明进程树退出时**，回收操作抛出 `dsh_writer_quiescence_unknown`，连接进入 `error`。控制面保留已有的子进程句柄、端口和写者证据，拒绝启动、重启或停止请求。此时不发布 `stopped` 或 `restart-exhausted`，避免触发自动回退。按 §3.4 重新证明后才解除限制。
+
+**统一启动门与健康投影**：启动阻断的唯一接口是 `LocalStartupGate`（`packages/desktop/runtime-startup-gate.ts`），持有 `blocked { reason, cause, retryable }`、pending 队列与带取消的自动重试定时器；`BlockCause` 五值为 `writer-quiescence | runtime-gate | metadata | local-busy | other`。旧 `runtimeBlocked*` 字段只作为门投影存在，不再有独立闩锁；每次 set/block/clear 与进度-only 的 `markInProgress`（含兼容 `setRuntimeGate` wrapper）递增 revision，回滚 guard 用 revision 检测 TOCTOU；`markInProgress` 保持 cause/retryable 与重试预算，只更新 reason 并取消待触发定时器（未阻塞时可建立默认 blocked 投影）。自动重试仅在 `retryable===true` 且 cause 为 `writer-quiescence` 或 `runtime-gate` 时启用（1s/5s/15s，最多 3 次，条件恢复提前，quit/stop 取消）；`ensureLocalStartable` 使用同一两 cause 规则（control-plane 内联副本由 `writer-latch` 行为测试钉住），`fromRuntime` 内部启动跳过；`local-busy`、终态 `metadata` 与未知 cause 不自动重试。启动请求的 `startLocal` 只在门失败且可重试时尝试 ensure，随后重新评估门；单飞保证并发 POST/reclaim 只产生一次 spawn。 启动事务可能已经拉起并探测了新宿主。事务返回后控制面直接重读启动门，跳过当前宿主存活期间的孤儿扫描。
+
+**只读恢复预读与写者证明**：`reset-builtin` 先调用只读 `inspectInterruptedRestoreState`，返回 `none | half | incomplete | corrupt | unknown`，不写 marker、不调用恢复事务。`half` 保留可续作并允许 `retry-restore`；`incomplete` 是永久不可续作（`canRetryRestore:false`、`retryable:false`），与现有 `permanentIncomplete = restoreOutcome==="incomplete"` 一致；`corrupt`/`unknown` 清除旧投影为 `restoreOutcome:"none"` 并只读保留 detail。恢复只读预读不提供 `recover-metadata` 退路；管理不支持时只能重启或开启管理面。`runRuntimeStartup` 事务返回 incomplete 的所有分支同样置 `canRetryRestore:false`。`publishApplyOutcome` 以唯一真值表决定 cause/retryable；`guard.newer` 不重写既有门。
+
+**写者静止证明**：`runQuitCleanupChain` 返回 `{ writerProven, reproveWriterQuiescence? }`。`writerProven` 仅在控制面 stop 成功、无同进程 held state lease 且（`!writerScanRan` 或 `localWritersQuiescent===true`）时为真；本进程从未创建控制面时也为真。控制面从未 scan 的 plane 由 stop 已释放租约证明，不再要求 suspect；scan 后仍不静止或 lease 仍 held 时保留 `cp` 引用并暴露同 suspect 的复证回调。`recoverLocalProfile` 对 `writerProven===false` 必须先经同一 suspect 的显式复证，不能靠空 reaper 放行；无 handle/record 时 fail-closed。sidecar 的 `--recover-local-profile` 是未创建控制面的独立 worker，默认 `flavor:"sidecar"` 与 `writerProven:true`，边界由 Swift 目录锁、host/state 租约与 reaper 共同承担；desktop 缺省 `writerProven:false`。身份缺失的 writer suspect 也必须记录并阻止释放；无关 retire/start 不清除 suspect。
+
+**元数据健康与恢复写序**：装配阶段只读，不因元数据探测异常永久阻塞；异常按 live 处理。`shell-invalidation` 的写入位于 `runRuntimeStartup` 的 envOverride 之后、快照之前，先写 intent，再仅在 `invalidatedAt == null` 时写 invalidate。运行时写入拒绝 `metadata` 终态时保持 fail-closed；`recover-metadata` 只在 `needsRecovery` 为真时可达。
+
+**Rejected alternatives（P-10/P-01 读路径）**：新增第二个 writer latch 或用户可见 `RUNTIME_RETRY_START` IPC（第二权威，绕过既有恢复链）；空 reaper 释放或无 stop 证明就继续恢复（会与可能仍在写的宿主体并发）；对 never-scanned plane 要求复证（把 `writerScanRan=false` 误判为不静止）；Win32 读路径执行 chmod/要求 POSIX mode（无意义且写副作用）；把 `recover-metadata` 扩展成 restore marker 退路（错误路径）；将 `incomplete` 继续标为可重试（永久环境循环）；把 `corrupt`/`unknown` 省略 `restoreOutcome` 而残留旧值。
 
 **child-exit 监听属于启动代**：只在把 spawn 结果采纳为当前代时挂 exit 监听并记录 owner；回收原语先摘监听再证明（迟到的 exit 既不能另排一次 restart，也不能与本代回收竞态）；回调再按 owner 判代，已被替换的旧代 exit 一律惰性（无 `off` 的结构替身也安全）。
 
 #### Rejected alternatives（本地回收与写者静止）
 
 - **无证明也释放**（先清 child、发布 `restart-exhausted`/stopped，失败只记日志）：会让自动运行时回退与"可能仍在写 DSH_HOME 的进程"并发（快照恢复/指针切换/数据恢复），把证据缺口洗成"已停止"；安全不变量取"未证明静止就不释放"。拒绝。
-- **新增强制 kill / 强制解锁 API**：进程组归属不可证时（PTY/后代逃逸 PGID、pid 复用、探测不可用）再发一次更强的信号也不产生退出证明，只是把风险搬进 IPC 并给"绕过闩锁"一个官方入口；可证明的残留已由 reaper 的 takeover 覆盖，其余维持"重启应用再证明"。拒绝。
-- **leader `exitCode` 非空即视为已退出**：leader 被信号杀死或先死后代仍活时会假阳性；统一用 detached 进程组的退出证明。拒绝。
+- **新增强制 kill / 强制解锁 API**：进程组归属不可证时（PTY/后代逃逸 PGID、pid 复用、探测不可用）再发一次更强的信号也不产生退出证明，只是把风险搬进 IPC 并给"绕过闩锁"一个官方入口；可证明的残留已由 reaper 的 takeover 覆盖，其余按 §3.4 保留证据并重新核验。拒绝。
+- **仅检查主进程退出**会漏掉仍在写入的 PTY 或插件子进程。POSIX 检查进程组，Windows 通过 CIM 同时核实主进程和后代。进程表不可读或终止命令未找到目标都不能单独证明进程树已退出。
 - **每次读时重建/轮询组证据代替 suspect 记录**：无法把"某一时刻没看到"变成"不会再有写"；fail-closed 地记录一次 suspect 才是可判定状态。拒绝。
 - **用新状态（如 `reclaiming`）表达回收中**：状态词表是 REST `dsh.status` 契约，且证明前发布结果违反步骤 2；stop 窗口还要新增 04/03 表行。拒绝。
 - **逐分支写 admission 或给 `InstanceProxyDeps` 加公开门**：写点/公开面增加，终态发布不重开会丢 `details.state`；单点所有权（`retireCurrentChild`）更小且覆盖同样窗口。拒绝。
@@ -363,7 +373,7 @@ systemd 单元完整示例（User/Group/PATH/Environment、gateway 单元形态�
 
 ### 5.1 Windows 路径退化（契约见 design 23）
 
-`detached` 语义、进程组信号、`lsof` 均不可用——Windows 实现见`packages/control-plane/src/win-probes.ts`(design 23):身份 = PowerShell CIM(命令行/PPID)、端口归属= netstat、树终止 = `taskkill /T /F` + CIM 残余后代清扫;reaper/spawn-dsh 平台自适应接线,全部fail-closed(不可证即保留/拒绝)。残余让步(妥协 F1/C6-C8):无 SIGTERM 握手 → 硬终止 + 事务恢复;身份证明依赖 PowerShell 与同行权限可读 CommandLine。**（Windows 腿已随 Electron 恢复，design 23）**win32-only 集成测试见 `win32-lifecycle.integration.test.ts`（平台门，Windows CI 跑）。
+`detached` 语义、进程组信号、`lsof` 均不可用——Windows 实现见`packages/control-plane/src/win-probes.ts`(design 23):身份 = PowerShell CIM(命令行/PPID)、端口归属= netstat、树终止 = `taskkill /T /F` + CIM 残余后代清扫;reaper/spawn-dsh 平台自适应接线,全部fail-closed(不可证即保留/拒绝)。残余让步(妥协 F1/C6-C8):无 SIGTERM 握手 → 硬终止 + 事务恢复;身份证明依赖 PowerShell 与同行权限可读 CommandLine。**（Windows 腿已随 Electron 恢复，design 23）**Windows 读路径不做 `chmod`/`fchmod`、目录不 `fsync`；状态读取按平台能力降级但不写入；启动门不因只读而放宽写者静止证明。win32-only 集成测试见 `win32-lifecycle.integration.test.ts`（平台门，Windows CI 跑）。
 
 ### 5.2 起始端口选择
 

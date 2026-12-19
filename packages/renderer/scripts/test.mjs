@@ -39,6 +39,9 @@ export const GROUPS = {
     'scripts/markdown-autolink.test.mjs',
     // E1: simple-icons 必须解析到 ESM 入口（回落到 CJS 会把全量图标表带回 chamber 首屏）。
     'scripts/simple-icons-entry.test.mjs',
+    // P-02: Windows module-id 规范化/守卫（盘符/UNC/设备路径、比较 key 判重、构建期 fail loud）。
+    'scripts/module-id-normalization.test.mjs',
+    'scripts/module-id-guard.test.mjs',
     // G02: DSH_CLIENT_VERSION define 的已提交运行时锁文件单源（pnpm-lock.yaml；值随 pin 走，不写版本字面量）。
     'scripts/dsh-client-version.test.mjs',
     // Boot-blocking build define: the bundled cordis loader reads process.platform.
@@ -328,6 +331,9 @@ export const GROUPS = {
 
 /** Windows CI leg（`test:win32` / `--win32`）：boot-gap 机制的平台无关判定面。 */
 export const WIN32_FILES = [
+  // P-02: module-id 规范化与 guard 的平台无关纯 Node 测试（Windows 腿同跑）。
+  'scripts/module-id-normalization.test.mjs',
+  'scripts/module-id-guard.test.mjs',
   // 图合并产出额外行（sidebarRight 的唯一 provider 由宿主任职图给出）。
   'test/lifecycle/host-graph.test.ts',
   // 必需行探针：缺服务时判 required-services-missing 而不是静默 pending。

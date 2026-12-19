@@ -543,8 +543,9 @@ test('⑫ 原生腿已声明但不可用/探测失败：check 仍交壳（绝不
   })
   broken.start()
   await Promise.resolve(); await Promise.resolve()
-  assert.equal(broken.state().installBlockedReason, NATIVE_SHELL_INSTALL_BLOCKED_REASON, '探测失败不得清空 blocked')
+  assert.equal(broken.state().installBlockedReason, 'pipe closed', 'G-10: probe failure records the sanitized error in the SAME field')
   await broken.checkNow()
+  assert.equal(broken.state().installBlockedReason, 'pipe closed', 'each check re-probes and keeps the latest reason')
   assert.equal(broken.state().phase, 'error', '探测失败也不回退 GitHub：check 仍只发壳边')
   assert.equal(requests, 0, '探测失败同样零出网')
   assert.deepEqual(calls, ['check', 'check'], '两次检查恰两次边调用（不重复、不回退）')
@@ -649,8 +650,8 @@ test('⑰ S-38 坏配置：能力探测原因必须记录、保持 blocked，che
   })
   controller.start()
   await Promise.resolve(); await Promise.resolve()
-  assert.equal(controller.state().installBlockedReason, NATIVE_SHELL_INSTALL_BLOCKED_REASON,
-    '坏配置不得被当作可用（installBlockedReason 保持）')
+  assert.equal(controller.state().installBlockedReason, reason,
+    'G-10: bad configuration records the sanitized reply.error in installBlockedReason')
   assert.ok(warns.some((line) => line.includes('SUPublicEDKey 必须是 base64 编码的 32 字节 Ed25519 公钥')),
     '能力探测的真实原因必须被记录，不能只剩一个没有理由的 false')
   await controller.checkNow()

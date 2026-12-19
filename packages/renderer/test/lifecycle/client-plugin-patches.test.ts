@@ -23,16 +23,21 @@ import {
   DOCUMENT_PREVIEW_PACKAGE_ID,
   DOCUMENT_PREVIEW_RESOLVE_ANCHOR,
   PATCHED_PATH_IMAGES_BASE_EXPRESSION,
+  PATCHED_PLUGIN_MARKET_BASE_PROVIDER,
   PATCHED_UPLOAD_BASE_EXPRESSION,
+  PLUGIN_MARKET_BASE_ANCHOR,
+  PLUGIN_MARKET_PACKAGE_ID,
   applyChatImportUploadBasePatch,
   applyDocumentPreviewHtmlFramePatch,
   applyDocumentPreviewPathImagesBasePatch,
+  applyPluginMarketBasePatch,
   bundlePackageIdOf,
   classifyClientPluginBundle,
   findClientPluginPatch,
   sanitizeSourceUrl,
 } from '../../src/client-plugin-patches.ts'
 import { RUNTIME_PLUGIN_PATCH_MANIFEST } from '../../src/runtime-plugin-patch-manifest.generated.ts'
+import { normalizeChamberBasePath } from '../../src/chamber-base-path-snippet.ts'
 
 /** Count non-overlapping literal occurrences (independent of the production helper). */
 function count(text: string, needle: string): number {
@@ -129,6 +134,12 @@ test('the declaration list is import-free; the table is exactly the generated ma
     DOCUMENT_PREVIEW_BODY_ANCHOR, DOCUMENT_PREVIEW_RESOLVE_ANCHOR,
   ])
   assert.deepEqual(documentPreview.probe, { token: DOCUMENT_PREVIEW_HTML_FRAME_BINDING, count: 2 })
+  const pluginMarket = CLIENT_PLUGIN_PATCHES.find(entry => entry.packageId === PLUGIN_MARKET_PACKAGE_ID)
+  assert.ok(pluginMarket !== undefined)
+  assert.equal(pluginMarket.anchors, 1)
+  assert.equal(pluginMarket.anchorMiss, 'refuse')
+  assert.deepEqual(pluginMarket.probe, { token: 'chamberSourceBoundBasePath', count: 1 })
+  assert.deepEqual(pluginMarket.anchorTexts, [PLUGIN_MARKET_BASE_ANCHOR])
 })
 
 test('a single-id combo names its package for both rev spellings; batches/chunks/assets name none', () => {
@@ -180,6 +191,9 @@ test('classification: patch only for the registered single-id combo; registered-
   assert.equal(documentSingle.kind, 'patch')
   const documentBatch = classifyClientPluginBundle('/plugins/??' + DOCUMENT_PREVIEW_PACKAGE_ID + '/client.js,@a/b/client.js&rev=1')
   assert.equal(documentBatch.kind, 'refuse')
+  const marketSingle = classifyClientPluginBundle('/api/i/local/plugins/??' + PLUGIN_MARKET_PACKAGE_ID + '/client.js&rev=1')
+  assert.equal(marketSingle.kind, 'patch')
+  assert.equal(classifyClientPluginBundle('/plugins/??' + PLUGIN_MARKET_PACKAGE_ID + '/client.js,@a/b/client.js&rev=1').kind, 'refuse')
   // A batch with no registered package is not our business: keep the untouched path.
   assert.equal(classifyClientPluginBundle('/plugins/??@a/one/client.js,@b/two/client.js&rev=1').kind, 'none')
   assert.equal(findClientPluginPatch('/api/i/local/plugins/??' + id + '/client.js&rev=abc')?.packageId, id)
@@ -195,6 +209,7 @@ test('the patched base expression resolves the upload route under the per-entry 
   for (const [basePath, expected] of [
     ['/api/i/local', '/api/i/local/api/deepseek-chat-import/archive'],
     ['/api/i/dsh-remote-7', '/api/i/dsh-remote-7/api/deepseek-chat-import/archive'],
+    ['', '/api/deepseek-chat-import/archive'],
     [undefined, '/api/deepseek-chat-import/archive'],
   ] as const) {
     const resolved = new URL('api/deepseek-chat-import/archive?workspaceId=w', resolve(basePath, page))
@@ -203,6 +218,7 @@ test('the patched base expression resolves the upload route under the per-entry 
   }
   // An absent base is the native dsh page: the document base itself, byte for byte.
   assert.equal(resolve(undefined, page), page.baseURI)
+  assert.equal(resolve('', page), page.baseURI, 'an empty chamber fact keeps the native document base')
 })
 
 test('the legacy archive-only import still gets the per-entry base and keeps the carrier branch', () => {
@@ -211,7 +227,7 @@ test('the legacy archive-only import still gets the per-entry base and keeps the
   assert.equal(count(patched, UPLOAD_ANCHOR), 0)
   assert.equal(count(patched, CALL_ANCHOR), 0)
   assert.equal(count(patched, 'function uploadArchive(file,workspaceId,onProgress,signal,basePath){'), 1)
-  assert.equal(count(patched, 'uploadArchive(file,workspaceId,onProgress,signal,ctx.get(`chamberSourceBoundBasePath`)??ctx.get(`chamberBasePath`))'), 1)
+  assert.equal(count(patched, 'uploadArchive(file,workspaceId,onProgress,signal,' + normalizeChamberBasePath() + ')'), 1)
   assert.equal(count(patched, PATCHED_UPLOAD_BASE_EXPRESSION), 1)
   // The fallback arm and the prefixed-URL base: the expression's two document references.
   assert.equal(count(patched, 'document.baseURI'), 2)
@@ -256,6 +272,13 @@ test('one shared importer sends both writes through the invoking source and reje
       ok: false, reason: 'too-large', limit: 1024,
     })
   }
+  // A trailing slash on the chamber fact is normalized before the route is joined.
+  const trailingCtx = {
+    get: (name: string) => name === 'chamberSourceBoundBasePath' ? '/api/i/local///' : '/wrong',
+    locale: { getSnapshot: () => ({ active: 'zh' }) },
+  }
+  const trailingAccount = await invoke(trailingCtx, { clientMetadata: () => ({}) }, 'w')
+  assert.equal(trailingAccount.pathname, '/api/i/local/api/deepseek-chat-import/account')
   for (const anchor of CLIENT_PLUGIN_PATCHES[0]!.anchorTexts) {
     assert.equal(applyChatImportUploadBasePatch(fixture.replace(anchor, '')), null)
     assert.equal(applyChatImportUploadBasePatch(fixture + anchor), null)
@@ -270,6 +293,38 @@ test('a duplicated or missing anchor refuses the patch (fail-closed)', () => {
   assert.equal(applyChatImportUploadBasePatch(CHAT_IMPORT_FIXTURE.replace(UPLOAD_ANCHOR, UPLOAD_ANCHOR.replace('document.baseURI', 'location.origin'))), null)
   assert.equal(applyChatImportUploadBasePatch(''), null)
   assert.equal(applyChatImportUploadBasePatch('window.__ModuleLoader__.load({id:`x`,factory:()=>({})})'), null)
+})
+
+test('the plugin-market patch binds the Discover detail-image base to the per-entry root (executed provider)', () => {
+  const fixture = 'const controller = new DiscoverController(ctx,()=>document.baseURI);'
+  const patched = applyPluginMarketBasePatch(fixture)
+  if (patched === null) assert.fail('the plugin-market fixture must patch')
+  assert.equal(count(patched, PLUGIN_MARKET_BASE_ANCHOR), 0)
+  assert.equal(count(patched, 'chamberSourceBoundBasePath'), 1)
+  assert.equal(count(patched, 'new DiscoverController(ctx,' + PATCHED_PLUGIN_MARKET_BASE_PROVIDER + ')'), 1)
+  const call = 'new DiscoverController(ctx,'
+  const at = patched.indexOf(call)
+  assert.notEqual(at, -1)
+  const providerSource = patched.slice(at + call.length, patched.lastIndexOf(');'))
+  const withBase = (values: Record<string, string | undefined>) => ({ get: (name: string) => values[name] })
+  const make = (ctx: { get(name: string): string | undefined }) =>
+    new Function('ctx', 'document', 'return ' + providerSource)(ctx, { baseURI: 'http://127.0.0.1:30800/' })()
+  assert.equal(make(withBase({ chamberBasePath: '/api/i/local' })),
+    'http://127.0.0.1:30800/api/i/local/', 'the public instance base becomes an absolute URL')
+  const bound = '/api/i/dsh-remote/_source/' + 'a'.repeat(64)
+  assert.equal(make(withBase({ chamberBasePath: '/api/i/dsh-remote', chamberSourceBoundBasePath: bound })),
+    'http://127.0.0.1:30800' + bound + '/', 'the source-bound base wins over the public prefix')
+  assert.equal(make(withBase({ chamberSourceBoundBasePath: bound + '///' })),
+    'http://127.0.0.1:30800' + bound + '/', 'trailing slashes are normalized before the absolute base')
+  assert.equal(make(withBase({})), 'http://127.0.0.1:30800/', 'an absent chamber fact keeps document.baseURI')
+  assert.equal(make(withBase({ chamberBasePath: '', chamberSourceBoundBasePath: '' })),
+    'http://127.0.0.1:30800/', 'empty chamber facts keep document.baseURI')
+  // Drift controls: the anchor must stay exact and the patch marker unique.
+  assert.equal(applyPluginMarketBasePatch(fixture.replace('()=>document.baseURI', '()=>location.origin')), null)
+  assert.equal(applyPluginMarketBasePatch(fixture + fixture), null)
+  assert.equal(applyPluginMarketBasePatch(fixture.replace(PLUGIN_MARKET_BASE_ANCHOR, '')), null)
+  assert.equal(applyPluginMarketBasePatch('ctx.get("chamberSourceBoundBasePath");' + fixture), null,
+    'a pre-existing marker occurrence makes the probe count miss (refuse)')
 })
 
 test('the document-preview patch adds the standard-prop base to the only image resolver', () => {

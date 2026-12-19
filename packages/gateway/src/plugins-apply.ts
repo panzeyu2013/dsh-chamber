@@ -31,12 +31,14 @@
  * drift the renderer derives takes precedence for that case).
  *
  * Reads are bounded and no-follow through the shared private-file primitive. The seeded-
- * copy comparison is REQUIRING 0600 and never tightens; it NEVER throws (absent/torn/unsafe
- * copy or safe mode projects `null`). The seed CACHE is read under the listing discipline:
- * a mode drift is tightened 0600 then read (self-heal, so a restored backup heals), while
- * an unsafe/tampered cache leaf (symlink, unreadable) is thrown — the route does not swallow
- * it, so the read stays fail-loud (500, never a synthesized 200 all-null body). An absent or
- * torn cache (missing declared file) is a normal null projection.
+ * copy comparison is REQUIRING 0600 and never tightens on POSIX (ownerPrivateReadOptions;
+ * Windows has no POSIX mode semantics, so the ACL is the boundary and no required-mode
+ * check applies); it NEVER throws (absent/torn/unsafe copy or safe mode projects `null`).
+ * The seed CACHE is read under the listing discipline: a mode drift is tightened 0600
+ * then read on POSIX (self-heal, so a restored backup heals), while an unsafe/tampered
+ * cache leaf (symlink, unreadable) is thrown — the route does not swallow it, so the read
+ * stays fail-loud (500, never a synthesized 200 all-null body). An absent or torn cache
+ * (missing declared file) is a normal null projection.
  *
  * One call reads every package's cache/disk state and samples `hostState` LAST within
  * the same request. The hostState pairing is not atomic — a restart edge between the
@@ -54,12 +56,13 @@ import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import {
   HOST_PACKAGE_SEED_FILES,
-  readPrivateFileNoFollow,
+  ownerPrivateReadOptions,
   seededHostPackageDirs,
   type HostPackageSeedFile,
 } from '@dsh-chamber/control-plane'
 import { SYNCED_FILE_MAX_BYTES, SYNCABLE_HOST_PACKAGES, syncedSourceDir } from './plugins.ts'
 import { MANAGED_DSH_HOME_DIR } from './plugins-installed.ts'
+import { readPrivateTextOrNull } from './private-read.ts'
 
 /** One package's apply snapshot: the cached version plus the disk comparison. */
 export interface ChamberPluginsApplyItem {
@@ -89,33 +92,29 @@ export interface ChamberPluginsApplyOptions {
   safeMode: boolean
 }
 
-/** Read one seed file of one copy (bounded, no-follow, REQUIRED 0600 — a GET never
- *  tightens a mode); null on ANY failure, including a looser mode. */
+/** Read one seed file of one copy (bounded, no-follow, REQUIRED 0600 on POSIX — a GET
+ *  never tightens a mode; Windows relies on its ACL boundary); null on ANY failure,
+ *  including a looser POSIX mode. */
 function readCopyFile(dir: string, relative: HostPackageSeedFile): string | null {
   try {
-    return readPrivateFileNoFollow(join(dir, relative), {
-      requiredMode: 0o600,
+    return readPrivateTextOrNull(join(dir, relative), {
+      ...ownerPrivateReadOptions(0o600),
       maxBytes: SYNCED_FILE_MAX_BYTES[relative],
-    }).value
+    })
   } catch {
     return null
   }
 }
 
-/** Read one SEED-CACHE file: absent (ENOENT) = a normal null (not synced yet); a mode
- *  drift is tightened 0600 then read (the cache-listing hygiene, so a restored backup
- *  heals); any other failure propagates = the read fails loud (500), never a silent null. */
+/** Read one SEED-CACHE file: absent (ENOENT) = a normal null (not synced yet); a POSIX
+ *  mode drift is tightened 0600 then read (the cache-listing hygiene, so a restored
+ *  backup heals); any other failure propagates = the read fails loud (500), never a
+ *  silent null. */
 function readCacheFile(dir: string, relative: HostPackageSeedFile): string | null {
-  try {
-    return readPrivateFileNoFollow(join(dir, relative), {
-      tightenMode: 0o600,
-      requiredMode: 0o600,
-      maxBytes: SYNCED_FILE_MAX_BYTES[relative],
-    }).value
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
-    throw error
-  }
+  return readPrivateTextOrNull(join(dir, relative), {
+    ...ownerPrivateReadOptions(0o600, { tighten: true }),
+    maxBytes: SYNCED_FILE_MAX_BYTES[relative],
+  })
 }
 
 /** Read every declared file of the cache copy; null when the cache is absent/torn (ENOENT). */

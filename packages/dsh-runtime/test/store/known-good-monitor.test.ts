@@ -140,6 +140,31 @@ test('candidate metadata is owner-only and a failed candidate can be removed', (
   assert.deepEqual(parsed.versions, {});
 });
 
+test('read/no-op paths never create the runtime root or write an empty candidate ledger', () => {
+  const base = mkdtempSync(join(tmpdir(), 'dsh-kg-'));
+  assert.deepEqual(promoteDueCandidates(base, 1000), []);
+  resetCandidateHealthWindow(base, 1000);
+  removeKnownGoodCandidate(base, '0.2.0');
+  noteBoot(base, '0.2.0', 1000);
+  assert.throws(() => recordProbePass(base, '0.2.0', 1000), /无效运行时/);
+  assert.equal(
+    existsSync(join(base, 'dsh-runtime')),
+    false,
+    'a missing runtime root stays absent on read and no-op promotion paths',
+  );
+});
+
+test('a valid version tree without a candidate ledger stays unwritten for noteBoot/removal/promotion', () => {
+  const base = mkdtempSync(join(tmpdir(), 'dsh-kg-'));
+  makeVersionTree(base, '0.2.0');
+  assert.equal(existsSync(knownGoodCandidatesPath(base)), false);
+  noteBoot(base, '0.2.0', 1000);
+  resetCandidateHealthWindow(base, 2000);
+  removeKnownGoodCandidate(base, '0.2.0');
+  assert.deepEqual(promoteDueCandidates(base, 3000), []);
+  assert.equal(existsSync(knownGoodCandidatesPath(base)), false, 'no-op paths never write an empty candidate ledger');
+});
+
 test('candidate mutations fail closed on a symlinked authority leaf without touching its target', {
   skip: process.platform === 'win32' ? 'symlink fixture requires Unix permissions' : false,
 }, () => {

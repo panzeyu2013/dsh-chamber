@@ -25,12 +25,3 @@ test('simple-icons 解析到 ESM 入口（index.mjs），不是 CJS index.js', (
   assert.doesNotMatch(source, /module\.exports/u)
   assert.ok(statSync(entry).size > 1_000_000, 'ESM 入口应包含包的全量图标表')
 })
-
-test('vite 配置在通用 require 解析之前把 bare simple-icons 路由到 ESM 入口', () => {
-  const config = readFileSync(new URL('../vite.config.mjs', import.meta.url), 'utf8')
-  const routeAt = config.indexOf("if (specifier === 'simple-icons') return resolveSimpleIconsEsmEntry(requireFromRenderer)")
-  const genericAt = config.indexOf('return requireFromRenderer.resolve(specifier)')
-  assert.ok(routeAt >= 0, 'vite 配置必须保留 simple-icons 的 ESM 路由接线')
-  assert.ok(genericAt > routeAt, 'ESM 路由必须先于通用 require 解析（否则 CJS index.js 重新命中）')
-  assert.match(config, /import \{ resolveSimpleIconsEsmEntry \} from '\.\/scripts\/simple-icons-entry\.mjs'/u)
-})

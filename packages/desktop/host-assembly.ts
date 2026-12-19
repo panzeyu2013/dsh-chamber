@@ -37,7 +37,7 @@ import {
   type NotificationSourceToken,
   type ShellAssemblyCtx,
 } from './shell-core.ts'
-import { readDshVersion, resolveActiveRuntime } from './runtime-workspace.ts'
+import { resolveActiveRuntime, runtimeBootstrapFacts } from './runtime-workspace.ts'
 import { IPC_CHANNELS } from './ipc-events.ts'
 import { initializeNotificationSourceRegistry } from './notification-sources.ts'
 import { createTransportManager, type TransportManager } from './transport-manager.ts'
@@ -75,7 +75,7 @@ import { sanitizeErrorText } from './sanitize-error.ts'
 import { describeError } from './describe-error.ts'
 import { applyWindowsStartupAclTightening } from './win-acl.ts'
 import { preserveFileAside } from './store-file-hygiene.ts'
-import type { ChamberHostPackageDescriptor } from './control-plane-module.ts'
+import { isPackaged, type ChamberHostPackageDescriptor } from './control-plane-module.ts'
 import type { ChamberHostPackageSeed, ExecFn, RemoteSpec } from './plugin-sync.ts'
 import {
   ExactOwnershipRegistry,
@@ -89,22 +89,15 @@ import {
 } from './plugin-sync.ts'
 import {
   RuntimeOperationFence,
-  clearStorePruneRequest,
-  detectRuntimeMetadataHealth,
+  createStorePruneRunner,
   disposeRuntimeInstaller,
-  invalidate,
-  isSafeVersion,
-  pruneRuntimeStore,
-  readActivationJournalState,
-  readStorePruneRequest,
   resetCandidateHealthWindow,
-  writeActivationIntent,
-  writeOverride,
-  type RuntimeMetadataHealth,
   type StartupResult,
 } from '@dsh-chamber/dsh-runtime'
 import { createRuntimeStartupHost, type RuntimeStartupHostState } from './runtime-startup-host.ts'
 import type { DshRuntimeController } from './dsh-runtime-controller.ts'
+import type { BlockCause } from './runtime-startup-gate.ts'
+import { createReadyEdgeRetryScheduler } from './ready-edge-retry.ts'
 
 /** 宿主 edge 面（flavor 注入——Electron：mainWindow/dialog；Swift：node-edges/B 桥）。 */
 export interface HostAssemblyEdges {
@@ -171,7 +164,7 @@ export interface HostAssemblyDeps {
 /** 本地 dsh spawn 门（与 main 三闭包语义同源；flavor 无差异）。 */
 export interface HostLocalSpawnGates {
   getDshWorkspacePath(): string
-  canStartLocal(): { ok: true } | { ok: false; reason: string }
+  canStartLocal(): { ok: true } | { ok: false; reason: string; cause?: BlockCause; retryable?: boolean }
   canExposeLocal(): boolean
 }
 
@@ -182,6 +175,9 @@ export interface HostAssembly {
   localSpawnGates: HostLocalSpawnGates
   /** runtime 模块级事务槽（will-quit / localSpawnGates / 启动事务共用同一实例）。 */
   runtimeState: RuntimeStartupHostState
+  /** Local start-gate ensure / exposure blocker (single source: the startup host). */
+  ensureLocalStartable: () => Promise<void>
+  localExposureBlockedReason: () => string | null
   /** DshRuntimeController 现实例（启动尾部/lifecycle 投影共用）。 */
   runtimeInstance: DshRuntimeController
   runtimeBaseDir: string
@@ -282,62 +278,12 @@ export async function createHostAssembly(deps: HostAssemblyDeps): Promise<HostAs
   // Windows runtime mutations stay read-only（两 flavor 同表达式，防御一致）；Windows Electron 腿已激活（design 23），但 win32 runtime mutation 只读门在 win32 CI 与实机故障矩阵通过前保持关闭，macOS 出货腿不执行、不按死码删除。
   const runtimeManagementSupported =
     process.platform !== 'win32' || process.env.DSH_CHAMBER_WINDOWS_RUNTIME_MUTATIONS === '1'
-  const bundledVersion = readDshVersion(builtinDshWorkspace)
-  let runtimeBootstrapFailure: string | null = null
-
-  let startupMetadataHealth: RuntimeMetadataHealth | null = null
-  try {
-    startupMetadataHealth = detectRuntimeMetadataHealth(runtimeBaseDir, shellVersion)
-  } catch (error) {
-    runtimeBootstrapFailure = `无法检查 dsh 运行时选择元数据：${sanitizeErrorText(describeError(error))}`
-  }
-  // A shell-version fallback is itself a runtime/data switch：持久化内建激活意图
-  // 先于 override invalidation，崩溃不得无快照回内建。健康快照只取一次（启动
-  // TOCTOU 与恶意硬链接/符号链接都不得在健康检查拒绝后再触达收紧副作用）。
-  const startupOverrideState = startupMetadataHealth?.override ?? { kind: 'corrupt' as const }
-  const startupPointerState = startupMetadataHealth?.current ?? { kind: 'corrupt' as const }
-  const bootstrapMetadataCorrupt = startupOverrideState.kind === 'corrupt' || startupPointerState.kind === 'corrupt'
-  if (runtimeBootstrapFailure !== null) {
-    // Writer ownership outranks runtime-selection mutation：stale 进程证明前保留每一个指针/journal 字节。
-  } else if (startupMetadataHealth?.status === 'recovery-in-progress') {
-    runtimeBootstrapFailure = 'dsh 运行时元数据恢复事务未完成；已隔离本地实例并将在启动事务中续作'
-  } else if (startupMetadataHealth?.status === 'selection-corrupt') {
-    runtimeBootstrapFailure = 'dsh runtime 选择元数据损坏；已阻止本地实例启动'
-  } else if (startupMetadataHealth?.status === 'recovery-marker-corrupt') {
-    runtimeBootstrapFailure = 'dsh runtime 元数据恢复标记损坏；已阻止本地实例启动'
-  } else if (startupOverrideState.kind === 'corrupt') {
-    runtimeBootstrapFailure = 'dsh runtime override metadata 损坏；已阻止本地实例启动'
-  } else if (startupPointerState.kind === 'corrupt') {
-    runtimeBootstrapFailure = 'dsh runtime current pointer 损坏；已阻止本地实例启动'
-  } else if (
-    runtimeManagementSupported &&
-    !envOverrideActive &&
-    startupOverrideState.kind === 'valid' &&
-    // A newly observed shell-version mismatch starts the fallback transaction；durable
-    // invalidation 已落定的不重复造事务；EXCEPTION = 指针悬在旧树且 journal 丢失的 stranded 首事务。
-    ((startupOverrideState.record.invalidatedAt == null && startupOverrideState.record.shellVersion !== shellVersion) ||
-      (startupOverrideState.record.invalidatedAt != null &&
-        startupPointerState.kind === 'valid' &&
-        readActivationJournalState(runtimeBaseDir).kind === 'missing'))
-  ) {
-    if (bundledVersion === null || !isSafeVersion(bundledVersion)) {
-      runtimeBootstrapFailure = '无法确认内建 dsh 运行时版本；拒绝执行 shell 更新回落'
-    } else {
-      try {
-        writeActivationIntent(runtimeBaseDir, {
-          targetVersion: bundledVersion,
-          targetIsBuiltin: true,
-          manualRollback: false,
-          intentKind: 'shell-invalidation',
-        })
-        if (startupOverrideState.record.invalidatedAt == null) {
-          writeOverride(runtimeBaseDir, invalidate(startupOverrideState.record, `shell updated to ${shellVersion}`))
-        }
-      } catch (error) {
-        runtimeBootstrapFailure = `无法持久化 shell 更新回落事务：${sanitizeErrorText(describeError(error))}`
-      }
-    }
-  }
+  // Selection metadata remains live and is checked inside the writer fence.
+  const { bundledVersion, runtimeBootstrapFailure } = runtimeBootstrapFacts(
+    builtinDshWorkspace,
+    envOverrideActive,
+    isPackaged,
+  )
 
   // —— 装配序（与抽取前同向）——
   // askpass 崩溃残留回收（清理 crash 遗留的密码载体助手；纯 Node 叶，同模块同参）。
@@ -690,6 +636,35 @@ export async function createHostAssembly(deps: HostAssemblyDeps): Promise<HostAs
     packageSources: localChamberHostPackageSources,
     logger: { warn: message => console.warn(message), log: message => console.log(message) },
   })
+  // G-11.3: the automatic ready-edge sync goes through the bounded retry scheduler
+  // (first attempt + up to 3 retries at 1s/5s/15s). The manual IPC keeps the bare leg
+  // contract above; the scheduler observes the leg's real result in the outer wrapper.
+  const readyTargetFingerprint = (id: string, tunnelEpoch: number): string => `${tunnelEpoch}:${sm.readyUrl(id) ?? ''}`
+  const readyEdgeRetry = createReadyEdgeRetryScheduler({
+    sync: async id => {
+      const attempt = sm.getAttemptFacts(id)
+      if (attempt === null) return null
+      const targetFingerprint = readyTargetFingerprint(id, attempt.tunnelEpoch)
+      const result = await syncGatewayChamberPluginsFor(id)
+      if (result === null) return null
+      return {
+        ok: result.failed !== true,
+        targetFingerprint,
+        ...(result.error === undefined ? {} : { error: result.error }),
+      }
+    },
+    isQuitting: () => deps.isQuitting(),
+    log: (level, message) => {
+      if (level === 'warn') console.warn(`${logTag} ${message}`)
+      else if (level === 'error') console.error(`${logTag} ${message}`)
+      else console.log(`${logTag} ${message}`)
+    },
+  })
+  const scheduleGatewayPluginSyncFor = (id: string): void => {
+    const attempt = sm.getAttemptFacts(id)
+    if (attempt === null) return
+    readyEdgeRetry.trigger(id, readyTargetFingerprint(id, attempt.tunnelEpoch))
+  }
 
   /**
    * One bounded auth recovery per gateway ready push: an auth-failed ready push
@@ -751,12 +726,16 @@ export async function createHostAssembly(deps: HostAssemblyDeps): Promise<HostAs
   createTransportSubscriptions({
     sm,
     registrations: activeRegistration,
-    publishStatus: (id, status) =>
-      registryPublisher.publishStatus(() => deps.edges.rendererPush(IPC_CHANNELS.SSH_STATUS_CHANGED, { id, status })),
+    publishStatus: (id, status) => {
+      // G-11.3: leaving ready (removal/disconnect) cancels the pending retry for this target.
+      if (status.phase !== 'ready') readyEdgeRetry.cancel(id)
+      registryPublisher.publishStatus(() => deps.edges.rendererPush(IPC_CHANNELS.SSH_STATUS_CHANGED, { id, status }))
+    },
     sessionRefresh,
     readySeedEdges,
     startAutomaticHostSeed,
     syncGatewayChamberPluginsFor,
+    scheduleGatewayPluginSyncFor,
     audit,
     logTag,
     lastAuditedPhase,
@@ -778,32 +757,24 @@ export async function createHostAssembly(deps: HostAssemblyDeps): Promise<HostAs
 
   // —— dsh runtime 管理宿主 ——
   // 两 flavor 共用 Node 执行器，Electron 子进程需 ELECTRON_RUN_AS_NODE。
-  let storePruneOperation: Promise<void> | null = null
   const runtimeNodeExecutor = (): { file: string; args: string[]; env: Record<string, string> } =>
     process.versions.electron !== undefined
       ? { file: process.execPath, args: ['--expose-internals'], env: { ELECTRON_RUN_AS_NODE: '1' } }
       : { file: process.execPath, args: [], env: {} }
-  const runStorePruneIfNeeded = (): Promise<void> => {
-    if (storePruneOperation !== null) return storePruneOperation
-    if (deps.isQuitting() || readStorePruneRequest(runtimeBaseDir) === null) return Promise.resolve()
-    const operation = pruneRuntimeStore({
-      baseDir: runtimeBaseDir,
-      pnpmEntry: deps.pnpmEntry,
-      deps: { node: runtimeNodeExecutor },
-    })
-      .then(() => {
-        clearStorePruneRequest(runtimeBaseDir)
-      })
-      .catch(error => {
-        // Retain the marker: the next safe startup/operation retries; prune failure is disk hygiene, never a gate.
-        console.error(`${logTag} dsh runtime store prune failed:`, sanitizeErrorText(describeError(error)))
-      })
-      .finally(() => {
-        if (storePruneOperation === operation) storePruneOperation = null
-      })
-    storePruneOperation = operation
-    return operation
-  }
+  // A7: the desktop host never prunes on win32 (or when runtime management is
+  // read-only); corrupt/unknown markers are preserved with a loud diagnostic.
+  const runStorePruneIfNeeded = createStorePruneRunner({
+    baseDir: runtimeBaseDir,
+    pnpmEntry: () => deps.pnpmEntry,
+    node: runtimeNodeExecutor,
+    shouldSkip: () => process.platform === 'win32' || !runtimeManagementSupported || deps.isQuitting(),
+    onSkip: (kind, detail) => {
+      console.error(`${logTag} dsh runtime store prune marker ${kind}:`, sanitizeErrorText(detail))
+    },
+    onFailure: error => {
+      console.error(`${logTag} dsh runtime store prune failed:`, sanitizeErrorText(describeError(error)))
+    },
+  })
 
   const runtimeHost = createRuntimeStartupHost({
     logTag,
@@ -819,9 +790,10 @@ export async function createHostAssembly(deps: HostAssemblyDeps): Promise<HostAs
       localProcessAlive: () => plane()?.localProcessAlive ?? false,
       localDshPort: () => plane()?.localDshPort ?? null,
       seededProbeDomains: () => plane()?.seededProbeDomains ?? [],
-      startLocal: () => plane()?.startLocal(),
+      startLocal: options => plane()?.startLocal(options),
       stopLocal: () => plane()?.stopLocal() ?? Promise.resolve(),
       refreshLocalExposure: () => plane()?.refreshLocalExposure(),
+      reproveLocalWriters: () => plane()?.reproveLocalWriters?.() ?? Promise.resolve(),
     },
     state: runtimeState,
     writerFence: runtimeWriterFence,
@@ -833,7 +805,6 @@ export async function createHostAssembly(deps: HostAssemblyDeps): Promise<HostAs
     envOverrideActive,
     runtimeManagementSupported,
     runtimeBootstrapFailure,
-    bootstrapMetadataCorrupt,
     pnpmEntry: deps.pnpmEntry,
     runtimeNodeExecutor,
     runStorePruneIfNeeded,
@@ -841,8 +812,8 @@ export async function createHostAssembly(deps: HostAssemblyDeps): Promise<HostAs
   })
   const {
     runtimeInstance,
+    startupGate,
     refreshRuntimeEvidence,
-    setRuntimeGate,
     publishBlockedStartup,
     runRuntimeStartup,
     runRestartExhaustedRollback,
@@ -852,6 +823,8 @@ export async function createHostAssembly(deps: HostAssemblyDeps): Promise<HostAs
     runRuntimeCheck,
     readApplyNowGateInput,
     selectedJournalIntent,
+    ensureLocalStartable,
+    localExposureBlockedReason,
   } = runtimeHost
   const unsubscribeRuntime = runtimeInstance.onChanged(state => {
     if (deps.edges.mainWindowAlive()) deps.edges.rendererPush(IPC_CHANNELS.RUNTIME_STATE_CHANGED, state)
@@ -941,7 +914,6 @@ export async function createHostAssembly(deps: HostAssemblyDeps): Promise<HostAs
     },
     runRuntimeStartup,
     publishBlockedStartup,
-    setRuntimeGate,
     authoritativeMetadataRecoveryStatus,
     runUserMetadataRecovery,
     readApplyNowGateInput,
@@ -981,7 +953,12 @@ export async function createHostAssembly(deps: HostAssemblyDeps): Promise<HostAs
     },
     canStartLocal: () => {
       if (plane()?.localWritersQuiescent === false) {
-        return { ok: false, reason: 'managed dsh writer ownership could not be proven quiescent' }
+        return {
+          ok: false,
+          reason: 'managed dsh writer ownership could not be proven quiescent',
+          cause: 'writer-quiescence',
+          retryable: true,
+        }
       }
       return runtimeHost.canStartLocal()
     },
@@ -989,6 +966,7 @@ export async function createHostAssembly(deps: HostAssemblyDeps): Promise<HostAs
   }
 
   let boundPlane = false
+  let unsubscribeWriterQuiescence: (() => void) | null = null
   const bindPlane = (planeInstance: PlaneHandle): void => {
     if (boundPlane) {
       console.warn(`${logTag} bindPlane 重复调用（忽略——单装配不变式）`)
@@ -1020,6 +998,17 @@ export async function createHostAssembly(deps: HostAssemblyDeps): Promise<HostAs
       }
       if (snapshot.status === 'restart-exhausted') void runRestartExhaustedRollback()
     })
+    // G-04/G-06: writer-quiescence edge drives gate retry/rollback replay + metadata projection refresh.
+    const unsubscribe = planeInstance.onLocalWritersQuiescenceChange?.(quiescent => {
+      void refreshRuntimeEvidence().catch(error =>
+        console.warn(
+          `${logTag} writer-quiescence edge evidence refresh failed:`,
+          sanitizeErrorText(describeError(error)),
+        ),
+      )
+      startupGate.onWriterQuiescenceChange(quiescent)
+    })
+    if (unsubscribe !== undefined) unsubscribeWriterQuiescence = unsubscribe
   }
 
   /** 宿主尝试调度器的事实面：startup/added/wake 三来源共用。 */
@@ -1060,7 +1049,11 @@ export async function createHostAssembly(deps: HostAssemblyDeps): Promise<HostAs
       await refreshRuntimeEvidence().then(() => runRuntimeStartup())
     } catch (error) {
       console.error(`${logTag} dsh 运行时启动事务失败：`, error)
-      await publishBlockedStartup(`dsh 运行时启动事务失败：${describeError(error)}`)
+      await publishBlockedStartup(
+        `dsh 运行时启动事务失败：${describeError(error)}`,
+        {},
+        { cause: 'runtime-gate', retryable: true },
+      )
     }
   }
 
@@ -1097,6 +1090,8 @@ export async function createHostAssembly(deps: HostAssemblyDeps): Promise<HostAs
     ctx,
     localSpawnGates,
     runtimeState,
+    ensureLocalStartable: () => ensureLocalStartable(),
+    localExposureBlockedReason: () => localExposureBlockedReason(),
     runtimeInstance,
     runtimeBaseDir,
     localDshHome,
@@ -1104,6 +1099,9 @@ export async function createHostAssembly(deps: HostAssemblyDeps): Promise<HostAs
     runStartupTail,
     dispose: async () => {
       try {
+        unsubscribeWriterQuiescence?.()
+        unsubscribeWriterQuiescence = null
+        readyEdgeRetry.dispose()
         await dispose()
       } finally {
         await flushAudit()

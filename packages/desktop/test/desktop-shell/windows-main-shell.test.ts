@@ -111,7 +111,7 @@ test('Windows tray: always present on win32, click restores, show/quit menu, dis
   assert.match(closeHandler, /if \(closeAction === 'hide'\) \{\s*event\.preventDefault\(\);\s*if \(systemSessionEnding\) \{\s*app\.quit\(\);\s*return;\s*\}\s*const hide = \(\): void => \{\s*if \(quitRequested \|\| systemSessionEnding \|\| updaterQuitArmed \|\| win\.isDestroyed\(\)\) return;\s*win\.hide\(\);\s*dispatchShellVisibility\(\);\s*\};\s*if \(backgroundCloseNotice === null\) hide\(\);\s*else backgroundCloseNotice\.close\(hide\);\s*return;\s*\}/,
     'D-06/P3-1: system session end skips hide+notice; only hide-to-tray asks the notice')
   assert.doesNotMatch(closeHandler, /if \(closeAction === 'defer-quit'\) \{[\s\S]*?backgroundCloseNotice/, 'quit confirmation paths never open the hide notice')
-  assert.match(main, /function runQuitCleanupChain\(\): Promise<void> \{\s*if \(quitCleanupPromise !== null\) return quitCleanupPromise;\s*shellLog\.append\('\[shell\] 退出清理链开始'\);\s*backgroundCloseNotice\?\.dispose\(\);\s*backgroundCloseNotice = null;/,
+  assert.match(main, /function runQuitCleanupChain\(\): Promise<QuitCleanupResult> \{\s*if \(quitCleanupPromise !== null\) return quitCleanupPromise;\s*shellLog\.append\('\[shell\] 退出清理链开始'\);\s*backgroundCloseNotice\?\.dispose\(\);\s*backgroundCloseNotice = null;/,
     'D-06/F15: quit/relaunch cleanup logs the cleanup start and disposes late dialog responses')
   const willQuit = balancedBlock(main, main.indexOf("app.on('will-quit', (event) => {"))
   assert.match(willQuit, /tray\.destroy\(\)/, 'tray is disposed once quit is committed')

@@ -21,7 +21,7 @@ import {
 import { open } from 'node:fs/promises'
 import { join } from 'node:path'
 import { renderAllowBuildsBlock } from './allow-builds.mjs'
-import { validateVersionTree, readStorePruneRequest } from './dsh-runtime-store.ts'
+import { validateVersionTree, readStorePruneRequestState } from './dsh-runtime-store.ts'
 import { PRUNE_RULES_REVISION } from './prune-runtime.mjs'
 import type { RuntimeInstallResolution } from './dsh-runtime-updater.ts'
 import { createIntegrityVerifier, isSupportedIntegrity } from './registry-integrity.ts'
@@ -476,7 +476,7 @@ export class RuntimeInstallerSupervisor {
     if (pid === null) return tracked.childClosed ? 'quiet' : 'alive'
     if (process.platform === 'win32') {
       try {
-        return killWindowsTreeWithResidual(pid) ? 'sent' : 'quiet'
+        return killWindowsTreeWithResidual(pid) ? 'sent' : this.processGroupState(tracked)
       } catch (error) {
         throw writerUnsafeError(
           `runtime installer could not terminate windows child tree (${(error as NodeJS.ErrnoException).code ?? 'unknown error'})`,
@@ -1048,8 +1048,8 @@ export async function pruneRuntimeStore(opts: PruneRuntimeStoreOptions): Promise
       const detail = sanitizeInstallerOutput((result.stderr || result.stdout).trim(), 800)
       throw new Error(`dsh runtime store prune failed (exit ${result.status}): ${detail}`)
     }
-    const request = readStorePruneRequest(opts.baseDir)
-    if (request !== null && request.reasons.includes('cache-reclaim')) {
+    const requestState = readStorePruneRequestState(opts.baseDir)
+    if (requestState.kind === 'present' && requestState.value.reasons.includes('cache-reclaim')) {
       reclaimRuntimeCacheContents(opts.baseDir)
     }
   } finally {

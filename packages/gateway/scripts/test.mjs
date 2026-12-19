@@ -6,6 +6,13 @@
  * ends the run, and a child that exits 0 without executing a node:test body
  * fails (a zero-case manifest is never a pass).
  * Entries: a path, or { file, nodeArgs } when a loader (--import ...) is needed.
+ *
+ * Platform split: `--win32` (package script `test:win32`) selects WIN32_FILES —
+ * the gateway files whose whole file is platform-safe on Windows (the
+ * owner-private read/write semantics, session-state persistence and the plugin
+ * cache). Files carrying POSIX-only mode assertions stay out; the Windows leg
+ * keeps the loader entry shape for the session-state suite. The root
+ * `test:win32` and the Windows CI job run this leg.
  */
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -37,10 +44,7 @@ const GROUPS = {
     'test/boundary/serve-lease-exit.test.ts',
   ],
   // proxy: the single-target reverse proxy, the S0 HTML trust injection, and the full-chain unary RPC proof.
-  proxy: [
-    'test/proxy/gateway-proxy.test.ts',
-    'test/proxy/plugin-inventory-proxy.test.ts',
-  ],
+  proxy: ['test/proxy/gateway-proxy.test.ts', 'test/proxy/plugin-inventory-proxy.test.ts'],
   // runtime: managed-dsh boot/lifecycle, the /chamber/runtime controller, workspace path resolution and spawn guards.
   runtime: [
     'test/runtime/dsh-path.test.ts',
@@ -67,9 +71,7 @@ const GROUPS = {
   ],
   // plugins: the managed-profile plugin READ face - spec whitelists lockstep only
   // (the write pipeline journal/executor/tgz-scan/orchestrator is not served).
-  plugins: [
-    'test/plugins/plugin-spec-lockstep.test.ts',
-  ],
+  plugins: ['test/plugins/plugin-spec-lockstep.test.ts', 'test/plugins/plugin-cache-win32.test.ts'],
   // session-state: the read-only watcher - store/state machine + persistence,
   // the observer over the real control-plane mux (fake socket/call seams),
   // routes + SSE, and the /chamber/* claim + config kill switch. These files
@@ -77,12 +79,30 @@ const GROUPS = {
   // resolver that maps them onto the real source entries (no node_modules in a
   // bare worktree; the production bundle is unaffected).
   'session-state': [
-    { file: 'test/session-state/session-state-store.test.ts', nodeArgs: ['--import', './test/session-state/workspace-loader.mjs'] },
-    { file: 'test/session-state/session-state-persistence.test.ts', nodeArgs: ['--import', './test/session-state/workspace-loader.mjs'] },
-    { file: 'test/session-state/session-state-observer.test.ts', nodeArgs: ['--import', './test/session-state/workspace-loader.mjs'] },
-    { file: 'test/session-state/session-state-routes.test.ts', nodeArgs: ['--import', './test/session-state/workspace-loader.mjs'] },
-    { file: 'test/session-state/session-state-surface.test.ts', nodeArgs: ['--import', './test/session-state/workspace-loader.mjs'] },
-    { file: 'test/session-state/session-state-diagnostics.test.ts', nodeArgs: ['--import', './test/session-state/workspace-loader.mjs'] },
+    {
+      file: 'test/session-state/session-state-store.test.ts',
+      nodeArgs: ['--import', './test/session-state/workspace-loader.mjs'],
+    },
+    {
+      file: 'test/session-state/session-state-persistence.test.ts',
+      nodeArgs: ['--import', './test/session-state/workspace-loader.mjs'],
+    },
+    {
+      file: 'test/session-state/session-state-observer.test.ts',
+      nodeArgs: ['--import', './test/session-state/workspace-loader.mjs'],
+    },
+    {
+      file: 'test/session-state/session-state-routes.test.ts',
+      nodeArgs: ['--import', './test/session-state/workspace-loader.mjs'],
+    },
+    {
+      file: 'test/session-state/session-state-surface.test.ts',
+      nodeArgs: ['--import', './test/session-state/workspace-loader.mjs'],
+    },
+    {
+      file: 'test/session-state/session-state-diagnostics.test.ts',
+      nodeArgs: ['--import', './test/session-state/workspace-loader.mjs'],
+    },
   ],
   // chamber-surface: the /chamber/* route surface - installed read projection, seed cache, dashboard assets.
   'chamber-surface': [
@@ -103,8 +123,29 @@ const GROUPS = {
   ],
 }
 
-runTestManifest({
-  label: '@dsh-chamber/gateway',
-  packageRoot: PACKAGE_ROOT,
-  groups: GROUPS,
-})
+/** Windows CI leg (`test:win32` / `--win32`): win32-real or platform-neutral units only. */
+export const WIN32_FILES = [
+  // Credential store platformized: POSIX required-mode checks vs the Windows ACL boundary.
+  'test/auth/store-permissions.test.ts',
+  // Session-state persistence through control-plane's json store + ownerPrivateReadOptions.
+  {
+    file: 'test/session-state/session-state-store.test.ts',
+    nodeArgs: ['--import', './test/session-state/workspace-loader.mjs'],
+  },
+  // Plugin cache/copy reads: 0600-tighten on POSIX, ACL boundary on Windows.
+  'test/plugins/plugin-cache-win32.test.ts',
+]
+
+function main() {
+  runTestManifest({
+    label: '@dsh-chamber/gateway',
+    packageRoot: PACKAGE_ROOT,
+    groups: GROUPS,
+    platformFiles: { win32: WIN32_FILES },
+  })
+}
+
+// Import guard: the manifest tables are pure data for lockstep/zero-test guard
+// tests, so the CLI only runs as the entry point.
+const isMain = process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+if (isMain) main()

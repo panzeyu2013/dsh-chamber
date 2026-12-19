@@ -11,8 +11,9 @@
  * an audit trail must never take auth/connection management down. The
  * no-follow/identity primitives are single-sourced in private-file.ts.
  */
-import { closeSync, fstatSync, fsyncSync, renameSync } from 'node:fs'
+import { closeSync, fstatSync, fsyncSync } from 'node:fs'
 import { dirname } from 'node:path'
+import { renamePrivateFileWithWindowsRetrySync } from './private-file-rename.ts'
 import {
   assertPrivateLeafStatNoFollow,
   ensurePrivateDirectoryNoFollow,
@@ -101,7 +102,7 @@ function rotateIfNeeded(file: string, maxBytes: number): PrivateFileIdentity | n
   if (inspectPrivateLeafNoFollow(file, { expected: active.identity }) === null) {
     throw new Error('audit leaf identity changed: ' + file)
   }
-  renameSync(file, archivePath)
+  renamePrivateFileWithWindowsRetrySync(file, archivePath)
   if (inspectPrivateLeafNoFollow(archivePath, { expected: active.identity }) === null) {
     throw new Error('audit archive identity changed after rotation: ' + file)
   }

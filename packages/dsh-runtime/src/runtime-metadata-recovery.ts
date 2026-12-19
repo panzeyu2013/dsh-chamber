@@ -60,10 +60,10 @@ import {
   ensurePrivateDirectoryNoFollow,
   syncPrivateDirectoryNoFollow as fsyncRealDirectory,
   syncPrivateFileNoFollow as fsyncRegularFileNoFollow,
+  tightenPrivateDirectoryNoFollow,
 } from './private-fs.ts'
 import { renameWithWindowsRetrySync } from './rename-retry.ts'
 
-const PRIVATE_DIR_MODE = 0o700
 const PRIVATE_FILE_MODE = 0o600
 const RECOVERY_SCHEMA_VERSION = 1
 const RECOVERY_MARKER = 'metadata-recovery.json'
@@ -1236,7 +1236,7 @@ function ensureRecoveryDirectories(paths: RecoveryPaths): void {
     ensurePrivateDirectory(paths.runtimeDir, baseDir)
   } else {
     assertExistingRealDirectory(paths.runtimeDir, 'runtime directory')
-    chmodSync(paths.runtimeDir, PRIVATE_DIR_MODE)
+    if (!tightenPrivateDirectoryNoFollow(paths.runtimeDir)) throw new Error('runtime directory identity is unsafe')
   }
   ensurePrivateDirectory(paths.dataRoot, paths.runtimeDir)
   ensurePrivateDirectory(paths.transactionDir, paths.dataRoot)

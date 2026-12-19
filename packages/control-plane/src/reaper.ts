@@ -17,13 +17,8 @@ import { spawnSync } from 'node:child_process'
 import { isAbsolute, join, normalize, sep } from 'node:path'
 import { readPrivateFileNoFollow, removePrivateFileNoFollow, type PrivateFileIdentity } from './private-file.ts'
 import type { Logger } from './types.ts'
-import {
-  cimPidLiveness,
-  hasWindowsResidualTree,
-  treeKillWindows,
-  windowsIdentity,
-  windowsPortOwnedBy,
-} from './win-probes.ts'
+import { treeKillWindows, windowsIdentity, windowsPortOwnedBy } from './win-probes.ts'
+import { managedTreeAlive, pidAlive } from './managed-tree.ts'
 import { escapeRegExp } from './regex-escape.ts'
 
 const TERM_WAIT_MS = 1500
@@ -82,49 +77,6 @@ export interface ReaperDeps {
 }
 
 const realSleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms))
-
-/** kill(0)-style liveness. Residual: on win32 this OpenProcess probe can read a
- *  terminated-but-held process as alive; the awaitable kill-confirmation path proves
- *  absence through the CIM table instead. */
-function realAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === 'EPERM'
-  }
-}
-
-/** Detached managed hosts own PGID=pid on Unix. Only ESRCH proves that no
- * residual descendant remains after the leader exits. */
-function groupAlive(pid: number): boolean {
-  if (process.platform === 'win32') return realAlive(pid)
-  try {
-    process.kill(-pid, 0)
-    return true
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code
-    if (code === 'ESRCH') return false
-    if (code === 'EPERM') return true
-    throw error
-  }
-}
-
-function realManagedTreeAlive(pid: number): boolean {
-  if (process.platform === 'win32') {
-    // Windows: no process groups — the leader pid + any CIM-discoverable residual
-    // descendants are the tree. The leader's liveness comes from the CIM table, not
-    // process.kill(pid, 0) (an OpenProcess probe that still answers for a terminated
-    // object on an unreleased handle). An unavailable table keeps the old kill(0)
-    // answer and the residual probe fails closed, so evidence is never erased on a
-    // PowerShell hiccup.
-    const verdict = cimPidLiveness(pid)
-    if (verdict === true) return true
-    if (verdict === false) return hasWindowsResidualTree(pid)
-    return realAlive(pid) || hasWindowsResidualTree(pid)
-  }
-  return groupAlive(pid) || realAlive(pid)
-}
 
 /**
  * Signal the whole process group of a managed dsh host (SIGTERM → poll 1.5s →
@@ -235,11 +187,11 @@ function windowsTreeSignal(pid: number, _signal: NodeJS.Signals): boolean {
 /**
  * Merge partial deps over the real defaults. Production POSIX behavior is unchanged;
  * win32 defaults swap every probe for its Windows counterpart (ps → CIM identity,
- * lsof/ss/proc → netstat, group signals → taskkill /T /F, group liveness → kill(0) +
+ * lsof/ss/proc → netstat, group signals → taskkill /T /F, group liveness → CIM +
  * residual-descendant scan). A probe that cannot prove absence still fails closed.
  */
 function resolveDeps(deps?: ReaperDeps): Required<ReaperDeps> {
-  const resolvedAlive = deps?.alive ?? realAlive
+  const resolvedAlive = deps?.alive ?? pidAlive
   const isWindows = process.platform === 'win32'
   const unavailablePortProbe = (): null => null
   const unavailableAsyncPortProbe = async (): Promise<null> => null
@@ -252,7 +204,7 @@ function resolveDeps(deps?: ReaperDeps): Required<ReaperDeps> {
     alive: resolvedAlive,
     // Focused tests inject a synthetic pid-liveness function; use it for tree liveness
     // too unless they explicitly model a residual group.
-    managedTreeAlive: deps?.managedTreeAlive ?? (deps?.alive === undefined ? realManagedTreeAlive : resolvedAlive),
+    managedTreeAlive: deps?.managedTreeAlive ?? (deps?.alive === undefined ? managedTreeAlive : resolvedAlive),
     sleep: deps?.sleep ?? realSleep,
     termWaitMs: deps?.termWaitMs ?? TERM_WAIT_MS,
     termPollMs: deps?.termPollMs ?? TERM_POLL_MS,
@@ -267,13 +219,13 @@ async function portVerdict(pid: number, port: number, deps: Required<ReaperDeps>
 }
 
 async function killAndConfirm(pid: number, deps: Required<ReaperDeps>): Promise<void> {
-  if (!deps.signal(pid, 'SIGTERM')) return
+  if (!deps.signal(pid, 'SIGTERM') && !(await deps.managedTreeAlive(pid))) return
   let deadline = Date.now() + deps.termWaitMs
   while (Date.now() < deadline) {
     await deps.sleep(deps.termPollMs)
     if (!(await deps.managedTreeAlive(pid))) return
   }
-  if (!deps.signal(pid, 'SIGKILL')) return
+  if (!deps.signal(pid, 'SIGKILL') && !(await deps.managedTreeAlive(pid))) return
   deadline = Date.now() + deps.termWaitMs
   while (Date.now() < deadline) {
     await deps.sleep(deps.termPollMs)
@@ -331,6 +283,10 @@ export type ReaperEntryReason =
   | 'port-unverified'
   /** malformed record or unusable pid: kept as evidence. */
   | 'invalid-record'
+  /** the record itself may be valid but a probe (ps/CIM/port) threw: kept, re-provable on a later scan. */
+  | 'probe-error'
+  /** a write-time termination proof failed; the suspect entry is carried by the control plane. */
+  | 'writer-unknown'
   /** v2-era claim whose recorded owner is gone: dropped. */
   | 'claim-removed'
   /** v2-era claim whose recorded owner is alive: never touched. */
@@ -348,6 +304,10 @@ export interface ReaperEntryOutcome {
   reason: ReaperEntryReason
   /** Whether the explicit takeover action could still clear this entry. */
   takeOverAvailable: boolean
+  /** Optional structured cause for suspect/probe classifications. */
+  cause?: string
+  /** Optional sanitized/stable detail for suspect/probe classifications. */
+  detail?: string
 }
 
 type LogFn = (message: string) => void
@@ -593,7 +553,15 @@ export async function runReaper({
     } catch (error) {
       errors.push(`reaper: ${name}: ${String(error)}`)
       kept++
-      onEntry?.({ name, status: 'kept', pid: null, reason: 'invalid-record', takeOverAvailable: false })
+      onEntry?.({
+        name,
+        status: 'kept',
+        pid: null,
+        reason: 'probe-error',
+        takeOverAvailable: false,
+        cause: 'probe-error',
+        detail: String(error),
+      })
     }
   }
   return { reclaimed, kept, errors }

@@ -43,4 +43,11 @@ export const RUNTIME_PLUGIN_PATCH_MANIFEST: readonly RuntimePluginPatchManifestE
     marker: Object.freeze({ token: "chamberForgeStoragePrefix", count: 4 }),
     retire: Object.freeze({ condition: "Retire when upstream scopes review queues and the viewed-file index per context, and keeps writes with an unknown outcome across review closures." }),
   }),
+  Object.freeze({
+    packageId: "@deepseek-ai/dsh-client-ui-plugin-market",
+    source: Object.freeze({ anchors: Object.freeze(["new DiscoverController(ctx,()=>document.baseURI)"]) as readonly string[], anchorMiss: "refuse" }),
+    payload: Object.freeze({ rawBytes: 98344, servedBytes: 98369, rawAnchorCounts: Object.freeze([1]), servedAnchorCounts: Object.freeze([1]), applies: true }),
+    marker: Object.freeze({ token: "chamberSourceBoundBasePath", count: 1 }),
+    retire: Object.freeze({ condition: "ui-plugin-market needs the per-entry API base for its Discover detail-image URL because the page origin is the control plane in the N-ctx shell (design 09 §4). Retire when upstream resolves its host routes against a provided per-entry base." }),
+  }),
 ]

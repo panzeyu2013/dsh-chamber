@@ -156,7 +156,7 @@ test('window, GPU, host and quit lifecycles reset or dispose the shared textures
   assert.match(attachWindow, /win\.webContents\.on\('did-navigate', \(\) => \{\s*void textures\.reset\(\)/)
   assert.match(attachWindow, /win\.webContents\.on\('render-process-gone', \(\) => \{\s*void textures\.reset\(\)/)
   assert.match(attachWindow, /win\.on\('closed', \(\) => \{\s*void textures\.reset\(\)/)
-  const cleanup = section(main, 'function runQuitCleanupChain(): Promise<void> {', 'const pending = quitCleanupPromise;')
+  const cleanup = section(main, 'function runQuitCleanupChain(): Promise<QuitCleanupResult> {', 'const pending = quitCleanupPromise;')
   assert.match(cleanup, /const sharedTextures = sharedTextureRuntime;\s*sharedTextureRuntime = null;/)
   assert.match(cleanup, /sharedTextures === null \? Promise\.resolve\(\) : sharedTextures\.dispose\(\),/)
   assert.match(wiring, /dispose\(\) \{\s*cleanup\?\.\(\)\s*cleanup = null\s*return textures\.dispose\(\)\.catch/)

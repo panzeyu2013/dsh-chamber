@@ -70,6 +70,38 @@ test('createControlPlane hands the bundled pnpm entry to the managed spawn (desi
   }
 })
 
+test('createControlPlane passes the hostEnv provider through to the managed spawn', async () => {
+  const stateDir = mkdtempSync(join(tmpdir(), 'dsh-chamber-host-env-'))
+  const seen: Array<unknown> = []
+  let calls = 0
+  const provider = async () => {
+    calls += 1
+    return { ...process.env, TEST_HOST_ENV_PROBE: `call-${calls}` }
+  }
+  const plane = createControlPlane({
+    port: 0,
+    stateDir,
+    logger: silentLogger,
+    hostEnv: provider,
+    localConnectionDeps: {
+      spawnDsh: async (options): Promise<SpawnedDsh> => {
+        seen.push(options.hostEnv)
+        return { child: { on() {}, exitCode: null }, port: DEFAULT_DSH_START_PORT, stop: async () => {} }
+      },
+      probeHostIdentity: async () => true,
+    },
+  })
+  try {
+    await plane.start()
+    await plane.startLocal()
+    assert.deepEqual(seen, [provider])
+    assert.equal(await (seen[0] as typeof provider)().then(env => env.TEST_HOST_ENV_PROBE), 'call-1')
+  } finally {
+    await plane.stop()
+    rmSync(stateDir, { recursive: true, force: true })
+  }
+})
+
 const postJson = (body: unknown): RequestInit => ({
   method: 'POST',
   headers: { 'content-type': 'application/json' },

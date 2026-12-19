@@ -352,7 +352,7 @@ export function createRuntimeRecoveryActions(deps: RuntimeRecoveryActionsDeps): 
     assertMutationIdle()
     refuseOnEnvPinned(envPath, 'version mutations')
     assertNoOrdinaryPending()
-    const record = readOverrideForDecision(baseDir)
+    const record = readOverrideForDecision(baseDir, platform)
     const interrupted = record !== null && (record.swapAttempted === true || record.lastOutcome === 'snapshot-failed')
     if (!interrupted) {
       throw Object.assign(new Error('no interrupted apply to retry (swap-attempted or snapshot-failed)'), {

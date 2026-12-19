@@ -8,7 +8,7 @@
  * field. Pure node built-ins, baseDir/dshHome injected — no electron, no IPC.
  */
 import { cp, lstat, mkdir, readdir, rm } from 'node:fs/promises'
-import { closeSync, existsSync, fchmodSync, fstatSync, lstatSync } from 'node:fs'
+import { existsSync, lstatSync } from 'node:fs'
 import { basename, dirname, join, resolve, sep } from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { renameWithWindowsRetry } from './rename-retry.ts'
@@ -18,8 +18,8 @@ import { assertSafeVersion, isSafeVersion } from './version-safety.ts'
 import {
   atomicWriteRuntimeFileNoFollow,
   isUnreadableFsError,
-  openPrivateNoFollowSync,
   readPrivateFileStateNoFollow,
+  tightenPrivateDirectoryNoFollow,
 } from './private-fs.ts'
 import { sameIdentity } from './file-identity.ts'
 
@@ -38,8 +38,10 @@ export type RestoreMarkerAuthorityStatus = 'missing' | 'present' | 'unsafe'
  *  private-fs bounded no-follow reader with `tightenMode: false` (no chmod side effects; the
  *  marker is always 0600). That reader is STRICTER (symlinked baseDir / owner-read-stripped
  *  parent reads 'unsafe'; bigint ns double snapshot + single-link checks on both ends), and a
- *  hard link added after the snapshot stays fail-closed because a later write is refused. On
- *  win32 (no NOFOLLOW) readers/writers hard-fail closed — restore recovery is manual there. */
+ *  hard link added after the snapshot stays fail-closed because a later write is refused.
+ *  On win32 the no-follow fallback still proves identity around the open; directory handles
+ *  may open there but have no POSIX fchmod/fsync semantics (platform policy skips both), and
+ *  restore writers stay behind the runtime-management gate. */
 function readRestoreMarkerAuthority(baseDir: string): RestoreMarkerAuthorityRead {
   const state = readPrivateFileStateNoFollow(snapshotPaths(baseDir).restoreMarker, MAX_RESTORE_MARKER_BYTES, {
     tightenMode: false,
@@ -239,56 +241,9 @@ function entryExistsNoFollow(path: string): boolean {
   }
 }
 
-/** Tighten only an already-opened real directory and revalidate its path. */
+/** Shared private-fs directory proof/tightening; platform policy does the win32 no-op. */
 function tightenOwnedDirectory(path: string): boolean {
-  const parent = dirname(path)
-  let parentBefore: ReturnType<typeof lstatSync>
-  try {
-    parentBefore = lstatSync(parent)
-  } catch {
-    return false
-  }
-  if (parentBefore.isSymbolicLink() || !parentBefore.isDirectory()) return false
-  let before: ReturnType<typeof lstatSync>
-  try {
-    before = lstatSync(path)
-  } catch {
-    return false
-  }
-  if (before.isSymbolicLink() || !before.isDirectory()) return false
-  let fd: number | null = null
-  try {
-    // kind 'read' uses POSIX O_RDONLY|O_NOFOLLOW (no O_DIRECTORY here); the win32 fallback
-    // re-proves identity around the open instead of following a link.
-    const openedDirectory = openPrivateNoFollowSync(path, 'read')
-    fd = openedDirectory.fd
-    const opened = openedDirectory.stats
-    if (!opened.isDirectory() || !sameIdentity(before, opened)) return false
-    fchmodSync(fd, PRIVATE_DIR_MODE)
-    const afterFd = fstatSync(fd)
-    const afterPath = lstatSync(path)
-    const parentAfter = lstatSync(parent)
-    return (
-      afterFd.isDirectory() &&
-      afterPath.isDirectory() &&
-      !afterPath.isSymbolicLink() &&
-      sameIdentity(opened, afterFd) &&
-      sameIdentity(afterFd, afterPath) &&
-      parentAfter.isDirectory() &&
-      !parentAfter.isSymbolicLink() &&
-      sameIdentity(parentBefore, parentAfter)
-    )
-  } catch {
-    return false
-  } finally {
-    if (fd !== null) {
-      try {
-        closeSync(fd)
-      } catch {
-        /* best effort */
-      }
-    }
-  }
+  return tightenPrivateDirectoryNoFollow(path)
 }
 
 async function removeCrashTemporaryEntries(
@@ -1298,4 +1253,103 @@ export async function completeInterruptedRestore(
   if (session.kind === 'none') return 'none'
   if (session.kind === 'blocked') return requireOutcome(session.report)
   return requireOutcome(await runRestoreTransaction(baseDir, dshHome, session.marker, copyFn, hooks))
+}
+
+/** Read-only inspection result for reset-builtin: `half` means "not statically judged permanent —
+ *  a retry may still degrade to incomplete", `incomplete` is statically unresumable, and
+ *  `corrupt`/`unknown` preserve the stable detail for diagnostics. */
+type InterruptedRestoreInspection =
+  | { kind: 'none' }
+  | { kind: 'half'; legacy?: boolean }
+  | { kind: 'incomplete'; detail: string }
+  | { kind: 'corrupt'; detail: string }
+  | { kind: 'unknown'; detail: string }
+
+/** Test-only seam; the parameter type stays module-internal and is not re-exported by index.ts. */
+interface InterruptedRestoreInspectionDeps {
+  readMarkerAuthority?: (baseDir: string) => RestoreMarkerAuthorityRead
+}
+
+/**
+ * Read-only pre-inspection for reset-builtin: never quarantines, writes, renames or resumes the
+ * restore marker. It mirrors runRestoreTransaction's phase checks with lstat-only directory
+ * state so `half` (resumable, may still degrade) is distinguished from statically permanent
+ * `incomplete`; the actual transaction continues only inside the writer-fenced startup path.
+ */
+export async function inspectInterruptedRestoreState(
+  baseDir: string,
+  dshHome: string,
+  deps: InterruptedRestoreInspectionDeps = {},
+): Promise<InterruptedRestoreInspection> {
+  const readMarkerAuthority = deps.readMarkerAuthority ?? readRestoreMarkerAuthority
+  const authority = readMarkerAuthority(baseDir)
+  if (authority.kind === 'missing') return { kind: 'none' }
+  if (authority.kind === 'unknown') return { kind: 'unknown', detail: authority.detail }
+  if (authority.kind === 'unsafe') return { kind: 'corrupt', detail: 'restore marker unsafe or invalid' }
+
+  const parsed = parseMarker(authority.raw, baseDir, dshHome)
+  if (parsed === null) return { kind: 'corrupt', detail: 'restore marker parse invalid' }
+
+  if ('legacySnapshotPath' in parsed) {
+    const legacySnapshot = parsed.legacySnapshotPath
+    const snapshotsDir = snapshotPaths(baseDir).snapshotsDir
+    if (!pathIsInside(legacySnapshot, snapshotsDir) || !(await isPublishedSnapshotPath(baseDir, legacySnapshot))) {
+      return { kind: 'incomplete', detail: 'legacy restore marker snapshot is not published' }
+    }
+    return { kind: 'half', legacy: true }
+  }
+
+  const marker = parsed
+  switch (marker.phase) {
+    case 'copying': {
+      return (await isPublishedRestoreSource(baseDir, marker.snapshotPath))
+        ? { kind: 'half' }
+        : { kind: 'incomplete', detail: 'restore snapshot is not published' }
+    }
+    case 'staged': {
+      const stagingState = ownedDirectoryState(marker.stagingPath)
+      if (stagingState === 'directory') return { kind: 'half' }
+      if (stagingState === 'unsafe') {
+        return { kind: 'incomplete', detail: 'restore staging directory is unsafe' }
+      }
+      return (await isPublishedRestoreSource(baseDir, marker.snapshotPath))
+        ? { kind: 'half' }
+        : { kind: 'incomplete', detail: 'restore snapshot is not published' }
+    }
+    case 'backing-up': {
+      const homeState = ownedDirectoryState(dshHome)
+      const backupState = ownedDirectoryState(marker.backupPath)
+      if (homeState === 'unsafe' || backupState === 'unsafe') {
+        return { kind: 'incomplete', detail: 'restore home or backup directory is unsafe' }
+      }
+      if (marker.hadDshHome) {
+        if (homeState === 'missing' && backupState === 'missing') {
+          return { kind: 'incomplete', detail: 'restore home and backup are both missing' }
+        }
+        return { kind: 'half' }
+      }
+      if (homeState === 'missing' && backupState === 'missing') {
+        const stagingState = ownedDirectoryState(marker.stagingPath)
+        if (stagingState === 'directory') return { kind: 'half' }
+        return { kind: 'incomplete', detail: 'restore staging directory is missing or unsafe' }
+      }
+      return { kind: 'half' }
+    }
+    case 'publishing': {
+      const stagingState = ownedDirectoryState(marker.stagingPath)
+      const homeState = ownedDirectoryState(dshHome)
+      if (stagingState === 'unsafe' || homeState === 'unsafe') {
+        return { kind: 'incomplete', detail: 'restore staging or home directory is unsafe' }
+      }
+      if (stagingState === 'missing' && homeState === 'missing') {
+        return { kind: 'incomplete', detail: 'restore staging directory and home are both missing' }
+      }
+      return { kind: 'half' }
+    }
+    case 'published': {
+      return ownedDirectoryState(dshHome) === 'directory'
+        ? { kind: 'half' }
+        : { kind: 'incomplete', detail: 'published restore home is not a trusted directory' }
+    }
+  }
 }

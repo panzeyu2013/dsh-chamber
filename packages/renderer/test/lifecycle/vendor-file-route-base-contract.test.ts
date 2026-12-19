@@ -44,6 +44,9 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { normalize, stripComments } from '../../../../scripts/dev/test-support/source-text.ts'
+import { RUNTIME_PLUGIN_PATCH_SOURCES } from '../../src/runtime-plugin-patch-sources.ts'
+import { applyPluginMarketBasePatch, CLIENT_PLUGIN_PATCHES } from '../../src/client-plugin-patches.ts'
+import { CHAMBER_COVERED_IDS } from '../../src/chamber-covered.ts'
 
 const VENDOR_ROOT = fileURLToPath(new URL('../../../../vendor/harness-packages/@deepseek-ai', import.meta.url))
 const VENDOR_SKIP = existsSync(VENDOR_ROOT)
@@ -323,4 +326,203 @@ test('every ui-deliverables route fetch is one of the three patched producers', 
     [['client/host-read-store.ts', 1], ['client/present-open.ts', 2]],
     'a ui-deliverables fetch site outside the patched producers appeared or moved',
   )
+})
+
+/** N-ctx route-surface completion status of one loaded or optional client package (design 09 §4). */
+type RouteSurfaceStatus = 'wrapped' | 'runtime-patched' | 'build-patched' | 'inert' | 'supported-boundary'
+
+/** One package row in the N-ctx route-surface registry. */
+interface RouteSurfaceRegistryEntry {
+  /** npm package id whose client code builds URLs. */
+  readonly packageId: string
+  /** Client source directory relative to the pinned vendor root. */
+  readonly clientDir: string
+  /** How the N-ctx shell closes (or explicitly accepts) this package's URL surface. */
+  readonly status: RouteSurfaceStatus
+  /** Exact URL-surface census rows for that client directory (the recorded allowlist). */
+  readonly census: readonly string[]
+  /** Presence tokens that pin the recorded surface inside its pinned source files. */
+  readonly evidence: readonly { readonly file: string; readonly token: string }[]
+}
+
+/** Every loaded or optional package whose client code builds URLs, with its closure status. */
+const ROUTE_SURFACE_REGISTRY: readonly RouteSurfaceRegistryEntry[] = [
+  {
+    packageId: '@deepseek-ai/dsh-client-ui-plugin-manager',
+    clientDir: 'dsh-client-ui-plugin-manager/src/client',
+    status: 'wrapped',
+    census: [
+      'PluginManagerPage.tsx: src=@6',
+      'detail-store.ts: new URL(@1',
+      'manager-store.ts: document.baseURI@1',
+      'presentation.ts: new URL(@1',
+    ],
+    evidence: [
+      { file: 'detail-store.ts', token: "api/plugin-manager/detail-file" },
+      { file: 'manager-store.ts', token: 'document.baseURI' },
+    ],
+  },
+  {
+    packageId: '@deepseek-ai/dsh-client-ui-plugin-market',
+    clientDir: 'dsh-client-ui-plugin-market/src/client',
+    status: 'runtime-patched',
+    census: [
+      'DiscoverSection.tsx: src=@4',
+      'index.ts: document.baseURI@1',
+      'market-store.ts: new URL(@1',
+      'presentation.ts: new URL(@2',
+    ],
+    evidence: [
+      { file: 'index.ts', token: 'new DiscoverController(ctx, () => document.baseURI)' },
+      { file: 'market-store.ts', token: 'new URL(' },
+    ],
+  },
+  {
+    packageId: '@deepseek-ai/dsh-client-ui-file-actions',
+    clientDir: 'dsh-client-ui-file-actions/src/client',
+    status: 'build-patched',
+    census: [
+      'context-menus.tsx: document.baseURI@1',
+      'files.ts: location.origin@1 new URL(@2 fetch(@1',
+    ],
+    evidence: [
+      { file: 'context-menus.tsx', token: 'fileMediaUrl(document.baseURI, absolutePath ?? path) ?? path' },
+      { file: 'files.ts', token: 'fetch(source.url' },
+    ],
+  },
+  {
+    packageId: '@deepseek-ai/dsh-client-ui-open-in-app',
+    clientDir: 'dsh-client-ui-open-in-app/src/client',
+    status: 'inert',
+    census: [
+      'FileRouteAction.tsx: fetch(@1',
+      'OpenTargetButton.tsx: src=@1',
+      'context-menus.tsx: src=@1',
+      'controller.ts: fetch(@1',
+    ],
+    evidence: [
+      { file: 'controller.ts', token: 'OPEN_IN_APP_APPS_ROUTE' },
+      { file: 'controller.ts', token: 'OPEN_IN_APP_OPEN_ROUTE' },
+    ],
+  },
+  {
+    packageId: '@deepseek-ai/dsh-experimental-liveshare',
+    clientDir: 'dsh-experimental-liveshare/src/client',
+    status: 'supported-boundary',
+    census: [
+      'ShareDialog.tsx: src=@1',
+      'owner-identity.ts: new URL(@1',
+      'owner-login.ts: location.href@1 new URL(@1 fetch(@1',
+      'viewer-context.ts: fetch(@1',
+      'viewer-images.ts: document.baseURI@1 new URL(@2',
+      'viewer-plugin-warning.ts: location.href@1 location.origin@1 new URL(@1',
+      'viewer-session-plugin.ts: location.href@2 location.origin@2',
+    ],
+    evidence: [
+      { file: 'viewer-images.ts', token: 'document.baseURI' },
+      { file: 'viewer-context.ts', token: 'fetch(' },
+      { file: 'viewer-session-plugin.ts', token: 'location.href' },
+    ],
+  },
+  {
+    packageId: '@deepseek-ai/dsh-experimental-inspector',
+    clientDir: 'dsh-experimental-inspector/src/client',
+    status: 'supported-boundary',
+    census: [
+      'bottom/page.tsx: location.origin@1 src=@1',
+      'cdp/sources.ts: new URL(@3 fetch(@1',
+      'plugin.ts: fetch(@1',
+    ],
+    evidence: [
+      { file: 'plugin.ts', token: 'fetch(INSPECTOR_BOOTSTRAP_ROUTE' },
+      { file: 'cdp/sources.ts', token: 'fetch(url)' },
+    ],
+  },
+]
+
+test('N-ctx route-surface registry: every loaded/optional package records its closure status and exact URL surface', { skip: VENDOR_SKIP }, async () => {
+  // The build-time patch registry is an .mjs script without a declaration file; import it
+  // through its URL so this .ts test stays inside the root typecheck program.
+  const vendorPatches: {
+    VENDOR_PATCHES: readonly { vendorFile: string; idSuffixes: readonly string[]; edits: readonly { expect: string; replace: string }[] }[]
+    applyVendorPatches(id: string, source: string): { code: string }
+  } = await import(new URL('../../scripts/vendor-patches.mjs', import.meta.url).href)
+  const { applyVendorPatches, VENDOR_PATCHES } = vendorPatches
+  const allowed: readonly RouteSurfaceStatus[] = ['wrapped', 'runtime-patched', 'build-patched', 'inert', 'supported-boundary']
+  const entry = stripComments(readFileSync(CHAMBER_ENTRY, 'utf8'))
+  for (const row of ROUTE_SURFACE_REGISTRY) {
+    assert.equal(allowed.includes(row.status), true, row.packageId + ': unknown status ' + String(row.status))
+    assert.deepEqual(
+      urlSurfaceCensus(join(VENDOR_ROOT, row.clientDir)),
+      row.census,
+      row.packageId + ': the URL surface changed; re-derive the N-ctx closure or the recorded boundary',
+    )
+    for (const evidence of row.evidence) {
+      const source = stripComments(readFileSync(join(VENDOR_ROOT, row.clientDir, evidence.file), 'utf8'))
+      assert.ok(
+        source.includes(evidence.token),
+        row.packageId + ': recorded URL-surface evidence moved (' + evidence.file + ': ' + evidence.token + ')',
+      )
+    }
+  }
+  // Presence status lock: the completion decisions cannot silently collapse to inert.
+  assert.deepEqual(
+    Object.fromEntries(ROUTE_SURFACE_REGISTRY.map(row => [row.packageId, row.status])),
+    {
+      '@deepseek-ai/dsh-client-ui-plugin-manager': 'wrapped',
+      '@deepseek-ai/dsh-client-ui-plugin-market': 'runtime-patched',
+      '@deepseek-ai/dsh-client-ui-file-actions': 'build-patched',
+      '@deepseek-ai/dsh-client-ui-open-in-app': 'inert',
+      '@deepseek-ai/dsh-experimental-liveshare': 'supported-boundary',
+      '@deepseek-ai/dsh-experimental-inspector': 'supported-boundary',
+    },
+  )
+
+  // N-1 wrapped: the face/inject wrapping itself is locked in the plugin-manager trigger suite;
+  // census here stays with the package-level route/registration facts.
+  assert.equal(CHAMBER_COVERED_IDS.includes('@deepseek-ai/dsh-client-ui-plugin-manager'), true)
+  assert.equal(VENDOR_PATCHES.some(patch => patch.vendorFile.startsWith('dsh-client-ui-plugin-manager/')), false,
+    'the wrapped package must not also carry a build-time vendor patch')
+  assert.equal(RUNTIME_PLUGIN_PATCH_SOURCES.some(source => source.packageId === '@deepseek-ai/dsh-client-ui-plugin-manager'), false,
+    'the wrapped package must not also carry a runtime bundle patch')
+
+  // N-2 runtime-patched: the optional plugin-market Discover base provider is patched at load time.
+  const marketSource = RUNTIME_PLUGIN_PATCH_SOURCES.find(source => source.packageId === '@deepseek-ai/dsh-client-ui-plugin-market')
+  assert.ok(marketSource !== undefined, 'ui-plugin-market runtime patch row must stay registered')
+  assert.equal(marketSource.key, 'plugin-market')
+  assert.equal(marketSource.source.anchorMiss, 'refuse')
+  assert.deepEqual(marketSource.source.anchors, ['new DiscoverController(ctx,()=>document.baseURI)'])
+  assert.deepEqual(marketSource.marker, { token: 'chamberSourceBoundBasePath', count: 1 })
+  assert.ok(CLIENT_PLUGIN_PATCHES.some(patch => patch.packageId === '@deepseek-ai/dsh-client-ui-plugin-market' && patch.anchorMiss === 'refuse'))
+  const marketPatched = applyPluginMarketBasePatch('function apply(ctx){const controller=' + marketSource.source.anchors[0] + ';return controller}')
+  assert.ok(marketPatched !== null, 'the recorded anchor must still patch the Discover base provider')
+  assert.ok(marketPatched.includes('chamberSourceBoundBasePath') && marketPatched.includes('document.baseURI'))
+  assert.equal(CHAMBER_COVERED_IDS.includes('@deepseek-ai/dsh-client-ui-plugin-market'), false,
+    'ui-plugin-market is an optional instance-served row, not build-time transformed')
+
+  // N-3 build-patched: the file-action menu producer carries the per-entry base in build output.
+  const fileActionsPatch = VENDOR_PATCHES.find(patch => patch.vendorFile === 'dsh-client-ui-file-actions/src/client/context-menus.tsx')
+  assert.ok(fileActionsPatch !== undefined, 'ui-file-actions context-menus patch must stay registered')
+  assert.ok(fileActionsPatch.edits.some(edit => edit.expect.includes('fileMediaUrl(document.baseURI, absolutePath ?? path) ?? path')))
+  const menusId = '/x/vendor/harness-checkout/' + (fileActionsPatch.idSuffixes.find(suffix => suffix.startsWith('packages/')) ?? fileActionsPatch.idSuffixes[0])
+  const patchedMenus = applyVendorPatches(menusId, readFileSync(join(VENDOR_ROOT, fileActionsPatch.vendorFile), 'utf8')).code
+  assert.ok(patchedMenus.includes('fileMediaUrl(chamberBase, absolutePath ?? path) ?? path'), 'the built menu source URL must use the per-entry base')
+  assert.equal(patchedMenus.includes('fileMediaUrl(document.baseURI, absolutePath ?? path)'), false)
+  assert.ok(patchedMenus.includes("ctx.get('chamberSourceBoundBasePath')"), 'the base read comes from the shared snippet')
+  assert.ok(patchedMenus.includes('new URL(`${chamberBasePath}/`, document.baseURI).href'))
+  assert.equal(CHAMBER_COVERED_IDS.includes('@deepseek-ai/dsh-client-ui-file-actions'), true)
+
+  // K-2 inert and N-4/N-5 supported boundaries: none of these rows is build- or load-patched.
+  for (const packageId of [
+    '@deepseek-ai/dsh-client-ui-open-in-app',
+    '@deepseek-ai/dsh-experimental-liveshare',
+    '@deepseek-ai/dsh-experimental-inspector',
+  ]) {
+    assert.equal(CHAMBER_COVERED_IDS.includes(packageId), false, packageId + ' must stay outside the composite covered set')
+    assert.equal(entry.includes(packageId), false, packageId + ' must not be default-loaded by chamber-entry')
+    assert.equal(RUNTIME_PLUGIN_PATCH_SOURCES.some(source => source.packageId === packageId), false,
+      packageId + ' must stay unpatched at runtime (recorded boundary)')
+    assert.equal(VENDOR_PATCHES.some(patch => patch.vendorFile.startsWith(packageId.replace('@deepseek-ai/', '') + '/')), false,
+      packageId + ' must stay unpatched at build time (recorded boundary)')
+  }
 })

@@ -441,6 +441,33 @@ export function createHeadlessUpdateController(deps: HeadlessUpdateControllerDep
     setState({ channel: nextChannel })
   }
 
+  /**
+   * G-10: re-probe the native updater capability. Success clears installBlockedReason;
+   * failure writes the sanitized reply.error into the SAME field (no parallel field),
+   * and the next check/download action probes again.
+   */
+  async function refreshNativeUpdaterAvailability(): Promise<void> {
+    if (deps.nativeUpdater === undefined) return
+    try {
+      const reply = await deps.nativeUpdater.available()
+      if (reply.available) {
+        if (state.installBlockedReason !== null) setState({ installBlockedReason: null })
+        deps.logger.log('[updater-headless] 原生更新器（Sparkle）可用：安装腿交给壳，installBlockedReason 已清空')
+        return
+      }
+      const reason = sanitizeErrorText(reply.error ?? NATIVE_SHELL_INSTALL_BLOCKED_REASON)
+      if (state.installBlockedReason !== reason) setState({ installBlockedReason: reason })
+      deps.logger.warn(
+        '[updater-headless] 壳声明了原生更新器但当前不可用（installBlockedReason 已更新）：' +
+          (reply.error ?? '壳未提供原因（缺 feed/公钥）'),
+      )
+    } catch (error) {
+      const message = sanitizeErrorText(describeError(error))
+      if (state.installBlockedReason !== message) setState({ installBlockedReason: message })
+      deps.logger.warn('[updater-headless] 原生更新器能力探测失败（installBlockedReason 已更新）：' + message)
+    }
+  }
+
   return {
     state: () => ({ ...state }),
     subscribe(listener) {
@@ -449,28 +476,8 @@ export function createHeadlessUpdateController(deps: HeadlessUpdateControllerDep
     },
     start() {
       // 原生更新器能力探测：壳声明了 --native-updater 才探测；可用就摘掉
-      // installBlockedReason（更新区变为可执行的「更新」），不可用/失败保持原样并 loud。
-      void (async () => {
-        if (deps.nativeUpdater === undefined) return
-        try {
-          const reply = await deps.nativeUpdater.available()
-          const available = reply.available
-          const reason = reply.error ?? null
-          if (available) {
-            setState({ installBlockedReason: null })
-            deps.logger.log('[updater-headless] 原生更新器（Sparkle）可用：安装腿交给壳，installBlockedReason 已清空')
-          } else {
-            // 壳给出的不可用原因必须被记录（坏密钥/坏 feed/启动失败）；check 被拒时页面拿到同一原因。
-            deps.logger.warn(
-              '[updater-headless] 壳声明了原生更新器但当前不可用（保持 blocked-available）：' +
-                (reason ?? '壳未提供原因（缺 feed/公钥）'),
-            )
-          }
-        } catch (error) {
-          const message = describeError(error)
-          deps.logger.warn('[updater-headless] 原生更新器能力探测失败（保持 blocked-available）：' + message)
-        }
-      })()
+      // installBlockedReason（更新区变为可执行的「更新」），不可用/失败写入同一字段并 loud。
+      void refreshNativeUpdaterAvailability()
       // 原生腿在场 → 发现/静默节奏归壳（appcast 单源）；这里绝不排 GitHub 定时器，
       // 也绝不定时调用 Sparkle checkForUpdates（用户发起窗口，会无故弹窗）。
       if (deps.nativeUpdater !== undefined) {
@@ -525,6 +532,7 @@ export function createHeadlessUpdateController(deps: HeadlessUpdateControllerDep
       // 与 Electron 同契约：返回值恒 {ok:true}，真实结果由 update-state 推送判定；
       // 原生腿在场时 runCheck 走冻结边 kind=check，页面只认壳推送的相位。
       journal?.action('check-requested')
+      if (deps.nativeUpdater !== undefined) await refreshNativeUpdaterAvailability()
       await runCheck()
       return { ok: true }
     },
@@ -539,6 +547,7 @@ export function createHeadlessUpdateController(deps: HeadlessUpdateControllerDep
         )
         return { ok: false, error: STALE_CONFIRMATION_ERROR }
       }
+      if (deps.nativeUpdater !== undefined) await refreshNativeUpdaterAvailability()
       // 原生腿可用时打开 Sparkle 标准更新窗口（下载+安装是其连续流程）。冻结语义
       // 「绝不启动第二次下载」：只有 available（或 error+latestVersion 的下载重试）
       // 才转发；downloading/downloaded/installing 在飞 → 拒绝；其余相位 → 无更新。

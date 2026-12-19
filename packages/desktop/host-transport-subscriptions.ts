@@ -49,6 +49,8 @@ export interface TransportSubscriptionsDeps extends TransportSubscriptionState {
   syncGatewayChamberPluginsFor: (
     id: string,
   ) => Promise<{ uploaded: boolean; skipped: boolean; failed?: boolean; error?: string } | null>
+  /** G-11.3: optional bounded-retry scheduler hook for the automatic ready edge; absent = direct leg. */
+  scheduleGatewayPluginSyncFor?: (id: string) => void
   audit: (event: AuditEvent) => void
   logTag: string
 }
@@ -66,6 +68,7 @@ export function createTransportSubscriptions(deps: TransportSubscriptionsDeps): 
     readySeedEdges,
     startAutomaticHostSeed,
     syncGatewayChamberPluginsFor,
+    scheduleGatewayPluginSyncFor,
     audit,
     logTag,
     lastAuditedPhase,
@@ -149,7 +152,8 @@ export function createTransportSubscriptions(deps: TransportSubscriptionsDeps): 
           sessionRefresh.arm(id)
           authRecovery.cancel(id)
           authRecoveryContext.delete(id)
-          void syncGatewayChamberPluginsFor(id)
+          if (scheduleGatewayPluginSyncFor === undefined) void syncGatewayChamberPluginsFor(id)
+          else scheduleGatewayPluginSyncFor(id)
         }
       }
     } else {

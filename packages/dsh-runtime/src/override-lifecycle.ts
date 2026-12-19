@@ -50,3 +50,17 @@ export function effectivePending(record: OverrideRecord | null, currentShellVers
   if (shouldInvalidate(record, currentShellVersion)) return null
   return record.pending
 }
+
+/**
+ * A valid user override with a missing/unusable current pointer can still fall back to
+ * builtin only when the record proves that no applied user tree is being bypassed.
+ */
+export function isBuiltinAuthoritative(record: OverrideRecord): boolean {
+  return (
+    record.pending !== null ||
+    record.chosenVersion === null ||
+    record.resolvedVersion === null ||
+    record.lastOutcome === 'rolled-back' ||
+    record.lastOutcome === 'failed'
+  )
+}

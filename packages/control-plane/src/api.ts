@@ -81,6 +81,8 @@ export interface ApiResponse {
  */
 export interface ApiError extends Error {
   code?: string
+  /** Structured busy cause (writer-quiescence/runtime-gate/local-busy) when present. */
+  cause?: string
   statusCode?: number
   httpStatus?: number
   status?: number
@@ -115,7 +117,7 @@ export interface ApiDeps {
    * deliberately omits this and retains the loopback-only `corsFor` policy;
    * the authenticated gateway supplies its stricter public authority policy. */
   corsEvaluator?: ApiCorsEvaluator
-  getHealth(): { ok: boolean; dsh: { status: string; port: number; error?: string } }
+  getHealth(): { ok: boolean; dsh: { status: string; port: number; error?: string; blockedReason?: string } }
   getConnectionRow(): ConnectionRowView | null
   startConnection(input: {
     kind: string
@@ -123,7 +125,14 @@ export interface ApiDeps {
     accentColor?: string
   }): Promise<{ connection: ConnectionRowView | null; spawned: boolean }>
   /** Writer-quiescence diagnosis, read-only. Absent ⇒ the route answers 501. */
-  localWriterDiagnosis?(): { quiescent: boolean; writers: unknown[]; errors: string[] }
+  localWriterDiagnosis?(): {
+    quiescent: boolean
+    writers: unknown[]
+    errors: string[]
+    restartRequired?: boolean
+    writerCause?: string
+    writerDetail?: string
+  }
   /** Explicit 清理并接管 (design 02 §3.4 / 04 §3.2). Absent ⇒ 501. */
   reclaimConnection?(): Promise<{ reclaimed: number[]; connection: ConnectionRowView | null; spawned: boolean }>
   updateConnectionProfile(input: {
@@ -218,7 +227,7 @@ export function createApi(deps: ApiDeps) {
   function jsonError(
     res: ApiResponse,
     status: number,
-    errorBody: string | { code?: string; message?: string; detail?: unknown },
+    errorBody: string | { code?: string; message?: string; detail?: unknown; cause?: string },
   ) {
     let message: string
     let code: string | undefined
@@ -235,12 +244,20 @@ export function createApi(deps: ApiDeps) {
       message = 'Internal server error'
       if (code === undefined) code = 'internal'
     }
-    // A structured detail (the writer-quiescence blockers on a 409) rides along with the code.
+    // A structured cause/detail (writer/runtime-gate/local-busy) rides along with the code.
     const detail =
       typeof errorBody === 'object' && errorBody !== null && errorBody.detail !== undefined
         ? { detail: errorBody.detail }
         : {}
-    json(res, status, code !== undefined ? { error: message, code, ...detail } : { error: message, ...detail })
+    const cause =
+      typeof errorBody === 'object' && errorBody !== null && typeof errorBody.cause === 'string'
+        ? { cause: errorBody.cause }
+        : {}
+    json(
+      res,
+      status,
+      code !== undefined ? { error: message, code, ...cause, ...detail } : { error: message, ...cause, ...detail },
+    )
   }
 
   /** Read and parse a JSON request body; null on any parse failure. */
@@ -351,6 +368,15 @@ export function createApi(deps: ApiDeps) {
                 return jsonError(res, 409, {
                   code: err.code,
                   message: err.message,
+                  ...(err.cause === undefined ? {} : { cause: err.cause }),
+                  ...(err.details === undefined ? {} : { detail: err.details }),
+                })
+              }
+              // A write-time writer-unknown failure is a coded 409 (suspect identity in detail), never 503.
+              if (err.code === DSH_WRITER_QUIESCENCE_UNKNOWN_CODE) {
+                return jsonError(res, 409, {
+                  code: err.code,
+                  message: err.message,
                   ...(err.details === undefined ? {} : { detail: err.details }),
                 })
               }
@@ -380,6 +406,14 @@ export function createApi(deps: ApiDeps) {
                 return jsonError(res, 409, {
                   code: err.code,
                   message: err.message,
+                  ...(err.cause === undefined ? {} : { cause: err.cause }),
+                  ...(err.details === undefined ? {} : { detail: err.details }),
+                })
+              }
+              if (err.code === DSH_WRITER_QUIESCENCE_UNKNOWN_CODE) {
+                return jsonError(res, 409, {
+                  code: err.code,
+                  message: err.message,
                   ...(err.details === undefined ? {} : { detail: err.details }),
                 })
               }
@@ -394,7 +428,13 @@ export function createApi(deps: ApiDeps) {
               return json(res, 200, { stopped: true })
             } catch (error) {
               const err = error as ApiError
-              if (err.code === 'connection_busy') return jsonError(res, 409, { code: err.code, message: err.message })
+              if (err.code === 'connection_busy')
+                return jsonError(res, 409, {
+                  code: err.code,
+                  message: err.message,
+                  ...(err.cause === undefined ? {} : { cause: err.cause }),
+                  ...(err.details === undefined ? {} : { detail: err.details }),
+                })
               if (err.code === 'not_found') return jsonError(res, 404, 'not_found')
               // An unproven writer termination is a fail-closed 409 with its coded identity/
               // details, never a masked 500: the caller must be able to name and diagnose it.

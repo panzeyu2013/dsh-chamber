@@ -23,7 +23,7 @@ import { existsSync, statSync } from 'node:fs'
 import type { ConnectionRowView } from './api.ts'
 import { createCatalog } from './catalog.ts'
 import { createLocalConnection, isServiceableLocalState } from './local-connection.ts'
-import type { LocalConnectionDeps, LocalConnectionOptions } from './local-connection.ts'
+import type { LocalConnectionDeps, LocalConnectionOptions, LocalWriterSuspect } from './local-connection.ts'
 import { createApi } from './api.ts'
 import { runReaper, type ReaperEntryOutcome } from './reaper.ts'
 import {
@@ -33,7 +33,7 @@ import {
   type InstanceTransportRegistrationOptions,
 } from './instance-proxy.ts'
 import { createAccountRoutes } from './account-routes.ts'
-import { createPageChannel } from './page-channel.ts'
+import { createPageChannel, healthDshPayload, type PageChannelHealthSnapshot } from './page-channel.ts'
 import { PAGE_CHANNEL_PATH } from '@dsh-chamber/dsh-chamber-wire/page-channel'
 import { HTML_PREVIEW_PATH } from '@dsh-chamber/dsh-chamber-wire/html-preview'
 import { documentPreviewFrameSource, serveHtmlDocumentPreview } from './html-preview.ts'
@@ -43,10 +43,12 @@ import { applyBrowserResponseHeaders } from './browser-response-headers.ts'
 import { ensurePrivateDirectoryNoFollow } from './private-file.ts'
 import {
   acquireStateRootLease,
+  adoptStateRootLease,
   resolveStateRoot,
   type StateRootLease,
   type StateRootLeaseFlavor,
 } from './state-root-lease.ts'
+import type { HostEnvProvider } from './login-shell-env.ts'
 import { hostLogs } from './host-logs.ts'
 import { createStaticServing } from './static-serving.ts'
 import { isSafeModeEnabled, SAFE_MODE_ENV } from './safe-mode.ts'
@@ -142,7 +144,11 @@ export interface ControlPlaneOptions {
   /** Resolve the workspace for each local spawn/restart (runtime switching). */
   getDshWorkspacePath?: () => string
   /** Optional dynamic lifecycle gate, checked at management entry and again before every start/restart seed and spawn. */
-  canStartLocal?: () => { ok: true } | { ok: false; reason: string }
+  canStartLocal?: () => { ok: true } | { ok: false; reason: string; cause?: string; retryable?: boolean }
+  /** G-07: retryable startup-gate ensure invoked only for retryable writer/runtime-gate blocks. */
+  ensureLocalStartable?: () => Promise<void>
+  /** Exposure blocker reason for /health + page-channel SSE (gate first, then writer fallback). */
+  localExposureBlockedReason?: () => string | null
   /** Dynamic public exposure gate. The desktop keeps this closed from spawn
    * through the full activation-probe verdict. */
   canExposeLocal?: () => boolean
@@ -182,12 +188,11 @@ export interface ControlPlaneOptions {
    */
   pnpmEntry?: string | null
   /**
-   * Desktop login-shell environment (login-shell-env.ts) every managed host
-   * inherits — the early-started read promise (or its resolved value). The
-   * Electron main and the Swift sidecar pass it; gateway, standalone and
-   * tests leave it absent.
+   * Desktop login-shell environment provider (login-shell-env.ts), resolved per
+   * spawn (success is memoized; failure retries). The Electron main and the
+   * Swift sidecar pass it; gateway, standalone and tests leave it absent.
    */
-  hostEnv?: NodeJS.ProcessEnv | Promise<NodeJS.ProcessEnv>
+  hostEnv?: HostEnvProvider
   /** Injectable orphan reaper (test seam for lifecycle interleavings). */
   reaper?: typeof runReaper
   /** Client-graph seed source. Packaged runtimes pass the bundled location. */
@@ -258,6 +263,12 @@ export interface PlaneHandle {
   readonly localHostIpc?: LocalHostIpc | null
   /** True only when startup reaping proved no kept/failed managed host records could still write the shared DSH_HOME. */
   readonly localWritersQuiescent: boolean
+  /** Whether any writer-quiescence scan has run (optional; undefined = never scanned). */
+  readonly writerScanRan?: boolean
+  /** Re-prove the recorded writer suspect (same handle or matching record/liveness probe). */
+  reproveLocalWriters?(): Promise<void>
+  /** Edge listener for writer-quiescence transitions (scan verdict/re-proof/suspect clear). */
+  onLocalWritersQuiescenceChange?(listener: (quiescent: boolean) => void): () => void
   /** Live port of the managed local host; null while it is not serving. */
   readonly localDshPort: number | null
   readonly instanceId: string
@@ -291,7 +302,7 @@ export interface PlaneHandle {
    * running/starting instance resolves immediately. Called before the window loads
    * so the first screen finds the instance ready.
    */
-  startLocal(): Promise<void>
+  startLocal(options?: { fromRuntime?: boolean }): Promise<void>
   /** Stop after all local writers settle. Protected stops allow extra disposal time after task inspection. */
   stopLocal(mode?: HostStopMode): Promise<void>
   /**
@@ -308,7 +319,14 @@ export interface PlaneHandle {
    * WITHOUT acting; the connections page uses it to name what blocks the local
    * instance.
    */
-  localWriterDiagnosis?(): { quiescent: boolean; writers: ReaperEntryOutcome[]; errors: string[] }
+  localWriterDiagnosis?(): {
+    quiescent: boolean
+    writers: ReaperEntryOutcome[]
+    errors: string[]
+    restartRequired?: boolean
+    writerCause?: string
+    writerDetail?: string
+  }
   /**
    * Explicit takeover: clear this state directory's own stale or orphaned managed
    * host writers (a writer whose control plane is still alive is never touched, no
@@ -367,6 +385,8 @@ export function createControlPlane(options: ControlPlaneOptions = {}): PlaneHand
       )
     }
     providedStateLease.assertCurrent()
+    // Register the caller-held lease as adopted (never downgrades a same-process owned acquire).
+    adoptStateRootLease(providedStateLease)
   }
   const defaultWorkspacePath = options.dshWorkspacePath ?? process.env.DSH_CHAMBER_DSH_PATH ?? defaultDshWorkspacePath()
   const getDshWorkspacePath = options.getDshWorkspacePath ?? (() => defaultWorkspacePath)
@@ -398,43 +418,91 @@ export function createControlPlane(options: ControlPlaneOptions = {}): PlaneHand
   /** Whether any writer-quiescence scan has run: a never-started plane never took authority
    *  over a managed host, so its stop() may release the state root without a scan verdict. */
   let writerScanRan = false
-  /**
-   * The latch has TWO closure causes and only one is re-provable: a SCAN verdict is
-   * cleared by a fresh scan, while a write-time termination failure means a process
-   * group could not be confirmed gone — no scan can prove that absent, so it stays
-   * closed for this plane's lifetime and only an app restart re-proves it.
-   */
-  let writerLatchSticky = false
+  /** Edge listeners for writer-quiescence transitions (scan verdict/re-proof/suspect clear). */
+  const writerQuiescenceListeners = new Set<(quiescent: boolean) => void>()
+  function setLocalWritersQuiescent(next: boolean): void {
+    const changed = localWritersQuiescent !== next
+    localWritersQuiescent = next
+    if (!changed) return
+    for (const listener of [...writerQuiescenceListeners]) {
+      try {
+        listener(next)
+      } catch (error) {
+        logger.warn(`local writer-quiescence listener failed: ${String(error)}`)
+      }
+    }
+  }
   /** In-session re-proof bookkeeping (single-flight + cooldown). */
   let writerReproveInFlight: Promise<void> | null = null
   let writerReprovedAt = 0
   const WRITER_REPROVE_COOLDOWN_MS = 2000
 
-  /**
-   * Combine the external runtime-apply gate with the internal process-writer safety
-   * latch. The latch begins closed until startup reaping succeeds and closes
-   * permanently if any termination cannot prove the detached process group is gone.
-   */
-  function localStartGate(): { ok: true } | { ok: false; reason: string } {
-    if (!localWritersQuiescent) {
-      const blockers = writerBlockers()
-      const detail = blockers.map(b => `pid ${String(b.pid)} (${b.reason})`).join(', ')
-      return {
-        ok: false,
-        reason: writerLatchSticky
-          ? 'local DSH_HOME writer quiescence is not proven: a previous termination could not be confirmed; restart the app to re-prove it'
-          : 'local DSH_HOME writer quiescence is not proven' + (detail === '' ? '' : `: ${detail}`),
-      }
+  const STARTUP_BLOCK_CAUSES = ['writer-quiescence', 'runtime-gate', 'metadata', 'local-busy', 'other'] as const
+  type StartupBlockCause = (typeof STARTUP_BLOCK_CAUSES)[number]
+  const STARTUP_BLOCK_CAUSE_SET = new Set<string>(STARTUP_BLOCK_CAUSES)
+  function normalizeBlockCause(value: unknown): StartupBlockCause {
+    if (value === undefined) return 'runtime-gate'
+    return typeof value === 'string' && STARTUP_BLOCK_CAUSE_SET.has(value) ? (value as StartupBlockCause) : 'other'
+  }
+
+  /** Carry the structured suspect evidence into the writerScan entries (never empty detail). */
+  function appendSuspectBlocker(writers: ReaperEntryOutcome[], suspect: LocalWriterSuspect): void {
+    const matching =
+      suspect.pid === null ? undefined : writers.find(entry => entry.status === 'kept' && entry.pid === suspect.pid)
+    if (matching !== undefined) {
+      matching.cause = matching.cause ?? suspect.cause
+      matching.detail = matching.detail ?? suspect.lastError
+      return
     }
-    return options.canStartLocal?.() ?? { ok: true }
+    writers.push({
+      name: suspect.identity.recordName ?? (suspect.pid === null ? 'writer-unknown' : `${suspect.pid}.json`),
+      status: 'kept',
+      pid: suspect.pid,
+      reason: 'writer-unknown',
+      takeOverAvailable: false,
+      cause: suspect.cause,
+      detail: suspect.lastError,
+    })
+  }
+
+  function writerBlockedReason(blockers: ReaperEntryOutcome[] = writerBlockers()): string {
+    const detail = blockers.map(b => `pid ${String(b.pid)} (${b.reason})`).join(', ')
+    return 'local DSH_HOME writer quiescence is not proven' + (detail === '' ? '' : `: ${detail}`)
   }
 
   /**
-   * Run one writer-quiescence scan and publish its verdict + per-entry detail.
-   * `takeover` is the explicit user action; the automatic paths (startup, a
-   * refused start, the diagnosis read) stay fail-closed.
+   * Combine the external runtime-apply gate with the internal process-writer safety
+   * latch. The writer latch is re-provable (suspect evidence + scan verdict); its
+   * structured cause/retryable drives the desktop gate's bounded ensure/retry.
    */
+  function localStartGate():
+    | { ok: true }
+    | { ok: false; reason: string; cause: StartupBlockCause; retryable: boolean } {
+    if (!localWritersQuiescent) {
+      return {
+        ok: false,
+        reason: writerBlockedReason(),
+        cause: 'writer-quiescence',
+        retryable: !local.writerRestartRequired(),
+      }
+    }
+    const gate = options.canStartLocal?.()
+    if (gate === undefined) return { ok: true }
+    if (gate.ok === false) {
+      return {
+        ok: false,
+        reason: gate.reason,
+        cause: normalizeBlockCause(gate.cause),
+        retryable: gate.retryable === true,
+      }
+    }
+    return { ok: true }
+  }
+
+  // A running local generation owns its ledger. Scanning it would classify our
+  // own child as a foreign writer. Suspects must first use their original proof.
   async function scanLocalWriters(takeover: boolean): Promise<ReaperEntryOutcome[]> {
+    if (local.hasLiveProcess() || local.getState() === 'starting' || local.getState() === 'restarting') return []
     const writers: ReaperEntryOutcome[] = []
     const reaped = await reapManagedHosts({
       stateDir,
@@ -443,17 +511,11 @@ export function createControlPlane(options: ControlPlaneOptions = {}): PlaneHand
       onEntry: outcome => writers.push(outcome),
     })
     writerScanRan = true
-    localWritersQuiescent = !writerLatchSticky && reaped.kept === 0 && reaped.errors.length === 0
-    writerScan = {
-      quiescent: localWritersQuiescent,
-      writers,
-      errors: writerLatchSticky
-        ? [
-            ...reaped.errors,
-            'a previous termination could not be confirmed; restart the app to re-prove writer quiescence',
-          ]
-        : [...reaped.errors],
-    }
+    const suspect = local.getWriterSuspect()
+    if (suspect !== null) appendSuspectBlocker(writers, suspect)
+    const quiescent = suspect === null && reaped.kept === 0 && reaped.errors.length === 0
+    writerScan = { quiescent, writers, errors: [...reaped.errors] }
+    setLocalWritersQuiescent(quiescent)
     if (reaped.reclaimed > 0) logger.log(`reaper: reclaimed ${reaped.reclaimed} orphaned dsh host(s)`)
     for (const reaperError of reaped.errors) logger.error(`reaper: ${String(reaperError)}`)
     return writers
@@ -463,41 +525,92 @@ export function createControlPlane(options: ControlPlaneOptions = {}): PlaneHand
     return writerScan.writers.filter(entry => entry.status === 'kept')
   }
 
-  /**
-   * The 409 payload for a closed latch: the bare reason plus the structured
-   * blockers. Every other 409 on this surface keeps its plain shape.
-   */
-  function writerBusyError(): Error & { code: string; details?: unknown } {
-    const blockers = writerBlockers()
-    const error = new Error(
-      'local DSH_HOME writer quiescence is not proven' +
-        (blockers.length === 0 ? '' : `: ${blockers.map(b => `pid ${String(b.pid)} (${b.reason})`).join(', ')}`),
-    ) as Error & { code: string; details?: unknown }
+  /** Structured diagnosis (shared by /api/connections/local/writers and 409 details). */
+  function currentWriterDiagnosis(): {
+    quiescent: boolean
+    writers: ReaperEntryOutcome[]
+    errors: string[]
+    restartRequired: boolean
+    writerCause?: string
+    writerDetail?: string
+  } {
+    const suspect = local.getWriterSuspect()
+    const writers = writerBlockers()
+    const quiescent = writerScan.quiescent && suspect === null
+    const restartRequired = local.writerRestartRequired()
+    const writerCause = quiescent ? undefined : (suspect?.cause ?? 'writer-quiescence')
+    const writerDetail = quiescent ? undefined : (suspect?.lastError ?? writerScan.errors[0])
+    return {
+      quiescent,
+      writers,
+      errors: [...writerScan.errors],
+      restartRequired,
+      ...(writerCause === undefined ? {} : { writerCause }),
+      ...(writerDetail === undefined ? {} : { writerDetail }),
+    }
+  }
+
+  /** Structured writer diagnosis for a refused start. */
+  function writerBusyError(): Error & {
+    code: string
+    cause?: string
+    retryable?: boolean
+    details?: unknown
+  } {
+    const diagnosis = currentWriterDiagnosis()
+    const error = new Error(writerBlockedReason(diagnosis.writers)) as Error & {
+      code: string
+      cause?: string
+      retryable?: boolean
+      details?: unknown
+    }
     error.code = 'connection_busy'
-    error.details = { writers: blockers, errors: writerScan.errors, sticky: writerLatchSticky }
+    error.cause = 'writer-quiescence'
+    error.retryable = !diagnosis.restartRequired
+    error.details = {
+      writers: diagnosis.writers,
+      errors: diagnosis.errors,
+      restartRequired: diagnosis.restartRequired,
+      ...(diagnosis.writerCause === undefined ? {} : { writerCause: diagnosis.writerCause }),
+      ...(diagnosis.writerDetail === undefined ? {} : { writerDetail: diagnosis.writerDetail }),
+    }
     return error
   }
 
   /**
-   * Re-prove writer quiescence inside a running plane: the startup scan runs once,
-   * so a record that only BECOMES stale later would keep the latch closed for the
-   * whole session and every start would answer 409 until an app restart.
-   * Single-flight + a short cooldown bound the scan cost.
+   * Re-prove writer quiescence inside a running plane: first re-prove the recorded
+   * suspect through its own proof path, then rescan the ledger. Single-flight + a
+   * short cooldown bound the scan cost; a closed quiescence always rescans so a
+   * recovered suspect is never masked by the cooldown.
    */
   async function reproveLocalWriters(): Promise<void> {
-    // A sticky latch is not a scan verdict: re-proving would only "clear" it by
-    // forgetting why it closed (see writerLatchSticky).
-    if (writerLatchSticky) return
     if (writerReproveInFlight !== null) return await writerReproveInFlight
-    if (Date.now() - writerReprovedAt < WRITER_REPROVE_COOLDOWN_MS) return
-    writerReproveInFlight = scanLocalWriters(false)
-      .then(() => {
-        writerReprovedAt = Date.now()
-      })
-      .finally(() => {
-        writerReproveInFlight = null
-      })
-    return await writerReproveInFlight
+    if (localWritersQuiescent && Date.now() - writerReprovedAt < WRITER_REPROVE_COOLDOWN_MS) return
+    let tracked: Promise<void>
+    tracked = (async () => {
+      const suspect = local.getWriterSuspect()
+      if (suspect !== null) {
+        try {
+          await local.reproveWriterSuspect()
+        } catch (error) {
+          logger.warn(`writer suspect re-proof failed: ${String(error)}`)
+        }
+      }
+      await scanLocalWriters(false)
+      writerReprovedAt = Date.now()
+    })().finally(() => {
+      if (writerReproveInFlight === tracked) writerReproveInFlight = null
+    })
+    writerReproveInFlight = tracked
+    return await tracked
+  }
+
+  /** Why public exposure is closed: explicit gate reason first, writer diagnosis fallback. */
+  function exposureBlockedReason(): string | null {
+    const explicit = options.localExposureBlockedReason?.() ?? null
+    if (typeof explicit === 'string' && explicit !== '') return explicit
+    if (!localWritersQuiescent) return writerBlockedReason()
+    return null
   }
 
   function localExposureAllowed(): boolean {
@@ -572,7 +685,7 @@ export function createControlPlane(options: ControlPlaneOptions = {}): PlaneHand
   // Health fan-out for the page channel's native health producer. The producer reads
   // currentPublicLocalSnapshot() at subscribe time and pushes it as one item, so a
   // subscriber can never miss the state that exists before its first transition.
-  const healthListeners = new Set<(snapshot: { status: string; port: number | null; error: string | null }) => void>()
+  const healthListeners = new Set<(snapshot: LocalHealthSnapshot) => void>()
 
   /**
    * Idempotent host-graph seed, resolved at every spawn (initial and restart). The seed
@@ -632,34 +745,24 @@ export function createControlPlane(options: ControlPlaneOptions = {}): PlaneHand
       ...(options.hostEnv === undefined ? {} : { hostEnv: options.hostEnv }),
       ownerInstanceId: instanceId,
       canSpawn: localStartGate,
-      onWriterQuiescenceUnknown: writerError => {
-        // The suspect record (pid/error) is the diagnosis UI names: keep it as a blocker so a
-        // closed latch never degenerates into an anonymous "restart the app".
-        const suspect = local.getWriterSuspect()
-        localWritersQuiescent = false
-        writerLatchSticky = true
-        writerScan = {
-          quiescent: false,
-          writers:
-            suspect === null || suspect.pid === null
-              ? []
-              : [
-                  {
-                    name: `${suspect.pid}.json`,
-                    status: 'kept',
-                    pid: suspect.pid,
-                    reason: 'residual-group',
-                    takeOverAvailable: false,
-                  },
-                ],
-          errors: [
-            `writer quiescence unknown${suspect === null || suspect.pid === null ? '' : ` (pid ${suspect.pid})`}: ${writerError.message}`,
-            'restart the app to re-prove writer quiescence',
-          ],
-        }
+      onWriterQuiescenceUnknown: (suspect: LocalWriterSuspect, writerError: Error) => {
+        // The structured suspect is diagnosis evidence (pid/identity/cause/detail); an
+        // identity-less suspect keeps pid:null + cause/detail and stays fail-closed.
+        const writers = writerScan.writers.filter(entry => entry.status === 'kept')
+        appendSuspectBlocker(writers, suspect)
+        writerScan = { quiescent: false, writers, errors: [...writerScan.errors] }
+        setLocalWritersQuiescent(false)
         logger.error(
-          `local writer quiescence became unknown; further starts are blocked until an app restart re-proves it: ${writerError.message}`,
+          `local writer quiescence is unknown (${suspect.cause}/${suspect.source}${suspect.pid === null ? '' : ` pid ${suspect.pid}`}); starts stay blocked until re-proof: ${writerError.message}`,
         )
+      },
+      onWriterSuspectCleared: () => {
+        // Recompute the scan verdict/edge once the suspect is proven gone.
+        if (writerReproveInFlight !== null) return
+        writerReprovedAt = 0
+        void reproveLocalWriters().catch(error => {
+          logger.warn(`local writer re-proof after suspect clear failed: ${String(error)}`)
+        })
       },
       patchPath: prepareHostGraphPatch,
     },
@@ -670,13 +773,16 @@ export function createControlPlane(options: ControlPlaneOptions = {}): PlaneHand
   // escape public REST/SSE. One exception: a terminal failure before ever reaching
   // ready (a failed start, or a restart leg that ended on an unproven writer) projects
   // the honest 'error' with its sanitized reason (spawn cause / RESTART_TERMINAL_FAILURE).
-  const publicLocalSnapshot = (snapshot: { status: string; port: number | null; error: string | null }) => {
+  type LocalHealthSnapshot = PageChannelHealthSnapshot
+  const publicLocalSnapshot = (snapshot: LocalHealthSnapshot): LocalHealthSnapshot => {
     if (!localExposureAllowed()) {
+      const blockedReason = exposureBlockedReason()
+      const blocked = blockedReason === null ? {} : { blockedReason }
       const startFailure = local.getStartFailure()
       if (startFailure !== null) {
-        return { status: 'error', port: null, error: startFailure }
+        return { status: 'error', port: null, error: startFailure, ...blocked }
       }
-      return { status: 'starting', port: null, error: null }
+      return { status: 'starting', port: null, error: null, ...blocked }
     }
     return snapshot
   }
@@ -738,15 +844,44 @@ export function createControlPlane(options: ControlPlaneOptions = {}): PlaneHand
 
   /** Idempotent local start: a running instance answers with the existing state,
    *  never a duplicate spawn. Shared by the POST route and startLocal pre-spawn. */
-  const startLocalConnection = async (label?: string, accentColor?: string) => {
+  const startLocalConnection = async (
+    label?: string,
+    accentColor?: string,
+    runOptions: { fromRuntime?: boolean } = {},
+  ) => {
     // A closed writer latch is re-proven before refusing: the usual cause is a
     // managed-host record whose orphan has since exited, invisible to the startup scan.
     if (!localWritersQuiescent) await reproveLocalWriters()
-    const gate = localStartGate()
-    if (gate?.ok === false) {
+    let gate = localStartGate()
+    // G-07: only retryable writer/runtime-gate blocks invoke the desktop gate's ensure;
+    // metadata/local-busy/unknown causes never call it. Internal runtime starts skip it.
+    if (
+      runOptions.fromRuntime !== true &&
+      gate.ok === false &&
+      options.ensureLocalStartable !== undefined &&
+      gate.retryable &&
+      (gate.cause === 'writer-quiescence' || gate.cause === 'runtime-gate')
+    ) {
+      try {
+        await options.ensureLocalStartable()
+      } catch (error) {
+        logger.warn(`local start ensure failed (falling back to the gate error): ${String(error)}`)
+      }
+      // ensure may have already spawned and probed the new local generation.
+      gate = localStartGate()
+    }
+    if (gate.ok === false) {
       if (!localWritersQuiescent) throw writerBusyError()
-      const error = new Error(gate.reason) as Error & { code: string }
+      const error = new Error(gate.reason) as Error & {
+        code: string
+        cause?: string
+        retryable?: boolean
+        details?: unknown
+      }
       error.code = 'connection_busy'
+      error.cause = gate.cause
+      error.retryable = gate.retryable
+      error.details = { reason: gate.reason, cause: gate.cause, retryable: gate.retryable }
       throw error
     }
     let row = catalog.getConnection('local')
@@ -778,9 +913,7 @@ export function createControlPlane(options: ControlPlaneOptions = {}): PlaneHand
 
   /** health 事件扇出：控制面原生生产者，页面级多路复用通道（design 26）的 health
    *  订阅面；转移由这里推送，订阅时的当前快照由下方 currentHealthSnapshot 提供。 */
-  const subscribeHealthEvents = (
-    listener: (snapshot: { status: string; port: number | null; error: string | null }) => void,
-  ): (() => void) => {
+  const subscribeHealthEvents = (listener: (snapshot: LocalHealthSnapshot) => void): (() => void) => {
     healthListeners.add(listener)
     return () => {
       healthListeners.delete(listener)
@@ -808,20 +941,19 @@ export function createControlPlane(options: ControlPlaneOptions = {}): PlaneHand
     pageChannel.revokeConnection(connectionId)
   })
 
+  // A recovered stop triggers a ledger scan. Publish its verdict before returning.
+  const stopLocal = async (mode?: HostStopMode) => {
+    await local.stop(mode)
+    await writerReproveInFlight
+  }
+
   const api = createApi({
     logger,
     corsOrigins: explicitOrigins,
     ...(options.corsEvaluator !== undefined ? { corsEvaluator: options.corsEvaluator } : {}),
     getHealth: () => {
       const snapshot = currentPublicLocalSnapshot()
-      return {
-        ok: true,
-        dsh: {
-          status: snapshot.status,
-          port: snapshot.port ?? 0,
-          error: snapshot.error ?? undefined,
-        },
-      }
+      return { ok: true, dsh: healthDshPayload(snapshot) }
     },
     getConnectionRow: connectionRowView,
     startConnection: ({ kind, label, accentColor }) => {
@@ -834,11 +966,7 @@ export function createControlPlane(options: ControlPlaneOptions = {}): PlaneHand
       }
       return startLocalConnection(label, accentColor)
     },
-    localWriterDiagnosis: () => ({
-      quiescent: writerScan.quiescent,
-      writers: [...writerScan.writers],
-      errors: [...writerScan.errors],
-    }),
+    localWriterDiagnosis: () => currentWriterDiagnosis(),
     reclaimConnection: () => reclaimLocalConnection(),
     updateConnectionProfile: async ({ connectionId, label, accentColor }) => {
       const row = catalog.getConnection(connectionId)
@@ -880,7 +1008,7 @@ export function createControlPlane(options: ControlPlaneOptions = {}): PlaneHand
         error.code = 'connection_busy'
         throw error
       }
-      await local.stop()
+      await stopLocal()
       // The row stays (03 §2.1: DELETE stops the instance, the row persists).
     },
     hostLogs: (query: { port?: number; limit?: number; offset?: number }) => {
@@ -1208,7 +1336,7 @@ export function createControlPlane(options: ControlPlaneOptions = {}): PlaneHand
         }
         let localStopError: unknown
         try {
-          await local.stop()
+          await stopLocal()
         } catch (error) {
           localStopError = error
         }
@@ -1260,11 +1388,20 @@ export function createControlPlane(options: ControlPlaneOptions = {}): PlaneHand
       return localWritersQuiescent
     },
 
-    localWriterDiagnosis: () => ({
-      quiescent: writerScan.quiescent,
-      writers: [...writerScan.writers],
-      errors: [...writerScan.errors],
-    }),
+    get writerScanRan() {
+      return writerScanRan
+    },
+
+    reproveLocalWriters,
+
+    onLocalWritersQuiescenceChange(listener: (quiescent: boolean) => void) {
+      writerQuiescenceListeners.add(listener)
+      return () => {
+        writerQuiescenceListeners.delete(listener)
+      }
+    },
+
+    localWriterDiagnosis: () => currentWriterDiagnosis(),
 
     reclaimLocal: reclaimLocalConnection,
 
@@ -1326,14 +1463,11 @@ export function createControlPlane(options: ControlPlaneOptions = {}): PlaneHand
     },
 
     /** Pre-spawn the local instance (desktop form; idempotent). */
-    startLocal: async () => {
-      await startLocalConnection()
+    startLocal: async options => {
+      await startLocalConnection(undefined, undefined, options ?? {})
     },
 
-    /** Stop only the local managed host (the HTTP control plane stays up). */
-    stopLocal: async mode => {
-      await local.stop(mode)
-    },
+    stopLocal,
 
     /** Transactional user-triggered dsh restart (design 18 §9.3). */
     restartLocal: async () => {
@@ -1358,14 +1492,17 @@ export { isDshPortBaseValid, resolveNodeExecutable, sanitizeManagedDshEnv, spawn
 export { runReaper } from './reaper.ts'
 // `degraded` still serves the local and gateway reverse proxies (design 02 §3.5).
 export { isServiceableLocalState } from './local-connection.ts'
+export type { LocalWriterSuspect, LocalWriterSuspectCause, LocalWriterSuspectSource } from './local-connection.ts'
 /** Desktop login-shell read (design 02 §3.1 sibling): the only runtime face
  *  the desktop entries consume; probe internals stay module-private. */
 export {
+  createLoginShellHostEnv,
   readLoginShellEnvironment,
   readLoginShellEnvironmentOnce,
   startLoginShellEnvironment,
 } from './login-shell-env.ts'
 export type {
+  HostEnvProvider,
   LoginShellEnvironmentFailure,
   LoginShellEnvironmentOptions,
   LoginShellEnvironmentResult,
@@ -1512,6 +1649,7 @@ export {
   atomicWritePrivateFileNoFollowAsync,
   createPrivateFileExclusiveNoFollow,
   ensurePrivateDirectoryNoFollow,
+  ownerPrivateReadOptions,
   readPrivateFileNoFollow,
   removePrivateFileNoFollow,
   syncPrivateDirectoryNoFollow,
@@ -1659,7 +1797,9 @@ export {
   acquireStateRootLease,
   assertDedicatedStateRoot,
   DEFAULT_STATE_DIR,
+  getHeldStateRootLease,
   LEGACY_STATE_ROOT_LOCK_PATHS,
+  releaseHeldStateRootLease,
   resolveStateRoot,
   retireLegacyStateLocks,
   STATE_ROOT_LEASE_FILENAME,
@@ -1667,6 +1807,7 @@ export {
   stateRootLeaseExitCode,
 } from './state-root-lease.ts'
 export type {
+  HeldStateRootLease,
   ResolveStateRootOptions,
   StateRootLease,
   StateRootLeaseFlavor,

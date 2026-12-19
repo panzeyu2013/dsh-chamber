@@ -8,6 +8,7 @@ import { app, ipcMain, type BrowserWindow } from 'electron'
 import type { ChildProcess } from 'node:child_process'
 import { join } from 'node:path'
 import type { IpcSenderLike } from '../../renderer-trust.ts'
+import { describeError } from '../../describe-error.ts'
 import { installedDiagnosticHostArgs } from '../../installed-diagnostic-host-args.ts'
 import { SHARED_TEXTURE_CHANNELS } from './channels.ts'
 import { createSharedTextureHostConnectionOptions, type SharedTextureHostConnectionOptions } from './host-connection.ts'
@@ -35,10 +36,6 @@ export interface SharedTextureRuntime {
 /** Native addon root: dev app.getAppPath() (packages/desktop), packaged resources/app.asar.unpacked. */
 function sharedTextureNativeRoot(): string {
   return app.isPackaged ? join(process.resourcesPath, 'app.asar.unpacked') : app.getAppPath()
-}
-
-function describeError(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
 }
 
 /**

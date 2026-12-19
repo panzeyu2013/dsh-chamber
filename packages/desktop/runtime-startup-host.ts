@@ -49,6 +49,7 @@ import {
   writeCurrentPointer,
   writeOverride,
 } from '@dsh-chamber/dsh-runtime'
+import { invalidate } from '@dsh-chamber/dsh-runtime'
 import type { ActivationJournalState, RuntimeProbeCall } from '@dsh-chamber/dsh-runtime'
 import {
   completeInterruptedRestore,
@@ -76,6 +77,7 @@ import {
   type StartupDeps,
   type StartupResult,
 } from '@dsh-chamber/dsh-runtime'
+
 import { planRestartExhaustedRollback } from '@dsh-chamber/dsh-runtime'
 import { RuntimeOperationFence, type OperationLease } from '@dsh-chamber/dsh-runtime'
 import { runRuntimeActivationProbes } from '@dsh-chamber/dsh-runtime'
@@ -97,10 +99,19 @@ import {
   rollbackGateGuard,
 } from './runtime-action-policy.ts'
 import { createRuntimeTimers } from './runtime-timers.ts'
+import {
+  LocalStartupGate,
+  type BlockCause,
+  type StartupGateMeta,
+  type StartupGateProjection,
+} from './runtime-startup-gate.ts'
+const FATAL_STARTUP_BLOCK_REASON_SET = new Set<string>(FATAL_STARTUP_BLOCK_REASONS)
 export const RUNTIME_ABORT_REASON = 'application is quitting'
 export interface RuntimeStartupHostState {
   startBlocked: boolean
   startBlockedReason: string
+  startBlockedCause?: BlockCause
+  startBlockedRetryable?: boolean
   internalStart: boolean
   transactionWorkspace: string | null
   operation: Promise<StartupResult | null> | null
@@ -114,9 +125,11 @@ export interface RuntimeStartupHostPlane {
   localDshPort(): number | null
   /** Lazy read: the actual seeded host domains of the live plane. */
   seededProbeDomains(): readonly string[]
-  startLocal(): Promise<void> | undefined
+  startLocal(options?: { fromRuntime?: boolean }): Promise<void> | undefined
   stopLocal(): Promise<void>
   refreshLocalExposure(): void
+  /** Re-prove the writer suspect (control-plane re-proof entry); absent = nothing to prove. */
+  reproveLocalWriters?(): Promise<unknown>
 }
 
 export interface RuntimeStartupHostDeps {
@@ -133,8 +146,12 @@ export interface RuntimeStartupHostDeps {
   bundledVersion: string | null
   envOverrideActive: boolean
   runtimeManagementSupported: boolean
-  runtimeBootstrapFailure: string | null
-  bootstrapMetadataCorrupt: boolean
+  /** Truly terminal assembly failures only; live metadata health is classified per run (G-02). */
+  runtimeBootstrapFailure?: string | null
+  /** Test seams; production calls the real dsh-runtime functions. */
+  detectMetadataHealth?: typeof detectRuntimeMetadataHealth
+  writeActivationIntent?: typeof writeActivationIntent
+  writeOverride?: typeof writeOverride
   pnpmEntry: string
   runtimeNodeExecutor: () => { file: string; args: string[]; env: Record<string, string> }
   runStorePruneIfNeeded: () => Promise<void>
@@ -157,13 +174,28 @@ export function createRuntimeStartupHost(host: RuntimeStartupHostDeps) {
     bundledVersion,
     envOverrideActive,
     runtimeManagementSupported,
-    runtimeBootstrapFailure,
-    bootstrapMetadataCorrupt,
+    runtimeBootstrapFailure = null,
+    detectMetadataHealth = detectRuntimeMetadataHealth,
+    writeActivationIntent: writeActivationIntentSeam = writeActivationIntent,
+    writeOverride: writeOverrideSeam = writeOverride,
     pnpmEntry,
     runtimeNodeExecutor,
     runStorePruneIfNeeded,
     onRuntimeInstance,
   } = host
+
+  let startupGate: LocalStartupGate | null = null
+  const activeGate = (): LocalStartupGate => {
+    if (startupGate === null) throw new Error('runtime startup gate is not initialized')
+    return startupGate
+  }
+  const fallbackGateProjection = (): StartupGateProjection => ({
+    blocked: hostState.startBlocked === true,
+    reason: hostState.startBlocked === true ? hostState.startBlockedReason : '',
+    cause: hostState.startBlockedCause ?? 'runtime-gate',
+    retryable: hostState.startBlockedRetryable === true,
+    revision: 0,
+  })
 
   const runtimeInstance = new DshRuntimeController({
     baseDir: runtimeBaseDir,
@@ -179,6 +211,7 @@ export function createRuntimeStartupHost(host: RuntimeStartupHostDeps) {
       : '当前版本仅在 macOS/Linux 验证了运行时切换与数据恢复；Windows 暂为只读',
     pnpmEntry,
     compatibilityBaseline: bundledVersion,
+    startupGate: () => (startupGate === null ? fallbackGateProjection() : startupGate.projection()),
     deps: {
       fetchMetadata: (pkg, origin) => fetchRegistryMetadata(pkg, { origin }),
       install: async opts => {
@@ -191,9 +224,9 @@ export function createRuntimeStartupHost(host: RuntimeStartupHostDeps) {
         })
       },
       store: {
-        writeOverride: (b, record) => writeOverride(b, record),
+        writeOverride: (b, record) => writeOverrideSeam(b, record),
         // 控制器消费三态材质：真实现必须注入，否则安装门/activeVersion 会退化成 bundled/无 override。
-        readOverrideState: b => readOverrideState(b),
+        readOverrideState: b => readOverrideState(b, { readOnly: !runtimeManagementSupported }),
         readCurrentPointerState: b => readCurrentPointerState(b),
         listVersionTrees: b => listValidVersionTrees(b),
         validateVersionTree: (b, runtimeVersion) => validateVersionTree(b, runtimeVersion),
@@ -206,7 +239,7 @@ export function createRuntimeStartupHost(host: RuntimeStartupHostDeps) {
         // 只对 coalescer 内的调用点成立）。
         runtimeDiskSummary: b => runtimeDiskSummaryAsync(b),
         writeActivationIntent: (b, input) => {
-          writeActivationIntent(b, input)
+          writeActivationIntentSeam(b, input)
         },
         clearActivationJournal: b => clearActivationJournal(b),
         recordFailure: (b, failure) => {
@@ -237,7 +270,7 @@ export function createRuntimeStartupHost(host: RuntimeStartupHostDeps) {
   } => {
     let health: RuntimeMetadataHealth
     try {
-      health = detectRuntimeMetadataHealth(runtimeBaseDir, shellVersion)
+      health = detectMetadataHealth(runtimeBaseDir, shellVersion)
     } catch {
       return { metadataHealth: 'unknown', metadataComponents: [], canRecoverMetadata: false }
     }
@@ -289,7 +322,7 @@ export function createRuntimeStartupHost(host: RuntimeStartupHostDeps) {
       effectivePhase === 'error'
     // The failure ledger is read outside the snapshot try: a summary failure still
     // projects the unknown material, and a snapshot read can never mask it.
-    const failures = runtimeFailureSummary(runtimeBaseDir)
+    const failures = runtimeFailureSummary(runtimeBaseDir, { readOnly: !runtimeManagementSupported })
     const failureError =
       failures.kind === 'unknown' ? sanitizeErrorText(failures.detail ?? 'runtime failures 元数据不可读') : null
     let snapshotProjection: Parameters<typeof runtimeInstance.setLifecycle>[0]
@@ -368,12 +401,9 @@ export function createRuntimeStartupHost(host: RuntimeStartupHostDeps) {
     })
   }
 
-  let gateRevision = 0
-  const setRuntimeGate = (blocked: boolean, reason: string | null = null) => {
-    gateRevision += 1
-    hostState.startBlocked = blocked
-    hostState.startBlockedReason = blocked ? (reason ?? 'dsh 运行时尚未通过安全确认') : ''
-    plane.refreshLocalExposure()
+  // Compatibility wrapper: the LocalStartupGate owns the revision and structured block.
+  const setRuntimeGate = (blocked: boolean, reason: string | null = null, meta: StartupGateMeta = {}) => {
+    activeGate().set(blocked, reason, meta)
   }
 
   const probesPassed = (probes: Awaited<ReturnType<typeof runRuntimeActivationProbes>>) =>
@@ -397,7 +427,7 @@ export function createRuntimeStartupHost(host: RuntimeStartupHostDeps) {
     hostState.transactionWorkspace = workspace
     hostState.internalStart = true
     try {
-      await plane.startLocal()
+      await plane.startLocal({ fromRuntime: true })
     } finally {
       hostState.internalStart = false
     }
@@ -514,6 +544,16 @@ export function createRuntimeStartupHost(host: RuntimeStartupHostDeps) {
     }
   }
 
+  // Replace stale recovery facts as soon as the restore finishes, even if a
+  // subsequent probe fails or the selection metadata still needs user action.
+  const resumeStartupRestore = async () => {
+    const restored = await completeInterruptedRestore(runtimeBaseDir, localDshHome)
+    if (restored === 'complete' || restored === 'none') {
+      runtimeInstance.setLifecycle({ restoreOutcome: restored, canRetryRestore: false })
+    }
+    return restored
+  }
+
   const buildStartupDeps = (): StartupDeps => {
     if (bundledVersion === null || !isSafeVersion(bundledVersion)) {
       throw new Error('无法确认内建 dsh 运行时版本')
@@ -527,9 +567,9 @@ export function createRuntimeStartupHost(host: RuntimeStartupHostDeps) {
       probeExpectedNames: () => activationProbeNamesForDomains(plane.seededProbeDomains()),
       cleanupStaleInstalls: () => cleanupStaleInstalls(runtimeBaseDir),
       evict: () => evictVersions(runtimeBaseDir),
-      completeInterruptedRestore: () => completeInterruptedRestore(runtimeBaseDir, localDshHome),
+      completeInterruptedRestore: resumeStartupRestore,
       readOverrideState: () => readOverrideState(runtimeBaseDir),
-      writeOverride: record => writeOverride(runtimeBaseDir, record),
+      writeOverride: record => writeOverrideSeam(runtimeBaseDir, record),
       deleteOverride: () => deleteOverride(runtimeBaseDir),
       readCurrentPointerState: () => readCurrentPointerState(runtimeBaseDir),
       readActivationJournal: () => readActivationJournalState(runtimeBaseDir),
@@ -614,7 +654,14 @@ export function createRuntimeStartupHost(host: RuntimeStartupHostDeps) {
     targetVersion: string | null,
     targetIsBuiltin: boolean,
     sourceVersion: string | null,
-    gateGuard?: () => { blocked: boolean; reason: string; newer: boolean } | null,
+    gateGuard?: () => {
+      blocked: boolean
+      reason: string
+      newer: boolean
+      cause?: BlockCause
+      retryable?: boolean
+    } | null,
+    priorBlock?: { blocked: boolean; reason: string; cause?: BlockCause; retryable?: boolean },
   ) => {
     let blocked = outcome.runtimeBlocked
     let error = outcome.error
@@ -652,7 +699,41 @@ export function createRuntimeStartupHost(host: RuntimeStartupHostDeps) {
       error = guard.reason
     }
     const blockedReason = blocked ? (error ?? 'dsh 运行时恢复尚未完成') : null
-    if (!guard?.newer || (!guard.blocked && blocked)) setRuntimeGate(blocked, blockedReason)
+    // Apply-outcome retryability/cause truth table (B13-04/B14-01):
+    // incomplete=false; snapshot-failed=true; rolled-back→retryAction==='restore';
+    // failed→retryAction!==null; applied=false. cause=metadata for blocked/restore outcomes.
+    const outcomeRetryable =
+      outcome.restoreOutcome === 'incomplete'
+        ? false
+        : outcome.status === 'snapshot-failed'
+          ? true
+          : outcome.status === 'rolled-back'
+            ? outcome.retryAction === 'restore'
+            : outcome.status === 'failed'
+              ? outcome.retryAction !== null
+              : false
+    const outcomeCause: BlockCause =
+      outcome.runtimeBlocked ||
+      outcome.restoreOutcome === 'half' ||
+      outcome.restoreOutcome === 'incomplete' ||
+      outcome.retryAction === 'restore'
+        ? 'metadata'
+        : 'runtime-gate'
+    if (guard === null) {
+      // ① no guard (or !newer && !prior.blocked): publish the outcome truth table.
+      setRuntimeGate(blocked, blockedReason, { cause: outcomeCause, retryable: outcomeRetryable })
+    } else if (!guard.newer && guard.blocked) {
+      // ② prior block still current: keep its reason and carry the prior cause/retryable.
+      setRuntimeGate(true, guard.reason, {
+        cause: guard.cause ?? priorBlock?.cause ?? 'runtime-gate',
+        retryable: guard.retryable ?? priorBlock?.retryable ?? false,
+      })
+    } else if (guard.newer && guard.blocked) {
+      // ③ a newer block already owns the gate: never overwrite it from a stale rollback.
+    } else if (guard.newer && !guard.blocked && blocked) {
+      // ④ newer open gate: only a blocked outcome may close it (never reopen over a newer open gate).
+      setRuntimeGate(true, blockedReason, { cause: outcomeCause, retryable: outcomeRetryable })
+    }
     const override = readOverrideState(runtimeBaseDir)
     const shellFallback = targetIsBuiltin && override.kind === 'valid' && override.record.invalidatedAt != null
     await refreshRuntimeEvidence({
@@ -674,9 +755,7 @@ export function createRuntimeStartupHost(host: RuntimeStartupHostDeps) {
       restoreOutcome: outcome.restoreOutcome,
       snapshotError: outcome.status === 'snapshot-failed' ? error : null,
       canRetryApply: outcome.retryAction === 'apply',
-      canRetryRestore: outcome.retryAction === 'restore',
-      runtimeBlocked: blocked,
-      runtimeBlockedReason: blockedReason,
+      canRetryRestore: outcome.retryAction === 'restore' && outcome.restoreOutcome !== 'incomplete',
       swapAttempted: outcome.swapAttempted,
     })
   }
@@ -695,23 +774,18 @@ export function createRuntimeStartupHost(host: RuntimeStartupHostDeps) {
 
   const publishBlockedStartup = async (
     reason: string,
-    patch: Parameters<typeof runtimeInstance.setLifecycle>[0] = {},
+    patch: Parameters<typeof runtimeInstance.setLifecycle>[0],
+    meta: StartupGateMeta,
   ) => {
     const safeReason = sanitizeErrorText(reason)
-    setRuntimeGate(true, safeReason)
+    activeGate().block(safeReason, { cause: meta.cause ?? 'runtime-gate', retryable: meta.retryable === true })
     await refreshRuntimeEvidence({
       phase: 'failed',
       error: safeReason,
       canRetryApply: false,
       canRetryRestore: false,
-      runtimeBlocked: true,
-      runtimeBlockedReason: safeReason,
       ...patch,
     })
-  }
-
-  const metadataProbeError = (probes: Awaited<ReturnType<typeof runRuntimeActivationProbes>>): string => {
-    return metadataProbeFailureMessage(probes)
   }
 
   /** Execute inside hostState.operation + writerFence; the public gate stays closed
@@ -723,19 +797,31 @@ export function createRuntimeStartupHost(host: RuntimeStartupHostDeps) {
     markerRescueConfirmed: boolean,
   ): Promise<boolean> => {
     if (bundledVersion === null || !isSafeVersion(bundledVersion)) {
-      await publishBlockedStartup('无法确认内建 dsh 运行时版本；拒绝恢复元数据')
+      await publishBlockedStartup(
+        '无法确认内建 dsh 运行时版本；拒绝恢复元数据',
+        {},
+        { cause: 'metadata', retryable: false },
+      )
       return false
     }
-    const initialHealth = detectRuntimeMetadataHealth(runtimeBaseDir, shellVersion)
+    const initialHealth = detectMetadataHealth(runtimeBaseDir, shellVersion)
     if (initialHealth.status !== expectedStatus) {
-      await publishBlockedStartup('元数据恢复状态已变更；必须重新确认后才能继续')
+      await publishBlockedStartup(
+        '元数据恢复状态已变更；必须重新确认后才能继续',
+        {},
+        { cause: 'metadata', retryable: false },
+      )
       return false
     }
     if (initialHealth.status === 'recovery-marker-corrupt' && !markerRescueConfirmed) {
-      await publishBlockedStartup('元数据恢复标记已损坏；自动续作已停止，必须由用户显式确认二阶恢复')
+      await publishBlockedStartup(
+        '元数据恢复标记已损坏；自动续作已停止，必须由用户显式确认二阶恢复',
+        {},
+        { cause: 'metadata', retryable: false },
+      )
       return false
     }
-    setRuntimeGate(true, '正在保留 DSH_HOME 与元数据证据，并恢复内建 dsh')
+    setRuntimeGate(true, '正在保留 DSH_HOME 与元数据证据，并恢复内建 dsh', { cause: 'metadata', retryable: false })
     await refreshRuntimeEvidence({
       phase: 'applying',
       error: null,
@@ -743,8 +829,6 @@ export function createRuntimeStartupHost(host: RuntimeStartupHostDeps) {
       canRetryApply: false,
       canRetryRestore: false,
       canRecoverMetadata: false,
-      runtimeBlocked: true,
-      runtimeBlockedReason: '正在保留 DSH_HOME 与元数据证据，并恢复内建 dsh',
     })
     try {
       const recoveryOptions = {
@@ -753,17 +837,21 @@ export function createRuntimeStartupHost(host: RuntimeStartupHostDeps) {
         builtinVersion: bundledVersion,
         shellVersion: shellVersion,
         stopHost: () => plane.stopLocal(),
-        completeRestore: () => completeInterruptedRestore(runtimeBaseDir, localDshHome),
+        completeRestore: resumeStartupRestore,
         probeBuiltin: async () => {
           const probes = await startAndProbeRuntime(bundledVersion, true, signal)
           return probesPassed(probes)
             ? { ok: true as const }
-            : { ok: false as const, error: metadataProbeError(probes) }
+            : { ok: false as const, error: metadataProbeFailureMessage(probes) }
         },
       }
-      const health = detectRuntimeMetadataHealth(runtimeBaseDir, shellVersion)
+      const health = detectMetadataHealth(runtimeBaseDir, shellVersion)
       if (health.status !== expectedStatus) {
-        await publishBlockedStartup('元数据恢复状态在执行前发生变化；本地实例继续隔离')
+        await publishBlockedStartup(
+          '元数据恢复状态在执行前发生变化；本地实例继续隔离',
+          {},
+          { cause: 'metadata', retryable: false },
+        )
         return false
       }
       const result =
@@ -784,72 +872,84 @@ export function createRuntimeStartupHost(host: RuntimeStartupHostDeps) {
           canRetryApply: false,
           canRetryRestore: false,
           canRecoverMetadata: false,
-          runtimeBlocked: false,
-          runtimeBlockedReason: null,
         })
         return true
       }
       if (result.status === 'restore-blocked') {
+        const half = result.restoreOutcome === 'half'
         await publishBlockedStartup(
-          result.restoreOutcome === 'half'
-            ? '数据恢复只完成一部分；已保留现场，必须先重试恢复'
-            : '数据恢复未完成；已保留现场，必须先重试恢复',
+          half ? '数据恢复只完成一部分；已保留现场，必须先重试恢复' : '数据恢复未完成；已保留现场，必须先重试恢复',
           {
             restoreOutcome: result.restoreOutcome,
-            canRetryRestore: true,
+            canRetryRestore: half,
             canRecoverMetadata: false,
           },
+          { cause: 'metadata', retryable: half },
         )
         return false
       }
       if (result.status === 'probe-failed') {
-        await publishBlockedStartup(result.error, {
-          restoreOutcome: result.restoreOutcome,
-          canRecoverMetadata: true,
-        })
+        await publishBlockedStartup(
+          result.error,
+          {
+            restoreOutcome: result.restoreOutcome,
+            canRecoverMetadata: true,
+          },
+          { cause: 'metadata', retryable: true },
+        )
         return false
       }
       // A user/startup eligibility re-read guarantees an unfinished transaction: a
       // no-op/finalized result means authority changed — never open exposure without
       // a fresh probe.
-      await publishBlockedStartup('元数据恢复状态已变更；未经新的内建运行时探针，本地实例继续隔离')
+      await publishBlockedStartup(
+        '元数据恢复状态已变更；未经新的内建运行时探针，本地实例继续隔离',
+        {},
+        { cause: 'metadata', retryable: false },
+      )
       return false
     } catch (error) {
       await plane.stopLocal().catch(() => undefined)
-      await publishBlockedStartup(`元数据恢复失败：${describeError(error)}`)
+      await publishBlockedStartup(`元数据恢复失败：${describeError(error)}`, {}, { cause: 'metadata', retryable: true })
       return false
     }
   }
 
-  /** Probe an explicit env tree without reading, archiving, or changing dormant
-   *  selection metadata; restore completion is the only permitted adjacent op. */
-  const runEnvOverrideStartup = async (signal: AbortSignal): Promise<void> => {
+  /** Env and read-only hosts may finish a restore and probe the selected tree,
+   * but cannot replay a managed activation or mutate dormant selection metadata. */
+  const runUnmanagedStartup = async (signal: AbortSignal): Promise<void> => {
     try {
       await plane.stopLocal()
-      const restored = await completeInterruptedRestore(runtimeBaseDir, localDshHome)
+      const restored = await resumeStartupRestore()
       if (restored === 'half' || restored === 'incomplete') {
-        await publishBlockedStartup('数据恢复未完成（现场已保留），请重试恢复', {
-          restoreOutcome: restored,
-          canRetryRestore: true,
-        })
+        const half = restored === 'half'
+        await publishBlockedStartup(
+          '数据恢复未完成（现场已保留），请重试恢复',
+          {
+            restoreOutcome: restored,
+            canRetryRestore: half,
+          },
+          { cause: 'metadata', retryable: half },
+        )
         return
       }
       const current = await startAndProbeCurrent(signal)
-      if (current.active.source !== 'env' || !probesPassed(current.probes)) {
-        throw new Error(probeFailureMessage('env runtime compatibility probes failed', current.probes))
+      if ((envOverrideActive && current.active.source !== 'env') || !probesPassed(current.probes)) {
+        const label = envOverrideActive
+          ? 'env runtime compatibility probes failed'
+          : 'runtime compatibility probes failed'
+        throw new Error(probeFailureMessage(label, current.probes))
       }
       setRuntimeGate(false)
       await refreshRuntimeEvidence({
         phase: 'idle',
         error: null,
-        runtimeBlocked: false,
-        runtimeBlockedReason: null,
         canRetryApply: false,
         canRetryRestore: false,
       })
     } catch (error) {
       await plane.stopLocal().catch(() => undefined)
-      await publishBlockedStartup(describeError(error))
+      await publishBlockedStartup(describeError(error), {}, { cause: 'runtime-gate', retryable: true })
     }
   }
 
@@ -858,7 +958,31 @@ export function createRuntimeStartupHost(host: RuntimeStartupHostDeps) {
     let operationLease: OperationLease | null = null
     const operation = (async (): Promise<StartupResult | null> => {
       hostState.operationAbort = new AbortController()
-      setRuntimeGate(true, '正在确认 dsh 运行时与数据恢复状态')
+      const phaseBefore = runtimeInstance.getState().phase
+      if (phaseBefore === 'checking' || phaseBefore === 'downloading' || phaseBefore === 'installing') {
+        // G-01 busy phases: the check/install owner drives completion; this attempt
+        // leaves a structured pending block instead of silently returning after
+        // closing the gate, and the next trigger/ensure retries.
+        setRuntimeGate(true, 'dsh 运行时正在执行安装或检查；完成后再启动本地实例', {
+          cause: 'runtime-gate',
+          retryable: true,
+        })
+        return null
+      }
+      // G-01 reopen: failed/rollback/applied/snapshot-failed/available/pending/error
+      // may only reach the successful idle/applied states through a legal applying edge.
+      if (
+        phaseBefore === 'failed' ||
+        phaseBefore === 'rollback' ||
+        phaseBefore === 'applied' ||
+        phaseBefore === 'snapshot-failed' ||
+        phaseBefore === 'available' ||
+        phaseBefore === 'pending' ||
+        phaseBefore === 'error'
+      ) {
+        runtimeInstance.setLifecycle({ phase: 'applying', error: null })
+      }
+      activeGate().markInProgress('正在确认 dsh 运行时与数据恢复状态')
       operationLease = await writerFence.acquire('runtime:startup', hostState.operationAbort.signal)
 
       // Reset candidate uptime before probing. Read-only hosts cannot promote candidates
@@ -866,24 +990,44 @@ export function createRuntimeStartupHost(host: RuntimeStartupHostDeps) {
       if (runtimeManagementSupported) resetCandidateHealthWindow(runtimeBaseDir)
 
       if (runtimeBootstrapFailure !== null) {
-        await publishBlockedStartup(runtimeBootstrapFailure)
+        const metadataFailure = /元数据|版本|清单|manifest/.test(runtimeBootstrapFailure)
+        await publishBlockedStartup(
+          runtimeBootstrapFailure,
+          {},
+          {
+            cause: metadataFailure ? 'metadata' : 'runtime-gate',
+            retryable: false,
+          },
+        )
         return null
       }
       if (!plane.localWritersQuiescent()) {
-        await publishBlockedStartup('无法确认旧 dsh 写进程已完全回收；为保护 DSH_HOME，已阻止本地实例启动与版本切换')
+        await publishBlockedStartup(
+          '无法确认旧 dsh 写进程已完全回收；为保护 DSH_HOME，已阻止本地实例启动与版本切换',
+          {},
+          { cause: 'writer-quiescence', retryable: true },
+        )
         return null
       }
 
       let metadataHealth: RuntimeMetadataHealth
       try {
-        metadataHealth = detectRuntimeMetadataHealth(runtimeBaseDir, shellVersion)
+        metadataHealth = detectMetadataHealth(runtimeBaseDir, shellVersion)
       } catch (error) {
-        await publishBlockedStartup(`无法检查 dsh 运行时选择元数据：${describeError(error)}`)
+        await publishBlockedStartup(
+          `无法检查 dsh 运行时选择元数据：${describeError(error)}`,
+          {},
+          { cause: 'runtime-gate', retryable: true },
+        )
         return null
       }
       if (metadataHealth.status === 'recovery-in-progress') {
         if (!runtimeManagementSupported || envOverrideActive) {
-          await publishBlockedStartup('元数据恢复事务未完成；当前平台或 env 运行时不允许续作管理事务')
+          await publishBlockedStartup(
+            '元数据恢复事务未完成；当前平台或 env 运行时不允许续作管理事务',
+            {},
+            { cause: 'metadata', retryable: false },
+          )
           return null
         }
         await executeMetadataRecovery(hostState.operationAbort.signal, 'recovery-in-progress', false)
@@ -893,7 +1037,7 @@ export function createRuntimeStartupHost(host: RuntimeStartupHostDeps) {
       // current/override/journal bytes remain untouched evidence; only an
       // independently authoritative restore may finish first.
       if (shouldProbeEnvWithDormantCorruptSelection(metadataHealth.status, envOverrideActive)) {
-        await runEnvOverrideStartup(hostState.operationAbort.signal)
+        await runUnmanagedStartup(hostState.operationAbort.signal)
         return null
       }
       if (metadataHealth.status === 'selection-corrupt') {
@@ -901,21 +1045,30 @@ export function createRuntimeStartupHost(host: RuntimeStartupHostDeps) {
         // retry it first so the stash never captures a half restore.
         if (restoreMarkerAuthorityStatus(runtimeBaseDir) !== 'missing') {
           await plane.stopLocal()
-          const restored = await completeInterruptedRestore(runtimeBaseDir, localDshHome)
+          const restored = await resumeStartupRestore()
           if (restored === 'half' || restored === 'incomplete') {
-            await publishBlockedStartup('数据恢复未完成；必须先重试恢复，再处理运行时元数据', {
-              restoreOutcome: restored,
-              canRetryRestore: true,
-              canRecoverMetadata: false,
-            })
+            const half = restored === 'half'
+            await publishBlockedStartup(
+              '数据恢复未完成；必须先重试恢复，再处理运行时元数据',
+              {
+                restoreOutcome: restored,
+                canRetryRestore: half,
+                canRecoverMetadata: false,
+              },
+              { cause: 'metadata', retryable: half },
+            )
             return null
           }
-          metadataHealth = detectRuntimeMetadataHealth(runtimeBaseDir, shellVersion)
+          metadataHealth = detectMetadataHealth(runtimeBaseDir, shellVersion)
         }
         if (metadataHealth.status === 'selection-corrupt') {
-          await publishBlockedStartup('运行时选择元数据损坏；已保留证据并等待用户确认“保留数据并恢复内建”', {
-            canRecoverMetadata: runtimeManagementSupported && !envOverrideActive,
-          })
+          await publishBlockedStartup(
+            '运行时选择元数据损坏；已保留证据并等待用户确认“保留数据并恢复内建”',
+            {
+              canRecoverMetadata: runtimeManagementSupported && !envOverrideActive,
+            },
+            { cause: 'metadata', retryable: false },
+          )
           return null
         }
       }
@@ -924,16 +1077,21 @@ export function createRuntimeStartupHost(host: RuntimeStartupHostDeps) {
         // second-order metadata recovery so the new stash never captures a half restore.
         if (restoreMarkerAuthorityStatus(runtimeBaseDir) !== 'missing') {
           await plane.stopLocal()
-          const restored = await completeInterruptedRestore(runtimeBaseDir, localDshHome)
+          const restored = await resumeStartupRestore()
           if (restored === 'half' || restored === 'incomplete') {
-            await publishBlockedStartup('数据恢复未完成；必须先重试恢复，再处理损坏的元数据恢复标记', {
-              restoreOutcome: restored,
-              canRetryRestore: true,
-              canRecoverMetadata: false,
-            })
+            const half = restored === 'half'
+            await publishBlockedStartup(
+              '数据恢复未完成；必须先重试恢复，再处理损坏的元数据恢复标记',
+              {
+                restoreOutcome: restored,
+                canRetryRestore: half,
+                canRecoverMetadata: false,
+              },
+              { cause: 'metadata', retryable: half },
+            )
             return null
           }
-          metadataHealth = detectRuntimeMetadataHealth(runtimeBaseDir, shellVersion)
+          metadataHealth = detectMetadataHealth(runtimeBaseDir, shellVersion)
         }
         if (metadataHealth.status === 'recovery-marker-corrupt') {
           const capability = inspectCorruptMetadataRecoveryMarker(runtimeBaseDir)
@@ -942,57 +1100,60 @@ export function createRuntimeStartupHost(host: RuntimeStartupHostDeps) {
               ? '元数据恢复标记损坏；已保留现场并等待用户确认二阶恢复'
               : '元数据恢复标记不是可安全归档的普通文件；已保留现场并拒绝自动修复',
             { canRecoverMetadata: capability.recoverable && runtimeManagementSupported && !envOverrideActive },
+            { cause: 'metadata', retryable: false },
           )
           return null
         }
       }
-      if (runtimeBootstrapFailure !== null && !bootstrapMetadataCorrupt) {
-        const restored = await completeInterruptedRestore(runtimeBaseDir, localDshHome)
-        if (restored === 'half' || restored === 'incomplete') {
-          await publishBlockedStartup('数据恢复未完成（现场已保留），请重试恢复', {
-            restoreOutcome: restored,
-            canRetryRestore: true,
-          })
-          return null
-        }
-        await publishBlockedStartup(runtimeBootstrapFailure)
-        return null
-      }
-      if (!runtimeManagementSupported) {
-        try {
-          const restored = await completeInterruptedRestore(runtimeBaseDir, localDshHome)
-          if (restored === 'half' || restored === 'incomplete') {
-            await publishBlockedStartup('未完成的数据恢复仍需人工重试；Windows 运行时版本管理保持只读', {
-              restoreOutcome: restored,
-              canRetryRestore: true,
-            })
-            return null
-          }
-          const current = await startAndProbeCurrent(hostState.operationAbort.signal)
-          if (!probesPassed(current.probes))
-            throw new Error(probeFailureMessage('runtime compatibility probes failed', current.probes))
-          setRuntimeGate(false)
-          await refreshRuntimeEvidence({
-            phase: 'idle',
-            error: null,
-            runtimeBlocked: false,
-            runtimeBlockedReason: null,
-            canRetryApply: false,
-            canRetryRestore: false,
-          })
-        } catch (error) {
-          await plane.stopLocal().catch(() => undefined)
-          await publishBlockedStartup(describeError(error))
-        }
+      if (!runtimeManagementSupported || envOverrideActive) {
+        await runUnmanagedStartup(hostState.operationAbort.signal)
         return null
       }
 
-      // An explicit env workspace is independent of the builtin and selection
-      // metadata: it still waits for writer quiescence and completes a
-      // crash-interrupted restore, but never reads or mutates dormant state first.
-      if (envOverrideActive) {
-        await runEnvOverrideStartup(hostState.operationAbort.signal)
-        return null
+      // G-02 shell-version invalidation transaction: assembly is read-only; the
+      // transaction writes only here, after writerFence + writer-quiescence proof and
+      // before the live snapshots below are read (env override already returned).
+      const overrideForInvalidation = readOverrideState(runtimeBaseDir)
+      const pointerForInvalidation = readCurrentPointerState(runtimeBaseDir)
+      const mismatchForInvalidation =
+        overrideForInvalidation.kind === 'valid' &&
+        overrideForInvalidation.record.invalidatedAt == null &&
+        overrideForInvalidation.record.shellVersion !== shellVersion
+      const strandedForInvalidation =
+        overrideForInvalidation.kind === 'valid' &&
+        overrideForInvalidation.record.invalidatedAt != null &&
+        pointerForInvalidation.kind === 'valid' &&
+        readActivationJournalState(runtimeBaseDir).kind === 'missing'
+      if (mismatchForInvalidation || strandedForInvalidation) {
+        if (bundledVersion === null || !isSafeVersion(bundledVersion)) {
+          await publishBlockedStartup(
+            '无法确认内建 dsh 运行时版本；拒绝执行 shell 更新回落',
+            {},
+            { cause: 'metadata', retryable: false },
+          )
+          return null
+        }
+        try {
+          writeActivationIntentSeam(runtimeBaseDir, {
+            targetVersion: bundledVersion,
+            targetIsBuiltin: true,
+            manualRollback: false,
+            intentKind: 'shell-invalidation',
+          })
+          if (overrideForInvalidation.kind === 'valid' && overrideForInvalidation.record.invalidatedAt == null) {
+            writeOverrideSeam(
+              runtimeBaseDir,
+              invalidate(overrideForInvalidation.record, `shell updated to ${shellVersion}`),
+            )
+          }
+        } catch (error) {
+          await publishBlockedStartup(
+            `无法持久化 shell 更新回落事务：${describeError(error)}`,
+            {},
+            { cause: 'runtime-gate', retryable: true },
+          )
+          return null
+        }
       }
 
       const journalBefore = readActivationJournalState(runtimeBaseDir)
@@ -1002,35 +1163,31 @@ export function createRuntimeStartupHost(host: RuntimeStartupHostDeps) {
       // old-shell override never resolves a target here (matches the core decision).
       const pendingBefore =
         overrideBefore.kind === 'valid' ? effectivePending(overrideBefore.record, shellVersion) : null
-      // Env is authoritative over dormant selection metadata: reading corrupt
-      // current/override facts here would make the safe env path unreachable.
-      let sourceFacts: ReturnType<typeof readActivationFacts> | null = null
-      if (!envOverrideActive) {
-        try {
-          sourceFacts = readActivationFacts()
-        } catch (error) {
-          await publishBlockedStartup(describeError(error))
-          return null
-        }
+      let sourceFacts: ReturnType<typeof readActivationFacts>
+      try {
+        sourceFacts = readActivationFacts()
+      } catch (error) {
+        await publishBlockedStartup(describeError(error), {}, { cause: 'metadata', retryable: false })
+        return null
       }
 
       // Stop unconditionally: restart backoff can own a future spawn even with no
       // live child, and stopLocal cancels it before any snapshot/restore touches DSH_HOME.
       await plane.stopLocal()
       if (
-        !envOverrideActive &&
-        (intentBefore !== null || pendingBefore !== null || restoreMarkerAuthorityStatus(runtimeBaseDir) !== 'missing')
+        intentBefore !== null ||
+        pendingBefore !== null ||
+        restoreMarkerAuthorityStatus(runtimeBaseDir) !== 'missing'
       ) {
         await refreshRuntimeEvidence({
           phase: 'applying',
           error: null,
           targetVersion: intentBefore?.targetVersion ?? pendingBefore,
-          sourceVersion: sourceFacts?.sourceVersion ?? null,
+          sourceVersion: sourceFacts.sourceVersion,
           canRetryApply: false,
           canRetryRestore: false,
-          runtimeBlocked: true,
-          runtimeBlockedReason: '正在执行 dsh 运行时激活或数据恢复事务',
         })
+        setRuntimeGate(true, '正在执行 dsh 运行时激活或数据恢复事务', { cause: 'metadata', retryable: false })
       }
 
       const deps = buildStartupDeps()
@@ -1041,7 +1198,7 @@ export function createRuntimeStartupHost(host: RuntimeStartupHostDeps) {
       const durableSource =
         durableJournal.kind === 'valid' && durableJournal.journal.sourceVersion !== null
           ? durableJournal.journal.sourceVersion
-          : (sourceFacts?.sourceVersion ?? null)
+          : sourceFacts.sourceVersion
 
       if (result.applyOutcome !== null) {
         await publishApplyOutcome(result.applyOutcome, outcomeTarget, targetIsBuiltin, durableSource)
@@ -1049,29 +1206,38 @@ export function createRuntimeStartupHost(host: RuntimeStartupHostDeps) {
       }
 
       if (result.blockedReason === 'restore-half' || result.blockedReason === 'restore-incomplete') {
+        const half = result.restored === 'half'
         await publishBlockedStartup(
           result.blockedReason === 'restore-half'
             ? '数据恢复失败（现场已保留），请重试恢复'
             : '数据恢复未完成（现场已保留），请重试恢复',
           {
             restoreOutcome: result.restored === 'half' ? 'half' : 'incomplete',
-            canRetryRestore: true,
+            canRetryRestore: half,
           },
+          { cause: 'metadata', retryable: half },
         )
         return result
       }
 
       // FATAL metadata-corruption set — single source shared with the gateway boundary.
-      const hardBlockedReasons = new Set<string>(FATAL_STARTUP_BLOCK_REASONS)
-      if (result.blockedReason !== null && hardBlockedReasons.has(result.blockedReason)) {
-        await publishBlockedStartup(`运行时恢复元数据异常（${result.blockedReason}）；拒绝启动以保护 DSH_HOME`)
+      if (result.blockedReason !== null && FATAL_STARTUP_BLOCK_REASON_SET.has(result.blockedReason)) {
+        await publishBlockedStartup(
+          `运行时恢复元数据异常（${result.blockedReason}）；拒绝启动以保护 DSH_HOME`,
+          {},
+          { cause: 'metadata', retryable: false },
+        )
         return result
       }
       if (result.blockedReason === 'swap-attempted') {
-        await publishBlockedStartup('上次运行时指针切换未完成；请显式重试应用', {
-          canRetryApply: true,
-          swapAttempted: true,
-        })
+        await publishBlockedStartup(
+          '上次运行时指针切换未完成；请显式重试应用',
+          {
+            canRetryApply: true,
+            swapAttempted: true,
+          },
+          { cause: 'metadata', retryable: true },
+        )
         return result
       }
 
@@ -1092,8 +1258,6 @@ export function createRuntimeStartupHost(host: RuntimeStartupHostDeps) {
               : null,
           canRetryApply: result.blockedReason === 'snapshot-failed',
           canRetryRestore: false,
-          runtimeBlocked: false,
-          runtimeBlockedReason: null,
           snapshotError: result.blockedReason === 'snapshot-failed' ? overrideSnapshotDiagnostic('快照失败') : null,
         })
       } catch (error) {
@@ -1106,17 +1270,29 @@ export function createRuntimeStartupHost(host: RuntimeStartupHostDeps) {
             await publishApplyOutcome(rollbackOutcome, monitoring.targetVersion, false, monitoring.sourceVersion)
             return result
           } catch (rollbackError) {
-            await publishBlockedStartup(`运行时探针失败且自动回退未完成：${describeError(rollbackError)}`)
+            await publishBlockedStartup(
+              `运行时探针失败且自动回退未完成：${describeError(rollbackError)}`,
+              {},
+              { cause: 'metadata', retryable: true },
+            )
             return result
           }
         }
-        await publishBlockedStartup(describeError(error))
+        await publishBlockedStartup(describeError(error), {}, { cause: 'runtime-gate', retryable: true })
       }
       return result
     })()
       .catch(async error => {
         await plane.stopLocal().catch(() => undefined)
-        await publishBlockedStartup(describeError(error))
+        const writerFailure = (error as { code?: unknown } | null)?.code === 'dsh_writer_quiescence_unknown'
+        await publishBlockedStartup(
+          describeError(error),
+          {},
+          {
+            cause: writerFailure ? 'writer-quiescence' : 'runtime-gate',
+            retryable: true,
+          },
+        )
         return null
       })
       .finally(() => {
@@ -1126,40 +1302,66 @@ export function createRuntimeStartupHost(host: RuntimeStartupHostDeps) {
         hostState.operationAbort = null
         hostState.operation = null
         scheduleMaintenance(true)
+        startupGate?.noteHostOperationIdle()
       })
     hostState.operation = operation
     return operation
   }
 
-  const runRestartExhaustedRollback = (): Promise<StartupResult | null> | null => {
+  const runRestartExhaustedRollbackNow = (): Promise<StartupResult | null> | null => {
     if (isQuitting() || hostState.operation !== null || envOverrideActive || !runtimeManagementSupported) return null
     let operationLease: OperationLease | null = null
     let rollbackBegun = false
-    const priorBlock = { blocked: hostState.startBlocked, reason: hostState.startBlockedReason }
+    let rollbackDeferred = false
+    const priorBlock = {
+      blocked: hostState.startBlocked,
+      reason: hostState.startBlockedReason,
+      cause: hostState.startBlockedCause ?? ('runtime-gate' as BlockCause),
+      retryable: hostState.startBlockedRetryable === true,
+    }
     const operation = (async (): Promise<StartupResult | null> => {
       hostState.operationAbort = new AbortController()
       const rollbackReason = 'dsh 运行时连续重启失败，正在自动回退'
-      setRuntimeGate(true, rollbackReason)
-      const rollbackGateRevision = gateRevision
+      setRuntimeGate(true, rollbackReason, { cause: 'metadata', retryable: false })
+      const rollbackGateRevision = activeGate().revision
       operationLease = await writerFence.acquire('runtime:restart-exhausted', hostState.operationAbort.signal)
       // An install may have queued nextIntent while this transaction waited.
       const active = resolveActiveRuntime(runtimeBaseDir, builtinDshWorkspace)
       if (!plane.localWritersQuiescent()) {
-        await publishBlockedStartup('managed dsh writer ownership could not be proven quiescent')
+        // Keep the unique restart-exhausted request pending for the next writer edge/startup.
+        activeGate().queueRollback(true)
+        rollbackDeferred = true
+        await publishBlockedStartup(
+          'managed dsh writer ownership could not be proven quiescent',
+          {},
+          { cause: 'writer-quiescence', retryable: true },
+        )
         return null
       }
       if (active.path === null) {
-        await publishBlockedStartup(active.blockedReason ?? 'dsh workspace not found')
+        await publishBlockedStartup(
+          active.blockedReason ?? 'dsh workspace not found',
+          {},
+          { cause: 'metadata', retryable: false },
+        )
         return null
       }
       const journalState = readActivationJournalState(runtimeBaseDir)
       if (journalState.kind === 'corrupt') {
-        await publishBlockedStartup('dsh runtime activation journal is corrupt')
+        await publishBlockedStartup(
+          'dsh runtime activation journal is corrupt',
+          {},
+          { cause: 'metadata', retryable: false },
+        )
         return null
       }
       const failedVersion = active.source === 'user' ? active.version : null
       if (failedVersion === null) {
-        if (gateRevision === rollbackGateRevision) setRuntimeGate(priorBlock.blocked, priorBlock.reason)
+        if (activeGate().revision === rollbackGateRevision)
+          activeGate().set(priorBlock.blocked, priorBlock.reason, {
+            cause: priorBlock.cause,
+            retryable: priorBlock.retryable,
+          })
         return null
       }
       const plan = planRestartExhaustedRollback({
@@ -1169,7 +1371,11 @@ export function createRuntimeStartupHost(host: RuntimeStartupHostDeps) {
         journalState,
       })
       if (plan.status === 'not-triggered') {
-        await publishBlockedStartup(`restart-exhausted 回退无法确认：${plan.reason}`)
+        await publishBlockedStartup(
+          `restart-exhausted 回退无法确认：${plan.reason}`,
+          {},
+          { cause: 'metadata', retryable: false },
+        )
         return null
       }
       if (plan.status === 'planned') {
@@ -1188,8 +1394,6 @@ export function createRuntimeStartupHost(host: RuntimeStartupHostDeps) {
         error: 'dsh 运行时连续重启失败，正在自动回退',
         targetVersion: failedVersion,
         rollbackTarget,
-        runtimeBlocked: true,
-        runtimeBlockedReason: 'dsh 运行时连续重启失败，正在自动回退',
         canRetryApply: false,
         canRetryRestore: false,
       })
@@ -1198,17 +1402,31 @@ export function createRuntimeStartupHost(host: RuntimeStartupHostDeps) {
       if (result.applyOutcome === null) {
         await publishBlockedStartup(
           `restart-exhausted 回退未完成${result.blockedReason === null ? '' : `：${result.blockedReason}`}`,
+          {},
+          {
+            cause: 'metadata',
+            retryable: result.blockedReason === null || !FATAL_STARTUP_BLOCK_REASON_SET.has(result.blockedReason),
+          },
         )
         return result
       }
-      await publishApplyOutcome(result.applyOutcome, failedVersion, false, sourceVersion, () =>
-        rollbackGateGuard(priorBlock, hostState, gateRevision !== rollbackGateRevision),
+      await publishApplyOutcome(
+        result.applyOutcome,
+        failedVersion,
+        false,
+        sourceVersion,
+        () => rollbackGateGuard(priorBlock, hostState, activeGate().revision !== rollbackGateRevision),
+        priorBlock,
       )
       return result
     })()
       .catch(async error => {
         await plane.stopLocal().catch(() => undefined)
-        await publishBlockedStartup(`restart-exhausted 回退失败：${describeError(error)}`)
+        await publishBlockedStartup(
+          `restart-exhausted 回退失败：${describeError(error)}`,
+          {},
+          { cause: 'metadata', retryable: true },
+        )
         return null
       })
       .finally(() => {
@@ -1218,9 +1436,20 @@ export function createRuntimeStartupHost(host: RuntimeStartupHostDeps) {
         hostState.operationAbort = null
         hostState.operation = null
         scheduleMaintenance(rollbackBegun)
+        if (!rollbackDeferred) startupGate?.noteHostOperationIdle()
       })
     hostState.operation = operation
     return operation
+  }
+
+  /** G-06: queue the unique restart-exhausted request behind any in-flight operation. */
+  const runRestartExhaustedRollback = (): Promise<StartupResult | null> | null => {
+    if (isQuitting() || envOverrideActive || !runtimeManagementSupported) return null
+    if (hostState.operation !== null || (startupGate !== null && startupGate.startupInFlight())) {
+      startupGate?.queueRollback()
+      return null
+    }
+    return runRestartExhaustedRollbackNow()
   }
 
   const authoritativeMetadataRecoveryStatus = (): RecoverableMetadataStatus | null => {
@@ -1245,7 +1474,7 @@ export function createRuntimeStartupHost(host: RuntimeStartupHostDeps) {
     )
       return null
     try {
-      const health = detectRuntimeMetadataHealth(runtimeBaseDir, shellVersion)
+      const health = detectMetadataHealth(runtimeBaseDir, shellVersion)
       if (state.metadataHealth !== health.status) return null
       if (health.status === 'selection-corrupt' || health.status === 'recovery-in-progress') {
         return health.status
@@ -1284,7 +1513,11 @@ export function createRuntimeStartupHost(host: RuntimeStartupHostDeps) {
     })()
       .catch(async error => {
         await plane.stopLocal().catch(() => undefined)
-        await publishBlockedStartup(`元数据恢复事务失败：${describeError(error)}`)
+        await publishBlockedStartup(
+          `元数据恢复事务失败：${describeError(error)}`,
+          {},
+          { cause: 'metadata', retryable: true },
+        )
         return null
       })
       .finally(() => {
@@ -1294,6 +1527,7 @@ export function createRuntimeStartupHost(host: RuntimeStartupHostDeps) {
         hostState.operationAbort = null
         hostState.operation = null
         void runStorePruneIfNeeded()
+        startupGate?.noteHostOperationIdle()
       })
     hostState.operation = operation
     return operation
@@ -1357,13 +1591,38 @@ export function createRuntimeStartupHost(host: RuntimeStartupHostDeps) {
   }
   const disposeRuntimeTimers = createRuntimeTimers({
     runRuntimeCheck,
-    canPromote: () => !isQuitting() && hostState.operation === null && plane.localProcessAlive(),
+    canPromote: () =>
+      runtimeManagementSupported && !isQuitting() && hostState.operation === null && plane.localProcessAlive(),
     promote: () => promoteDueCandidates(runtimeBaseDir),
     onPromotionError: error =>
       console.error(`[${logTag}] known-good 晋升检查失败：`, sanitizeErrorText(describeError(error))),
   })
+
+  // G-04: the single startup gate is constructed last (it drives the host functions
+  // above through closures) and its projection mirrors into hostState + controller.
+  hostState.startBlockedCause = hostState.startBlockedCause ?? 'runtime-gate'
+  hostState.startBlockedRetryable = hostState.startBlockedRetryable === true
+  startupGate = new LocalStartupGate(
+    {
+      runStartup: () => runRuntimeStartup(),
+      runRollback: () => runRestartExhaustedRollbackNow(),
+      reproveLocalWriters: () => Promise.resolve(plane.reproveLocalWriters?.()),
+      isQuitting: () => isQuitting(),
+      onProjection: projection => {
+        hostState.startBlocked = projection.blocked
+        hostState.startBlockedReason = projection.blocked ? projection.reason : ''
+        hostState.startBlockedCause = projection.cause
+        hostState.startBlockedRetryable = projection.retryable
+        runtimeInstance.notifyChanged()
+        plane.refreshLocalExposure()
+      },
+      log: message => console.warn(`[${logTag}] ${message}`),
+    },
+    { blocked: hostState.startBlocked === true, reason: hostState.startBlockedReason },
+  )
   return {
     runtimeInstance,
+    startupGate,
     canStartLocal: () =>
       runtimeStartAllowed({
         ...hostState,
@@ -1380,13 +1639,23 @@ export function createRuntimeStartupHost(host: RuntimeStartupHostDeps) {
     runRestartExhaustedRollback,
     authoritativeMetadataRecoveryStatus,
     runUserMetadataRecovery,
+    /** G-07 ensure: only called by the control plane for retryable writer/runtime-gate blocks. */
+    ensureLocalStartable: () => activeGate().ensureStartupReady(),
+    /** Health/UI exposure blocker: gate reason first, then the controller's authority projection. */
+    localExposureBlockedReason: (): string | null => {
+      const gate = activeGate()
+      if (gate.blocked) return gate.reason
+      const state = runtimeInstance.getState()
+      return state.runtimeBlocked === true ? (state.runtimeBlockedReason ?? null) : null
+    },
     runtimeActionAllowed,
     runRuntimeCheck,
     dispose: () => {
-      setRuntimeGate(true, RUNTIME_ABORT_REASON)
+      setRuntimeGate(true, RUNTIME_ABORT_REASON, { cause: 'other', retryable: false })
       hostState.operationAbort?.abort(new Error(RUNTIME_ABORT_REASON))
       exposure.dispose()
       disposeRuntimeTimers()
+      startupGate?.dispose()
     },
     readApplyNowGateInput,
     selectedJournalIntent,

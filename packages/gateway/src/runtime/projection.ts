@@ -109,6 +109,9 @@ export function createRuntimeStatusProjection(deps: RuntimeStatusProjectionDeps)
     getStartOutcome,
     getInstallProgress,
   } = deps
+  // Captured before the win32 early-return branch narrows `platform`; the read
+  // consumers below still take the injected platform's read-only decision.
+  const readOnlyPlatform = platform === 'win32'
 
   async function status(): Promise<GatewayRuntimeStatus> {
     writeFence.assertManagerReadable()
@@ -154,7 +157,7 @@ export function createRuntimeStatusProjection(deps: RuntimeStatusProjectionDeps)
         canRecoverMetadata: metadata.canRecoverMetadata,
       }
     }
-    const overrideState = readOverrideState(baseDir)
+    const overrideState = readOverrideState(baseDir, { readOnly: readOnlyPlatform })
     const pointerState = readCurrentPointerState(baseDir)
     const override = overrideState.kind === 'valid' ? overrideState.record : null
     const pointer = pointerState.kind === 'valid' ? pointerState.version : null
@@ -191,7 +194,7 @@ export function createRuntimeStatusProjection(deps: RuntimeStatusProjectionDeps)
     if (getStartupBlockReason() === 'snapshot-failed' && snapshotError === null) {
       snapshotError = override?.lastError ?? 'runtime data snapshot failed'
     }
-    const failures = runtimeFailureSummary(baseDir)
+    const failures = runtimeFailureSummary(baseDir, { readOnly: readOnlyPlatform })
     const failure =
       failures.latest === null
         ? null

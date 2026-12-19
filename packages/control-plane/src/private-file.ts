@@ -17,7 +17,6 @@ import {
   mkdirSync,
   openSync,
   readFileSync,
-  renameSync,
   statSync,
   unlinkSync,
   writeFile,
@@ -27,6 +26,7 @@ import {
 import { randomBytes } from 'node:crypto'
 import { basename, dirname, join } from 'node:path'
 import { promisify } from 'node:util'
+import { renamePrivateFileWithWindowsRetrySync } from './private-file-rename.ts'
 
 export interface PrivateFileIdentity {
   dev: number
@@ -50,6 +50,21 @@ export interface PrivateFileReadOptions {
   maxBytes?: number
   requiredMode?: number
   tightenMode?: number
+}
+
+/** Platform-aware read-time permission policy for one owner-private leaf.
+ *  POSIX reads still require the exact mode and may explicitly tighten a legacy
+ *  leaf; win32 mode bits are synthetic and its read handle cannot fchmod, so the
+ *  platform check is skipped there (an explicit legacy tighten stays expressible
+ *  and the read path itself never fchmods on win32). */
+export function ownerPrivateReadOptions(
+  mode: number,
+  options: { tighten?: boolean; platform?: NodeJS.Platform } = {},
+): Pick<PrivateFileReadOptions, 'requiredMode' | 'tightenMode'> {
+  const platform = options.platform ?? process.platform
+  const tighten = options.tighten === true
+  if (platform === 'win32') return tighten ? { tightenMode: mode } : {}
+  return tighten ? { requiredMode: mode, tightenMode: mode } : { requiredMode: mode }
 }
 
 interface PrivateDirectoryOptions {
@@ -384,7 +399,7 @@ export function createPrivateFileExclusiveNoFollow(
       throw new Error(`private exclusive leaf is unsafe: ${path}`)
     }
     identity = privateIdentityOf(opened)
-    if (options.mode !== undefined && (opened.mode & 0o777) !== options.mode) {
+    if (process.platform !== 'win32' && options.mode !== undefined && (opened.mode & 0o777) !== options.mode) {
       fchmodSync(fd, options.mode)
     }
     const bytes = Buffer.isBuffer(value) ? value : Buffer.from(value)
@@ -576,7 +591,8 @@ function beginPrivateReplacement(path: string, options: PrivateFileModeOptions) 
     if (!opened.isFile() || opened.nlink !== 1) throw new Error(`private temp leaf is unsafe: ${temp}`)
     const identity = privateIdentityOf(opened)
     tempIdentity = identity
-    if (options.mode !== undefined && (opened.mode & 0o777) !== options.mode) fchmodSync(fd, options.mode)
+    if (process.platform !== 'win32' && options.mode !== undefined && (opened.mode & 0o777) !== options.mode)
+      fchmodSync(fd, options.mode)
     const descriptor = fd
     const publish = (): void => {
       closeSync(descriptor)
@@ -592,7 +608,7 @@ function beginPrivateReplacement(path: string, options: PrivateFileModeOptions) 
         throw new Error(`private temp leaf changed before publish: ${temp}`)
       }
       assertReplaceableLeaf(path)
-      renameSync(temp, path)
+      renamePrivateFileWithWindowsRetrySync(temp, path)
       published = true
       verifyParent(parent)
       const publishedStat = lstatSync(path)
@@ -696,12 +712,12 @@ export function rotatePrivateFileRingNoFollow(path: string, options: { files: nu
       if (revalidate(source) === null) continue
       revalidate(path + '.' + String(index + 1))
       verifyParent(parent)
-      renameSync(source, path + '.' + String(index + 1))
+      renamePrivateFileWithWindowsRetrySync(source, path + '.' + String(index + 1))
     }
     if (active !== null) {
       revalidate(path)
       verifyParent(parent)
-      renameSync(path, path + '.1')
+      renamePrivateFileWithWindowsRetrySync(path, path + '.1')
     }
     verifyParent(parent)
     syncParent(parent)

@@ -112,6 +112,9 @@ export interface RuntimeState {
   /** Authoritative privileged-process local-spawn gate and safe public reason. */
   runtimeBlocked?: boolean
   runtimeBlockedReason?: string | null
+  /** Structured cause/retryability of the merged startup-gate projection. */
+  runtimeBlockedCause?: string
+  runtimeBlockedRetryable?: boolean
   swapAttempted?: boolean
   failure?: RuntimeFailure | null
   /** Read-failure detail when the runtime failure ledger is unknowable
@@ -786,15 +789,22 @@ if (typeof window !== 'undefined') {
 export const getRuntimeState = pageRuntimeStore.getSnapshot
 export const subscribeRuntimeState = pageRuntimeStore.subscribe
 
-/** Fail closed during bridge hydration and every phase with unsafe DSH_HOME. */
+/** Both local POSTs ask the host to recheck its gate. Only a failed,
+ * explicitly retryable startup can use that path while the gate is closed. */
 export function runtimeBlocksLocalStart(state: RuntimeState | null, surfacePresent: boolean): boolean {
+  if (!surfacePresent) return false
+  if (
+    state === null ||
+    state.phase === 'applying' ||
+    state.canRetryRestore === true ||
+    state.restoreOutcome === 'half' ||
+    state.restoreOutcome === 'incomplete'
+  )
+    return true
+  if (state.runtimeBlocked !== true) return false
   return (
-    surfacePresent &&
-    (state === null ||
-      state.runtimeBlocked === true ||
-      state.phase === 'applying' ||
-      state.canRetryRestore === true ||
-      state.restoreOutcome === 'half' ||
-      state.restoreOutcome === 'incomplete')
+    state.phase !== 'failed' ||
+    state.runtimeBlockedRetryable !== true ||
+    (state.runtimeBlockedCause !== 'writer-quiescence' && state.runtimeBlockedCause !== 'runtime-gate')
   )
 }

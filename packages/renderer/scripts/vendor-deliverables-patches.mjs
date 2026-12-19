@@ -1,4 +1,6 @@
 /** File- and review-delivery edits consumed by the main vendor patch registry. */
+import { chamberAbsoluteBase, chamberFileApiBase, normalizeChamberBasePath } from './chamber-base-path-snippet.mjs'
+
 export const deliveryHostPatches = (NO_RETIRE_FORM_ENTRY_BASE_API) => [
   Object.freeze({
     idSuffixes: Object.freeze([
@@ -44,7 +46,7 @@ export const deliveryHostPatches = (NO_RETIRE_FORM_ENTRY_BASE_API) => [
     edits: Object.freeze([
       Object.freeze({
         expect: '  const opener = new PresentedOpenController()',
-        replace: '  const opener = new PresentedOpenController((ctx.get(\'chamberSourceBoundBasePath\') ?? ctx.get(\'chamberBasePath\') ?? \'\') as string)',
+        replace: '  const opener = new PresentedOpenController(' + normalizeChamberBasePath() + ' as string)',
       }),
       Object.freeze({
         expect: '  const summaries = new ChangesSummaryStore()\n'
@@ -53,8 +55,8 @@ export const deliveryHostPatches = (NO_RETIRE_FORM_ENTRY_BASE_API) => [
         + '  const diffs = new ChangesDiffStore()\n'
         + '  // chamber patch: the summary and diff reads must carry this entry\'s API base prefix\n'
         + '  // (undefined/empty-safe; the store keeps the un-prefixed URL as its state key).\n'
-        + '  const chamberBasePath = (ctx.get(\'chamberSourceBoundBasePath\') ?? ctx.get(\'chamberBasePath\')) as string | undefined\n'
-        + '  const chamberFileApiBase = chamberBasePath === undefined || chamberBasePath === \'\' ? \'\' : `${chamberBasePath}/`\n'
+        + '  const chamberBasePath = ' + normalizeChamberBasePath() + ' as string\n'
+        + '  const chamberFileApiBase = ' + chamberFileApiBase('chamberBasePath') + '\n'
         + '  summaries.chamberFileApiBase = chamberFileApiBase\n'
         + '  diffs.chamberFileApiBase = chamberFileApiBase',
       }),
@@ -69,14 +71,24 @@ export const deliveryViewPatches = (NO_RETIRE_FORM_ENTRY_BASE_API) => [
       'packages/client/ui-file-actions/src/client/context-menus.tsx',
     ]),
     vendorFile: 'dsh-client-ui-file-actions/src/client/context-menus.tsx',
-    reason: 'a native save returns a path on the desktop machine even when the menu belongs to a remote Session',
-    noRetireForm: 'remove when the upstream native file-actions carrier can reveal the saved destination.',
+    reason: 'a native save returns a path on the desktop machine even when the menu belongs to a remote Session; the file-action source URL builds its media route against document.baseURI, which is the control-plane origin in the N-ctx shell',
+    noRetireForm: 'remove when the upstream native file-actions carrier can reveal the saved destination and file-action source URLs resolve against a per-entry base.',
     edits: Object.freeze([
       Object.freeze({
         expect: "          const opened = await ctx.remote.desktopFiles.open({ path: result.path, action: 'reveal' }, lifetime.signal)",
         replace: "          const desktop = (window as Window & { dshDesktop?: { fileActions?: { reveal?: (path: string) => Promise<void> } } }).dshDesktop?.fileActions\n"
           + "          if (desktop?.reveal !== undefined) return desktop.reveal(result.path)\n"
           + "          const opened = await ctx.remote.desktopFiles.open({ path: result.path, action: 'reveal' }, lifetime.signal)",
+      }),
+      Object.freeze({
+        expect: '      const source: FileActionSource = {\n'
+          + '        url: fileMediaUrl(document.baseURI, absolutePath ?? path) ?? path,',
+        replace: '      // chamber patch: the page base is the control plane in the N-ctx shell, so the\n'
+          + '      // file-action source URL must resolve from this entry\'s own base path.\n'
+          + '      const chamberBasePath = ' + normalizeChamberBasePath() + '\n'
+          + '      const chamberBase = ' + chamberAbsoluteBase('chamberBasePath') + '\n'
+          + '      const source: FileActionSource = {\n'
+          + '        url: fileMediaUrl(chamberBase, absolutePath ?? path) ?? path,',
       }),
     ]),
   }),

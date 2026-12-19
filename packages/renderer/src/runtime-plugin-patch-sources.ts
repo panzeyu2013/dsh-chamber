@@ -19,7 +19,7 @@ export type RuntimePluginAnchorMiss = 'refuse' | 'degrade-unpatched'
 /** One authored source row (package id + anchors + marker + retirement condition). */
 export interface RuntimePluginPatchSource {
   /** Stable key used by the patch table (never the npm id, so a rename is a deliberate edit). */
-  readonly key: 'chat-import' | 'document-preview' | 'forge-review'
+  readonly key: 'chat-import' | 'document-preview' | 'forge-review' | 'plugin-market'
   /** npm package id as it appears in the single-id combo bundle URL. */
   readonly packageId: string
   /** Exact upstream bundle anchors in rewrite order. */
@@ -97,6 +97,19 @@ export const RUNTIME_PLUGIN_PATCH_SOURCES: readonly RuntimePluginPatchSource[] =
     retire: Object.freeze({
       condition:
         'Retire when upstream scopes review queues and the viewed-file index per context, and keeps writes with an unknown outcome across review closures.',
+    }),
+  }),
+  Object.freeze({
+    key: 'plugin-market',
+    packageId: '@deepseek-ai/dsh-client-ui-plugin-market',
+    source: Object.freeze({
+      anchors: Object.freeze(['new DiscoverController(ctx,()=>document.baseURI)']) as readonly string[],
+      anchorMiss: 'refuse',
+    }),
+    marker: Object.freeze({ token: 'chamberSourceBoundBasePath', count: 1 }),
+    retire: Object.freeze({
+      condition:
+        'ui-plugin-market needs the per-entry API base for its Discover detail-image URL because the page origin is the control plane in the N-ctx shell (design 09 §4). Retire when upstream resolves its host routes against a provided per-entry base.',
     }),
   }),
 ])

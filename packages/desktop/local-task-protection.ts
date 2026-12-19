@@ -207,8 +207,11 @@ export function createLocalTaskProtection(getPlane: () => PlaneHandle | null) {
       return preparing !== undefined
     },
 
-    canStartLocal<T>(check: () => T): T | { ok: false; reason: string } {
-      return preparing ? { ok: false, reason: 'update-installing' } : check()
+    canStartLocal<T extends { ok: true } | { ok: false; reason: string; cause?: string; retryable?: boolean }>(
+      check: () => T,
+    ): T | { ok: false; reason: string; cause: 'local-busy'; retryable: false } {
+      // Task-protection arms are local busy work (never writer quiescence / stopping-quit).
+      return preparing ? { ok: false, reason: 'update-installing', cause: 'local-busy', retryable: false } : check()
     },
 
     claimHandoff(token: string) {

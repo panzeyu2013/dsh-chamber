@@ -380,7 +380,7 @@ jobs:
 
   # Windows Electron contract leg: win32-real and platform-neutral suites from
   # every package manifest that declares test:win32 (root test:win32 aggregates
-  # control-plane, dsh-runtime, renderer, sidebar and desktop).
+  # control-plane, dsh-runtime, gateway, renderer, sidebar and desktop).
   test-windows:
     runs-on: windows-2022
     steps:

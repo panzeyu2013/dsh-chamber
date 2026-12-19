@@ -61,8 +61,11 @@ export function knownGoodMetadataRefusal(
 }
 
 /** Decision-time override read: corrupt/unknown never aliases "no override". */
-export function readOverrideForDecision(baseDir: string): OverrideRecord | null {
-  const state = readOverrideState(baseDir)
+export function readOverrideForDecision(
+  baseDir: string,
+  platform: NodeJS.Platform = process.platform,
+): OverrideRecord | null {
+  const state = readOverrideState(baseDir, { readOnly: platform === 'win32' })
   if (state.kind === 'valid') return state.record
   if (state.kind === 'missing') return null
   throw overrideMetadataRefusal(state)

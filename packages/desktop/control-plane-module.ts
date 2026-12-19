@@ -35,7 +35,7 @@ export function isPackagedSidecarRuntime(runtime: NodeJS.ProcessEnv = process.en
 }
 
 const runtimeProcess = process as NodeJS.Process & { defaultApp?: boolean }
-const isPackaged =
+export const isPackaged =
   isPackagedElectronRuntime({
     electronVersion: process.versions.electron,
     defaultApp: runtimeProcess.defaultApp,
@@ -58,6 +58,7 @@ export const createControlPlane = controlPlaneModule.createControlPlane
 export const HTML_PREVIEW_PATH = controlPlaneModule.HTML_PREVIEW_PATH
 /** Desktop login-shell read (design 02 §3.1 sibling): shared by both flavor entries. */
 export const startLoginShellEnvironment = controlPlaneModule.startLoginShellEnvironment
+export const createLoginShellHostEnv = controlPlaneModule.createLoginShellHostEnv
 export const call = controlPlaneModule.call
 export const isDshPortBaseValid = controlPlaneModule.isDshPortBaseValid
 
@@ -65,6 +66,8 @@ export const isDshPortBaseValid = controlPlaneModule.isDshPortBaseValid
 // host-root lease through this facade; the packaged sidecar control plane takes
 // <userData>/state from the same module — one lease contract, no desktop-local copy.
 export const acquireStateRootLease = controlPlaneModule.acquireStateRootLease
+export const getHeldStateRootLease = controlPlaneModule.getHeldStateRootLease
+export const releaseHeldStateRootLease = controlPlaneModule.releaseHeldStateRootLease
 export const StateRootLeaseError = controlPlaneModule.StateRootLeaseError
 /** Type face of the same class (a facade `const` re-export is value-only). */
 export type StateRootLeaseError = InstanceType<typeof controlPlaneModule.StateRootLeaseError>

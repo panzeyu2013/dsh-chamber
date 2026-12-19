@@ -20,7 +20,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { localSpawnGate, type LocalSpawnGateFacts } from '../../src/client/local-spawn-gate.ts';
+import { localSpawnGate, localStartStatus, type LocalSpawnGateFacts } from '../../src/client/local-spawn-gate.ts';
 import { en, zh } from '../../src/locales.ts';
 
 /** Facts for one card state; nothing is gated unless the caller says so. */
@@ -128,9 +128,22 @@ test('both spawn entries early-return on that one verdict', () => {
 });
 
 test('both controls carry the same verdict (no visible-but-live entry)', () => {
-  assert.match(shellSource, /disabled=\{healthy \|\| starting \|\| localBusy \|\| stopping \|\| spawnGate\.blocked\}/,
-    'the start button is disabled while gated');
-  assert.match(shellSource, /disabled=\{reclaiming \|\| spawnGate\.blocked\}/,
-    'the reclaim button is disabled while gated');
+  assert.match(shellSource, /const startDisabled = healthy \|\| starting \|\| actionBusy \|\| spawnGate\.blocked/);
+  assert.equal(shellSource.match(/disabled=\{startDisabled\}/g)?.length, 2,
+    'both actions share one verdict and cannot race a start or stop');
+  assert.match(shellSource, /notice\?\.restartRequired === true/, 'an identity-less suspect cannot be retried');
+  assert.match(shellSource, /localStartStatus\(spawnGate, dsh,/, 'the card checks for masked health');
   assert.match(shellSource, /spawnGate\.reasonKey !== null/, 'the one reason row renders for every gated entry');
 });
+
+test('masked starting permits a host retry after startup or stop failures, never during a live transition', () => {
+  const open = localSpawnGate(facts({}))
+  const closed = localSpawnGate(facts({ blocked: true }))
+  const masked = { status: 'starting', blockedReason: 'unproven writer' }
+  const retry = { retryStart: true, starting: false }
+  assert.deepEqual(localStartStatus(open, masked, true, false), retry)
+  assert.deepEqual(localStartStatus(open, masked, false, true), retry)
+  assert.deepEqual(localStartStatus(closed, masked, true, true), { retryStart: false, starting: true })
+  assert.equal(localStartStatus(open, { status: 'starting' }, false, true).starting, true, 'stale diagnosis')
+  assert.equal(localStartStatus(open, { status: 'restarting' }, true, true).starting, true)
+})

@@ -8,6 +8,8 @@ import { test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { writeCurrentPointer } from '@dsh-chamber/dsh-runtime'
 import { acquireHostRootLease } from '../../host-root-lease.ts'
+import { acquireStateRootLease, getHeldStateRootLease, releaseHeldStateRootLease } from '../../control-plane-module.ts'
+import { adoptStateRootLease } from '../../../control-plane/src/state-root-lease.ts'
 import { isManagedProfileDirectory, recoverLocalProfile } from '../../local-profile-recovery.ts'
 import { createLocalRecoveryDiagnostics, recordLocalPluginOperation } from '../../local-recovery-diagnostics.ts'
 import { LOCAL_PLUGIN_OPERATION } from '@dsh-chamber/dsh-chamber-wire/local-plugin-operation'
@@ -91,8 +93,98 @@ test('managed profile directory check keeps POSIX owner/mode semantics and adapt
 
 test('offline profile recovery accepts the Electron desktop lease flavor', async t => {
   const { userData, runtime } = fixture(t)
-  const result = await recoverLocalProfile(userData, runtime, undefined, { flavor: 'desktop' })
+  const result = await recoverLocalProfile(userData, runtime, undefined, {
+    flavor: 'desktop',
+    writerProven: true,
+  })
   assert.equal(result.ok, true)
+})
+
+test('G-08: desktop flavor defaults writerProven=false and refuses without explicit reproof', async t => {
+  const { userData, profile, runtime } = fixture(t)
+  const result = await recoverLocalProfile(userData, runtime, undefined, { flavor: 'desktop' })
+  assert.deepEqual(result, { ok: false, reason: 'writers-unproven', backup: null })
+  assert.equal(readFileSync(join(profile, 'package.json'), 'utf8'), manifest, 'profile is untouched without proof')
+  assert.equal(readFileSync(join(profile, 'cordis.patch.yml'), 'utf8'), patch)
+})
+
+test('G-08: desktop reproveWriterQuiescence=true permits recovery; false refuses', async t => {
+  const rejected = fixture(t)
+  assert.deepEqual(
+    await recoverLocalProfile(rejected.userData, rejected.runtime, undefined, {
+      flavor: 'desktop',
+      reproveWriterQuiescence: async () => false,
+    }),
+    { ok: false, reason: 'writers-unproven', backup: null },
+  )
+  const { userData, runtime } = fixture(t)
+  const result = await recoverLocalProfile(userData, runtime, undefined, {
+    flavor: 'desktop',
+    reproveWriterQuiescence: async () => true,
+  })
+  assert.equal(result.ok, true)
+})
+
+test('G-08: a same-process owned state lease is released and re-acquired for recovery', async t => {
+  const { userData, runtime } = fixture(t)
+  const stateRoot = join(userData, 'state')
+  const held = acquireStateRootLease(stateRoot, { scope: 'state-root', flavor: 'desktop' })
+  assert.equal(getHeldStateRootLease(stateRoot)?.ownership, 'owned')
+  try {
+    const result = await recoverLocalProfile(userData, runtime, undefined, { flavor: 'desktop', writerProven: true })
+    assert.equal(result.ok, true, 'owned held lease is released/re-acquired then recovery succeeds')
+    assert.equal(getHeldStateRootLease(stateRoot), null, 'the recovery-owned lease is released on exit')
+  } finally {
+    if (held.held()) held.release()
+  }
+})
+
+test('G-08: a held state lease with unproven cleanup goes through reprove and step ④ release', async t => {
+  const { userData, runtime } = fixture(t)
+  const stateRoot = join(userData, 'state')
+  const held = acquireStateRootLease(stateRoot, { scope: 'state-root', flavor: 'desktop' })
+  let reproveCalls = 0
+  try {
+    const result = await recoverLocalProfile(userData, runtime, undefined, {
+      flavor: 'desktop',
+      writerProven: false,
+      reproveWriterQuiescence: async () => { reproveCalls += 1; return true },
+    })
+    assert.equal(result.ok, true, 'reproof then step ④ reaper releases/re-acquires the owned held lease')
+    assert.equal(reproveCalls, 1)
+    assert.equal(getHeldStateRootLease(stateRoot), null)
+  } finally {
+    if (held.held()) held.release()
+  }
+})
+
+test('G-08: an adopted held state lease is profile-busy and is never released', async t => {
+  const { userData, runtime } = fixture(t)
+  const stateRoot = join(userData, 'state')
+  const token = 'adopted-lease-token'
+  const handle = {
+    stateRoot,
+    file: join(stateRoot, '.dsh-chamber.lock'),
+    token,
+    scope: 'state-root' as const,
+    flavor: 'gateway' as const,
+    ownership: 'adopted' as const,
+    held: () => true,
+    assertCurrent: () => {},
+    release: () => {
+      throw new Error('adopted lease must never be released by recovery')
+    },
+    reacquire: () => {},
+  }
+  adoptStateRootLease(handle)
+  try {
+    const result = await recoverLocalProfile(userData, runtime, undefined, { flavor: 'desktop', writerProven: true })
+    assert.deepEqual(result, { ok: false, reason: 'profile-busy', backup: null })
+    assert.equal(getHeldStateRootLease(stateRoot)?.ownership, 'adopted')
+  } finally {
+    // best-effort cleanup: adopted fakes are not in the real release path; a real lease is never held here
+    releaseHeldStateRootLease(stateRoot)
+  }
 })
 
 test('offline recovery uses the selected runtime and refuses an untrusted selection', async t => {
@@ -397,4 +489,15 @@ test('the managed launcher reports fatal runtime rejections while preserving the
     assert.match(JSON.stringify(messages[0]), /"code":"EIO"/)
     assert.doesNotMatch(JSON.stringify(messages[0]), /private-runtime-error/)
   }
+})
+
+test('G-08: sidecar --recover-local-profile uses fresh-worker sidecar flavor and explicit writerProven', () => {
+  const source = readFileSync(new URL('../../sidecar-entry.ts', import.meta.url), 'utf8')
+  const start = source.indexOf('--recover-local-profile')
+  const end = source.indexOf('process.exit(result.ok')
+  assert.ok(start >= 0 && end > start, 'the sidecar recovery block anchors must exist in order')
+  const block = source.slice(start, end)
+  assert.match(block, /flavor:\s*'sidecar'/u)
+  assert.match(block, /writerProven:\s*true/u)
+  assert.match(block, /recoverLocalProfile\(args\.userDataDir, dshPath, undefined,/u)
 })

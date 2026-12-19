@@ -29,6 +29,7 @@ import { createClipboardImageReads } from './sidecar-clipboard-image.ts'
 import {
   createControlPlane,
   isPackagedSidecarRuntime,
+  createLoginShellHostEnv,
   startLoginShellEnvironment,
   type StateRootLease,
 } from './control-plane-module.ts'
@@ -361,7 +362,12 @@ if (args.dshPath === null && dshPath !== null) {
 }
 if (process.argv[2] === '--recover-local-profile') {
   const { recoverLocalProfile } = await import('./local-profile-recovery.ts')
-  const result = await recoverLocalProfile(args.userDataDir, dshPath)
+  // Fresh worker: this process never created a control plane, so writer quiescence is
+  // proven by construction (the Swift app lock + host/state exclusive lease + reaper).
+  const result = await recoverLocalProfile(args.userDataDir, dshPath, undefined, {
+    flavor: 'sidecar',
+    writerProven: true,
+  })
   await new Promise<void>(resolve => {
     process.stdout.write(`${JSON.stringify(result)}\n`, () => resolve())
   })
@@ -418,11 +424,14 @@ async function boot(): Promise<void> {
   // 才发起会把 0.64s（冷尾实测 1.19s）落在首帧关键路径上；语义不变——仍是「入口发起、
   // 首个宿主 spawn 前 await」，退出/致命早退由 abortLoginShell() 中止。
   loginShellAbort = new AbortController()
+  // Capture the local signal for the per-spawn provider: abortLoginShell() may null the
+  // module slot, but the provider must still observe the aborted signal (never start a probe).
+  const loginShellSignal = loginShellAbort.signal
   const loginShellEnvironment = startLoginShellEnvironment(
     message => {
       console.error(`[sidecar] ${message}`)
     },
-    { signal: loginShellAbort.signal },
+    { signal: loginShellSignal },
   )
   const loginShellStartedAt = performance.now()
   void loginShellEnvironment.then(
@@ -506,7 +515,7 @@ async function boot(): Promise<void> {
   }
   type SpawnGateShape = {
     getDshWorkspacePath(): string
-    canStartLocal(): { ok: true } | { ok: false; reason: string }
+    canStartLocal(): { ok: true } | { ok: false; reason: string; cause?: string; retryable?: boolean }
     canExposeLocal(): boolean
   }
   const spawnGates: SpawnGateShape = legacyStart
@@ -546,8 +555,14 @@ async function boot(): Promise<void> {
     stateDir: stateRootDir(args.userDataDir),
     // 宿主 PATH 无 pnpm 时供给随包 launcher（design 02 §3.1）；与 main.ts 同参。
     pnpmEntry: headless!.pnpmEntry,
-    // 托管宿主继承登录 shell 环境（传入口发起的 promise，spawn-dsh 首次 spawn 前 await）。
-    hostEnv: loginShellEnvironment,
+    // 托管宿主继承登录 shell 环境：每次 spawn 解析 provider（G-09 失败可重试）；
+    // 退出后已 abort 的 signal 不再发起真实探测（已解析结果仍命中缓存）。
+    hostEnv: createLoginShellHostEnv(
+      message => {
+        console.error(`[sidecar] ${message}`)
+      },
+      { signal: loginShellSignal },
+    ),
     // 租约记录的诊断 flavor：冲突方读到 sidecar 而不是笼统的 control-plane。
     stateWriter: 'sidecar',
     webDistDir,
@@ -572,6 +587,12 @@ async function boot(): Promise<void> {
     getDshWorkspacePath: () => spawnGates.getDshWorkspacePath(),
     canStartLocal: () => localTaskProtection.canStartLocal(() => spawnGates.canStartLocal()),
     canExposeLocal: () => spawnGates.canExposeLocal(),
+    ...(legacyStart
+      ? {}
+      : {
+          ensureLocalStartable: () => headless!.ensureLocalStartable(),
+          localExposureBlockedReason: () => headless!.localExposureBlockedReason(),
+        }),
   })
 
   // The ready frame only advertises the listening port. Record the first

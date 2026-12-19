@@ -7,6 +7,9 @@ import { resolveSimpleIconsEsmEntry } from './scripts/simple-icons-entry.mjs'
 import { resolveDshClientVersion } from './scripts/dsh-client-version.mjs'
 import { CHAMBER_SOURCE_ALIASES, resolveVendorSource } from './scripts/vendor-source-resolution.mjs'
 import { createProductionCssModuleNames } from './scripts/css-module-names.mjs'
+import { createModuleIdGuard } from './scripts/module-id-guard.mjs'
+import { isAbsoluteSpecifier, normalizeModuleId } from './scripts/module-id-path.mjs'
+import { createChunkFileNames, createManualChunks, createNpmFallback, wrapVendorResolver } from './scripts/vite-plugins.mjs'
 
 /**
  * dsh-chamber renderer build (design 05 §2/§3.6).
@@ -42,39 +45,18 @@ function rejectStandaloneServe() {
 }
 
 /**
- * Bare (non-workspace) npm specifiers imported from vendor source: node
- * resolution walks up from the vendor directory (the external dsh checkout,
- * which carries no node_modules), so every such import is resolved from the
- * renderer's own install tree instead (declared in packages/renderer
- * devDependencies — the bundler-consumer pattern apps/web uses). Workspace
- * (@deepseek-ai) and relative specifiers are left to the other plugins.
- *
- * `simple-icons` is the one specifier that must NOT ride `require` resolution:
- * its package exports pick the CJS `index.js` under the `require` condition,
- * and Rollup cannot tree-shake that 5.2 MB icon table — the chamber entry then
- * ships every artwork although vendor ui-primitives' SiteGlyph imports 34. It
- * resolves to the package's ESM entry instead (scripts/simple-icons-entry.mjs),
- * so Rollup keeps only the imported icons.
+ * Bare npm fallback resolution and module-id normalization live in
+ * scripts/vite-plugins.mjs and scripts/module-id-path.mjs so the Windows path
+ * contract is unit-testable; this config only injects the renderer resolution
+ * tree and the simple-icons ESM entry resolver.
  */
 const requireFromRenderer = createRequire(import.meta.url)
-
-function npmFallback() {
-  return {
-    name: 'dsh-chamber-npm-fallback',
-    enforce: 'pre',
-    resolveId(specifier) {
-      if (typeof specifier !== 'string') return undefined
-      if (specifier === 'simple-icons') return resolveSimpleIconsEsmEntry(requireFromRenderer)
-      if (specifier.startsWith('.') || specifier.startsWith('/') || specifier.startsWith('node:')
-        || specifier.startsWith('@deepseek-ai/')) return undefined
-      try {
-        return requireFromRenderer.resolve(specifier)
-      } catch {
-        return undefined
-      }
-    },
-  }
-}
+const npmFallback = () => createNpmFallback({
+  requireFromRenderer,
+  resolveSimpleIconsEsmEntry,
+  normalizeModuleId,
+  isAbsoluteSpecifier,
+})
 
 /**
  * @deepseek-ai/* workspace resolution to SOURCE (mirrors apps/web's alias
@@ -131,53 +113,28 @@ function deepseekSource() {
         )
       }
     },
-    resolveId: resolveVendorSource,
+    resolveId: wrapVendorResolver(resolveVendorSource, normalizeModuleId),
   }
 }
-
-/**
- * Vendor-chunk membership, by exact npm package name — copied from apps/web
- * (math/highlight/markdown families; only packages workspace code imports
- * DIRECTLY need listing — rollup's chunk coloring pulls the private
- * transitive deps in automatically). Every member must be React-free.
- */
-const VENDOR_PACKAGES = new Set([
-  'katex',
-  'shiki',
-  'mdast-util-from-markdown',
-  'mdast-util-gfm',
-  'micromark-core-commonmark',
-  'micromark-extension-gfm',
-  'micromark-factory-space',
-  'micromark-util-character',
-  'micromark-util-classify-character',
-  'micromark-util-sanitize-uri',
-  'micromark-util-symbol',
-  'micromark-util-types',
-])
-
-/** Boot grammars statically imported by ui-primitives' highlight.ts (vendor chunk; lazy ones stay on-demand). */
-const BOOT_GRAMMAR_FILES = ['dist/typescript.mjs', 'dist/shellscript.mjs', 'dist/json.mjs']
 
 /** Font asset extensions routed to assets/fonts/ (KaTeX faces). */
 const FONT_EXTENSIONS = ['.woff2', '.woff', '.ttf']
 
-function npmPackageOf(id) {
-  const parts = id.split('/node_modules/')
-  if (parts.length === 1) return undefined
-  const [first, second] = parts[parts.length - 1].split('/')
-  if (first.startsWith('.')) return undefined
-  if (first.startsWith('@')) return second === undefined ? undefined : `${first}/${second}`
-  return first
-}
-
 export default defineConfig({
-  plugins: [rejectStandaloneServe(), deepseekSource(), npmFallback(), react()],
+  plugins: [rejectStandaloneServe(), deepseekSource(), npmFallback(), react(), createModuleIdGuard()],
   base: './',
   css: { modules: { generateScopedName: createProductionCssModuleNames() } },
   worker: {
     format: 'es',
-    plugins: () => [{ name: 'chamber-worker-vendor-source', enforce: 'pre', resolveId: resolveVendorSource }, npmFallback()],
+    plugins: () => [
+      {
+        name: 'chamber-worker-vendor-source',
+        enforce: 'pre',
+        resolveId: wrapVendorResolver(resolveVendorSource, normalizeModuleId),
+      },
+      npmFallback(),
+      createModuleIdGuard(),
+    ],
   },
   build: {
     sourcemap: true,
@@ -188,26 +145,13 @@ export default defineConfig({
         chamber: src('./src/chamber-entry.ts'),
       },
       output: {
-        chunkFileNames(chunk) {
-          const isLangChunk = chunk.moduleIds.some(id => id.includes('/node_modules/@shikijs/langs/'))
-          return isLangChunk ? 'assets/langs/[name]-[hash].js' : 'assets/[name]-[hash].js'
-        },
+        chunkFileNames: createChunkFileNames(),
         assetFileNames(asset) {
           const fileName = asset.names[0] ?? ''
           const isFont = FONT_EXTENSIONS.some(ext => fileName.endsWith(ext))
           return isFont ? 'assets/fonts/[name]-[hash][extname]' : 'assets/[name]-[hash][extname]'
         },
-        manualChunks(id) {
-          // Vite's CommonJS transform adds this helper to otherwise unrelated imports.
-          // Its own chunk keeps the page entry from pulling in the syntax vendor bundle.
-          if (id === '\0commonjsHelpers.js') return 'commonjs-runtime'
-          const pkg = npmPackageOf(id)
-          if (pkg === undefined) return undefined
-          if (pkg === '@shikijs/langs') {
-            return BOOT_GRAMMAR_FILES.some(file => id.endsWith(`/${file}`)) ? 'vendor' : undefined
-          }
-          return VENDOR_PACKAGES.has(pkg) ? 'vendor' : undefined
-        },
+        manualChunks: createManualChunks(),
       },
     },
     // Renderer output is isolated under dist/web so a

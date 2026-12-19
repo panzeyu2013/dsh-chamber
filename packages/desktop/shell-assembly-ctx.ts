@@ -16,6 +16,7 @@ import type {
 import type { DshRuntimeController, RuntimeLifecycleProjection } from './dsh-runtime-controller.ts'
 import type { GatewaySessionManager } from './gateway-session.ts'
 import type { NotificationSourceToken } from './notifications.ts'
+import type { StartupGateMeta } from './runtime-startup-gate.ts'
 import type { ChamberHostPackageSeed, ExactOwnershipRegistry, ExecFn, RemoteSpec } from './plugin-sync.ts'
 import type { ProjectedRegistryInstance } from './registry-projection.ts'
 import type { HostKeyGuard } from './host-key.ts'
@@ -55,7 +56,7 @@ type RecoverableMetadataStatus = 'selection-corrupt' | 'recovery-in-progress' | 
  *  （G 组手动 sync 的执行腿——main 装配侧 ready 自动 sync 共用同一执行路径，
  *  见字段注释）；
  *  runRuntimeStartup / publishBlockedStartup /
- *  setRuntimeGate / authoritativeMetadataRecoveryStatus / runUserMetadataRecovery /
+ *  authoritativeMetadataRecoveryStatus / runUserMetadataRecovery /
  *  readApplyNowGateInput / selectedJournalIntent / stopLocalDsh / runtimeOperationSlot /
  *  bundledRuntimeVersion（启动事务宿主与共享闭包族在装配侧，见字段注释）。
  *  chamber
@@ -295,8 +296,8 @@ export interface ShellAssemblyCtx {
    *  coalescer、lastDiskEvidence 与 projectMetadataHealth 宿主状态归装配侧；
    *  K 组注册体与启动路径同用同一实现）。 */
   refreshRuntimeEvidence(patch?: RuntimeLifecycleProjection): Promise<void>
-  /** pnpm store prune 叶（whenReady runStorePruneIfNeeded——storePruneOperation
-   *  单飞宿主状态归装配侧；清理路径与启动尾部共用同一实现）。 */
+  /** pnpm store prune 叶（whenReady runStorePruneIfNeeded——单飞状态归共享
+   *  createStorePruneRunner；清理路径与启动尾部共用同一实现）。 */
   runStorePruneIfNeeded(): Promise<void>
   /** 事务性 dsh 重启宿主叶（PlaneHandle 在 main——RUNTIME_RESTART 注册体的
    *  `controlPlane === null` 门 + controlPlane.restartLocal() + resolve 后实时
@@ -325,14 +326,14 @@ export interface ShellAssemblyCtx {
    *  共用同一实现：内部 gate/fence/事务槽/abort 管理归装配侧，core 经本叶调用
    *  （槽忙 → 返回在飞事务守卫）。 */
   runRuntimeStartup(): Promise<StartupResult | null>
-  /** 启动阻塞发布叶（装配侧 publishBlockedStartup——setRuntimeGate(true) +
-   *  refreshRuntimeEvidence 的组合宿主叶；reason 经 sanitizeErrorText 归一，patch
+  /** 启动阻塞发布叶（装配侧 publishBlockedStartup——启动门 block + refreshRuntimeEvidence
+   *  的组合宿主叶；reason 经 sanitizeErrorText 归一，patch
    *  追加到 failed 投影之上；K 组注册体与启动路径共用同一实现）。 */
-  publishBlockedStartup(reason: string, patch?: RuntimeLifecycleProjection): Promise<void>
-  /** 宿主启动门写叶（装配侧 setRuntimeGate——模块级 runtimeStartBlocked /
-   *  runtimeStartBlockedReason 槽与 cp.refreshLocalExposure 宿主刷新归装配侧；
-   *  K 组 RESET_BUILTIN 等注册体与启动事务共用同一门）。 */
-  setRuntimeGate(blocked: boolean, reason?: string | null): void
+  publishBlockedStartup(
+    reason: string,
+    patch: RuntimeLifecycleProjection | undefined,
+    meta: StartupGateMeta,
+  ): Promise<void>
   /** 元数据恢复资格投影叶（装配侧 authoritativeMetadataRecoveryStatus——
    *  quit/写进程安全/本地 writers quiescent/bundled 版本等宿主事实归装配侧；K 组
    *  RECOVER_METADATA 注册体与 runUserMetadataRecovery 共用同一实现，语义不分叉）。

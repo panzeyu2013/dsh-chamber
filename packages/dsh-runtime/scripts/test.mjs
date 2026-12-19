@@ -43,10 +43,7 @@ const GROUPS = {
     'test/registry/registry-metadata.test.ts',
   ],
   // updater: 版本更新编排（SingleFlight / 版本清单 / no-op 判定）与刷新合并
-  updater: [
-    'test/updater/dsh-runtime-updater.test.ts',
-    'test/updater/coalesced-refresh.test.ts',
-  ],
+  updater: ['test/updater/dsh-runtime-updater.test.ts', 'test/updater/coalesced-refresh.test.ts'],
   // store: 版本树 / 快照 / known-good / 元数据恢复数据面，及其版本路径安全与错误脱敏原语
   store: [
     'test/store/metadata-authority.test.ts',
@@ -60,7 +57,11 @@ const GROUPS = {
     'test/store/version-safety.test.ts',
     'test/store/sanitize-error.test.ts',
     'test/store/private-fs-nofollow.test.ts',
+    'test/store/private-fs-platform.test.ts',
+    'test/store/runtime-store-platform.test.ts',
+    'test/store/snapshot-store-inspect.test.ts',
     'test/store/process-identity.test.ts',
+    'test/store/store-prune-runner.test.ts',
   ],
   // activation: 激活裁决、应用事务（apply-phase / apply-now）、状态迁移与宿主探针
   activation: [
@@ -88,11 +89,7 @@ const GROUPS = {
     'test/install/dist-sync.test.ts',
   ],
   // host: 宿主入口 / 锚点版本解析的共享单一来源（pnpm 入口、dsh CLI 入口、内建版本）
-  host: [
-    'test/host/pnpm-entry.test.ts',
-    'test/host/dsh-cli-entry.test.ts',
-    'test/host/anchor-version.test.ts',
-  ],
+  host: ['test/host/pnpm-entry.test.ts', 'test/host/dsh-cli-entry.test.ts', 'test/host/anchor-version.test.ts'],
   // windows: Windows 进程树探针、瞬时重命名重试与只读清理（design 21）
   windows: [
     'test/windows/windows-process.test.ts',
@@ -110,6 +107,10 @@ const WIN32_FILES = [
   'test/store/sanitize-error.test.ts',
   // no-O_NOFOLLOW fallback is precisely the win32 semantics the leg must pin
   'test/store/private-fs-nofollow.test.ts',
+  'test/store/private-fs-platform.test.ts',
+  'test/store/runtime-store-platform.test.ts',
+  'test/store/snapshot-store-inspect.test.ts',
+  'test/store/store-prune-runner.test.ts',
 ]
 
 function main() {

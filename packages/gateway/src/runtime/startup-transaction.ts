@@ -245,7 +245,7 @@ export function createStartupTransactionRunner(deps: StartupTransactionDeps): St
       cleanupStaleInstalls: () => cleanupStaleInstalls(baseDir),
       evict: () => evictVersions(baseDir),
       completeInterruptedRestore: () => completeInterruptedRestore(baseDir, dshHome),
-      readOverrideState: (): OverrideState => readOverrideState(baseDir),
+      readOverrideState: (): OverrideState => readOverrideState(baseDir, { readOnly: platform === 'win32' }),
       writeOverride: record => writeOverride(baseDir, record),
       deleteOverride: () => deleteOverride(baseDir),
       readCurrentPointerState: (): CurrentPointerState => readCurrentPointerState(baseDir),
@@ -322,7 +322,7 @@ export function createStartupTransactionRunner(deps: StartupTransactionDeps): St
     //     A settled invalidation clears the pointer or reactivates the record,
     //     so pointer-valid + invalidatedAt-set + journal-missing is unique.
     if (envPath === null) {
-      const overrideState = readOverrideState(baseDir)
+      const overrideState = readOverrideState(baseDir, { readOnly: platform === 'win32' })
       const existingJournal = readActivationJournalState(baseDir)
       const pointerState = readCurrentPointerState(baseDir)
       // Corrupt/unknown override metadata proves neither stamp, so skip the F4

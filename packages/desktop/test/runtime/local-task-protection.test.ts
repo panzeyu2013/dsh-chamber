@@ -101,6 +101,7 @@ function fixture(beforeReply: (action: LocalTaskAction) => void = () => {}) {
   }
   let state = 'ready'
   const transitions = new EventEmitter()
+  const startLocalArgs: unknown[][] = []
   const plane = {
     localWritersQuiescent: true,
     get connectionState() { return state },
@@ -113,7 +114,7 @@ function fixture(beforeReply: (action: LocalTaskAction) => void = () => {}) {
     async stopLocal(mode) {
       assert.equal(protection.preparing, true, 'local respawn must be fenced during stop')
       assert.deepEqual(protection.canStartLocal(() => assert.fail('runtime gate called while stopping')), {
-        ok: false, reason: 'update-installing',
+        ok: false, reason: 'update-installing', cause: 'local-busy', retryable: false,
       })
       events.push('stop')
       if (host.stopUnproven) throw new Error('writer quiescence unknown')
@@ -124,7 +125,8 @@ function fixture(beforeReply: (action: LocalTaskAction) => void = () => {}) {
       currentHost = null
       state = 'stopped'
     },
-    async startLocal() {
+    async startLocal(...args: unknown[]) {
+      startLocalArgs.push(args)
       assert.equal(protection.preparing, false, 'restoration must pass the normal start gate')
       events.push('start')
       await host.start()
@@ -134,7 +136,7 @@ function fixture(beforeReply: (action: LocalTaskAction) => void = () => {}) {
   let owner: PlaneHandle | null = plane
   const protection = createLocalTaskProtection(() => owner)
   return {
-    protection, host, child, events, transitions,
+    protection, host, child, events, transitions, startLocalArgs,
     detach: () => { currentHost = null },
     alreadyStopped: () => { currentHost = null; state = 'stopped' },
     shutdown: () => { owner = null },
@@ -348,12 +350,12 @@ test('a claimed Electron install keeps the spawn gate closed through a slow quit
   assert.deepEqual(gate(), { ok: true })
   const { installToken } = await protection.inspect('inspect', true)
   await protection.prepare(installToken!)
-  assert.deepEqual(gate(), { ok: false, reason: 'update-installing' })
+  assert.deepEqual(gate(), { ok: false, reason: 'update-installing', cause: 'local-busy', retryable: false })
   assert.throws(() => protection.claimHandoff('wrong-token'), /update-tasks-unavailable/)
   protection.claimHandoff(installToken!)
   t.mock.timers.tick(5_001)
   assert.equal(protection.handoffClaimed, true)
-  assert.deepEqual(gate(), { ok: false, reason: 'update-installing' })
+  assert.deepEqual(gate(), { ok: false, reason: 'update-installing', cause: 'local-busy', retryable: false })
   protection.cancel(installToken!)
   assert.equal(protection.handoffClaimed, false)
   assert.deepEqual(gate(), { ok: true })
@@ -380,7 +382,7 @@ test('an expired or superseded install cannot authorize the next local generatio
 })
 
 test('only the matching installation cancellation can restore the host during handoff', async () => {
-  const { protection, events } = fixture()
+  const { protection, events, startLocalArgs } = fixture()
   const { installToken } = await protection.inspect('inspect', true)
   await protection.prepare(installToken!)
   protection.cancel('previous-attempt')
@@ -389,6 +391,7 @@ test('only the matching installation cancellation can restore the host during ha
   protection.cancel(installToken!)
   assert.equal(protection.preparing, false)
   assert.deepEqual(events, ['inspect', 'lock', 'stop', 'shutdown', 'start'])
+  assert.deepEqual(startLocalArgs, [[]], 'restore uses the public start without internal fromRuntime bypass')
 })
 
 test('cancellation during drain unlocks, during disposal waits for proof and restores', async () => {

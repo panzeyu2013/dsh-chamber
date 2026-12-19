@@ -38,6 +38,7 @@ export type {
   ManualRollbackPreparation,
 } from './apply-phase.ts'
 export { createCoalescedRefresher } from './coalesced-refresh.ts'
+export { createStorePruneRunner } from './store-prune-runner.ts'
 export type { CoalescedRefreshRequestOptions, CoalescedRefresherOptions } from './coalesced-refresh.ts'
 export { isDshWorkspace, resolveDshCliEntry } from './dsh-cli-entry.ts'
 export type { DshCliEntryResolution } from './dsh-cli-entry.ts'
@@ -57,6 +58,7 @@ export {
   listExplicitlyInstalledVersions,
   listKnownGoodVersionsState,
   listRuntimeFailures,
+  listRuntimeFailuresState,
   listValidVersionTrees,
   markKnownGood,
   overridePath,
@@ -65,6 +67,7 @@ export {
   readCurrentPointerState,
   readOverrideState,
   readStorePruneRequest,
+  readStorePruneRequestState,
   recordExplicitInstall,
   recordRuntimeFailure,
   runtimeDiskSummaryAsync,
@@ -95,7 +98,9 @@ export type {
   RuntimeDiskSummary,
   RuntimeDiskWalkOptions,
   RuntimeFailureInput,
+  RuntimeFailureCorruptEntry,
   RuntimeFailureRecord,
+  RuntimeFailuresState,
   RuntimeFailureSummary,
   RuntimeSnapshotRetentionState,
   StorePruneRequest,
@@ -126,7 +131,7 @@ export type {
   MetadataRecoveryGateDecision,
   RuntimeMetadataComponent,
 } from './metadata-health-projection.ts'
-export { effectivePending, invalidate, shouldInvalidate } from './override-lifecycle.ts'
+export { effectivePending, invalidate, isBuiltinAuthoritative, shouldInvalidate } from './override-lifecycle.ts'
 export {
   PrivateNoFollowOpenError,
   assertRuntimeRootNoFollow,
@@ -144,8 +149,10 @@ export {
   removeRuntimeFileNoFollow,
   syncPrivateDirectoryNoFollow,
   syncPrivateFileNoFollow,
+  tightenPrivateDirectoryNoFollow,
 } from './private-fs.ts'
 export type {
+  ArtifactReadState,
   NoFollowConstantsLike,
   NoFollowOpenKind,
   NoFollowOpenOptions,
@@ -248,6 +255,7 @@ export type { RuntimeAction, RuntimeEvent, RuntimePhase } from './runtime-state-
 export { sanitizeErrorText } from './sanitize-error.ts'
 export {
   completeInterruptedRestore,
+  inspectInterruptedRestoreState,
   listPreRollbackStashes,
   prepareManualRollbackData,
   pruneRuntimeSnapshots,

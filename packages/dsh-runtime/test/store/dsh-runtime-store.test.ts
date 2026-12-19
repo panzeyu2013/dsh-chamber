@@ -606,7 +606,7 @@ test('failure records are atomic, sanitized, cumulative, summarized, and protect
   const failureState = readRuntimeFailureState(base, '1.0.0');
   assert.equal(failureState.kind, 'valid');
   if (failureState.kind === 'valid') assert.equal(failureState.record.occurrences, 2);
-  assert.deepEqual(runtimeFailureSummary(base), { kind: 'ok', count: 1, latest: second, detail: null });
+  assert.deepEqual(runtimeFailureSummary(base), { kind: 'ok', count: 1, latest: second, detail: null, corrupt: [] });
   assert.equal(isProtectedVersion(base, '1.0.0'), true);
   clearRuntimeFailure(base, '1.0.0');
   assert.deepEqual(readRuntimeFailureState(base, '1.0.0'), { kind: 'missing' });
@@ -619,7 +619,17 @@ test('corrupt failure evidence continues protecting its version after quarantine
   mkdirSync(path.dirname(file), { recursive: true });
   writeFileSync(file, '{ broken', 'utf8');
   assert.equal(readRuntimeFailureState(base, '1.0.0').kind, 'corrupt');
-  assert.deepEqual(listRuntimeFailuresState(base), { kind: 'ok', failures: [] }, 'the set read quarantines the corrupt record and skips it');
+  assert.deepEqual(
+    listRuntimeFailuresState(base),
+    {
+      kind: 'ok',
+      failures: [],
+      corrupt: [
+        { file: '1.0.0.json', version: '1.0.0', detail: 'failures record parse invalid', reason: 'corrupt' },
+      ],
+    },
+    'the set read quarantines the corrupt record, reports it, and skips it',
+  );
   assert.ok(existsSync(`${file}.corrupt`));
   assert.equal(isProtectedVersion(base, '1.0.0'), true);
   assert.deepEqual(runtimeSnapshotRetentionState(base), {
@@ -697,6 +707,7 @@ test('unreadable failure ledger reports unknown, never a fabricated count 0', no
     assert.equal(summary.count, null);
     assert.equal(summary.latest, null);
     assert.ok(summary.detail !== null);
+    assert.deepEqual(summary.corrupt, []);
     assert.equal(runtimeSnapshotRetentionState(base).kind, 'unknown');
   } finally {
     chmodSync(failures, 0o700);

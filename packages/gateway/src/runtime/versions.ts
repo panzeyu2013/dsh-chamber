@@ -243,7 +243,7 @@ export function createRuntimeVersionActions(deps: RuntimeVersionActionsDeps): Ru
     // no-op; installed-but-inactive → record the choice so apply() can arm it.
     if (listValidVersionTrees(baseDir).includes(version)) {
       if (currentAtSelection !== version) {
-        const previous: OverrideRecord = readOverrideForDecision(baseDir) ?? {
+        const previous: OverrideRecord = readOverrideForDecision(baseDir, platform) ?? {
           shellVersion,
           chosenVersion: null,
           resolvedVersion: null,
@@ -326,7 +326,7 @@ export function createRuntimeVersionActions(deps: RuntimeVersionActionsDeps): Ru
       })
       // select records the choice WITHOUT pending; apply() arms the switch.
       recordExplicitInstall(baseDir, version)
-      const previous: OverrideRecord = readOverrideForDecision(baseDir) ?? {
+      const previous: OverrideRecord = readOverrideForDecision(baseDir, platform) ?? {
         shellVersion,
         chosenVersion: null,
         resolvedVersion: null,
@@ -367,7 +367,7 @@ export function createRuntimeVersionActions(deps: RuntimeVersionActionsDeps): Ru
     refuseOnEnvPinned(envPath, 'version mutations')
     assertNoPending()
 
-    const record: OverrideRecord = readOverrideForDecision(baseDir) ?? {
+    const record: OverrideRecord = readOverrideForDecision(baseDir, platform) ?? {
       shellVersion,
       chosenVersion: null,
       resolvedVersion: null,
@@ -449,7 +449,7 @@ export function createRuntimeVersionActions(deps: RuntimeVersionActionsDeps): Ru
     }
     // Journal a manualRollback intent and arm the pending switch: the startup
     // transaction performs the pre-rollback stash (an eager one would be orphaned).
-    const record: OverrideRecord = readOverrideForDecision(baseDir) ?? {
+    const record: OverrideRecord = readOverrideForDecision(baseDir, platform) ?? {
       shellVersion,
       chosenVersion: null,
       resolvedVersion: null,
@@ -526,7 +526,7 @@ export function createRuntimeVersionActions(deps: RuntimeVersionActionsDeps): Ru
     refuseOnEnvPinned(envPath, 'version mutations')
     // Reset-builtin without an override is a pointless stop → snapshot → probe
     // cycle (the anchor is already authoritative); refuse instead of manufacturing downtime.
-    const overrideState = readOverrideState(baseDir)
+    const overrideState = readOverrideState(baseDir, { readOnly: platform === 'win32' })
     if (overrideState.kind === 'missing') {
       throw Object.assign(
         new Error('no override exists — the runtime is already on the builtin anchor; nothing to restore'),
@@ -656,7 +656,7 @@ export function createRuntimeVersionActions(deps: RuntimeVersionActionsDeps): Ru
     // selectedVersion does not see the invalidation.
     let target = ordinaryPendingVersion()
     if (target === null) {
-      const record = readOverrideForDecision(baseDir)
+      const record = readOverrideForDecision(baseDir, platform)
       if (record === null || record.chosenVersion === null || shouldInvalidate(record, shellVersion)) {
         throw Object.assign(new Error('no runtime version selected or pending'), { code: 'no_selection' })
       }
@@ -690,7 +690,7 @@ export function createRuntimeVersionActions(deps: RuntimeVersionActionsDeps): Ru
     // (apply() ordering) so runStartupPhase sees effectivePending === target.
     // assertNoPending is deliberately NOT used: a pending is apply-now's premise.
     if (persistedPendingVersion() === null) {
-      const record: OverrideRecord = readOverrideForDecision(baseDir) ?? {
+      const record: OverrideRecord = readOverrideForDecision(baseDir, platform) ?? {
         shellVersion,
         chosenVersion: null,
         resolvedVersion: null,

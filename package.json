@@ -89,7 +89,7 @@
     "test:control-plane": "pnpm --filter @dsh-chamber/control-plane run test",
     "test:desktop": "pnpm --filter @dsh-chamber/desktop run test",
     "test:macos": "pnpm --filter @dsh-chamber/desktop run test:macos",
-    "test:win32": "pnpm --filter @dsh-chamber/control-plane run test:win32 && pnpm --filter @dsh-chamber/dsh-runtime run test:win32 && pnpm --filter @dsh-chamber/renderer run test:win32 && pnpm --filter @dsh-chamber/dsh-chamber-client-ui-sidebar run test:win32 && pnpm --filter @dsh-chamber/desktop run test:win32",
+    "test:win32": "pnpm --filter @dsh-chamber/control-plane run test:win32 && pnpm --filter @dsh-chamber/dsh-runtime run test:win32 && pnpm --filter @dsh-chamber/gateway run test:win32 && pnpm --filter @dsh-chamber/renderer run test:win32 && pnpm --filter @dsh-chamber/dsh-chamber-client-ui-sidebar run test:win32 && pnpm --filter @dsh-chamber/desktop run test:win32",
     "test:swift": "node scripts/gates/runners/run-swift-tests.mjs",
     "test:sidecar:compiled": "DSH_CHAMBER_SIDECAR_COMPILED=1 node scripts/gates/checks/compiled-sidecar-smoke.mjs",
     "test:runtime": "pnpm --filter @dsh-chamber/dsh-runtime run test",

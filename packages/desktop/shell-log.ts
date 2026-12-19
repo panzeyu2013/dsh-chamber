@@ -25,11 +25,11 @@ import {
   lstatSync,
   mkdirSync,
   openSync,
-  renameSync,
   rmSync,
   writeSync,
 } from 'node:fs'
 import { dirname, join } from 'node:path'
+import { renameWithWindowsRetrySync } from './windows-file-retry.ts'
 
 const SHELL_LOG_DIRECTORY = 'logs'
 const SHELL_LOG_FILENAME = 'shell.log'
@@ -252,9 +252,9 @@ export class ShellLog {
       // Move the current file to staging first, then replace .1: a failed move never
       // destroys the only prior backup before the new one exists (Swift order).
       rmSync(staging, { force: true })
-      renameSync(filePath, staging)
+      renameWithWindowsRetrySync(filePath, staging)
       rmSync(rotated, { force: true })
-      renameSync(staging, rotated)
+      renameWithWindowsRetrySync(staging, rotated)
     } catch {
       this.#closeFile()
       return

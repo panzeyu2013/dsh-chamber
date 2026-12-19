@@ -20,7 +20,6 @@ import {
   mkdirSync,
   openSync,
   readSync,
-  renameSync,
   unlinkSync,
   writeFileSync,
   type BigIntStats,
@@ -30,6 +29,7 @@ import { lstat as lstatAsync, open as openAsync, type FileHandle } from 'node:fs
 import { randomBytes } from 'node:crypto'
 import { basename, dirname, join, relative, sep } from 'node:path'
 import { sameIdentity } from './file-identity.ts'
+import { renameWithWindowsRetrySync } from './rename-retry.ts'
 
 export const PRIVATE_RUNTIME_DIR_MODE = 0o700
 export const PRIVATE_RUNTIME_FILE_MODE = 0o600
@@ -72,14 +72,25 @@ export type PrivateFileRead =
 export interface PrivateFsDurabilityDeps {
   fsync?: (fd: number) => void
   /** Namespace-commit seam replacing the publish rename inside the atomic writers so
-   *  tests can inject a failure at a named phase. Production reaches renameSync. */
+   *  tests can inject a failure at a named phase. Production reaches the bounded
+   *  Windows rename retry. */
   rename?: (source: string, destination: string) => void
+  /** Deterministic synchronous wait for the bounded Windows rename retry; production omits it. */
+  renameSleepSync?: (ms: number) => void
+  /** Injectable platform verdict (production callers omit it). */
+  platform?: NodeJS.Platform
+  /** Injectable chmod seam for platform-policy tests (production reaches fchmodSync). */
+  fchmod?: (fd: number, mode: number) => void
 }
 
 export interface PrivateFileReadOptions {
   /** Existing authority readers tighten legacy modes by default; callers that have
    *  already surrendered writer ownership can opt into a side-effect-free read. */
   tightenMode?: boolean
+  /** Injectable platform verdict (production callers omit it). */
+  platform?: NodeJS.Platform
+  /** Injectable chmod seam for platform-policy tests (production reaches fchmodSync). */
+  fchmod?: (fd: number, mode: number) => void
   /** Narrow deterministic test seam; production callers omit it. */
   read?: (fd: number, buffer: Buffer, offset: number, length: number, position: null) => number
 }
@@ -103,6 +114,45 @@ interface PinnedDirectory {
   parentIdentity: RuntimeFileIdentity
 }
 
+/** Platform capability policy for the private runtime filesystem. This is deliberately an
+ *  internal seam, never a public capability export: POSIX-only mode/durability operations are
+ *  gated here. win32 has synthetic mode bits (read, directory and write-handle fchmod are not
+ *  POSIX semantics) and cannot fsync a directory handle; single-file renames there use the
+ *  same bounded retry as the rest of the runtime tree commits. Tests inject `platform`
+ *  through the narrow deps/options seams below. */
+interface PrivateFsPlatformSeam {
+  platform?: NodeJS.Platform
+  fchmod?: (fd: number, mode: number) => void
+}
+
+// All five capabilities currently derive from the single win32/POSIX split; the names keep
+// call sites platform-meaningful if a future platform needs to diverge.
+interface PrivateFsPlatformPolicy {
+  hasPosixModeSemantics: boolean
+  supportsDirectoryFsync: boolean
+  canTightenRead: boolean
+  writeHandleFchmod: boolean
+  renameRetry: boolean
+}
+
+function platformPolicy(platform: NodeJS.Platform = process.platform): PrivateFsPlatformPolicy {
+  return {
+    hasPosixModeSemantics: platform !== 'win32',
+    supportsDirectoryFsync: platform !== 'win32',
+    canTightenRead: platform !== 'win32',
+    writeHandleFchmod: platform !== 'win32',
+    renameRetry: platform === 'win32',
+  }
+}
+
+function chmodFd(fd: number, mode: number, seam?: PrivateFsPlatformSeam): void {
+  ;(seam?.fchmod ?? fchmodSync)(fd, mode)
+}
+
+/** Read stability proof: dev/ino/nlink/size/mtime are the durable identity fields on every
+ *  platform. ctime is a POSIX change-time witness; on win32 it is the creation time
+ *  (birthtime-like) and does not advance on rewrite, so the proof there rests on the other
+ *  fields (a mismatch in any still fails closed). */
 function sameFileSnapshot(left: Stats, right: Stats): boolean {
   return (
     sameIdentity(left, right) &&
@@ -116,6 +166,7 @@ function sameFileSnapshot(left: Stats, right: Stats): boolean {
   )
 }
 
+/** BigInt sibling of sameFileSnapshot with the same win32 ctime caveat. */
 function samePreciseFileSnapshot(left: BigIntStats, right: BigIntStats): boolean {
   return (
     left.dev === right.dev &&
@@ -231,6 +282,16 @@ function syncFd(fd: number, deps?: PrivateFsDurabilityDeps): void {
   sync(fd)
 }
 
+/** Single-file namespace commit: the platform policy routes win32 through the bounded
+ *  transient-error retry (deps.rename wins when a test injects a failure at this phase). */
+function renameNamespaceEntry(source: string, destination: string, deps?: PrivateFsDurabilityDeps): void {
+  renameWithWindowsRetrySync(source, destination, {
+    ...(deps?.rename !== undefined ? { renameSyncFn: deps.rename } : {}),
+    ...(deps?.renameSleepSync !== undefined ? { sleepSync: deps.renameSleepSync } : {}),
+    isWindows: platformPolicy(deps?.platform ?? process.platform).renameRetry,
+  })
+}
+
 function verifyPinnedDirectory(pin: PinnedDirectory, message: string): Stats {
   const opened = fstatSync(pin.fd)
   const atPath = lstatSync(pin.path)
@@ -252,7 +313,8 @@ function verifyPinnedDirectory(pin: PinnedDirectory, message: string): Stats {
 
 /** Hold the directory inode across a namespace mutation: Node has no mkdirat/
  *  renameat/unlinkat seam, so the path is re-proved against this fd around it. */
-function pinRealDirectory(path: string, tighten: boolean): PinnedDirectory {
+function pinRealDirectory(path: string, tighten: boolean, seam?: PrivateFsPlatformSeam): PinnedDirectory {
+  const policy = platformPolicy(seam?.platform ?? process.platform)
   const parentPath = dirname(path)
   const parentBefore = lstatSync(parentPath)
   if (parentBefore.isSymbolicLink() || !parentBefore.isDirectory()) {
@@ -271,8 +333,8 @@ function pinRealDirectory(path: string, tighten: boolean): PinnedDirectory {
     if (!opened.isDirectory() || !sameIdentity(before, opened)) {
       throw new Error(`私有目录身份不稳定：${basename(path)}`)
     }
-    if (tighten && (opened.mode & 0o777) !== PRIVATE_RUNTIME_DIR_MODE) {
-      fchmodSync(fd, PRIVATE_RUNTIME_DIR_MODE)
+    if (tighten && policy.hasPosixModeSemantics && (opened.mode & 0o777) !== PRIVATE_RUNTIME_DIR_MODE) {
+      chmodFd(fd, PRIVATE_RUNTIME_DIR_MODE, seam)
     }
     const pin: PinnedDirectory = {
       path,
@@ -297,12 +359,13 @@ function closePinnedDirectory(pin: PinnedDirectory): void {
  *  it has been fsynced and re-verified. */
 function syncPinnedDirectory(pin: PinnedDirectory, deps?: PrivateFsDurabilityDeps): void {
   verifyPinnedDirectory(pin, `私有目录 fsync 前身份复验失败：${basename(pin.path)}`)
-  syncFd(pin.fd, deps)
+  // win32 directory handles cannot be flushed; identity is still re-proved before/after.
+  if (platformPolicy(deps?.platform ?? process.platform).supportsDirectoryFsync) syncFd(pin.fd, deps)
   verifyPinnedDirectory(pin, `私有目录 fsync 后身份复验失败：${basename(pin.path)}`)
 }
 
-function inspectRealDirectory(path: string, tighten: boolean): Stats {
-  const pin = pinRealDirectory(path, tighten)
+function inspectRealDirectory(path: string, tighten: boolean, seam?: PrivateFsPlatformSeam): Stats {
+  const pin = pinRealDirectory(path, tighten, seam)
   try {
     return verifyPinnedDirectory(pin, `私有目录身份复验失败：${basename(path)}`)
   } finally {
@@ -313,7 +376,7 @@ function inspectRealDirectory(path: string, tighten: boolean): Stats {
 /** Create exactly one child directory; recursive symlink traversal is banned. */
 export function ensurePrivateDirectoryNoFollow(path: string, deps?: PrivateFsDurabilityDeps): void {
   const parent = dirname(path)
-  const parentPin = pinRealDirectory(parent, false)
+  const parentPin = pinRealDirectory(parent, false, deps)
   let childPin: PinnedDirectory | null = null
   try {
     verifyPinnedDirectory(parentPin, `私有目录创建前父目录身份复验失败：${basename(path)}`)
@@ -322,7 +385,7 @@ export function ensurePrivateDirectoryNoFollow(path: string, deps?: PrivateFsDur
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
     }
-    childPin = pinRealDirectory(path, true)
+    childPin = pinRealDirectory(path, true, deps)
     // Also fsync on the EEXIST retry path: a previous call may have completed mkdir
     // but surfaced a parent-fsync failure, and no later success may adopt it silently.
     syncPinnedDirectory(parentPin, deps)
@@ -335,12 +398,12 @@ export function ensurePrivateDirectoryNoFollow(path: string, deps?: PrivateFsDur
 
 /** Create a fresh private directory; an existing leaf is never adopted. */
 export function createPrivateDirectoryNoFollow(path: string, deps?: PrivateFsDurabilityDeps): void {
-  const parentPin = pinRealDirectory(dirname(path), false)
+  const parentPin = pinRealDirectory(dirname(path), false, deps)
   let childPin: PinnedDirectory | null = null
   try {
     verifyPinnedDirectory(parentPin, `私有目录创建前父目录身份复验失败：${basename(path)}`)
     mkdirSync(path, { recursive: false, mode: PRIVATE_RUNTIME_DIR_MODE })
-    childPin = pinRealDirectory(path, true)
+    childPin = pinRealDirectory(path, true, deps)
     syncPinnedDirectory(parentPin, deps)
     verifyPinnedDirectory(childPin, `私有目录创建后身份复验失败：${basename(path)}`)
   } finally {
@@ -355,7 +418,7 @@ export function runtimeRootPath(baseDir: string): string {
 
 /** Ensure the owned runtime root exists and is a real 0700 directory. */
 export function ensureRuntimeRootNoFollow(baseDir: string, deps?: PrivateFsDurabilityDeps): string {
-  inspectRealDirectory(baseDir, false)
+  inspectRealDirectory(baseDir, false, deps)
   const root = runtimeRootPath(baseDir)
   ensurePrivateDirectoryNoFollow(root, deps)
   return root
@@ -365,7 +428,8 @@ export function ensureRuntimeRootNoFollow(baseDir: string, deps?: PrivateFsDurab
 export function assertRuntimeRootNoFollow(baseDir: string): string {
   inspectRealDirectory(baseDir, false)
   const root = runtimeRootPath(baseDir)
-  inspectRealDirectory(root, true)
+  // A read assertion never tightens: mode evidence is not rewritten by proving existence.
+  inspectRealDirectory(root, false)
   return root
 }
 
@@ -390,7 +454,7 @@ function ensureOwnedParent(baseDir: string, filePath: string, deps?: PrivateFsDu
     throw new Error('runtime 私有文件越出受控根目录')
   }
   if (rel === '') {
-    inspectRealDirectory(root, true)
+    inspectRealDirectory(root, true, deps)
     return
   }
   const segments = rel.split(sep)
@@ -436,16 +500,17 @@ export function atomicWriteRuntimeFileNoFollow(
   data: string | Buffer,
   deps?: PrivateFsDurabilityDeps,
 ): void {
+  const policy = platformPolicy(deps?.platform ?? process.platform)
   ensureOwnedParent(baseDir, filePath, deps)
   assertReplaceableLeaf(filePath)
   const parent = dirname(filePath)
   const tmp = join(parent, `.${basename(filePath)}.tmp-${randomBytes(6).toString('hex')}`)
-  const parentPin = pinRealDirectory(parent, true)
+  const parentPin = pinRealDirectory(parent, true, deps)
   let fd: number | null = null
   let tmpIdentity: RuntimeFileIdentity | null = null
   try {
     fd = openPrivateNoFollowSync(tmp, 'write').fd
-    fchmodSync(fd, PRIVATE_RUNTIME_FILE_MODE)
+    if (policy.writeHandleFchmod) chmodFd(fd, PRIVATE_RUNTIME_FILE_MODE, deps)
     const created = fstatSync(fd)
     if (!created.isFile() || created.nlink !== 1) throw new Error('runtime 临时文件身份不安全')
     tmpIdentity = { dev: created.dev, ino: created.ino }
@@ -468,7 +533,7 @@ export function atomicWriteRuntimeFileNoFollow(
     ) {
       throw new Error('runtime 原子写提交前身份复验失败')
     }
-    ;(deps?.rename ?? renameSync)(tmp, filePath)
+    renameNamespaceEntry(tmp, filePath, deps)
     const published = lstatSync(filePath)
     const parentAfter = lstatSync(parent)
     if (
@@ -520,9 +585,10 @@ export function createRuntimeFileExclusiveNoFollow(
   data: string | Buffer,
   deps?: PrivateFsDurabilityDeps,
 ): void {
+  const policy = platformPolicy(deps?.platform ?? process.platform)
   ensureOwnedParent(baseDir, filePath, deps)
   const parent = dirname(filePath)
-  const parentPin = pinRealDirectory(parent, true)
+  const parentPin = pinRealDirectory(parent, true, deps)
   let fd: number | null = null
   let identity: RuntimeFileIdentity | null = null
   try {
@@ -535,7 +601,7 @@ export function createRuntimeFileExclusiveNoFollow(
       throw new Error('runtime 独占创建文件身份不安全')
     }
     identity = { dev: created.dev, ino: created.ino }
-    fchmodSync(fd, PRIVATE_RUNTIME_FILE_MODE)
+    if (policy.writeHandleFchmod) chmodFd(fd, PRIVATE_RUNTIME_FILE_MODE, deps)
     writeFileSync(fd, data)
     syncFd(fd, deps)
 
@@ -586,7 +652,7 @@ function assertLeafMissing(filePath: string, message: string): void {
 
 /** Remove only a verified, single-link regular file below a real runtime root. */
 export function removeRuntimeFileNoFollow(baseDir: string, filePath: string, deps?: PrivateFsRemoveDeps): void {
-  inspectRealDirectory(baseDir, false)
+  inspectRealDirectory(baseDir, false, deps)
   const root = runtimeRootPath(baseDir)
   let rootInfo: Stats
   try {
@@ -598,13 +664,13 @@ export function removeRuntimeFileNoFollow(baseDir: string, filePath: string, dep
   if (rootInfo.isSymbolicLink() || !rootInfo.isDirectory()) {
     throw new Error('dsh-runtime 根目录不安全，拒绝删除私有文件')
   }
-  inspectRealDirectory(root, true)
+  inspectRealDirectory(root, true, deps)
   const parent = dirname(filePath)
   const rel = relative(root, parent)
   if (rel === '..' || rel.startsWith(`..${sep}`)) throw new Error('runtime 私有文件越出受控根目录')
   let parentPin: PinnedDirectory
   try {
-    parentPin = pinRealDirectory(parent, true)
+    parentPin = pinRealDirectory(parent, true, deps)
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return
     throw error
@@ -664,7 +730,7 @@ export function quarantineRuntimeFileNoFollow(
   destinationPath: string,
   deps?: PrivateFsQuarantineDeps,
 ): RuntimeFileIdentity {
-  inspectRealDirectory(baseDir, false)
+  inspectRealDirectory(baseDir, false, deps)
   const root = assertRuntimeRootNoFollow(baseDir)
   const parent = dirname(filePath)
   if (dirname(destinationPath) !== parent || destinationPath === filePath) {
@@ -681,11 +747,11 @@ export function quarantineRuntimeFileNoFollow(
         throw new Error('runtime 隔离文件父目录不安全')
       }
       current = join(current, segment)
-      inspectRealDirectory(current, true)
+      inspectRealDirectory(current, true, deps)
     }
   }
 
-  const parentPin = pinRealDirectory(parent, true)
+  const parentPin = pinRealDirectory(parent, true, deps)
   try {
     const source = lstatSync(filePath)
     if (source.isDirectory()) throw new Error(`runtime 隔离源不能是目录：${basename(filePath)}`)
@@ -700,7 +766,7 @@ export function quarantineRuntimeFileNoFollow(
       throw new Error(`runtime 隔离提交前源身份已替换：${basename(filePath)}`)
     }
     deps?.beforeRename?.()
-    renameSync(filePath, destinationPath)
+    renameNamespaceEntry(filePath, destinationPath, deps)
     assertLeafMissing(filePath, 'runtime 隔离提交后源文件仍存在')
     const moved = lstatSync(destinationPath)
     if (!sameIdentity(moved, identity) || !sameLeafKind(source, moved)) {
@@ -734,13 +800,14 @@ export function readPrivateFileStateNoFollow(
   maxBytes: number,
   options: PrivateFileReadOptions = {},
 ): ArtifactReadState<PrivateFileArtifact> {
+  const policy = platformPolicy(options.platform ?? process.platform)
   if (!Number.isSafeInteger(maxBytes) || maxBytes <= 0) {
     return { kind: 'corrupt', detail: '私有文件读取上限非法' }
   }
   const parent = dirname(filePath)
   let parentBefore: Stats
   try {
-    parentBefore = inspectRealDirectory(parent, options.tightenMode !== false)
+    parentBefore = inspectRealDirectory(parent, options.tightenMode !== false, options)
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { kind: 'missing' }
     return isUnreadableFsError(error)
@@ -777,8 +844,8 @@ export function readPrivateFileStateNoFollow(
     if (!opened.isFile() || opened.nlink !== 1 || !sameIdentity(leafBefore, opened) || opened.size > maxBytes) {
       return { kind: 'corrupt', detail: '私有文件打开后身份复验失败：' + basename(filePath) }
     }
-    if (options.tightenMode !== false && (opened.mode & 0o777) !== PRIVATE_RUNTIME_FILE_MODE) {
-      fchmodSync(fd, PRIVATE_RUNTIME_FILE_MODE)
+    if (options.tightenMode !== false && policy.canTightenRead && (opened.mode & 0o777) !== PRIVATE_RUNTIME_FILE_MODE) {
+      chmodFd(fd, PRIVATE_RUNTIME_FILE_MODE, options)
     }
     const beforeRead = fstatSync(fd)
     const beforeReadPrecise = fstatSync(fd, { bigint: true })
@@ -905,18 +972,32 @@ export function syncPrivateDirectoryNoFollow(
   label = 'runtime 私有目录',
   deps?: PrivateFsDurabilityDeps,
 ): void {
-  const pin = pinRealDirectory(dirPath, false)
+  const pin = pinRealDirectory(dirPath, false, deps)
   try {
     verifyPinnedDirectory(pin, `${label} fsync 前身份复验失败：${basename(dirPath)}`)
-    try {
-      syncFd(pin.fd, deps)
-    } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code
-      if (code !== 'EINVAL' && code !== 'ENOTSUP') throw error
+    if (platformPolicy(deps?.platform ?? process.platform).supportsDirectoryFsync) {
+      try {
+        syncFd(pin.fd, deps)
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code
+        if (code !== 'EINVAL' && code !== 'ENOTSUP') throw error
+      }
     }
     verifyPinnedDirectory(pin, `${label} fsync 后身份复验失败：${basename(dirPath)}`)
   } finally {
     closePinnedDirectory(pin)
+  }
+}
+
+/** Verify a real owned directory and tighten it to 0700 where the platform has POSIX mode
+ *  semantics. win32 has no POSIX directory mode: the no-follow/identity/real-directory proof
+ *  still runs and succeeds without any chmod. Returns false when the proof fails. */
+export function tightenPrivateDirectoryNoFollow(path: string, deps?: PrivateFsDurabilityDeps): boolean {
+  try {
+    inspectRealDirectory(path, true, deps)
+    return true
+  } catch {
+    return false
   }
 }
 

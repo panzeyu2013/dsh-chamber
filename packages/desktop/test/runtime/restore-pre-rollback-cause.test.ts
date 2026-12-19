@@ -15,7 +15,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { IPC_CHANNELS } from '../../ipc-events.ts'
 import { registerRuntimeHandlersC } from '../../shell-ipc-runtime.ts'
 
@@ -63,7 +63,6 @@ test('restore-pre-rollback: a thrown restore with a cause reaches the error bran
             tryAcquire: () => ({ release: () => { calls.released += 1 } }),
           },
           selectedJournalIntent: () => null,
-          setRuntimeGate: () => undefined,
           stopLocalDsh: async () => { calls.stop += 1 },
         },
       },
@@ -84,6 +83,77 @@ test('restore-pre-rollback: a thrown restore with a cause reaches the error bran
     assert.equal(calls.blockedStartup, 0, 'the blocked+cause path is NOT the half/blocked-startup branch')
     assert.equal(calls.released, 1, 'the writer fence lease is always released')
     assert.deepEqual([calls.begin, calls.end], [1, 1], 'the runtime operation slot is always cleared')
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('restore-pre-rollback: a half restore publishes the retryable metadata block without restarting', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'restore-pre-rollback-half-'))
+  const runtimeBaseDir = join(root, 'state')
+  const localDshHome = join(root, 'dsh-home')
+  try {
+    const stash = join(runtimeBaseDir, 'dsh-runtime', 'pre-rollback', STASH_NAME)
+    await mkdir(stash, { recursive: true })
+    await mkdir(localDshHome, { recursive: true })
+    await mkdir(join(root, 'dsh-home.old'), { recursive: true })
+    await writeFile(
+      join(runtimeBaseDir, 'dsh-runtime', 'restore-in-progress'),
+      JSON.stringify({
+        schemaVersion: 1,
+        phase: 'backing-up',
+        snapshotPath: stash,
+        dshHome: resolve(localDshHome),
+        stagingPath: join(root, '.dsh-home.restore-test'),
+        backupPath: join(root, 'dsh-home.old'),
+        hadDshHome: true,
+        startedAt: 1,
+        updatedAt: 1,
+      }),
+    )
+    const calls = {
+      stop: 0, startup: 0, released: 0,
+      blocked: [] as Array<{ reason: string; patch?: Record<string, unknown>; meta?: { cause?: string; retryable?: boolean } }>,
+    }
+    const handlers = new Map<string, (args: unknown) => Promise<unknown>>()
+    const ctx = {
+      deps: {
+        ipc: { handle(channel: string, handler: (args: unknown) => Promise<unknown>) { handlers.set(channel, handler) } },
+        ctx: {
+          authoritativeMetadataRecoveryStatus: () => null,
+          bundledRuntimeVersion: '0.1.1-rc.2',
+          localDshHome,
+          publishBlockedStartup: async (reason: string, patch?: Record<string, unknown>, meta?: { cause?: string; retryable?: boolean }) => {
+            calls.blocked.push({ reason, ...(patch === undefined ? {} : { patch }), ...(meta === undefined ? {} : { meta }) })
+          },
+          readApplyNowGateInput: () => ({ ok: false }),
+          refreshRuntimeEvidence: async () => undefined,
+          runRuntimeStartup: async () => { calls.startup += 1 },
+          runUserMetadataRecovery: async () => null,
+          runtimeActionAllowed: () => true,
+          runtimeBaseDir,
+          runtimeController: { getState: () => ({ marker: 'runtime-state' }) },
+          runtimeOperationBusy: () => false,
+          runtimeOperationSlot: { begin: () => undefined, end: () => undefined, inFlight: () => null },
+          runtimeWriterFence: { busy: false, tryAcquire: () => ({ release: () => { calls.released += 1 } }) },
+          selectedJournalIntent: () => null,
+          stopLocalDsh: async () => { calls.stop += 1 },
+        },
+      },
+      confirmRuntimeMutation: async () => true,
+      quittingLeaf: () => false,
+    }
+    registerRuntimeHandlersC(ctx as unknown as Parameters<typeof registerRuntimeHandlersC>[0])
+    const handler = handlers.get(IPC_CHANNELS.RUNTIME_RESTORE_PRE_ROLLBACK)
+    assert.ok(handler !== undefined)
+    await handler({ stashName: STASH_NAME })
+    assert.equal(calls.blocked.length, 1)
+    assert.match(calls.blocked[0]!.reason, /恢复回滚前数据未完成/u)
+    assert.deepEqual(calls.blocked[0]!.patch, { restoreOutcome: 'half', canRetryRestore: true })
+    assert.deepEqual(calls.blocked[0]!.meta, { cause: 'metadata', retryable: true })
+    assert.ok(calls.stop >= 1, 'the local instance is stopped before the restore')
+    assert.equal(calls.startup, 0, 'a half restore blocks instead of restarting')
+    assert.equal(calls.released, 1, 'the writer fence lease is always released')
   } finally {
     await rm(root, { recursive: true, force: true })
   }
@@ -114,7 +184,6 @@ test('restore-pre-rollback: the fence-refused no-op (nothing recorded) still res
           // A concurrent writer holds the fence → tryAcquire refuses.
           runtimeWriterFence: { busy: true, tryAcquire: () => null },
           selectedJournalIntent: () => null,
-          setRuntimeGate: () => undefined,
           stopLocalDsh: async () => { calls.stop += 1 },
         },
       },

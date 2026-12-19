@@ -26,7 +26,9 @@ import { removePidRecord, writePidRecord } from './pid-record.ts'
 import { withNodePath, withPnpmShim } from './pnpm-shim.ts'
 import type { Logger } from './types.ts'
 import { ensureInstanceId, isValidInstanceId } from './instance-id.ts'
-import { cimPidLiveness, hasWindowsResidualTree, treeKillWindows } from './win-probes.ts'
+import { treeKillWindows } from './win-probes.ts'
+import { managedTreeAlive, pidAlive } from './managed-tree.ts'
+import type { HostEnvProvider } from './login-shell-env.ts'
 
 /**
  * Default first port for a managed local dsh host; spawns advance +1 per retry.
@@ -1117,46 +1119,15 @@ function signalManagedGroup(child: ChildProcess, pid: number, signal: NodeJS.Sig
   }
 }
 
-/** Whether the owned process group (or Windows direct child) still exists. EPERM
- * proves existence; only ESRCH proves quiescence. The win32 branch is
- * process.kill(pid, 0), which can read a terminated-but-held process as alive — the
- * async termination paths use managedTreeAliveProved instead. */
+/**
+ * A closed Unix child only needs the detached group check. An unobserved
+ * exit also needs the leader check. On Windows always prove the full tree.
+ */
 export function managedProcessGroupAlive(child: ChildProcess): boolean {
   const pid = child.pid
   if (pid === undefined) return false
-  const target = process.platform === 'win32' ? pid : -pid
-  try {
-    process.kill(target, 0)
-    return true
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code
-    if (code === 'ESRCH') {
-      if (process.platform !== 'win32' && child.exitCode === null && child.signalCode === null) {
-        try {
-          process.kill(pid, 0)
-          return true
-        } catch (fallbackError) {
-          return (fallbackError as NodeJS.ErrnoException).code === 'EPERM'
-        }
-      }
-      return false
-    }
-    if (code === 'EPERM') return true
-    throw error
-  }
-}
-
-/** Tree proof uses the process group on POSIX and a fresh CIM table on Windows.
- * A dead Windows leader with residual descendants still counts alive. If CIM is
- * unreadable, kill(0) provides the fail-closed fallback. */
-async function managedTreeAliveProved(child: ChildProcess): Promise<boolean> {
-  if (process.platform !== 'win32') return managedProcessGroupAlive(child)
-  const pid = child.pid
-  if (pid === undefined) return false
-  const verdict = cimPidLiveness(pid)
-  if (verdict === null) return managedProcessGroupAlive(child)
-  if (verdict) return true
-  return hasWindowsResidualTree(pid)
+  if (process.platform !== 'win32' && (child.exitCode !== null || child.signalCode !== null)) return pidAlive(-pid)
+  return managedTreeAlive(pid)
 }
 
 const PROCESS_GROUP_POLL_MS = 25
@@ -1164,7 +1135,7 @@ const forcedStops = new WeakSet<ChildProcess>()
 
 async function waitForManagedGroupExit(child: ChildProcess, timeoutMs: number): Promise<boolean> {
   const deadline = performance.now() + Math.max(0, timeoutMs)
-  while (await managedTreeAliveProved(child)) {
+  while (managedProcessGroupAlive(child)) {
     const remaining = deadline - performance.now()
     if (remaining <= 0) return false
     await new Promise(resolve => setTimeout(resolve, Math.min(PROCESS_GROUP_POLL_MS, remaining)))
@@ -1178,7 +1149,7 @@ export async function terminateChild(child: ChildProcess, graceMs = TERMINATE_GR
   const pid = child.pid
   if (pid === undefined) return
   try {
-    if (!(await managedTreeAliveProved(child))) return
+    if (!managedProcessGroupAlive(child)) return
     signalManagedGroup(child, pid, 'SIGTERM')
     if (await waitForManagedGroupExit(child, graceMs)) return
     forcedStops.add(child)
@@ -1202,8 +1173,8 @@ export interface SpawnDshOptions {
   ownerInstanceId?: string
   dshHome: string
   dshWorkspacePath: string
-  /** Desktop login-shell environment, resolved just before spawn. Other carriers inherit process.env. */
-  hostEnv?: NodeJS.ProcessEnv | Promise<NodeJS.ProcessEnv>
+  /** Desktop login-shell environment provider; resolved again for every spawn (G-09). Other carriers inherit process.env. */
+  hostEnv?: HostEnvProvider
   logger: Logger
   /** Optional `--patch` overlay passed to the dsh launcher (design 09 module B). */
   patchPath?: string | null
@@ -1271,8 +1242,9 @@ export async function spawnDsh({
   if (!isValidInstanceId(resolvedOwnerInstanceId)) {
     throw new Error('spawn ownerInstanceId must be a UUID')
   }
-  // Await the login-shell read here to keep window creation and plane construction responsive.
-  const resolvedHostEnv = inheritedHostEnv === undefined ? undefined : await Promise.resolve(inheritedHostEnv)
+  // Resolve the provider on EVERY spawn (G-09): a failed early read is retried instead of
+  // being cached as the degraded inherited environment for the process lifetime.
+  const resolvedHostEnv = inheritedHostEnv === undefined ? undefined : await inheritedHostEnv()
   // Preserve the typed reason from each attempt in the exhaustion report.
   const failures: SpawnAttemptFailure[] = []
   for (let attempt = 0; attempt < MAX_SPAWN_ATTEMPTS; attempt++) {

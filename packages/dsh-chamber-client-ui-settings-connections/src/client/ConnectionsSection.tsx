@@ -41,7 +41,7 @@ import type { DesktopSshSurface, SshConfigDiscovery, SshConfigHost, SshInstanceS
 import type { SettingsConnectionsKey } from '../locales.ts'
 import type { LocalWriterDiagnosisWire } from '@dsh-chamber/dsh-chamber-client-core'
 import { createConnectionRows, loadConnectionSnapshot } from './connection-rows.ts'
-import { writerNotice, writerReasonKey } from './writer-diagnosis.ts'
+import { writerCauseKey, writerNotice, writerReasonKey } from './writer-diagnosis.ts'
 import { ConnectionFormModal } from './ConnectionFormModal.tsx'
 import { PluginManageIcon16 } from './ConnectionAuthFields.tsx'
 import {
@@ -69,7 +69,7 @@ import {
   SSH_HOST_PATTERN,
   SSH_USER_PATTERN,
 } from './host-validation.ts'
-import { localSpawnGate } from './local-spawn-gate.ts'
+import { localSpawnGate, localStartStatus } from './local-spawn-gate.ts'
 import { cp, type ConnectionSummary, type HealthResponse, type HostLogsResponse } from './control-plane.ts'
 import {
   applyRuntimeProbe,
@@ -171,23 +171,18 @@ export function ConnectionsSection(props: ConnectionsSectionProps): ReactNode {
   const sshPasswordSupported = hostSshPasswordSupported ?? window.dshChamber?.platform === 'darwin'
   const runtimeState = useSyncExternalStore(subscribeRuntimeState, getRuntimeState)
   const runtimeSurfacePresent = currentRuntimeSurface() !== null
-  // Fail closed while the desktop runtime bridge hydrates; once hydrated, applying
-  // forbids every local spawn entry. The local card's TWO spawn entries (「启动」and
-  // 「清理并接管」, which clears stale writers and then STARTS) read ONE verdict from
-  // ./local-spawn-gate.ts and render the same reason row.
-  const spawnGate = localSpawnGate({
-    blocked: runtimeBlocksLocalStart(runtimeState, runtimeSurfacePresent),
-    hydrating: runtimeState === null,
-    phase: runtimeState?.phase,
-    runtimeBlockedReason: runtimeState?.runtimeBlockedReason,
-  })
-
   const [health, setHealth] = useState<HealthResponse | null>(null)
   const [connection, setConnection] = useState<ConnectionSummary | null>(null)
   const [localBusy, setLocalBusy] = useState(false)
   const [localError, setLocalError] = useState<string | null>(null)
-  // 写者静默诊断：本地实例为何起不来 + 显式接管动作。
   const [writerDiagnosis, setWriterDiagnosis] = useState<LocalWriterDiagnosisWire | null>(null)
+  const notice = writerNotice(writerDiagnosis)
+  const spawnGate = localSpawnGate({
+    blocked: runtimeBlocksLocalStart(runtimeState, runtimeSurfacePresent) || notice?.restartRequired === true,
+    hydrating: runtimeState === null,
+    phase: runtimeState?.phase,
+    runtimeBlockedReason: runtimeState?.runtimeBlockedReason,
+  })
   const [reclaiming, setReclaiming] = useState(false)
   const [reclaimError, setReclaimError] = useState<string | null>(null)
   const [reclaimOk, setReclaimOk] = useState(false)
@@ -976,7 +971,9 @@ export function ConnectionsSection(props: ConnectionsSectionProps): ReactNode {
       try {
         const payload = JSON.parse(event.data) as { ok?: boolean; dsh?: unknown }
         if (payload?.ok === true && payload?.dsh !== undefined) {
-          setHealth(payload as HealthResponse)
+          const next = payload as HealthResponse
+          setHealth(next)
+          if (next.dsh?.status === 'ready' || next.dsh?.status === 'degraded') setWriterDiagnosis(null)
           setLocalError(null)
         }
       } catch {
@@ -1067,13 +1064,12 @@ export function ConnectionsSection(props: ConnectionsSectionProps): ReactNode {
 
   const dsh = health?.dsh
   const healthy = dsh?.status === 'ready' || dsh?.status === 'degraded'
-  const starting = dsh?.status === 'starting' || dsh?.status === 'restarting'
-  // 写者静默通知：诊断非静默时在本地卡片上点名阻塞写者并给出「清理并接管」；判定在 writer-diagnosis.ts。
-  const notice = writerNotice(writerDiagnosis)
-  /** 确认 Modal 的目标卡是否正处「本卡重启」忙碌态（他卡在飞不影响本 Modal）。 */
+  const { starting, retryStart } = localStartStatus(spawnGate, dsh, runtimeState?.runtimeBlocked, notice !== null)
+  const retryReason = retryStart && runtimeState?.runtimeBlockedReason
+  const actionBusy = localBusy || reclaiming || stopping
+  const startDisabled = healthy || starting || actionBusy || spawnGate.blocked
   const restartConfirmBusy = restartConfirmFor !== null && restartingIds[restartConfirmFor.id] === true
 
-  // dsh 运行时版本：优先读同一个 runtime state；其完整状态缺失时回退 info 投影，null/空串时不编造 chip。
   const dshVersion =
     runtimeState?.active ?? (typeof window !== 'undefined' ? (window.dshChamber?.dshVersion ?? null) : null)
 
@@ -1142,17 +1138,17 @@ export function ConnectionsSection(props: ConnectionsSectionProps): ReactNode {
               <Button
                 variant="primary"
                 size="sm"
-                disabled={healthy || starting || localBusy || stopping || spawnGate.blocked}
+                disabled={startDisabled}
                 onClick={() => {
                   void startLocal()
                 }}
               >
-                {t('localStart')}
+                {t(retryStart ? 'localRetryStart' : 'localStart')}
               </Button>
               <Button
                 variant="outline"
                 size="sm"
-                disabled={!healthy || localBusy || stopping}
+                disabled={!healthy || actionBusy}
                 onClick={() => {
                   setStopConfirm(true)
                 }}
@@ -1197,7 +1193,8 @@ export function ConnectionsSection(props: ConnectionsSectionProps): ReactNode {
                   ? t('writerBlockedSticky')
                   : t('writerBlockedBody').replace(
                       '{detail}',
-                      notice.blockers.map(blocker => `pid ${blocker.pid ?? '—'} (${blocker.reason})`).join(', '),
+                      notice.detail ??
+                        notice.blockers.map(blocker => `pid ${blocker.pid ?? '—'} (${blocker.reason})`).join(', '),
                     )}
               </p>
               {notice.blockers.length > 0 ? (
@@ -1207,6 +1204,19 @@ export function ConnectionsSection(props: ConnectionsSectionProps): ReactNode {
                       <span className={css.mono}>pid {blocker.pid ?? '—'}</span>
                       {' · '}
                       {t(writerReasonKey(blocker.reason))} <span className={css.mono}>({blocker.reason})</span>
+                      {blocker.cause !== undefined ? (
+                        <>
+                          {' · '}
+                          {t(writerCauseKey(blocker.cause))}
+                          <span className={css.mono}> ({blocker.cause})</span>
+                        </>
+                      ) : null}
+                      {blocker.detail !== undefined ? (
+                        <>
+                          {' · '}
+                          <span className={css.mono}>{blocker.detail}</span>
+                        </>
+                      ) : null}
                     </li>
                   ))}
                 </ul>
@@ -1224,7 +1234,7 @@ export function ConnectionsSection(props: ConnectionsSectionProps): ReactNode {
                 <Button
                   variant="primary"
                   size="sm"
-                  disabled={reclaiming || spawnGate.blocked}
+                  disabled={startDisabled}
                   onClick={() => {
                     void reclaimLocal()
                   }}
@@ -1240,8 +1250,7 @@ export function ConnectionsSection(props: ConnectionsSectionProps): ReactNode {
               {reclaimOk ? <p className={css.writerReclaimOk}>{t('writerReclaimOk')}</p> : null}
             </div>
           ) : null}
-          {/* The one visible reason for BOTH gated spawn entries (start and 「清理并接管」):
-              local-spawn-gate.ts guarantees every blocked verdict names itself. */}
+          {retryReason ? <p className={css.hint}>{retryReason}</p> : null}
           {spawnGate.reasonKey !== null ? (
             <p className={css.hint}>{spawnGate.reasonDetail ?? t(spawnGate.reasonKey)}</p>
           ) : null}

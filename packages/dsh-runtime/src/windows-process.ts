@@ -208,7 +208,7 @@ export function hasWindowsDescendants(pid: number): boolean {
   assertWindows()
   let rows: WinProcessRow[]
   try {
-    rows = queryWindowsProcessTable()
+    rows = queryWindowsProcessTableFresh()
   } catch {
     return true
   }
@@ -255,7 +255,7 @@ export function killWindowsTreeWithResidual(pid: number): boolean {
   if (killWindowsTree(pid)) return true
   let rows: WinProcessRow[]
   try {
-    rows = queryWindowsProcessTable()
+    rows = queryWindowsProcessTableFresh()
   } catch (error) {
     throw new Error(`taskkill tree ${pid}: leader gone but residual probe unavailable: ${String(error)}`)
   }

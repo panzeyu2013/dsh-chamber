@@ -48,6 +48,8 @@ const GROUPS = {
   // SIGKILL 认领、exit 释放、stale 并发接管）与单进程搬移用例；只依赖 node 内建。
   'state': [
     'test/state/state-root-lease.test.ts',
+    // A10: audit rotation writes a real backup and appends the active line (helper policy is covered in windows-rename-parity).
+    'test/state/audit-trail-rename.test.ts',
   ],
   // protocol: 启动握手、dsh 客户端、A2 跨包 RPC envelope 与浏览器 auth cookie
   'protocol': [
@@ -72,6 +74,8 @@ const GROUPS = {
     // 的既有 private-fs 套件同样的平台分割）；win-probes 门是平台中性的纯解析
     // 对拍，同时进 WIN32_FILES。
     'test/protocol/private-fs-parity.test.ts',
+    // A5: platform-aware ownerPrivateReadOptions (rename-retry policy is covered in windows-rename-parity).
+    'test/protocol/private-file-win32.test.ts',
     'test/protocol/win-probes-parity.test.ts',
     // Node-side shared primitives with the desktop main process and the gateway
     // (single-sourcing; error-text leaf).
@@ -94,6 +98,8 @@ const GROUPS = {
     // 命名空间合并 + 真实替身 shell 的早完成、超时杀掉回退、无结束标记回退、
     // 中止与 Windows 跳过。两 flavor 共用同一读取，gateway/standalone 不调用。
     'test/host-lifecycle/login-shell-env.test.ts',
+    // G-09 platform-safe provider/cache/retry/runProbe tests (no /bin/sh; Windows leg too).
+    'test/host-lifecycle/login-shell-env-platform.test.ts',
   ],
   // host-logs: 宿主日志文件（listDiagnostics/轮转）与 opt-in 应用日志桥
   'host-logs': [
@@ -241,6 +247,12 @@ const WIN32_FILES = [
   // 随包 pnpm 供给的单元面：两种平台的 wrapper 文本 + PATH 探测（PATHEXT）都是
   // 纯函数，落盘用 mkdtemp；POSIX 才执行 wrapper，Windows 腿只跳过那一段。
   'test/host-lifecycle/pnpm-shim.test.ts',
+  // A5/G-09 platform-injected suites: platform-neutral assertions on the Windows leg (A10 retry policy is covered in desktop windows-rename-parity).
+  'test/state/audit-trail-rename.test.ts',
+  'test/protocol/private-file-win32.test.ts',
+  'test/host-lifecycle/login-shell-env-platform.test.ts',
+  // G-07 ensure predicate/fromRuntime bypass: no spawn, fake wire + temp state dir.
+  'test/api/writer-latch.test.ts',
 ]
 
 function main() {

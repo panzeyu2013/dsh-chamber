@@ -621,8 +621,9 @@ test('a restart-window exhaustion with an unproven retire lands on error, never 
     assert.notEqual(local.getState(), 'restart-exhausted', 'restart-exhausted follows a PROVEN retire only')
     assert.equal(latchCalls, 1, 'the unknown latches the owning plane exactly once')
     assert.equal(spawns, 2, 'the unproven retire never respawns')
-    assert.match(String(local.getStartFailure()), /restart the app to re-prove writer quiescence/,
-      '/health has a sanitized terminal reason instead of a hanging starting state')
+    assert.match(String(local.getStartFailure()), /the host did not reach ready/)
+    assert.doesNotMatch(String(local.getStartFailure()), /restart the app/,
+      'a captured handle can be rechecked without restarting the app')
     await assert.rejects(local.start(), isCodedWriterUnknown)
     assert.equal(spawns, 2, 'a refused start never spawns behind an unproven writer')
     await assert.rejects(local.stop(), isCodedWriterUnknown)

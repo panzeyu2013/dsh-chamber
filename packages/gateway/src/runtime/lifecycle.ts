@@ -3,21 +3,19 @@
  * observation/promotion, restart-exhausted automatic rollback, the restart/start
  * primitives and dispose (writer-epoch drain + ownership release).
  *
- * The module owns exactly three pieces of state — the known-good scheduler cancel
- * handle, the store-prune single flight and the dispose promise; every other input
- * is an explicit handle (write fence, workspace facts, startup driver, projection
+ * The module owns the known-good scheduler cancel handle and the dispose promise;
+ * the shared store-prune runner owns its single-flight state. Every other input is
+ * an explicit handle (write fence, workspace facts, startup driver, projection
  * setters, self-lease release hook).
  */
 import {
-  clearStorePruneRequest,
+  createStorePruneRunner,
   disposeRuntimeInstaller,
   noteBoot,
   planRestartExhaustedRollback,
   promoteDueCandidates,
-  pruneRuntimeStore,
   runStartupPhase,
   readActivationJournalState,
-  readStorePruneRequest,
   removeKnownGoodCandidate,
   resetCandidateHealthWindow,
   sanitizeErrorText,
@@ -86,35 +84,26 @@ export function createRuntimeLifecycle(deps: RuntimeLifecycleDeps): RuntimeLifec
   } = deps
   const { invalidateDiskCache, setOperationError, setRestartOutcome, setStartOutcome } = deps.hooks
   let disposePromise: Promise<void> | null = null
-  /** Store-prune single flight: the durable marker is retained on failure. */
-  let storePruneOperation: Promise<void> | null = null
 
-  const runStorePruneIfNeeded = (): Promise<void> => {
-    if (storePruneOperation !== null) return storePruneOperation
-    if (writeFence.isDisposed() || readStorePruneRequest(baseDir) === null) return Promise.resolve()
-    const operation = pruneRuntimeStore({
-      baseDir,
-      pnpmEntry: pnpmEntry(),
-      deps: {
-        // The gateway has no Electron-as-node branch: plain node.
-        node: () => ({ file: process.execPath, args: [], env: {} }),
-      },
-    })
-      .then(() => {
-        clearStorePruneRequest(baseDir)
-      })
-      .catch((error: unknown) => {
-        // Retain the marker: the next safe cleanup/startup retries; prune failure is disk hygiene, not permission to block a verified tree.
-        logger.warn(
-          `gateway runtime store prune failed: ${sanitizeRouteError(error instanceof Error ? error.message : String(error))}`,
-        )
-      })
-      .finally(() => {
-        if (storePruneOperation === operation) storePruneOperation = null
-      })
-    storePruneOperation = operation
-    return operation
-  }
+  const runStorePruneIfNeeded = createStorePruneRunner({
+    baseDir,
+    pnpmEntry: () => pnpmEntry(),
+    // The gateway has no Electron-as-node branch: plain node.
+    node: () => ({ file: process.execPath, args: [], env: {} }),
+    shouldSkip: () => {
+      // Windows is a read-only runtime projection: no store prune (and no marker read,
+      // which would tighten/quarantine authority on a POSIX-semantics path).
+      return platform === 'win32' || writeFence.isDisposed()
+    },
+    onSkip: (kind, detail) => {
+      logger.warn(`gateway runtime store prune marker is ${kind}; prune skipped: ${sanitizeRouteError(detail)}`)
+    },
+    onFailure: error => {
+      logger.warn(
+        `gateway runtime store prune failed: ${sanitizeRouteError(error instanceof Error ? error.message : String(error))}`,
+      )
+    },
+  })
 
   /**
    * Arm a synchronous latch, then join the manager's existing writer epoch before

@@ -868,7 +868,7 @@ test('the session-log-export controller concatenates the prefixed route (execute
   assert.equal(upstream.fetches[0].url, route)
 })
 
-test('the patched index expressions hand the ctx fact to the controllers (executed statements)', () => {
+test('the patched index expressions hand the ctx fact to the controllers (executed statements)', async () => {
   const publicBase = '/api/i/dsh-remote'
   const sourceBoundBase = publicBase + '/_source/' + 'a'.repeat(64)
   const withBase = (chamberBasePath, chamberSourceBoundBasePath) => {
@@ -903,8 +903,10 @@ test('the patched index expressions hand the ctx fact to the controllers (execut
   const exportIndex = applyVendorPatches(IDS.exportIndex, readFileSync(FILES.exportIndex, 'utf8'))
   assert.notEqual(exportIndex, undefined)
   const statements = exportIndex.code.split(NL)
-    .filter((line) => line.includes("ctx.get('chamberBasePath')") || line.includes('new SessionLogDownloadController('))
-  assert.equal(statements.length, 2)
+    .filter((line) => line.includes("ctx.get('chamberBasePath')")
+      || line.includes('new SessionLogDownloadController(')
+      || line.includes('const chamberFileApiBase = chamberBasePath'))
+  assert.equal(statements.length, 3)
   const constructJs = esbuild.transformSync(statements.join(NL), { loader: 'ts' }).code
   const exportArguments = (basePath, boundPath) => {
     let argumentsSeen
@@ -917,8 +919,53 @@ test('the patched index expressions hand the ctx fact to the controllers (execut
   }
   assert.deepEqual(exportArguments('/api/i/local'), [undefined, undefined, '/api/i/local/'])
   assert.deepEqual(exportArguments(publicBase, sourceBoundBase), [undefined, undefined, sourceBoundBase + '/'])
+  assert.deepEqual(exportArguments('/api/i/local///'), [undefined, undefined, '/api/i/local/'],
+    'a trailing slash on the chamber fact never doubles the prefix')
   assert.deepEqual(exportArguments(undefined), [undefined, undefined, ''])
   assert.deepEqual(exportArguments(''), [undefined, undefined, ''])
+
+  // K-1: the copy controller's fetcher prefixes the relative Markdown route
+  // through the same normalized base (and strips duplicate leading slashes).
+  const copyStart = exportIndex.code.indexOf('  const chamberBasePath = ')
+  const copyEnd = exportIndex.code.indexOf(NL + "  ctx.provide('sessionLogDownload'", copyStart)
+  assert.ok(copyStart !== -1 && copyEnd > copyStart, 'the copy fetcher sits between the base read and the first provide')
+  const copyJs = esbuild.transformSync(exportIndex.code.slice(copyStart, copyEnd), { loader: 'ts' }).code
+  const makeExport = (basePath, boundPath) => {
+    const fetchCalls = []
+    let downloadArgs
+    let copyFetcher = 'unset'
+    class DownloadController {
+      constructor(...args) { downloadArgs = args }
+    }
+    class CopyController {
+      constructor(fetcher) { copyFetcher = fetcher }
+    }
+    const ctx = withBase(basePath, boundPath)
+    new Function('ctx', 'SessionLogDownloadController', 'SessionMarkdownCopyController', 'fetch', copyJs)(
+      ctx, DownloadController, CopyController, async (input, init) => { fetchCalls.push({ input, init }); return { ok: true } })
+    return { downloadArgs, copyFetcher, fetchCalls }
+  }
+  const sourceBound = publicBase + '/_source/' + 'a'.repeat(64)
+  for (const [basePath, boundPath, prefix] of [
+    ['/api/i/local', undefined, '/api/i/local/'],
+    ['/api/i/local/', undefined, '/api/i/local/'],
+    [publicBase, sourceBound, sourceBound + '/'],
+  ]) {
+    const exportRun = makeExport(basePath, boundPath)
+    assert.deepEqual(exportRun.downloadArgs, [undefined, undefined, prefix])
+    assert.equal(typeof exportRun.copyFetcher, 'function')
+    await exportRun.copyFetcher('api/session.markdown?sessionId=s1', { signal: 's' })
+    await exportRun.copyFetcher('/api/session.markdown?sessionId=s1', { signal: 's' })
+    assert.deepEqual(exportRun.fetchCalls, [
+      { input: prefix + 'api/session.markdown?sessionId=s1', init: { signal: 's' } },
+      { input: prefix + 'api/session.markdown?sessionId=s1', init: { signal: 's' } },
+    ], 'the copy route resolves through the per-entry prefix without a duplicate leading slash')
+  }
+  for (const empty of [['', undefined], [undefined, undefined]]) {
+    const exportRun = makeExport(empty[0], empty[1])
+    assert.deepEqual(exportRun.downloadArgs, [undefined, undefined, ''])
+    assert.equal(exportRun.copyFetcher, undefined, 'no chamber base keeps the upstream fetch default')
+  }
 
   // ui-deliverables stores: the inserted statements read and normalize the fact
   // for BOTH read stores (the wire URL only; the state key stays unprefixed).
@@ -933,6 +980,7 @@ test('the patched index expressions hand the ctx fact to the controllers (execut
   }
   assert.equal(storeBase('/api/i/local'), '/api/i/local/')
   assert.equal(storeBase(publicBase, sourceBoundBase), sourceBoundBase + '/')
+  assert.equal(storeBase('/api/i/local///'), '/api/i/local/', 'trailing slashes are normalized before the prefix')
   assert.equal(storeBase(undefined), '', 'an absent chamber fact degrades to the official layout')
   assert.equal(storeBase(''), '', 'an empty chamber fact stays document-relative, not origin-root')
   assert.equal(storeLines.filter((line) => line.includes('.chamberFileApiBase = chamberFileApiBase')).length, 2,
@@ -2221,6 +2269,7 @@ test('the ui-workspace selection persist key is scoped to the entry base path (I
   assert.equal(scopeOf({ get: () => '/api/i/local' }), './api/i/local')
   const bound = '/api/i/dsh-remote/_source/' + 'a'.repeat(64)
   assert.equal(scopeOf({ get: key => key === 'chamberSourceBoundBasePath' ? bound : '/api/i/dsh-remote' }), '.' + bound)
+  assert.equal(scopeOf({ get: () => '/api/i/remote-a/' }), './api/i/remote-a', 'a trailing slash is normalized')
   assert.equal(scopeOf({ get: () => undefined }), '', 'no chamberBasePath keeps upstream behaviour')
   assert.equal(scopeOf({ get: () => 42 }), '', 'a non-string service value keeps upstream behaviour')
 })
@@ -2543,6 +2592,65 @@ test('saved-file feedback reveals the local receipt without sending the path to 
   assert.deepEqual(web.opened, [[{ path: '/local/receipt.png', action: 'reveal' }, web.lifetime.signal]])
   assert.equal((await run(native, 'requested')).action, undefined)
   assert.equal((await run(native, 'cancelled')).action, undefined)
+})
+
+test('the file-actions menu source URL resolves against the per-entry base (executed patched resolve)', async () => {
+  const source = readFileSync(FILES.fileMenus, 'utf8')
+  const { code } = applyVendorPatches(IDS.fileMenus, source)
+  assert.notEqual(code, undefined)
+  const runMenu = async (text, basePath, boundPath) => {
+    let captured
+    const registrations = []
+    const ctx = {
+      get: (key) => key === 'chamberSourceBoundBasePath' ? boundPath : key === 'chamberBasePath' ? basePath : undefined,
+      effect: (effect) => { effect() },
+      contextMenus: {
+        register: (registration) => { registrations.push(registration); return () => {} },
+        notify: () => {},
+      },
+      remote: {
+        workspaceFiles: { stat: async () => ({ ok: true, value: { absolutePath: '/w/a.png' } }) },
+        desktopFiles: { open: async () => ({ ok: true }) },
+      },
+    }
+    const actions = {
+      canSaveAs: false,
+      save: async (fileSource, mode) => { captured = { fileSource, mode }; return { status: 'requested' } },
+      copyImage: async () => {},
+    }
+    const registerFileMenus = evaluateSlice(text, {
+      from: 'export function registerFileMenus',
+      loader: 'tsx',
+      binding: 'registerFileMenus',
+      params: {
+        ctx, actions, t: (key) => key,
+        mime: { getType: () => 'image/png' },
+        fileMediaUrl: (base, path) => `${base}::${path}`,
+        document: { baseURI: 'http://127.0.0.1:30800/' },
+        window: {},
+      },
+    })
+    registerFileMenus(ctx, actions, (key) => key)
+    const registration = registrations.find((entry) => entry.id === 'file-actions.file')
+    assert.notEqual(registration, undefined)
+    const items = await registration.resolve({ sessionId: 's1', path: '/w/a.png' }, new AbortController().signal)
+    const download = items.find((item) => item.id === 'download')
+    assert.notEqual(download, undefined)
+    await download.run()
+    return captured
+  }
+  const local = await runMenu(code, '/api/i/local')
+  assert.equal(local.mode, 'download')
+  assert.equal(local.fileSource.url, 'http://127.0.0.1:30800/api/i/local/::/w/a.png')
+  const bound = '/api/i/dsh-remote/_source/' + 'a'.repeat(64)
+  const sourceBound = await runMenu(code, '/api/i/dsh-remote', bound)
+  assert.equal(sourceBound.fileSource.url, 'http://127.0.0.1:30800' + bound + '/::/w/a.png')
+  assert.equal((await runMenu(code, '/api/i/local///')).fileSource.url,
+    'http://127.0.0.1:30800/api/i/local/::/w/a.png', 'trailing slashes normalize before the absolute base')
+  assert.equal((await runMenu(code, undefined)).fileSource.url, 'http://127.0.0.1:30800/::/w/a.png',
+    'an absent chamber fact keeps document.baseURI')
+  // Negative control: the unpatched menu resolves every source against document.baseURI.
+  assert.equal((await runMenu(source, '/api/i/local')).fileSource.url, 'http://127.0.0.1:30800/::/w/a.png')
 })
 
 test('the delivery-card file actions carry the per-entry base path (executed patched component)', () => {

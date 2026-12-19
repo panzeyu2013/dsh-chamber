@@ -47,7 +47,17 @@ export interface LoginShellEnvironmentFailure {
 export interface LoginShellEnvironmentResult {
   environment: NodeJS.ProcessEnv
   failures: LoginShellEnvironmentFailure[]
+  /** True only when the read resolved: some candidate answered, or win32/no candidates skipped. */
+  resolved: boolean
 }
+
+/** Desktop login-shell environment provider: resolved on every host spawn. */
+export type HostEnvProvider = () => NodeJS.ProcessEnv | Promise<NodeJS.ProcessEnv>
+
+/** Outcome of one candidate probe (the injectable seam mirrors the real probe). */
+export type LoginShellProbeResult =
+  | { ok: true; environment: NodeJS.ProcessEnv }
+  | { ok: false; failure: LoginShellEnvironmentFailure }
 
 /** Injectable timing/platform/probe options (tests own the candidates + budget). */
 export interface LoginShellEnvironmentOptions {
@@ -62,6 +72,9 @@ export interface LoginShellEnvironmentOptions {
   /** Marker overrides for tests. */
   beginMarker?: string
   endMarker?: string
+  /** Test/injection seam: replace the real shell probe; the returned environment still
+   *  goes through mergeLoginShellEnvironment/protected-name filtering. */
+  runProbe?: (entry: { shell: string; timeoutMs: number; signal?: AbortSignal }) => Promise<LoginShellProbeResult>
 }
 
 /** Begin/end markers of the delimited payload. */
@@ -288,7 +301,7 @@ export async function readLoginShellEnvironment(
   // error on every platform (upstream resolves it before the read as well). Then
   // Windows skips the probe — GUI launches already inherit the registry environment.
   const timeoutMs = resolveTimeoutMs(options, baseEnv)
-  if (platform === 'win32') return { environment: { ...baseEnv }, failures: [] }
+  if (platform === 'win32') return { environment: { ...baseEnv }, failures: [], resolved: true }
   const beginMarker = options.beginMarker ?? LOGIN_SHELL_ENV_BEGIN
   const endMarker = options.endMarker ?? LOGIN_SHELL_ENV_END
   const accountShell = (() => {
@@ -299,9 +312,27 @@ export async function readLoginShellEnvironment(
     }
   })()
   const shells = options.shells ?? loginShellCandidates(platform, accountShell)
-  if (shells.length === 0) return { environment: { ...baseEnv }, failures: [] }
+  if (shells.length === 0) return { environment: { ...baseEnv }, failures: [], resolved: true }
   const script = probeScript(beginMarker, endMarker)
   const failures: LoginShellEnvironmentFailure[] = []
+  const runProbe: NonNullable<LoginShellEnvironmentOptions['runProbe']> =
+    options.runProbe ??
+    (async entry => {
+      try {
+        const outcome = await runProbeShell(entry.shell, script, entry.timeoutMs, baseEnv, endMarker, entry.signal)
+        const parsed = parseLoginShellEnvironment(outcome.stdout, beginMarker, endMarker)
+        if (parsed !== null) return { ok: true as const, environment: parsed }
+        return {
+          ok: false as const,
+          failure: { shell: entry.shell, reason: `closing marker missing (${outcome.exit})` },
+        }
+      } catch (error) {
+        return {
+          ok: false as const,
+          failure: { shell: entry.shell, reason: error instanceof Error ? error.message : String(error) },
+        }
+      }
+    })
   // Function form: keeps the abort check out of TS narrowing across the loop.
   const isAborted = (): boolean => options.signal?.aborted === true
   for (const shell of shells) {
@@ -309,20 +340,34 @@ export async function readLoginShellEnvironment(
       failures.push({ shell, reason: 'aborted' })
       break
     }
+    let outcome: LoginShellProbeResult
     try {
-      const outcome = await runProbeShell(shell, script, timeoutMs, baseEnv, endMarker, options.signal)
-      const parsed = parseLoginShellEnvironment(outcome.stdout, beginMarker, endMarker)
-      if (parsed !== null) return { environment: mergeLoginShellEnvironment(baseEnv, parsed), failures }
-      failures.push({ shell, reason: `closing marker missing (${outcome.exit})` })
+      outcome = await runProbe({
+        shell,
+        timeoutMs,
+        ...(options.signal === undefined ? {} : { signal: options.signal }),
+      })
     } catch (error) {
-      failures.push({ shell, reason: error instanceof Error ? error.message : String(error) })
-      if (isAborted()) break
+      outcome = {
+        ok: false,
+        failure: { shell, reason: error instanceof Error ? error.message : String(error) },
+      }
     }
+    if (outcome.ok) {
+      const shellEnv: Record<string, string> = {}
+      for (const [name, value] of Object.entries(outcome.environment)) {
+        if (typeof value === 'string') shellEnv[name] = value
+      }
+      return { environment: mergeLoginShellEnvironment(baseEnv, shellEnv), failures, resolved: true }
+    }
+    failures.push(outcome.failure)
+    if (isAborted()) break
   }
-  return { environment: { ...baseEnv }, failures }
+  return { environment: { ...baseEnv }, failures, resolved: false }
 }
 
 let onceRead: Promise<LoginShellEnvironmentResult> | undefined
+let onceResolved: LoginShellEnvironmentResult | undefined
 
 /**
  * Process-lifetime memo of {@link readLoginShellEnvironment} — every host in one
@@ -334,8 +379,20 @@ export function readLoginShellEnvironmentOnce(
   baseEnv: NodeJS.ProcessEnv,
   options: LoginShellEnvironmentOptions = {},
 ): Promise<LoginShellEnvironmentResult> {
-  onceRead ??= readLoginShellEnvironment(baseEnv, options)
-  return onceRead
+  if (onceResolved !== undefined) return Promise.resolve(onceResolved)
+  if (onceRead !== undefined) return onceRead
+  // Only a resolved read is cached; an all-failed/aborted read retries on the next call
+  // (concurrent callers still single-flight on the same promise).
+  const pending = readLoginShellEnvironment(baseEnv, options).then(result => {
+    if (result.resolved) onceResolved = result
+    return result
+  })
+  let tracked: Promise<LoginShellEnvironmentResult>
+  tracked = pending.finally(() => {
+    if (onceRead === tracked) onceRead = undefined
+  })
+  onceRead = tracked
+  return tracked
 }
 
 /**
@@ -350,19 +407,33 @@ export function readLoginShellEnvironmentOnce(
 export function startLoginShellEnvironment(
   log: (message: string) => void,
   options: LoginShellEnvironmentOptions = {},
-): Promise<NodeJS.ProcessEnv> {
+): Promise<LoginShellEnvironmentResult> {
   return readLoginShellEnvironmentOnce(process.env, options)
     .then(result => {
       for (const failure of result.failures) log(`登录 shell 环境读取失败（${failure.shell}）：${failure.reason}`)
-      return result.environment
+      return result
     })
     .catch((error: unknown) => {
       log(`登录 shell 环境读取配置错误，回退继承环境：${String(error)}`)
-      return process.env
+      const reason = error instanceof Error ? error.message : String(error)
+      return {
+        environment: process.env,
+        failures: [{ shell: 'config', reason }],
+        resolved: false,
+      } satisfies LoginShellEnvironmentResult
     })
+}
+
+/** Shared hostEnv provider for both desktop entries: each spawn calls the process-lifetime memoized read. */
+export function createLoginShellHostEnv(
+  log: (message: string) => void,
+  options: LoginShellEnvironmentOptions = {},
+): HostEnvProvider {
+  return async () => (await startLoginShellEnvironment(log, options)).environment
 }
 
 /** Test-only: forget the process-lifetime memo. */
 export function __resetLoginShellEnvironmentOnceForTests(): void {
   onceRead = undefined
+  onceResolved = undefined
 }

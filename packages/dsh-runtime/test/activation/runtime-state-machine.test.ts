@@ -118,6 +118,17 @@ test('privileged lifecycle projection accepts startup/apply outcomes and reset c
   assert.equal(transitionLifecycleProjection('error', 'idle'), 'idle', 'successful disk-maintenance recovery');
 });
 
+test('G-01: every startup-reopen phase reopens to applying; idle and stale failed→idle are not forced', () => {
+  for (const phase of ['failed', 'rollback', 'applied', 'snapshot-failed', 'available', 'pending', 'error'] as const) {
+    assert.equal(transitionLifecycleProjection(phase, 'applying'), 'applying', `${phase} → applying`);
+  }
+  assert.equal(transitionLifecycleProjection('idle', 'idle'), 'idle', 'idle stays idle unless an explicit legal edge is published');
+  assert.equal(transitionLifecycleProjection('idle', 'rollback'), 'idle', 'the startup reopen list never forces idle into rollback');
+  for (const phase of ['failed', 'rollback', 'applied', 'available', 'pending'] as const) {
+    assert.equal(transitionLifecycleProjection(phase, 'idle'), phase, `${phase} → idle is rejected outside the applying reset edge`);
+  }
+});
+
 test('privileged lifecycle projection absorbs stale or impossible edges', () => {
   assert.equal(transitionLifecycleProjection('checking', 'rollback'), 'checking');
   assert.equal(transitionLifecycleProjection('installing', 'failed'), 'installing');

@@ -437,6 +437,23 @@ test('local start follows the authoritative runtime gate plus unsafe restore pha
   assert.equal(runtimeBlocksLocalStart(runtimeState('rollback', { restoreOutcome: 'half' }), true), true)
 })
 
+test('only explicit retryable startup failures allow the host to recheck a local POST', () => {
+  for (const cause of ['writer-quiescence', 'runtime-gate']) {
+    const retry = { runtimeBlocked: true, runtimeBlockedCause: cause, runtimeBlockedRetryable: true }
+    assert.equal(runtimeBlocksLocalStart(runtimeState('failed', retry), true), false)
+    for (const phase of ['idle', 'applying', 'checking', 'installing', 'rollback'] as const) {
+      assert.equal(runtimeBlocksLocalStart(runtimeState(phase, retry), true), true)
+    }
+    for (const override of [
+      { runtimeBlockedRetryable: false }, { runtimeBlockedRetryable: undefined },
+      { runtimeBlockedCause: 'metadata' }, { runtimeBlockedCause: 'local-busy' }, { runtimeBlockedCause: undefined },
+      { canRetryRestore: true }, { restoreOutcome: 'half' }, { restoreOutcome: 'incomplete' },
+    ] as const) {
+      assert.equal(runtimeBlocksLocalStart(runtimeState('failed', { ...retry, ...override }), true), true)
+    }
+  }
+})
+
 function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
   let resolve!: (value: T) => void
   const promise = new Promise<T>((done) => { resolve = done })

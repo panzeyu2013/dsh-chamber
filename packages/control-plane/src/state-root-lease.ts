@@ -177,6 +177,8 @@ export interface StateRootLease {
   readonly token: string
   readonly scope: StateRootLeaseScope
   readonly flavor: StateRootLeaseFlavor
+  /** How this handle entered this process: acquired here (owned) or adopted from a caller. */
+  readonly ownership: 'owned' | 'adopted'
   held(): boolean
   assertCurrent(): void
   release(): void
@@ -603,7 +605,13 @@ export function retireLegacyStateLocks(stateRoot: string, logger?: StateRootLeas
   }
 }
 
-const heldLeases = new Map<string, StateRootLeaseHandle>()
+/** One held lease plus its process-local ownership marker (adoption never downgrades owned). */
+export interface HeldStateRootLease {
+  handle: StateRootLease
+  ownership: 'owned' | 'adopted'
+}
+
+const heldLeases = new Map<string, HeldStateRootLease>()
 let exitListenerRegistered = false
 
 function registerExitListener(): void {
@@ -613,9 +621,9 @@ function registerExitListener(): void {
 }
 
 function releaseAllLeasesOnExit(): void {
-  for (const lease of [...heldLeases.values()]) {
+  for (const entry of [...heldLeases.values()]) {
     try {
-      lease.release()
+      entry.handle.release()
     } catch {
       /* best-effort at process exit */
     }
@@ -627,6 +635,7 @@ class StateRootLeaseHandle implements StateRootLease {
   readonly file: string
   readonly scope: StateRootLeaseScope
   readonly flavor: StateRootLeaseFlavor
+  readonly ownership: 'owned' | 'adopted' = 'owned'
   token = ''
   #payload = ''
   #identity: PrivateFileIdentity | null = null
@@ -651,14 +660,14 @@ class StateRootLeaseHandle implements StateRootLease {
     this.#identity = identity
     this.token = token
     this.#held = true
-    heldLeases.set(this.#key, this)
+    heldLeases.set(this.#key, { handle: this, ownership: 'owned' })
     registerExitListener()
   }
 
   #markLost(): void {
     this.#held = false
     this.#identity = null
-    if (heldLeases.get(this.#key) === this) heldLeases.delete(this.#key)
+    if (heldLeases.get(this.#key)?.handle === this) heldLeases.delete(this.#key)
   }
 
   /** O_EXCL 创建 / 陈旧记录 rename 认领；成功安装本次租约，失败一律 fail-closed。 */
@@ -667,7 +676,7 @@ class StateRootLeaseHandle implements StateRootLease {
     ensurePrivateDirectoryNoFollow(this.stateRoot, 0o700)
     const key = canonicalLeaseKey(this.stateRoot)
     const existing = heldLeases.get(key)
-    if (existing !== undefined && existing !== this) {
+    if (existing !== undefined && existing.handle !== this) {
       throw new StateRootLeaseError(
         'state_root_duplicate',
         'this process already holds the state-root lease for ' + this.stateRoot,
@@ -889,4 +898,37 @@ export function acquireStateRootLease(stateRoot: string, options: StateRootLease
   const lease = new StateRootLeaseHandle(resolve(stateRoot), options)
   lease.claim()
   return lease
+}
+
+/** Read-only query of the process-local held lease for one state root (handle + ownership). */
+export function getHeldStateRootLease(stateRoot: string): HeldStateRootLease | null {
+  const entry = heldLeases.get(canonicalLeaseKey(stateRoot))
+  if (entry === undefined) return null
+  return { handle: entry.handle, ownership: entry.ownership }
+}
+
+/** Register a caller-provided lease as adopted; a same-process owned entry is never downgraded. */
+export function adoptStateRootLease(handle: StateRootLease): void {
+  const key = canonicalLeaseKey(handle.stateRoot)
+  const existing = heldLeases.get(key)
+  if (existing !== undefined) {
+    if (existing.handle === handle) return
+    throw new StateRootLeaseError(
+      'state_root_duplicate',
+      'this process already holds a different state-root lease for ' + handle.stateRoot,
+      { stateRoot: handle.stateRoot, pid: process.pid },
+    )
+  }
+  heldLeases.set(key, { handle, ownership: 'adopted' })
+  registerExitListener()
+}
+
+/** Release only a same-process OWNED lease whose root matches; adopted/foreign leases are refused. */
+export function releaseHeldStateRootLease(stateRoot: string): boolean {
+  const key = canonicalLeaseKey(stateRoot)
+  const entry = heldLeases.get(key)
+  if (entry === undefined) return false
+  if (entry.ownership !== 'owned') return false
+  entry.handle.release()
+  return true
 }

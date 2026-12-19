@@ -807,6 +807,8 @@ test('the shared primitive surface and the one-sided extras are exactly as regis
     // 命令候选探针（regular + executable）：托管宿主 node 解析与随包 pnpm PATH
     // 探测共用；dsh-runtime 无同名副本，故登记为 control-plane 单侧项。
     'isExecutableFile',
+    // 平台化读取权限选项（A5）：POSIX requiredMode[+tighten]、win32 无 requiredMode。
+    'ownerPrivateReadOptions',
   ] as const
   const rtOnly = [
     'PRIVATE_RUNTIME_DIR_MODE',
@@ -829,6 +831,8 @@ test('the shared primitive surface and the one-sided extras are exactly as regis
     // are registered here and must not grow a control-plane twin silently.
     'isUnreadableFsError',
     'readPrivateFileStateNoFollow',
+    // A3 平台策略目录收紧（win32 只做 no-follow/identity/real-directory 校验）。
+    'tightenPrivateDirectoryNoFollow',
   ] as const
   for (const [cpName, rtName] of shared) {
     assert.equal(typeof (cp as Record<string, unknown>)[cpName], 'function', 'control-plane export ' + cpName)

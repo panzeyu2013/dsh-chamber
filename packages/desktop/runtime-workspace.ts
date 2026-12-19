@@ -2,6 +2,8 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import {
   readCurrentPointerState,
+  isBuiltinAuthoritative,
+  isSafeVersion,
   readOverrideState,
   shouldInvalidate,
   validateVersionTree,
@@ -70,13 +72,7 @@ export function resolveActiveRuntime(baseDir: string, builtinWorkspace: string |
         blockedReason: `dsh runtime pointer tree is invalid: ${tree.error}`,
       }
     }
-    const builtinIsAuthoritative =
-      override.pending !== null ||
-      override.chosenVersion === null ||
-      override.resolvedVersion === null ||
-      override.lastOutcome === 'rolled-back' ||
-      override.lastOutcome === 'failed'
-    if (!builtinIsAuthoritative) {
+    if (!isBuiltinAuthoritative(override)) {
       return {
         path: null,
         version: override.resolvedVersion,
@@ -105,8 +101,20 @@ export function readDshVersion(workspace: string | null): string | null {
   if (workspace === null) return null
   try {
     const manifest = JSON.parse(readFileSync(path.join(workspace, 'package.json'), 'utf8'))
-    return manifest.dependencies?.['@deepseek-ai/dsh'] ?? null
+    const declared = manifest.dependencies?.['@deepseek-ai/dsh']
+    return typeof declared === 'string' ? declared : null
   } catch {
     return null
   }
+}
+
+/** An unprepared dev checkout has no compatibility floor. Packaged builds must
+ * always establish the builtin floor, even with an explicit env workspace. */
+export function runtimeBootstrapFacts(workspace: string | null, envOverrideActive: boolean, packaged: boolean) {
+  const version = readDshVersion(workspace)
+  const bundledVersion = version !== null && isSafeVersion(version) ? version : null
+  const needsBuiltin = packaged || (!envOverrideActive && workspace !== null)
+  const runtimeBootstrapFailure =
+    needsBuiltin && bundledVersion === null ? '无法确认内建 dsh 运行时版本；已阻止本地实例启动' : null
+  return { bundledVersion, runtimeBootstrapFailure }
 }

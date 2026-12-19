@@ -119,6 +119,8 @@ export interface PageChannelHealthSnapshot {
   status: string
   port: number | null
   error: string | null
+  /** Present only while local exposure is closed behind a runtime/writer blocker. */
+  blockedReason?: string
 }
 
 /** 一个实例定址到的上游目标；与 InstanceProxy.resolveTargetFor 的返回形状同构。 */
@@ -417,12 +419,18 @@ function createSseParser(maxChars: number): { push(chunk: Buffer): SseEvent[]; e
   }
 }
 
-/** health 快照 → 与 /api/host/health-events 完全同形的 data 负载（消费方可复用投影解析）。 */
+/** 单一 health 投影：/health REST 与 page-channel SSE 的 data 负载同形。 */
+export function healthDshPayload(snapshot: PageChannelHealthSnapshot) {
+  return {
+    status: snapshot.status,
+    port: snapshot.port ?? 0,
+    error: snapshot.error ?? undefined,
+    ...(snapshot.blockedReason ? { blockedReason: snapshot.blockedReason } : {}),
+  }
+}
+
 function healthPayload(snapshot: PageChannelHealthSnapshot): string {
-  return JSON.stringify({
-    ok: true,
-    dsh: { status: snapshot.status, port: snapshot.port ?? 0, error: snapshot.error ?? undefined },
-  })
+  return JSON.stringify({ ok: true, dsh: healthDshPayload(snapshot) })
 }
 
 /** createPageChannel：一条 WS 承载多个逻辑订阅的服务端。 */

@@ -8,7 +8,9 @@ import {
   atomicWritePrivateFileNoFollow,
   createPrivateFileExclusiveNoFollow,
   ensurePrivateDirectoryNoFollow,
+  getHeldStateRootLease,
   readPrivateFileNoFollow,
+  releaseHeldStateRootLease,
   removePrivateFileNoFollow,
   runReaper,
   syncPrivateDirectoryNoFollow,
@@ -115,7 +117,13 @@ export async function recoverLocalProfile(
   userDataDir: string,
   builtinWorkspace: string | null,
   removePatch = removePrivateFileNoFollow,
-  options: { readonly flavor?: LocalProfileRecoveryFlavor } = {},
+  options: {
+    readonly flavor?: LocalProfileRecoveryFlavor
+    /** Override the flavor-default writer proof (sidecar=true, desktop=false). */
+    readonly writerProven?: boolean
+    /** Same-suspect explicit re-proof callback; required when writerProven is false. */
+    readonly reproveWriterQuiescence?: () => Promise<boolean>
+  } = {},
 ): Promise<RecoveryResult> {
   const failure = (reason: RecoveryFailure, backup: string | null = null): RecoveryResult => ({
     ok: false,
@@ -124,14 +132,53 @@ export async function recoverLocalProfile(
   })
   const stateRoot = stateRootDir(userDataDir)
   const flavor = options.flavor ?? 'sidecar'
+  const writerProven = options.writerProven ?? flavor === 'sidecar'
   let hostLease, stateLease
   let backup: string | null = null
   try {
+    // ① read-only query of the same-process held state-root lease before any lease work.
+    const heldBefore = getHeldStateRootLease(stateRoot)
+    // ② host-root lease (diagnostic ownership label per flavor).
     try {
       hostLease = acquireHostRootLease(userDataDir, flavor)
-      stateLease = acquireStateRootLease(stateRoot, { scope: 'state-root', flavor })
     } catch {
       return failure('profile-busy')
+    }
+    // ③ An unproven desktop cleanup must reprove the SAME suspect explicitly; an empty
+    // reaper scan is not proof. Keep any held state lease and leave the profile untouched.
+    if (!writerProven) {
+      let proven = false
+      try {
+        proven = (await options.reproveWriterQuiescence?.()) === true
+      } catch {
+        proven = false
+      }
+      if (!proven) return failure('writers-unproven')
+    }
+    // ④ A same-process held lease is released/re-acquired only after an independent reaper
+    // verdict and only when this process owns it; an adopted/foreign lease is profile-busy.
+    if (heldBefore !== null) {
+      let reapedHeld
+      try {
+        reapedHeld = await runReaper({ stateDir: stateRoot })
+      } catch {
+        return failure('writers-unproven')
+      }
+      if (reapedHeld.kept !== 0 || reapedHeld.errors.length !== 0) return failure('writers-unproven')
+      if (heldBefore.ownership !== 'owned') return failure('profile-busy')
+      try {
+        if (!releaseHeldStateRootLease(stateRoot)) return failure('profile-busy')
+        stateLease = acquireStateRootLease(stateRoot, { scope: 'state-root', flavor })
+      } catch {
+        return failure('profile-busy')
+      }
+    } else {
+      // ⑤ No held lease: the original acquire → reaper → recover order.
+      try {
+        stateLease = acquireStateRootLease(stateRoot, { scope: 'state-root', flavor })
+      } catch {
+        return failure('profile-busy')
+      }
     }
     // Use the same runtime authority as normal host launch while the root is fenced.
     let policy

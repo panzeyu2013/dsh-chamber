@@ -178,8 +178,8 @@ export const VENDOR_PATCH_MARKERS = [
     vendorFile: 'dsh-client-file-upload/src/client/runtime.ts',
     what: 'file-upload upload URL carries the per-entry base path',
     // The source-bound read sits beside the
-    // `__DSH_FILE_UPLOAD__` transport selection it prefixes.
-    present: /__DSH_FILE_UPLOAD__[^;{}]{0,100}\.get\("chamberSourceBoundBasePath"\)/,
+    // `__DSH_FILE_UPLOAD__` transport selection it prefixes and normalizes trailing slashes.
+    present: /__DSH_FILE_UPLOAD__[^;{}]{0,100}\.get\("chamberSourceBoundBasePath"\)[\s\S]{0,140}?\.replace\(\/\\\/\+\$\/,["']{2}\)/u,
   },
   {
     vendorFile: 'dsh-session-log-export/src/client/controller.ts',
@@ -191,9 +191,11 @@ export const VENDOR_PATCH_MARKERS = [
   },
   {
     vendorFile: 'dsh-session-log-export/src/client/index.ts',
-    what: 'session-log export plugin hands the controller its base path',
-    // The entry binds the normalized prefix as the third constructor argument.
-    present: /([\w$]+)=([\w$]+)\.get\("chamberSourceBoundBasePath"\)\?\?\2\.get\("chamberBasePath"\)\?\?"",[\w$]+=new [\w$]+\(void 0,void 0,\1===""\?"":`\$\{\1\}\/`\)/,
+    what: 'session-log export plugin hands the download and copy controllers its base path',
+    // K-1: the entry normalizes the base prefix, binds it as the download
+    // controller's third argument, and prefixes the Markdown copy fetcher while
+    // stripping duplicate leading slashes from the route.
+    present: /([\w$]+)=\(([\w$]+)\.get\("chamberSourceBoundBasePath"\)\?\?\2\.get\("chamberBasePath"\)\?\?""\)\.replace\(\/\\\/\+\$\/,["']{2}\),([\w$]+)=\1===["']{2}\?["']{2}:`\$\{\1\}\/`,([\w$]+)=new [\w$]+\(void 0,void 0,\3\),([\w$]+)=([\w$]+)=>typeof \6==["']string["']\?`\$\{\3\}\$\{\6\.replace\(\/\^\\\/\+\/,["']{2}\)\}`:\6,([\w$]+)=\3===["']{2}\?void 0:\([\w$]+,[\w$]+\)=>fetch\(\5\([\w$]+\),[\w$]+\)[,;]?[\s\S]{0,4}?[\w$]+=new [\w$]+\(\7\)/u,
   },
   {
     vendorFile: 'dsh-client-ui-deliverables/src/client/present-open.ts',
@@ -212,8 +214,8 @@ export const VENDOR_PATCH_MARKERS = [
   {
     vendorFile: 'dsh-client-ui-deliverables/src/client/index.ts',
     what: 'ui-deliverables plugin hands the controller its base path',
-    // The controller prefers the source-bound base, then the public and native values.
-    present: /new\s+[A-Za-z_$][\w$]*\s*\(\s*([A-Za-z_$][\w$]*)\.get\("chamberSourceBoundBasePath"\)\s*\?\?\s*\1\.get\("chamberBasePath"\)\s*\?\?\s*""\s*\)/,
+    // The controller receives the normalized source-bound/public base (trailing slashes removed).
+    present: /new\s+[A-Za-z_$][\w$]*\s*\(\s*\(?\s*([A-Za-z_$][\w$]*)\.get\("chamberSourceBoundBasePath"\)\s*\?\?\s*\1\.get\("chamberBasePath"\)\s*\?\?\s*""\s*\)\s*\.replace\(\/\\\/\+\$\/,\s*(?:"{2}|'{2})\)\s*\)/u,
   },
   {
     vendorFile: 'dsh-client-ui-workspace/src/client/navigation.ts',
@@ -311,14 +313,15 @@ export const VENDOR_PATCH_MARKERS = [
     // Patched vendor ui-layout entry publishes the root props the patched
     // ui-chat resolver reads. Presence-only: the prop has no unpatched token of
     // its own.
-    present: /props:\s*\{\s*\.\.\.\(?[\w$]+\s*===\s*void 0\s*\?\s*\{\}\s*:\s*\{\s*chamberFileApiBase:\s*[\w$]+\s*\}\)?\s*,\s*\.\.\.\(?[\w$]+\s*===\s*void 0\s*\?\s*\{\}\s*:\s*\{\s*chamberStageWarmHistory:\s*[\w$]+\s*\}/u,
+    present: /\.get\("chamberSourceBoundBasePath",!1\)[\s\S]{0,900}?props:\s*\{\s*\.\.\.\(?[\w$]+\s*===\s*void 0\s*\?\s*\{\}\s*:\s*\{\s*chamberFileApiBase:\s*[\w$]+\s*\}\)?\s*,\s*\.\.\.\(?[\w$]+\s*===\s*void 0\s*\?\s*\{\}\s*:\s*\{\s*chamberStageWarmHistory:\s*[\w$]+\s*\}/u,
   },
   {
     vendorFile: 'dsh-client-ui-file-actions/src/client/context-menus.tsx',
-    what: 'the saved-file feedback reveals the native receipt, then falls back to the a4 desktopFiles wire',
-    // Patched: the native short-circuit (chamber-only) precedes the upstream a4 reveal call;
-    // binding both keeps the marker off the unpatched component, which has no .dshDesktop.
-    present: /\.dshDesktop[\s\S]{0,45}\.fileActions[\s\S]{0,85}\.reveal\([\w$]+\.path\)[\s\S]{0,260}?desktopFiles\s*\.\s*open\(/,
+    what: 'the saved-file feedback reveals the native receipt and the file source URL carries the per-entry base path',
+    // Patched: the native short-circuit (chamber-only) precedes the upstream a4 reveal call,
+    // and the file-action source URL resolves against this entry's normalized API base
+    // (falling back to document.baseURI when the chamber fact is absent).
+    present: /\.dshDesktop[\s\S]{0,45}\.fileActions[\s\S]{0,85}\.reveal\([\w$]+\.path\)[\s\S]{0,260}?desktopFiles\s*\.\s*open\([\s\S]{0,650}?\.get\("chamberSourceBoundBasePath"\)[\s\S]{0,120}?document\.baseURI[\s\S]{0,40}?new URL\(`\$\{/u,
   },
   {
     vendorFile: 'dsh-client-ui-deliverables/src/client/Deliverables.tsx',

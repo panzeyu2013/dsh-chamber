@@ -22,10 +22,11 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { createControlPlane } from '../../src/index.ts'
+import { createControlPlane, runReaper } from '../../src/index.ts'
+import { readPidRecord, removePidRecord, writePidRecord } from '../../src/pid-record.ts'
 import type { SpawnedDsh } from '../../src/local-connection.ts'
 import { DSH_WRITER_QUIESCENCE_UNKNOWN_CODE } from '../../src/spawn-dsh.ts'
 import { fakeWire, fetchJson, waitFor } from '../support/utils.ts'
@@ -40,7 +41,7 @@ interface ScanScript {
 }
 
 /** A plane whose writer scans consume `scans` in order (the first is startup). */
-async function makePlane(scans: ScanScript[]) {
+async function makePlane(scans: ScanScript[], options: { canStartLocal?: () => { ok: true } | { ok: false; reason: string; cause?: string; retryable?: boolean }; ensureLocalStartable?: () => Promise<void> } = {}) {
   const stateDir = mkdtempSync(join(tmpdir(), 'dsh-chamber-latch-'))
   const wire = fakeWire()
   const calls: Array<{ takeover: boolean }> = []
@@ -55,6 +56,8 @@ async function makePlane(scans: ScanScript[]) {
     stateDir,
     logger: silentLogger,
     reaper: reaper as never,
+    canStartLocal: options.canStartLocal,
+    ensureLocalStartable: options.ensureLocalStartable,
     localConnectionDeps: { spawnDsh: wire.spawnDsh, probeHostIdentity: wire.probeHostIdentity },
   })
   try {
@@ -101,6 +104,89 @@ test('writer latch: a start re-proves quiescence and recovers once the orphan is
   }
 })
 
+test('G-07: ensureLocalStartable runs only for retryable writer/runtime-gate blocks, never metadata', async () => {
+  let ensureCalls = 0
+  let gate: { ok: true } | { ok: false; reason: string; cause?: string; retryable?: boolean } = {
+    ok: false, reason: 'metadata blocked', cause: 'metadata', retryable: true,
+  }
+  const holder = await makePlane([], {
+    canStartLocal: () => gate,
+    ensureLocalStartable: async () => { ensureCalls += 1; gate = { ok: true } },
+  })
+  try {
+    const metadata = await fetchJson(holder.base, '/api/connections', postJson({ kind: 'local' }))
+    assert.equal(metadata.status, 409)
+    assert.equal(metadata.body.cause, 'metadata')
+    assert.equal(ensureCalls, 0, 'metadata/local-busy never invokes ensure')
+
+    gate = { ok: false, reason: 'runtime gate', cause: 'runtime-gate', retryable: true }
+    const retried = await fetchJson(holder.base, '/api/connections', postJson({ kind: 'local' }))
+    assert.equal(retried.status, 200, JSON.stringify(retried.body))
+    assert.equal(ensureCalls, 1, 'a retryable runtime-gate block invokes ensure exactly once')
+    assert.equal(holder.wire.spawns, 1, 'the retried start spawns once after the gate opens')
+  } finally {
+    await holder.plane.stop()
+    holder.dispose()
+  }
+})
+
+test('G-07: writer-quiescence retryable invokes ensure; retryable=false never does', async () => {
+  let ensureCalls = 0
+  let gate: { ok: true } | { ok: false; reason: string; cause?: string; retryable?: boolean } = {
+    ok: false, reason: 'writer blocked', cause: 'writer-quiescence', retryable: true,
+  }
+  const holder = await makePlane([], {
+    canStartLocal: () => gate,
+    ensureLocalStartable: async () => { ensureCalls += 1; gate = { ok: true } },
+  })
+  try {
+    const retried = await fetchJson(holder.base, '/api/connections', postJson({ kind: 'local' }))
+    assert.equal(retried.status, 200, JSON.stringify(retried.body))
+    assert.equal(ensureCalls, 1)
+    assert.equal(holder.wire.spawns, 1)
+  } finally {
+    await holder.plane.stop()
+    holder.dispose()
+  }
+
+  let nonRetryableEnsures = 0
+  const blocked = await makePlane([], {
+    canStartLocal: () => ({ ok: false, reason: 'writer blocked', cause: 'writer-quiescence', retryable: false }),
+    ensureLocalStartable: async () => { nonRetryableEnsures += 1 },
+  })
+  try {
+    const refused = await fetchJson(blocked.base, '/api/connections', postJson({ kind: 'local' }))
+    assert.equal(refused.status, 409)
+    assert.equal(nonRetryableEnsures, 0, 'retryable=false never invokes ensure')
+    assert.equal(blocked.wire.spawns, 0)
+  } finally {
+    await blocked.plane.stop()
+    blocked.dispose()
+  }
+})
+
+test('G-07: fromRuntime internal starts skip the public ensure path', async () => {
+  let ensureCalls = 0
+  const holder = await makePlane([], {
+    canStartLocal: () => ({ ok: false, reason: 'runtime gate blocked', cause: 'runtime-gate', retryable: true }),
+    ensureLocalStartable: async () => { ensureCalls += 1 },
+  })
+  try {
+    await assert.rejects(
+      () => holder.plane.startLocal({ fromRuntime: true }),
+      (error: unknown) => {
+        const failure = error as { code?: string; cause?: string }
+        return failure.code === 'connection_busy' && failure.cause === 'runtime-gate'
+      },
+    )
+    assert.equal(ensureCalls, 0, 'internal runtime starts never invoke the public ensure callback')
+    assert.equal(holder.wire.spawns, 0, 'the closed gate still blocks the spawn')
+  } finally {
+    await holder.plane.stop()
+    holder.dispose()
+  }
+})
+
 test('writer latch: a still-blocked start answers 409 with the structured blockers', async () => {
   const holder = await makePlane([{ kept: 1, entries: [blockedEntry] }, { kept: 1, entries: [blockedEntry] }])
   try {
@@ -108,7 +194,13 @@ test('writer latch: a still-blocked start answers 409 with the structured blocke
     assert.equal(status, 409)
     assert.equal(body.code, 'connection_busy')
     assert.match(body.error, /pid 4242 \(identity-unverified\)/)
-    assert.deepEqual(body.detail, { writers: [blockedEntry], errors: [], sticky: false })
+    assert.deepEqual(body.detail, {
+      writers: [blockedEntry],
+      errors: [],
+      restartRequired: false,
+      writerCause: 'writer-quiescence',
+    })
+    assert.equal(body.cause, 'writer-quiescence')
     assert.equal(holder.wire.spawns, 0, 'a blocked plane must never spawn')
   } finally {
     await holder.plane.stop()
@@ -300,7 +392,244 @@ test('writer latch: an exhausted restart with an unproven retire stays error and
     assert.equal(diagnosis.status, 200)
     assert.equal(diagnosis.body.quiescent, false)
     assert.equal(diagnosis.body.writers[0]?.pid, 77002, 'the suspect pid is named in the diagnosis')
-    assert.equal(diagnosis.body.writers[0]?.reason, 'residual-group')
+    assert.equal(diagnosis.body.writers[0]?.reason, 'writer-unknown')
+  } finally {
+    await plane.stop().catch(() => {})
+    rmSync(stateDir, { recursive: true, force: true })
+  }
+})
+
+test('writer latch: a failed termination is re-provable and a later stop re-opens start', async () => {
+  const stateDir = mkdtempSync(join(tmpdir(), 'dsh-chamber-reproof-'))
+  const coded = codedWriterUnknown(4242)
+  let stopCalls = 0
+  let failStop = true
+  let spawns = 0
+  const plane = createControlPlane({
+    port: 0,
+    stateDir,
+    logger: silentLogger,
+    localConnectionDeps: {
+      spawnDsh: async () => {
+        spawns += 1
+        return planeChild(17510, 4242, async () => {
+          stopCalls += 1
+          if (failStop) throw coded
+        }).spawned
+      },
+      probeHostIdentity: async () => true,
+    },
+  })
+  try {
+    await plane.start()
+    await plane.startLocal()
+    const first = await plane.stopLocal().then(() => null, (error: unknown) => error)
+    assert.equal(first, coded)
+    assert.equal(plane.localWritersQuiescent, false)
+    const base = `http://127.0.0.1:${plane.port}`
+    const diagnosis = await fetchJson(base, '/api/connections/local/writers')
+    assert.equal(diagnosis.status, 200)
+    assert.equal(diagnosis.body.quiescent, false)
+    assert.equal(diagnosis.body.writers[0]?.pid, 4242)
+    assert.equal(diagnosis.body.writers[0]?.reason, 'writer-unknown')
+    assert.equal(diagnosis.body.writers[0]?.cause, 'termination-unknown')
+    assert.equal(diagnosis.body.writers[0]?.detail, 'process group termination could not be proven')
+    assert.equal(diagnosis.body.restartRequired, false, 'a captured child handle is re-provable')
+    assert.equal(diagnosis.body.writerCause, 'termination-unknown')
+
+    failStop = false
+    await plane.stopLocal()
+    await waitFor(() => plane.localWritersQuiescent, 2_000, 'second stop re-proves the same handle')
+    assert.equal(stopCalls, 2)
+    assert.equal(plane.connectionState, 'stopped', 'a proven retire reports stopped')
+
+    const started = await fetchJson(base, '/api/connections', postJson({ kind: 'local' }))
+    assert.equal(started.status, 200, JSON.stringify(started.body))
+    assert.equal(spawns, 2, 'the re-proved plane starts again without an app restart')
+  } finally {
+    await plane.stop().catch(() => {})
+    rmSync(stateDir, { recursive: true, force: true })
+  }
+})
+
+test('writer latch: an identity-less spawn writer-unknown is a coded 409 and keeps a pid:null blocker', async () => {
+  const stateDir = mkdtempSync(join(tmpdir(), 'dsh-chamber-identityless-'))
+  const coded = Object.assign(new Error('spawn state could not be proven'), {
+    code: DSH_WRITER_QUIESCENCE_UNKNOWN_CODE,
+  })
+  let spawns = 0
+  const plane = createControlPlane({
+    port: 0,
+    stateDir,
+    logger: silentLogger,
+    localConnectionDeps: {
+      spawnDsh: async () => {
+        spawns += 1
+        throw coded
+      },
+      probeHostIdentity: async () => true,
+    },
+  })
+  try {
+    await plane.start()
+    const base = `http://127.0.0.1:${plane.port}`
+    const first = await fetchJson(base, '/api/connections', postJson({ kind: 'local' }))
+    assert.equal(first.status, 409, JSON.stringify(first.body))
+    assert.equal(first.body.code, DSH_WRITER_QUIESCENCE_UNKNOWN_CODE)
+    assert.equal(first.body.detail?.pid, null)
+    assert.equal(first.body.detail?.cause, 'spawn-unknown')
+    assert.equal(plane.localWritersQuiescent, false)
+
+    const second = await fetchJson(base, '/api/connections', postJson({ kind: 'local' }))
+    assert.equal(second.status, 409)
+    assert.equal(second.body.code, 'connection_busy')
+    assert.equal(second.body.cause, 'writer-quiescence')
+    const detail = second.body.detail as { writers: Array<{ pid: number | null; reason: string; cause?: string }>; restartRequired: boolean; writerDetail?: string }
+    assert.equal(detail.writers[0]?.pid, null, 'identity-less suspect is never hidden')
+    assert.equal(detail.writers[0]?.reason, 'writer-unknown')
+    assert.equal(detail.writers[0]?.cause, 'spawn-unknown')
+    assert.equal(detail.restartRequired, true, 'no handle and no durable record needs a restart')
+    assert.match(detail.writerDetail ?? '', /spawn state could not be proven/)
+    assert.equal(spawns, 1, 'no start spawns behind the unproven writer')
+
+    const diagnosis = await fetchJson(base, '/api/connections/local/writers')
+    assert.equal(diagnosis.body.quiescent, false)
+    assert.equal(diagnosis.body.writers[0]?.pid, null)
+    assert.equal(diagnosis.body.writers[0]?.detail, 'spawn state could not be proven')
+  } finally {
+    await plane.stop().catch(() => {})
+    rmSync(stateDir, { recursive: true, force: true })
+  }
+})
+test('G-07: concurrent POST /api/connections and POST /local/reclaim share one spawn', async () => {
+  let ensureCalls = 0
+  let gate: { ok: true } | { ok: false; reason: string; cause?: string; retryable?: boolean } = {
+    ok: false, reason: 'runtime gate', cause: 'runtime-gate', retryable: true,
+  }
+  let ensurePromise: Promise<void> | null = null
+  const holder = await makePlane([], {
+    canStartLocal: () => gate,
+    ensureLocalStartable: () => {
+      ensureCalls += 1
+      ensurePromise ??= Promise.resolve().then(() => { gate = { ok: true } })
+      return ensurePromise
+    },
+  })
+  try {
+    const [post, reclaim] = await Promise.all([
+      fetchJson(holder.base, '/api/connections', postJson({ kind: 'local' })),
+      fetchJson(holder.base, '/api/connections/local/reclaim', { method: 'POST' }),
+    ])
+    assert.equal(post.status, 200, JSON.stringify(post.body))
+    assert.equal(reclaim.status, 200, JSON.stringify(reclaim.body))
+    assert.equal(holder.wire.spawns, 1, 'concurrent POST + reclaim must share one spawn')
+    assert.ok(ensureCalls >= 1, 'the retryable runtime-gate block invoked ensure')
+  } finally {
+    await holder.plane.stop()
+    holder.dispose()
+  }
+})
+
+test('writer latch: a slow runtime retry and a later reclaim never scan the live local generation', async t => {
+  const stateDir = mkdtempSync(join(tmpdir(), 'dsh-chamber-slow-'))
+  const wire = fakeWire()
+  const entry = join(stateDir, 'node_modules', '@deepseek-ai', 'dsh', 'lib', 'bin.js')
+  const pid = 56789
+  let blocked = true
+  let internal = false
+  let clock = Date.now()
+  t.mock.method(Date, 'now', () => clock)
+  const plane = createControlPlane({
+    stateDir, port: 0, logger: silentLogger,
+    reaper: options => runReaper({ ...options, deps: {
+      alive: () => true,
+      psIdentity: () => ({ ppid: String(process.pid), command: 'node "' + entry + '" --profile web --port 17510' }),
+      lsofPort: () => true,
+      signal: () => assert.fail('cannot signal our own host'),
+    } }),
+    canStartLocal: () => !blocked || internal
+      ? { ok: true } : { ok: false, reason: 'retry', cause: 'runtime-gate', retryable: true },
+    ensureLocalStartable: async () => {
+      await plane.reproveLocalWriters!()
+      internal = true
+      try { await plane.startLocal({ fromRuntime: true }) } finally { internal = false }
+      clock += 3000 // probe spans the writer scan cooldown
+      blocked = false
+    },
+    localConnectionDeps: {
+      spawnDsh: async ({ ownerInstanceId }) => {
+        const child = await wire.spawnDsh()
+        writePidRecord(stateDir, pid, 17510, process.pid, { ownerInstanceId }, entry)
+        return { ...child, pid, stop: async () => removePidRecord(stateDir, pid) }
+      },
+      probeHostIdentity: wire.probeHostIdentity,
+    },
+  })
+  try {
+    await plane.start()
+    const base = 'http://127.0.0.1:' + plane.port
+    const result = await fetchJson(base, '/api/connections', postJson({ kind: 'local' }))
+    assert.equal(result.status, 200, JSON.stringify(result.body))
+    assert.equal(result.body.connection.status, 'ready')
+    await plane.reproveLocalWriters!()
+    assert.equal(plane.localWritersQuiescent, true)
+    const takeover = await fetchJson(base, '/api/connections/local/reclaim', { method: 'POST' })
+    assert.equal(takeover.status, 200, JSON.stringify(takeover.body))
+    assert.equal(takeover.body.spawned, false)
+    assert.equal(wire.spawns, 1)
+    assert.ok(readPidRecord(stateDir, pid))
+  } finally {
+    await plane.stop()
+    rmSync(stateDir, { recursive: true, force: true })
+  }
+})
+
+test('writer latch: pre-ready failure needs a whole-tree proof before DELETE succeeds', async () => {
+  const stateDir = mkdtempSync(join(tmpdir(), 'dsh-chamber-tree-'))
+  const pid = 87654
+  let tree: 'residual' | 'unavailable' | 'gone' = 'residual'
+  const plane = createControlPlane({
+    stateDir, port: 0, logger: silentLogger,
+    reaper: options => runReaper({ ...options, deps: {
+      alive: () => false, managedTreeAlive: () => tree !== 'gone',
+    } }),
+    localConnectionDeps: {
+      spawnDsh: async ({ ownerInstanceId }) => {
+        writePidRecord(stateDir, pid, 17510, process.pid, { ownerInstanceId })
+        throw codedWriterUnknown(pid)
+      },
+      managedTreeAlive: observed => {
+        assert.equal(observed, pid)
+        if (tree === 'unavailable') throw new Error('process table unavailable')
+        return tree === 'residual'
+      },
+    },
+  })
+  try {
+    await plane.start()
+    const base = 'http://127.0.0.1:' + plane.port
+    await assert.rejects(plane.startLocal(), { code: DSH_WRITER_QUIESCENCE_UNKNOWN_CODE })
+    const stop = () => fetchJson(base, '/api/connections/local', { method: 'DELETE' })
+    for (const verdict of ['residual', 'unavailable'] as const) {
+      tree = verdict
+      const result = await stop()
+      assert.equal(result.status, 409, JSON.stringify(result.body))
+      assert.equal(result.body.code, DSH_WRITER_QUIESCENCE_UNKNOWN_CODE)
+      assert.equal(plane.localProcessAlive, true)
+      assert.equal(plane.localWritersQuiescent, false)
+      assert.ok(readPidRecord(stateDir, pid))
+    }
+    tree = 'gone'
+    const record = readPidRecord(stateDir, pid)!
+    const ledger = join(stateDir, 'managed-dsh', String(pid) + '.json')
+    writeFileSync(ledger, JSON.stringify({ ...record, startedAt: 'a different generation' }))
+    assert.equal((await stop()).status, 409, 'a reused PID cannot prove the original generation exited')
+    assert.equal(plane.localWriterDiagnosis?.().restartRequired, true)
+    writeFileSync(ledger, JSON.stringify(record))
+    assert.equal((await stop()).status, 200)
+    assert.equal(plane.localProcessAlive, false)
+    assert.equal(plane.localWritersQuiescent, true, 'DELETE waits for the final writer scan')
+    assert.equal(readPidRecord(stateDir, pid), null)
   } finally {
     await plane.stop().catch(() => {})
     rmSync(stateDir, { recursive: true, force: true })

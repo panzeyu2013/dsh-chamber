@@ -2,7 +2,7 @@
 import { join } from 'node:path'
 import { assertSafeVersion, isSafeVersion } from './version-safety.ts'
 import { markKnownGood, validateVersionTree } from './dsh-runtime-store.ts'
-import { atomicWriteRuntimeFileNoFollow, ensureRuntimeRootNoFollow, readPrivateFileNoFollow } from './private-fs.ts'
+import { atomicWriteRuntimeFileNoFollow, readPrivateFileNoFollow } from './private-fs.ts'
 
 export interface HealthPolicy {
   minUptimeMs: number
@@ -118,7 +118,6 @@ function writeCandidates(baseDir: string, versions: Record<string, CandidateReco
 export function recordProbePass(baseDir: string, version: string, nowMs = Date.now()): void {
   const safe = assertSafeVersion(version)
   if (!Number.isFinite(nowMs)) throw new Error('nowMs 必须是有限数')
-  ensureRuntimeRootNoFollow(baseDir)
   const valid = validateVersionTree(baseDir, safe)
   if (!valid.ok) throw new Error(`不能记录无效运行时为 known-good 候选：${valid.error}`)
   const versions = readCandidates(baseDir)
@@ -138,7 +137,6 @@ export function recordProbePass(baseDir: string, version: string, nowMs = Date.n
 export function noteBoot(baseDir: string, version: string, nowMs = Date.now()): void {
   if (!Number.isFinite(nowMs)) throw new Error('nowMs 必须是有限数')
   if (!isSafeVersion(version)) return
-  ensureRuntimeRootNoFollow(baseDir)
   if (!validateVersionTree(baseDir, version).ok) return
   const versions = readCandidates(baseDir)
   const rec = versions[version]
@@ -158,7 +156,6 @@ export function noteBoot(baseDir: string, version: string, nowMs = Date.now()): 
  *  carries into promotion. Boot qualification resets with the window. */
 export function resetCandidateHealthWindow(baseDir: string, nowMs = Date.now()): void {
   if (!Number.isFinite(nowMs)) throw new Error('nowMs 必须是有限数')
-  ensureRuntimeRootNoFollow(baseDir)
   const versions = readCandidates(baseDir)
   if (Object.keys(versions).length === 0) return
   for (const [version, rec] of Object.entries(versions)) {
@@ -175,7 +172,6 @@ export function resetCandidateHealthWindow(baseDir: string, nowMs = Date.now()):
 /** Remove a failed/abandoned candidate so it cannot later be promoted. */
 export function removeKnownGoodCandidate(baseDir: string, version: string): void {
   const safe = assertSafeVersion(version)
-  ensureRuntimeRootNoFollow(baseDir)
   const versions = readCandidates(baseDir)
   if (!Object.prototype.hasOwnProperty.call(versions, safe)) return
   delete versions[safe]
@@ -189,8 +185,10 @@ export function promoteDueCandidates(
   nowMs = Date.now(),
   policy: HealthPolicy = DEFAULT_HEALTH_POLICY,
 ): string[] {
-  ensureRuntimeRootNoFollow(baseDir)
   const versions = readCandidates(baseDir)
+  // Read/no-op path: a missing runtime root (or empty candidate table) must stay untouched —
+  // never create the root or write an empty ledger just to discover there is nothing to do.
+  if (Object.keys(versions).length === 0) return []
   const promoted: string[] = []
   const remaining: Record<string, CandidateRecord> = {}
   for (const [version, rec] of Object.entries(versions)) {

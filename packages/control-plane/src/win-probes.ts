@@ -471,7 +471,7 @@ export function treeKillWindows(pid: number): boolean {
   // discoverable). Probe failure fails closed — throw instead of claiming absence.
   let rows: CimProcessRow[]
   try {
-    rows = queryWindowsProcessTable()
+    rows = queryWindowsProcessTableFresh()
   } catch (error) {
     throw new Error(`taskkill tree ${pid}: leader gone but residual probe unavailable: ${String(error)}`)
   }

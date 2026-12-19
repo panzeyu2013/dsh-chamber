@@ -55,3 +55,21 @@ export function localSpawnGate(facts: LocalSpawnGateFacts): LocalSpawnGate {
       : null
   return { blocked: true, reasonKey: 'localRuntimeBlocked', reasonDetail: detail }
 }
+
+/** The public health snapshot hides a quarantined host behind 'starting'.
+ * A failed stop can leave a writer blocker even with an open runtime gate. */
+export function localStartStatus(
+  gate: LocalSpawnGate,
+  health: { status: string; blockedReason?: string } | undefined,
+  runtimeBlocked: boolean | undefined,
+  writerBlocked: boolean,
+) {
+  const status = health?.status
+  const retryStart =
+    !gate.blocked &&
+    status !== 'ready' &&
+    status !== 'degraded' &&
+    status !== 'restarting' &&
+    (runtimeBlocked === true || (writerBlocked && (status !== 'starting' || !!health?.blockedReason)))
+  return { retryStart, starting: status === 'restarting' || (status === 'starting' && !retryStart) }
+}

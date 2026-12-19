@@ -20,11 +20,11 @@ import {
   mkdirSync,
   openSync,
   readFileSync,
-  renameSync,
   unlinkSync,
   writeSync,
 } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
+import { renameWithWindowsRetrySync } from './windows-file-retry.ts'
 import {
   LOCAL_HOST_DIAGNOSTIC,
   LOCAL_PLUGIN_OPERATION,
@@ -287,7 +287,7 @@ function atomicWritePrivateFileNoFollow(path: string, value: string, mode: numbe
     const opened = fstatSync(fd)
     if (!opened.isFile() || opened.nlink !== 1) throw new Error('private temp leaf is unsafe: ' + temp)
     tempIdentity = privateIdentityOf(opened)
-    if ((opened.mode & 0o777) !== mode) fchmodSync(fd, mode)
+    if (process.platform !== 'win32' && (opened.mode & 0o777) !== mode) fchmodSync(fd, mode)
     const descriptor = fd
     writeAll(descriptor, value)
     fsyncSync(descriptor)
@@ -304,7 +304,7 @@ function atomicWritePrivateFileNoFollow(path: string, value: string, mode: numbe
       throw new Error('private temp leaf changed before publish: ' + temp)
     }
     assertReplaceableLeaf(path)
-    renameSync(temp, path)
+    renameWithWindowsRetrySync(temp, path)
     published = true
     verifyParent(parent)
     const publishedStat = lstatSync(path)

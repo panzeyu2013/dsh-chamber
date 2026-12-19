@@ -399,7 +399,8 @@ test('main.ts 重启腿：先 relaunch、再 await 既有清理链、释放 host
 })
 
 test('main.ts：既有清理链单飞（will-quit 与恢复重启共享同一 promise）', () => {
-  assert.match(mainSource, /function runQuitCleanupChain\(\): Promise<void> \{/)
+  assert.match(mainSource, /type QuitCleanupResult = \{ writerProven: boolean; reproveWriterQuiescence\?: \(\) => Promise<boolean> \};/)
+  assert.match(mainSource, /function runQuitCleanupChain\(\): Promise<QuitCleanupResult> \{/)
   assert.match(mainSource, /if \(quitCleanupPromise !== null\) return quitCleanupPromise/)
   assert.match(mainSource, /void runQuitCleanupChain\(\)\.finally\(\(\) => \{\s*\n\s*app\.quit\(\);\s*\n\s*\}\)/)
   assert.match(mainSource, /if \(response === null\) \{\s*failClosedRecoveryExit\(\);\s*return;\s*\}/,
@@ -448,7 +449,7 @@ test('main.ts：恢复框扩展接线（crash 报告路径/禁用插件/诊断�
   const prepIndex = recoveryFn.indexOf("await runRecoveryTaskProtection('disable-plugins', copy(), async (reasons) =>")
   const cleanupIndex = recoveryFn.indexOf('await runQuitCleanupChain()')
   const releaseIndex = recoveryFn.indexOf("releaseHostRootLease('本地插件恢复')")
-  const recoverIndex = recoveryFn.indexOf("recoverLocalProfile(app.getPath('userData'), builtinDshWorkspace, undefined, { flavor: 'desktop' })")
+  const recoverIndex = recoveryFn.indexOf("recoverLocalProfile(app.getPath('userData'), builtinDshWorkspace, undefined, {")
   const relaunchIndex = recoveryFn.indexOf('await relaunchForRecovery(false)')
   assert.ok(prepIndex >= 0 && cleanupIndex > prepIndex && releaseIndex > cleanupIndex && recoverIndex > releaseIndex && relaunchIndex > recoverIndex,
     '本地插件恢复顺序：统一任务保护（含定时提醒/确认/prepare）→ 清理链 → 释放 host-root 租约 → recoverLocalProfile → relaunch')

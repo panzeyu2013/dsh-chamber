@@ -54,7 +54,9 @@ export async function collectVendorDiagnostics(snapshot, configPath, files) {
 
   // Third-party declarations still participate in resolution. Check the actual source
   // graph so unpatched consumers of a changed export can also report errors.
-  const checkedSources = new Set([...checked].filter(file => !file.includes('/node_modules/')))
+  // Cross-platform separator check: the TypeScript program reports native
+  // Windows paths (`\node_modules\`) as well as POSIX ones (`/node_modules/`).
+  const checkedSources = new Set([...checked].filter(file => !file.split(/[\\/]/u).includes('node_modules')))
   const diagnostics = errors([
     ...await program.getSyntacticDiagnostics(),
     ...await program.getSemanticDiagnostics(),

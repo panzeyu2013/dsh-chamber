@@ -1,4 +1,6 @@
 // The original ui-layout registration retains ownership of its root slots.
+import { normalizeChamberBasePath } from './chamber-base-path-snippet.mjs'
+
 export const layoutPatch = Object.freeze({
   idSuffixes: Object.freeze([
     'dsh-client-ui-layout/src/client/index.ts',
@@ -37,8 +39,8 @@ export const layoutPatch = Object.freeze({
         + "    // this entry's effective API base path (the ui-chat file resolver reads it) and\n"
         + "    // the page-owned history reveal gate.\n"
         + "    type StageWarmHistory = (sessionId: string) => (HostObservable<boolean> & { start(): () => void }) | undefined\n"
-        + "    const chamberFileApiBase = (ctx.get('chamberSourceBoundBasePath', false)\n"
-        + "      ?? ctx.get('chamberBasePath', false)) as string | undefined\n"
+        + '    const chamberBasePath = ' + normalizeChamberBasePath({ strict: false }) + '\n'
+        + "    const chamberFileApiBase = chamberBasePath === '' ? undefined : chamberBasePath\n"
         + "    const chamberStageWarmHistory = ctx.get('chamberStageWarmHistory') as StageWarmHistory | undefined\n"
         + "    const disposePanelInfo = ctx.slots.provideRoot({\n"
         + "      hooks: { panelInfo: layout.panelInfo },\n"

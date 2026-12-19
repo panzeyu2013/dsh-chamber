@@ -2,6 +2,10 @@
  * Shared private-file read wrappers: every gateway state leaf is read through the
  * control-plane no-follow/inode discipline. ENOENT is the only "not there" outcome;
  * every other failure is rethrown loud, never flattened into a default.
+ *
+ * Mode options come from control-plane `ownerPrivateReadOptions`: POSIX enforces
+ * (and optionally tightens) the owner mode, while Windows mode bits are synthetic
+ * (ACL-owned) and the required-mode check is omitted there.
  */
 import {
   readPrivateFileNoFollow,

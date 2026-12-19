@@ -20,6 +20,7 @@ import {
   versionExists,
   RUNTIME_LOGICAL_DISK_LIMIT_BYTES,
   effectivePending,
+  isBuiltinAuthoritative,
   shouldInvalidate,
   runtimeMeetsCompatibilityFloor,
   formatRuntimeFloorRefusal,
@@ -34,6 +35,7 @@ import type {
 import type { InstallOptions, InstallResult, RuntimeInstallProgress } from '@dsh-chamber/dsh-runtime'
 import { sanitizeErrorText } from './sanitize-error.ts'
 import { allowedActions, transition, transitionLifecycleProjection, type RuntimePhase } from '@dsh-chamber/dsh-runtime'
+import type { BlockCause, StartupGateProjection } from './runtime-startup-gate.ts'
 
 export type RuntimeRestoreOutcome = 'none' | 'complete' | 'half' | 'incomplete'
 
@@ -103,6 +105,9 @@ export interface RuntimeState {
   /** Authoritative main-process local-spawn gate, not inferred from phase. */
   runtimeBlocked?: boolean
   runtimeBlockedReason?: string | null
+  /** Structured cause/retryability of the current runtimeBlocked projection (single gate source). */
+  runtimeBlockedCause?: BlockCause
+  runtimeBlockedRetryable?: boolean
   swapAttempted?: boolean
   failure?: RuntimeFailure | null
   /** Read-failure detail when the failure ledger is unknowable (EACCES/EIO/non-ENOENT):
@@ -147,6 +152,8 @@ export interface RuntimeLifecycleProjection {
   canRetryRestore?: boolean
   runtimeBlocked?: boolean
   runtimeBlockedReason?: string | null
+  runtimeBlockedCause?: BlockCause
+  runtimeBlockedRetryable?: boolean
   swapAttempted?: boolean
   failure?: RuntimeFailure | null
   failureError?: string | null
@@ -215,6 +222,8 @@ export interface ControllerOptions {
   /** Fresh-download soft limit. Cached activation/recovery never use it. */
   logicalDiskLimitBytes?: number
   deps: ControllerDeps
+  /** Authoritative startup-gate projection supplier (desktop host wires its LocalStartupGate). */
+  startupGate?: () => StartupGateProjection
 }
 
 export class DshRuntimeController {
@@ -231,6 +240,7 @@ export class DshRuntimeController {
   private readonly compatibilityBaseline: string | null
   private readonly logicalDiskLimitBytes: number
   private readonly deps: ControllerDeps
+  private readonly startupGate?: () => StartupGateProjection
   private readonly flight = new SingleFlight()
   private readonly listeners = new Set<(s: RuntimeState) => void>()
   private lastMeta: RegistryMetadata | null = null
@@ -246,6 +256,8 @@ export class DshRuntimeController {
     canRetryRestore: false,
     runtimeBlocked: true,
     runtimeBlockedReason: '正在确认 dsh 运行时安全状态',
+    runtimeBlockedCause: 'runtime-gate',
+    runtimeBlockedRetryable: false,
     swapAttempted: false,
     failure: null,
     failureError: null,
@@ -273,6 +285,7 @@ export class DshRuntimeController {
       throw new Error('logicalDiskLimitBytes 必须是正安全整数')
     }
     this.deps = opts.deps
+    this.startupGate = opts.startupGate
     this.lifecycle = {
       ...this.lifecycle,
       diskLimitBytes: this.logicalDiskLimitBytes,
@@ -325,13 +338,7 @@ export class DshRuntimeController {
     // Folding to bundled here would silently boot the builtin tree over a user-migrated
     // DSH_HOME.
     if (override !== null && !invalidated && pointer === null) {
-      const builtinIsAuthoritative =
-        override.pending !== null ||
-        override.chosenVersion === null ||
-        override.resolvedVersion === null ||
-        override.lastOutcome === 'rolled-back' ||
-        override.lastOutcome === 'failed'
-      if (!builtinIsAuthoritative) {
+      if (!isBuiltinAuthoritative(override)) {
         return {
           kind: 'blocked',
           reason: sanitizeErrorText('active user override is missing its authoritative current pointer'),
@@ -425,6 +432,30 @@ export class DshRuntimeController {
             recovered: override.lastInvalidationRecovered === true,
           }
         : null
+    const gate = this.startupGate?.()
+    // Priority: authority lock > startup gate > version-activation lifecycle.
+    // A wired gate is the single startup authority: it is authoritative for both
+    // blocked and open verdicts (the lifecycle default must not re-close a cleared gate).
+    let runtimeBlocked: boolean
+    let runtimeBlockedReason: string | null
+    let runtimeBlockedCause: BlockCause
+    let runtimeBlockedRetryable: boolean
+    if (blockedReason !== null) {
+      runtimeBlocked = true
+      runtimeBlockedReason = blockedReason
+      runtimeBlockedCause = 'metadata'
+      runtimeBlockedRetryable = false
+    } else if (gate !== undefined) {
+      runtimeBlocked = gate.blocked
+      runtimeBlockedReason = gate.blocked ? gate.reason : null
+      runtimeBlockedCause = gate.cause
+      runtimeBlockedRetryable = gate.retryable
+    } else {
+      runtimeBlocked = this.lifecycle.runtimeBlocked === true
+      runtimeBlockedReason = this.lifecycle.runtimeBlockedReason ?? null
+      runtimeBlockedCause = this.lifecycle.runtimeBlockedCause ?? 'runtime-gate'
+      runtimeBlockedRetryable = this.lifecycle.runtimeBlockedRetryable === true
+    }
     return {
       active,
       bundled: this.bundledVersion,
@@ -438,7 +469,10 @@ export class DshRuntimeController {
       connectionState: this.deps.connectionState?.() ?? 'unknown',
       ...this.lifecycle,
       // The authority lock outranks every lifecycle patch: while a leaf stays corrupt/unreadable no projection may reopen resolution; the reason is the same one the install gate consumes.
-      ...(blockedReason === null ? {} : { runtimeBlocked: true, runtimeBlockedReason: blockedReason }),
+      runtimeBlocked,
+      runtimeBlockedReason,
+      runtimeBlockedCause,
+      runtimeBlockedRetryable,
       targetVersion: this.lifecycle.targetVersion ?? override?.pending ?? null,
       swapAttempted: this.lifecycle.swapAttempted === true || override?.swapAttempted === true,
       // Corrupt/unreadable override bytes are NOT "no override": the leaf exists and is deliberately represented as an unusable override.
@@ -454,7 +488,12 @@ export class DshRuntimeController {
     if (patch.phase !== undefined) {
       const projected = transitionLifecycleProjection(this.phase, patch.phase)
       // Reject the whole stale projection, not merely its phase: rollback fields from an illegal edge must not contaminate a concurrent checking/installing state.
-      if (projected !== patch.phase) return this.getState()
+      if (projected !== patch.phase) {
+        console.warn(
+          `[dsh-runtime-controller] rejected illegal lifecycle phase transition ${this.phase} -> ${patch.phase}`,
+        )
+        return this.getState()
+      }
       this.phase = projected
     }
     if (patch.error !== undefined) this.error = patch.error === null ? null : sanitizeErrorText(patch.error)
@@ -475,6 +514,12 @@ export class DshRuntimeController {
     return () => {
       this.listeners.delete(cb)
     }
+  }
+
+  /** Republish the current projection (used when the wired startup gate changes outside lifecycle patches). */
+  notifyChanged(): RuntimeState {
+    this.emit()
+    return this.getState()
   }
 
   async check(): Promise<RuntimeState> {

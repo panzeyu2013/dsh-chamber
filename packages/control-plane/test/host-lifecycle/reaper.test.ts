@@ -17,7 +17,7 @@ import { lstatSync, mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync,
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { runReaper } from '../../src/reaper.ts'
-import type { ReaperDeps } from '../../src/reaper.ts'
+import type { ReaperDeps, ReaperEntryOutcome } from '../../src/reaper.ts'
 
 const DSH_COMMAND = '/usr/bin/node /opt/deepseek/node_modules/@deepseek-ai/dsh/lib/bin.js --profile web --host 127.0.0.1 --port 17510'
 
@@ -497,4 +497,32 @@ test('reaper takeover: a record without a usable ownerPid is never killed on the
   assert.equal(recordExists(dir, '4242.json'), true)
   assert.equal(outcomes[0].reason, 'identity-unverified')
   assert.equal(outcomes[0].takeOverAvailable, false, 'nothing can be proven about its owner')
+})
+
+test('reaper: an outer probe exception is classified probe-error, never invalid-record', async t => {
+  const dir = tempStateDir(t)
+  writeRecord(dir, '4242.json', spawnRecord)
+  const entries: ReaperEntryOutcome[] = []
+  const result = await runReaper({
+    stateDir: dir,
+    deps: dshDeps({ alive: () => { throw new Error('alive probe boom') } }),
+    onEntry: outcome => entries.push(outcome),
+  })
+  assert.equal(result.kept, 1)
+  assert.equal(entries.length, 1)
+  assert.equal(entries[0]!.reason, 'probe-error')
+  assert.equal(entries[0]!.cause, 'probe-error')
+  assert.match(entries[0]!.detail ?? '', /alive probe boom/)
+  assert.equal(entries[0]!.takeOverAvailable, false)
+})
+
+test('reaper: a missing signal target does not prove its descendants are gone', async t => {
+  const dir = tempStateDir(t)
+  writeRecord(dir, '4242.json', spawnRecord)
+  const deps = dshDeps({ signal: () => false, managedTreeAlive: () => true, termWaitMs: 0 })
+  const result = await runReaper({ stateDir: dir, deps })
+  assert.equal(result.kept, 1)
+  assert.equal(result.reclaimed, 0)
+  assert.match(result.errors[0], /still alive/)
+  assert.equal(recordExists(dir, '4242.json'), true)
 })

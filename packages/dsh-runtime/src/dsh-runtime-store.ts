@@ -37,6 +37,7 @@ import {
   readPrivateFileStateNoFollow,
   removeRuntimeFileNoFollow,
   type ArtifactReadState,
+  type PrivateFileReadOptions,
 } from './private-fs.ts'
 import { sameIdentity, type FileIdentity } from './file-identity.ts'
 
@@ -113,6 +114,8 @@ export interface RuntimeFailureSummary {
   latest: RuntimeFailureRecord | null
   /** Read-failure detail when kind === 'unknown', else null. */
   detail: string | null
+  /** Corrupt/unsafe records the set read observed (empty when kind === 'unknown'). */
+  corrupt: RuntimeFailureCorruptEntry[]
 }
 
 export type RuntimeSnapshotRetentionState =
@@ -238,14 +241,27 @@ function atomicWriteJson(baseDir: string, filePath: string, payload: unknown): v
 
 type AuthorityRead = ArtifactReadState<{ raw: string; identity: FileIdentity }>
 
+interface AuthorityReadOptions {
+  /** Side-effect-free read: no tightening, no quarantine. Defaults to the win32 policy in callers. */
+  readOnly?: boolean
+  /** Injectable platform verdict (production callers omit it). */
+  platform?: NodeJS.Platform
+  /** Narrow deterministic read seam; production callers omit it. */
+  read?: PrivateFileReadOptions['read']
+}
+
 /**
  * Read one authority leaf without ever following it: runtime-directory and leaf identities are
  * checked around the operation, the file must have a single link, and tightening goes through the
  * already-verified descriptor rather than a path lookup. An OS-level read failure stays separate
  * from corrupt content.
  */
-function readAuthorityMetadata(filePath: string, maxBytes: number): AuthorityRead {
-  return readPrivateFileStateNoFollow(filePath, maxBytes)
+function readAuthorityMetadata(filePath: string, maxBytes: number, options: AuthorityReadOptions = {}): AuthorityRead {
+  return readPrivateFileStateNoFollow(filePath, maxBytes, {
+    ...(options.readOnly === true ? { tightenMode: false } : {}),
+    ...(options.platform !== undefined ? { platform: options.platform } : {}),
+    ...(options.read !== undefined ? { read: options.read } : {}),
+  })
 }
 
 function hasCorruptOverrideSentinel(filePath: string): boolean {
@@ -272,11 +288,16 @@ function hasCorruptOverrideSentinel(filePath: string): boolean {
 
 /** Quarantine only the exact single-link inode that was safely read; never chmod the destination
  *  by path — the source fd was already tightened. */
+function quarantineCorruptLeaf(baseDir: string, filePath: string, expected: FileIdentity | null): string {
+  const preferred = `${filePath}.corrupt`
+  const destination = existsSync(preferred) ? `${preferred}-${Date.now()}-${randomBytes(3).toString('hex')}` : preferred
+  quarantineRuntimeFileNoFollow(baseDir, filePath, destination, expected === null ? {} : { expectedIdentity: expected })
+  return destination
+}
+
 function preserveSafeCorruptAuthority(baseDir: string, filePath: string, expected: FileIdentity): boolean {
   try {
-    const preferred = `${filePath}.corrupt`
-    const dest = existsSync(preferred) ? `${preferred}-${Date.now()}-${randomBytes(3).toString('hex')}` : preferred
-    quarantineRuntimeFileNoFollow(baseDir, filePath, dest, { expectedIdentity: expected })
+    quarantineCorruptLeaf(baseDir, filePath, expected)
     return true
   } catch (error) {
     console.error('[dsh-runtime-store] 保留损坏文件失败：', error)
@@ -387,11 +408,18 @@ function parseOverrideRecord(parsed: unknown): OverrideRecord | null {
   return out
 }
 
+function resolveReadOnly(value: boolean | undefined): boolean {
+  return value ?? process.platform === 'win32'
+}
+
 /** Corrupt override is preserved and represented as a durable fail-closed state: the .corrupt
  *  sentinel keeps subsequent boots blocked once the first read moves malformed content aside. */
-export function readOverrideState(baseDir: string): OverrideState {
+export function readOverrideState(baseDir: string, options: { readOnly?: boolean } = {}): OverrideState {
+  // Read-only platforms (win32 by default, or explicit read-only callers) never quarantine:
+  // the corrupt bytes stay in place and report the same fail-closed state on every read.
+  const readOnly = resolveReadOnly(options.readOnly)
   const filePath = overridePath(baseDir)
-  const read = readAuthorityMetadata(filePath, MAX_OVERRIDE_BYTES)
+  const read = readAuthorityMetadata(filePath, MAX_OVERRIDE_BYTES, { readOnly })
   if (read.kind === 'missing') {
     return hasCorruptOverrideSentinel(filePath) ? { kind: 'corrupt' } : { kind: 'missing' }
   }
@@ -401,12 +429,12 @@ export function readOverrideState(baseDir: string): OverrideState {
   try {
     parsed = JSON.parse(read.value.raw)
   } catch {
-    preserveSafeCorruptAuthority(baseDir, filePath, read.value.identity)
+    if (!readOnly) preserveSafeCorruptAuthority(baseDir, filePath, read.value.identity)
     return { kind: 'corrupt' }
   }
   const record = parseOverrideRecord(parsed)
   if (record === null) {
-    preserveSafeCorruptAuthority(baseDir, filePath, read.value.identity)
+    if (!readOnly) preserveSafeCorruptAuthority(baseDir, filePath, read.value.identity)
     return { kind: 'corrupt' }
   }
   return { kind: 'valid', record }
@@ -1151,17 +1179,24 @@ function parseFailureRecord(parsed: unknown, expectedVersion?: string): RuntimeF
 }
 
 export type RuntimeFailureState =
-  | { kind: 'missing' | 'unsafe' }
-  | { kind: 'corrupt'; identity: FileIdentity }
+  | { kind: 'missing' }
+  | { kind: 'unsafe'; detail: string }
+  | { kind: 'corrupt'; identity: FileIdentity; detail: string }
   | { kind: 'unknown'; detail: string }
   | { kind: 'valid'; record: RuntimeFailureRecord }
 
-export function readRuntimeFailureState(baseDir: string, version: string): RuntimeFailureState {
+export function readRuntimeFailureState(
+  baseDir: string,
+  version: string,
+  options: { readOnly?: boolean } = {},
+): RuntimeFailureState {
   const safe = assertSafeVersion(version)
   const filePath = failurePath(baseDir, safe)
-  const read = readAuthorityMetadata(filePath, 64 * 1024)
+  const readOnly = resolveReadOnly(options.readOnly)
+  const read = readAuthorityMetadata(filePath, 64 * 1024, { readOnly })
   if (read.kind === 'missing') return { kind: 'missing' }
-  if (read.kind === 'corrupt') return { kind: 'unsafe' }
+  // Keep the structural-read detail for diagnostics instead of collapsing it to a bare unsafe.
+  if (read.kind === 'corrupt') return { kind: 'unsafe', detail: read.detail }
   if (read.kind === 'unknown') return { kind: 'unknown', detail: read.detail }
   let parsed: unknown
   try {
@@ -1170,7 +1205,9 @@ export function readRuntimeFailureState(baseDir: string, version: string): Runti
     parsed = null
   }
   const record = parseFailureRecord(parsed, safe)
-  return record === null ? { kind: 'corrupt', identity: read.value.identity } : { kind: 'valid', record }
+  return record === null
+    ? { kind: 'corrupt', identity: read.value.identity, detail: 'failures record parse invalid' }
+    : { kind: 'valid', record }
 }
 
 export function recordRuntimeFailure(
@@ -1211,34 +1248,53 @@ export function recordRuntimeFailure(
   return record
 }
 
+/** One corrupt/unsafe failure record observed by a set read; `file` is a basename only. */
+export interface RuntimeFailureCorruptEntry {
+  file: string
+  version: string | null
+  detail: string
+  reason: 'corrupt' | 'unsafe'
+}
+
 export type RuntimeFailuresState =
-  | { kind: 'ok'; failures: RuntimeFailureRecord[] }
+  | { kind: 'ok'; failures: RuntimeFailureRecord[]; corrupt: RuntimeFailureCorruptEntry[] }
   | { kind: 'unknown'; detail: string }
 
 /** Failure-set material: a non-ENOENT readdir error or an unreadable record makes the whole set
- *  unknowable, never an empty list; corrupt records keep the quarantine-and-skip behavior. */
-export function listRuntimeFailuresState(baseDir: string): RuntimeFailuresState {
+ *  unknowable, never an empty list. Corrupt/unsafe records are reported in `corrupt` and skipped
+ *  on both paths; only a non-read-only read quarantines corrupt evidence. */
+export function listRuntimeFailuresState(baseDir: string, options: { readOnly?: boolean } = {}): RuntimeFailuresState {
+  const readOnly = resolveReadOnly(options.readOnly)
   const dir = join(runtimeDirPath(baseDir), 'failures')
   let entries
   try {
     entries = readdirSync(dir, { withFileTypes: true })
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { kind: 'ok', failures: [] }
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { kind: 'ok', failures: [], corrupt: [] }
     return {
       kind: 'unknown',
       detail: 'runtime failures 目录不可读：' + String((error as NodeJS.ErrnoException).code ?? 'unknown'),
     }
   }
   const records: RuntimeFailureRecord[] = []
+  const corrupt: RuntimeFailureCorruptEntry[] = []
   for (const entry of entries) {
-    if (!entry.isFile() || !entry.name.endsWith('.json')) continue
+    if (!entry.name.endsWith('.json')) continue
     const version = entry.name.slice(0, -'.json'.length)
-    if (!isSafeVersion(version)) continue
+    if (!isSafeVersion(version)) {
+      corrupt.push({ file: entry.name, version: null, detail: 'failures record name invalid', reason: 'corrupt' })
+      continue
+    }
     const filePath = failurePath(baseDir, version)
-    const state = readRuntimeFailureState(baseDir, version)
+    const state = readRuntimeFailureState(baseDir, version, { readOnly })
     if (state.kind === 'unknown') return { kind: 'unknown', detail: state.detail }
+    if (state.kind === 'unsafe') {
+      corrupt.push({ file: entry.name, version, detail: state.detail, reason: 'unsafe' })
+      continue
+    }
     if (state.kind === 'corrupt') {
-      preserveSafeCorruptAuthority(baseDir, filePath, state.identity)
+      if (!readOnly) preserveSafeCorruptAuthority(baseDir, filePath, state.identity)
+      corrupt.push({ file: entry.name, version, detail: state.detail, reason: 'corrupt' })
       continue
     }
     if (state.kind === 'valid') records.push(state.record)
@@ -1246,21 +1302,28 @@ export function listRuntimeFailuresState(baseDir: string): RuntimeFailuresState 
   return {
     kind: 'ok',
     failures: records.sort((a, b) => Date.parse(b.lastFailedAt) - Date.parse(a.lastFailedAt)),
+    corrupt,
   }
 }
 
 /** Compatibility list projection; an unknown set is empty only here. */
-export function listRuntimeFailures(baseDir: string): RuntimeFailureRecord[] {
-  const state = listRuntimeFailuresState(baseDir)
+export function listRuntimeFailures(baseDir: string, options: { readOnly?: boolean } = {}): RuntimeFailureRecord[] {
+  const state = listRuntimeFailuresState(baseDir, options)
   return state.kind === 'ok' ? state.failures : []
 }
 
-export function runtimeFailureSummary(baseDir: string): RuntimeFailureSummary {
-  const state = listRuntimeFailuresState(baseDir)
+export function runtimeFailureSummary(baseDir: string, options: { readOnly?: boolean } = {}): RuntimeFailureSummary {
+  const state = listRuntimeFailuresState(baseDir, options)
   if (state.kind === 'unknown') {
-    return { kind: 'unknown', count: null, latest: null, detail: state.detail }
+    return { kind: 'unknown', count: null, latest: null, detail: state.detail, corrupt: [] }
   }
-  return { kind: 'ok', count: state.failures.length, latest: state.failures[0] ?? null, detail: null }
+  return {
+    kind: 'ok',
+    count: state.failures.length,
+    latest: state.failures[0] ?? null,
+    detail: null,
+    corrupt: state.corrupt,
+  }
 }
 
 /** Fail-closed facts for snapshot pruning: every snapshot referenced by recovery/failure metadata
@@ -1461,31 +1524,94 @@ function storePruneMarkerPath(baseDir: string): string {
   return join(runtimeDirPath(baseDir), 'store-prune-needed.json')
 }
 
-export function readStorePruneRequest(baseDir: string): StorePruneRequest | null {
-  const read = readAuthorityMetadata(storePruneMarkerPath(baseDir), 64 * 1024)
-  if (read.kind !== 'present') return null
+type StorePruneMarkerRead =
+  | { kind: 'missing' }
+  | { kind: 'unknown'; detail: string }
+  | { kind: 'corrupt'; detail: string; identity: FileIdentity | null }
+  | { kind: 'valid'; value: StorePruneRequest }
+
+function parseStorePruneRequest(raw: string): { ok: true; value: StorePruneRequest } | { ok: false; detail: string } {
   let parsed: unknown
   try {
-    parsed = JSON.parse(read.value.raw)
+    parsed = JSON.parse(raw)
   } catch {
-    return null
+    return { ok: false, detail: 'store prune marker parse invalid' }
   }
-  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return null
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return { ok: false, detail: 'store prune marker shape invalid' }
+  }
   const rec = parsed as Record<string, unknown>
   if (
     typeof rec.requestedAt !== 'string' ||
     !Array.isArray(rec.reasons) ||
     !rec.reasons.every(v => typeof v === 'string')
-  )
-    return null
-  return { requestedAt: rec.requestedAt, reasons: rec.reasons as string[] }
+  ) {
+    return { ok: false, detail: 'store prune marker shape invalid' }
+  }
+  return { ok: true, value: { requestedAt: rec.requestedAt, reasons: rec.reasons as string[] } }
 }
 
-export function markStorePruneNeeded(baseDir: string, reason: string): void {
+/** Internal detailed read: the parsed-out corrupt case keeps the FileIdentity so the writer can
+ *  quarantine the exact inode; structural corrupt/unknown expose no destructive identity. */
+function readStorePruneMarker(
+  baseDir: string,
+  options: Pick<PrivateFileReadOptions, 'read'> = {},
+): StorePruneMarkerRead {
+  const read = readAuthorityMetadata(storePruneMarkerPath(baseDir), 64 * 1024, options)
+  if (read.kind === 'missing') return { kind: 'missing' }
+  if (read.kind === 'unknown') return { kind: 'unknown', detail: read.detail }
+  if (read.kind === 'corrupt') return { kind: 'corrupt', detail: read.detail, identity: null }
+  const parsed = parseStorePruneRequest(read.value.raw)
+  return parsed.ok
+    ? { kind: 'valid', value: parsed.value }
+    : { kind: 'corrupt', detail: parsed.detail, identity: read.value.identity }
+}
+
+export function readStorePruneRequestState(
+  baseDir: string,
+  options: Pick<PrivateFileReadOptions, 'read'> = {},
+): ArtifactReadState<StorePruneRequest> {
+  const state = readStorePruneMarker(baseDir, options)
+  if (state.kind === 'missing') return { kind: 'missing' }
+  if (state.kind === 'unknown') return { kind: 'unknown', detail: state.detail }
+  if (state.kind === 'corrupt') return { kind: 'corrupt', detail: state.detail }
+  return { kind: 'present', value: state.value }
+}
+
+/** Compatibility projection: present → value, every other state → null. */
+export function readStorePruneRequest(baseDir: string): StorePruneRequest | null {
+  const state = readStorePruneRequestState(baseDir)
+  return state.kind === 'present' ? state.value : null
+}
+
+export function markStorePruneNeeded(
+  baseDir: string,
+  reason: string,
+  options: Pick<PrivateFileReadOptions, 'read'> = {},
+): void {
   ensureRuntimeRootNoFollow(baseDir)
-  const previous = readStorePruneRequest(baseDir)
-  const reasons = Array.from(new Set([...(previous?.reasons ?? []), reason])).slice(-20)
-  atomicWriteJson(baseDir, storePruneMarkerPath(baseDir), { requestedAt: new Date().toISOString(), reasons })
+  const markerPath = storePruneMarkerPath(baseDir)
+  const state = readStorePruneMarker(baseDir, options)
+  if (state.kind === 'unknown') {
+    // An unreadable marker proves neither absence nor a legal prior request: never overwrite it.
+    console.error('[dsh-runtime-store] store prune 标记不可读，拒绝写入：', state.detail)
+    return
+  }
+  let previousReasons: string[] = []
+  if (state.kind === 'corrupt') {
+    let destination: string
+    try {
+      destination = quarantineCorruptLeaf(baseDir, markerPath, state.identity)
+    } catch (error) {
+      console.error('[dsh-runtime-store] store prune 损坏标记无法隔离，拒绝覆盖：', error)
+      throw new Error('store_prune_marker_preserve_failed', { cause: error })
+    }
+    console.error('[dsh-runtime-store] 已隔离损坏的 store prune 标记：', destination)
+  } else if (state.kind === 'valid') {
+    previousReasons = state.value.reasons
+  }
+  const reasons = Array.from(new Set([...previousReasons, reason])).slice(-20)
+  atomicWriteJson(baseDir, markerPath, { requestedAt: new Date().toISOString(), reasons })
 }
 
 export function clearStorePruneRequest(baseDir: string): void {

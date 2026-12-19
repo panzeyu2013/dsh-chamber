@@ -430,6 +430,41 @@ test('main.ts keeps restart-dsh on its own gate, outside the unsupported-platfor
   assert.equal(desktopRestartAllowed(rendererState('applying', { source: 'user', managementSupported: false })), false)
 })
 
+test('desktop entries wire startup-gate ensure/exposure and the shared login-shell hostEnv provider', () => {
+  const main = stripComments(readFileSync(new URL('../../electron/main.ts', import.meta.url), 'utf8'))
+  const sidecar = stripComments(readFileSync(new URL('../../sidecar-entry.ts', import.meta.url), 'utf8'))
+  const assembly = stripComments(readFileSync(new URL('../../host-assembly.ts', import.meta.url), 'utf8'))
+  assert.match(main, /ensureLocalStartable: \(\) => assembly\.ensureLocalStartable\(\)/u)
+  assert.match(main, /localExposureBlockedReason: \(\) => assembly\.localExposureBlockedReason\(\)/u)
+  assert.match(main, /hostEnv: createLoginShellHostEnv\(/u)
+  assert.match(sidecar, /ensureLocalStartable: \(\) => headless!\.ensureLocalStartable\(\)/u)
+  assert.match(sidecar, /localExposureBlockedReason: \(\) => headless!\.localExposureBlockedReason\(\)/u)
+  assert.match(sidecar, /canStartLocal: \(\) => localTaskProtection\.canStartLocal\(\(\) => spawnGates\.canStartLocal\(\)\)/u)
+  assert.match(sidecar, /hostEnv: createLoginShellHostEnv\(/u)
+  assert.match(assembly, /createStorePruneRunner\(\{/u)
+  assert.match(assembly, /shouldSkip: \(\) => process\.platform === 'win32' \|\| !runtimeManagementSupported \|\| deps\.isQuitting\(\)/u)
+  assert.equal(/\bwriteActivationIntent\s*\(/u.test(assembly), false, 'assembly never writes activation intents')
+  assert.equal(/\bwriteOverride\s*\(/u.test(assembly), false, 'assembly never writes override metadata')
+  assert.equal(/\breadStorePruneRequest(?:State)?\s*\(/u.test(assembly), false, 'assembly delegates prune-marker reads to the shared runner')
+})
+
+test('rename retry helpers stay wired into the platform-sensitive product call sites', () => {
+  const load = (relative: string) => stripComments(readFileSync(new URL(relative, import.meta.url), 'utf8'))
+  for (const relative of ['../../local-recovery-observer.ts', '../../shell-log.ts']) {
+    const source = load(relative)
+    assert.match(source, /renameWithWindowsRetrySync\(/u, relative)
+  }
+  for (const relative of ['../../../control-plane/src/private-file.ts', '../../../control-plane/src/audit-trail.ts']) {
+    const source = load(relative)
+    assert.match(source, /renamePrivateFileWithWindowsRetrySync\(/u, relative)
+  }
+  assert.match(load('../../../control-plane/src/private-file.ts'), /posixModeSemantics/u)
+  for (const relative of ['../../../dsh-runtime/src/private-fs.ts', '../../../dsh-runtime/src/runtime-metadata-recovery.ts']) {
+    const source = load(relative)
+    assert.match(source, /renameWithWindowsRetrySync\(/u, relative)
+  }
+})
+
 test('shell-ipc-runtime keeps the resolve≠success whitelist on restart-dsh (ready/degraded only)', () => {
   // The renderer keeps no readiness wait of its own (window-reload completion owns it), so this
   // guard is now the ONLY thing between restartLocal() resolving from restart-exhausted/stopped

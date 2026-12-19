@@ -191,6 +191,36 @@ test('health: subscribe emits exactly [ready, current snapshot] with no producer
   )
 })
 
+test('health: blockedReason rides on the SSE payload only while exposure is closed', async (t) => {
+  let reason: string | null = 'writer gate is closed'
+  const harness = await startChannel({
+    subscribeHealthEvents: () => () => {},
+    currentHealthSnapshot: () => ({
+      status: 'starting',
+      port: null,
+      error: null,
+      ...(reason === null ? {} : { blockedReason: reason }),
+    }),
+  })
+  t.after(() => harness.close())
+  const client = await harness.connect()
+  t.after(() => client.ws.close())
+
+  client.send(pageChannelSubscribeFrame({ type: 'subscribe', id: 'health-blocked', family: 'health' }))
+  await client.waitFor(() => client.items('health-blocked').length === 1, 'blocked health snapshot')
+  assert.deepEqual(JSON.parse(client.items('health-blocked')[0]!.data), {
+    ok: true,
+    dsh: { status: 'starting', port: 0, blockedReason: 'writer gate is closed' },
+  })
+  reason = null
+  client.send(pageChannelSubscribeFrame({ type: 'subscribe', id: 'health-open', family: 'health' }))
+  await client.waitFor(() => client.items('health-open').length === 1, 'open health snapshot')
+  assert.deepEqual(JSON.parse(client.items('health-open')[0]!.data), {
+    ok: true,
+    dsh: { status: 'starting', port: 0 },
+  }, 'no blockedReason when exposure is open (exact legacy payload)')
+})
+
 // ---------------------------------------------------------------------------
 // sessionFacts: upstream SSE (the retired pluginGraph topic is not relayed)
 // ---------------------------------------------------------------------------

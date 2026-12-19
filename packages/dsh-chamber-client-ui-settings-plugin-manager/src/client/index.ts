@@ -28,6 +28,7 @@ import type { PluginManagerFace } from '@deepseek-ai/dsh-client-ui-plugin-manage
 import type { PluginManagerLocaleKey } from '@deepseek-ai/dsh-client-ui-plugin-manager/src/client/locales.ts'
 import type {} from '@deepseek-ai/dsh-client-ui-plugin-manager/src/client/slot-contract.ts'
 import { EmbeddedPluginManagerPage, type ClientSyncFace } from './EmbeddedPluginManagerPage.tsx'
+import { rewriteDetailImage } from './detail-image-url.ts'
 import { createPluginActionTracker } from './plugin-action-tracker.ts'
 import {
   createOpenRetryScheduler,
@@ -173,7 +174,15 @@ export function apply(ctx: ClientContext): void {
   // Upstream's refresh toast is the plugin manager's own shell.overlay seat: the
   // face is hoisted so the settings section and the overlay toast share one
   // controller face (upstream registers the same pair from one place).
-  const face = controller.inject(configLedger, tabLedgerSource(ctx), resolveText)
+  const injectedFace = controller.inject(configLedger, tabLedgerSource(ctx), resolveText)
+  // Bundle-detail images are document-relative upstream: in the N-ctx shell the page
+  // origin is the control plane, so the face rewrites that one route onto this entry's
+  // own API base path while every other destination stays as upstream returned it.
+  const chamberRoot = (ctx.get('chamberSourceBoundBasePath') ?? ctx.get('chamberBasePath') ?? '') as string
+  const face: PluginManagerFace = {
+    ...injectedFace,
+    detailImage: (...args) => rewriteDetailImage(injectedFace.detailImage(...args), chamberRoot, document.baseURI),
+  }
   // 插件刷新收敛触发（design 09 §3.7 / design 15 §3）：本页控制器的一次
   // 「动作在途 → 结算」边沿 = 一次用户发起的插件/组合包变更，通知所属实例的壳做
   // client 图重同步 + 有界 restart 窗口。控制面缺席（测试夹具/非 chamber 壳）即 no-op。

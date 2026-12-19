@@ -56,6 +56,7 @@
  * retains uncertain writes across review closure (design 09 §4).
  */
 import { RUNTIME_PLUGIN_PATCH_SOURCES, type RuntimePluginPatchSource } from './runtime-plugin-patch-sources.ts'
+import { chamberAbsoluteBase, normalizeChamberBasePath } from './chamber-base-path-snippet.ts'
 
 /** One registered served-bundle patch. */
 export interface ClientPluginPatch {
@@ -93,7 +94,7 @@ export interface ClientPluginPatch {
  * the text spliced into the bundle so the unit suite can pin the URL semantics.
  */
 export const PATCHED_UPLOAD_BASE_EXPRESSION =
-  'basePath===void 0?document.baseURI:new URL(basePath+`/`,document.baseURI).href'
+  'basePath===void 0||basePath===""?document.baseURI:new URL(basePath+`/`,document.baseURI).href'
 
 /** The authored source row for one stable patch key (the list is the single source). */
 function sourceOf(key: RuntimePluginPatchSource['key']): RuntimePluginPatchSource {
@@ -105,6 +106,7 @@ function sourceOf(key: RuntimePluginPatchSource['key']): RuntimePluginPatchSourc
 const CHAT_IMPORT_SOURCE = sourceOf('chat-import')
 const DOCUMENT_PREVIEW_SOURCE = sourceOf('document-preview')
 const FORGE_REVIEW_SOURCE = sourceOf('forge-review')
+const PLUGIN_MARKET_SOURCE = sourceOf('plugin-market')
 
 /** The DeepSeek chat export importer (optional, enabled per instance). */
 export const CHAT_IMPORT_PACKAGE_ID = CHAT_IMPORT_SOURCE.packageId
@@ -146,7 +148,7 @@ export function applyChatImportUploadBasePatch(text: string): string | null {
     !/importFromAccount|ACCOUNT_ROUTE|deepseek-chat-import\/account/.test(text)
   const required = legacy ? ARCHIVE_ANCHORS : IMPORT_ANCHORS
   if (required.some(anchor => anchorCount(text, anchor) !== 1)) return null
-  const base = 'ctx.get(`chamberSourceBoundBasePath`)??ctx.get(`chamberBasePath`)'
+  const base = normalizeChamberBasePath()
   const bindCall = (call: string): string => call.slice(0, -1) + ',' + base + ')'
   let patched = text
     .replace(
@@ -321,6 +323,35 @@ export function applyForgeReviewStoragePatch(text: string): string | null {
   return anchorCount(patched, token) === count && anchors.every(anchor => !patched.includes(anchor)) ? patched : null
 }
 
+/** The optional Discover tab of the Plugins page (instance-served bundle). */
+export const PLUGIN_MARKET_PACKAGE_ID = PLUGIN_MARKET_SOURCE.packageId
+
+/** The base-provider construction whose document base resolves to the control-plane root. */
+export const PLUGIN_MARKET_BASE_ANCHOR = PLUGIN_MARKET_SOURCE.source.anchors[0]
+
+/**
+ * The per-entry absolute base provider substituted into the Discover controller: the
+ * upstream base factory (`document.baseURI`) wins only when no chamber fact is provided.
+ */
+export const PATCHED_PLUGIN_MARKET_BASE_PROVIDER =
+  '() => { const base = ' + normalizeChamberBasePath() + '; return ' + chamberAbsoluteBase('base') + ' }'
+
+/**
+ * Bind the plugin-market Discover controller's detail-image base to the invoking entry.
+ * @param text - the served combo script text.
+ * @returns the patched text, or null when the anchor is missing/duplicated or the probe misses.
+ */
+export function applyPluginMarketBasePatch(text: string): string | null {
+  if (anchorCount(text, PLUGIN_MARKET_BASE_ANCHOR) !== 1) return null
+  const patched = text.replace(
+    PLUGIN_MARKET_BASE_ANCHOR,
+    'new DiscoverController(ctx,' + PATCHED_PLUGIN_MARKET_BASE_PROVIDER + ')',
+  )
+  if (patched.includes(PLUGIN_MARKET_BASE_ANCHOR)) return null
+  const { token, count } = PLUGIN_MARKET_SOURCE.marker
+  return anchorCount(patched, token) === count ? patched : null
+}
+
 /** The registered served-bundle patches, in bundle-url matching order (all facts from the source list). */
 export const CLIENT_PLUGIN_PATCHES: readonly ClientPluginPatch[] = Object.freeze([
   {
@@ -352,6 +383,15 @@ export const CLIENT_PLUGIN_PATCHES: readonly ClientPluginPatch[] = Object.freeze
     anchorMiss: FORGE_REVIEW_SOURCE.source.anchorMiss,
     probe: FORGE_REVIEW_SOURCE.marker,
     apply: applyForgeReviewStoragePatch,
+  },
+  {
+    packageId: PLUGIN_MARKET_PACKAGE_ID,
+    anchors: PLUGIN_MARKET_SOURCE.source.anchors.length,
+    reason: PLUGIN_MARKET_SOURCE.retire.condition,
+    anchorTexts: PLUGIN_MARKET_SOURCE.source.anchors,
+    anchorMiss: PLUGIN_MARKET_SOURCE.source.anchorMiss,
+    probe: PLUGIN_MARKET_SOURCE.marker,
+    apply: applyPluginMarketBasePatch,
   },
 ])
 

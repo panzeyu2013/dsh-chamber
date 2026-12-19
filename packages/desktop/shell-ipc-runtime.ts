@@ -5,6 +5,7 @@ import { IPC_CHANNELS } from './ipc-events.ts'
 import {
   cleanupExplicitRuntimeVersion,
   clearRuntimeFailure,
+  inspectInterruptedRestoreState,
   isSafeVersion,
   listExplicitlyInstalledVersions,
   listPreRollbackStashes,
@@ -12,7 +13,6 @@ import {
   queueActivationIntent,
   readActivationJournalState,
   readOverrideState,
-  restoreMarkerAuthorityStatus,
   restorePreRollback,
   writeActivationIntent,
   writeOverride,
@@ -206,9 +206,15 @@ export function registerRuntimeHandlersB(ctx: ShellIpcCtx): void {
       return runtimeInstance.getState()
     }
     const requestedVersion = rawVersion.trim()
+    // A6: read-only platforms must not clear failure evidence; the direct
+    // managementSupported gate is authoritative (never inferred from platform).
+    const state = runtimeInstance.getState()
+    if (state.managementSupported === false) return state
     if (
       runtimeOperationBusy() ||
-      !listRuntimeFailures(runtimeBaseDir).some(failure => failure.version === requestedVersion)
+      // The A6 gate above already rejected read-only; this managed path (including
+      // an explicitly unlocked win32 mutation leg) must be allowed to read/quarantine.
+      !listRuntimeFailures(runtimeBaseDir, { readOnly: false }).some(failure => failure.version === requestedVersion)
     ) {
       return runtimeInstance.getState()
     }
@@ -232,7 +238,6 @@ export function registerRuntimeHandlersC(ctx: ShellIpcCtx): void {
     localDshHome,
     publishBlockedStartup,
     readApplyNowGateInput,
-    refreshRuntimeEvidence,
     runRuntimeStartup,
     runUserMetadataRecovery,
     runtimeActionAllowed,
@@ -242,13 +247,36 @@ export function registerRuntimeHandlersC(ctx: ShellIpcCtx): void {
     runtimeOperationSlot,
     runtimeWriterFence,
     selectedJournalIntent,
-    setRuntimeGate,
     stopLocalDsh,
   } = ctx.deps.ctx
+  /** G-11.1: read-only restore-state precheck shared by both reset-builtin copies. */
+  const blockResetBuiltinForRestoreState = async (): Promise<boolean> => {
+    const inspected = await inspectInterruptedRestoreState(runtimeBaseDir, localDshHome)
+    if (inspected.kind === 'none') return false
+    const half = inspected.kind === 'half'
+    const detail = 'detail' in inspected ? inspected.detail : null
+    const reason =
+      inspected.kind === 'half'
+        ? '数据恢复未完成；恢复内建前须先重试恢复'
+        : inspected.kind === 'incomplete'
+          ? '数据恢复未完成（现场已保留），请重试恢复'
+          : `数据恢复状态异常${detail === null ? '' : `（${detail}）`}；恢复内建前须先处理`
+    await publishBlockedStartup(
+      reason,
+      {
+        // corrupt/unknown explicitly clear a stale restoreOutcome projection.
+        restoreOutcome: inspected.kind === 'half' ? 'half' : inspected.kind === 'incomplete' ? 'incomplete' : 'none',
+        canRetryRestore: half,
+        canRecoverMetadata: false,
+      },
+      { cause: 'metadata', retryable: half },
+    )
+    return true
+  }
   // runtime 6 注册体（RECOVER_METADATA / RESET_BUILTIN / RETRY_APPLY / APPLY_NOW /
   // RETRY_RESTORE / RESTORE_PRE_ROLLBACK；trustedIpc 围栏由装配侧 registrar 注入）。
   // 确认框 = confirmRuntimeMutation（无窗 → false = 不确认）；启动事务宿主 =
-  // ctx.runRuntimeStartup，宿主门/阻塞发布叶 = ctx.setRuntimeGate / publishBlockedStartup。
+  // ctx.runRuntimeStartup，宿主门/阻塞发布叶 = ctx.publishBlockedStartup。
   // 恢复资格投影/事务 = ctx.authoritativeMetadataRecoveryStatus / runUserMetadataRecovery
   // （与恢复事务共用同一实现）；APPLY_NOW 纯门 = evaluateApplyNowGate，输入
   // readApplyNowGateInput 经 ctx 注入，quit 在途门 = quittingLeaf()。
@@ -293,17 +321,7 @@ export function registerRuntimeHandlersC(ctx: ShellIpcCtx): void {
       !runtimeActionAllowed('reset-builtin')
     )
       return before
-    if (!queueBehindApplying && restoreMarkerAuthorityStatus(runtimeBaseDir) !== 'missing') {
-      setRuntimeGate(true, '数据恢复未完成；恢复内建前须先重试恢复')
-      return refreshRuntimeEvidence({
-        phase: 'failed',
-        canRetryRestore: true,
-        restoreOutcome: 'incomplete',
-        error: '数据恢复未完成；恢复内建前须先重试恢复',
-        runtimeBlocked: true,
-        runtimeBlockedReason: '数据恢复未完成；恢复内建前须先重试恢复',
-      }).then(() => runtimeInstance.getState())
-    }
+    if (!queueBehindApplying && (await blockResetBuiltinForRestoreState())) return runtimeInstance.getState()
     if (
       !(await confirmRuntimeMutation(
         '恢复内建 dsh 运行时？',
@@ -341,17 +359,7 @@ export function registerRuntimeHandlersC(ctx: ShellIpcCtx): void {
       await runRuntimeStartup()
       return runtimeInstance.getState()
     }
-    if (restoreMarkerAuthorityStatus(runtimeBaseDir) !== 'missing') {
-      setRuntimeGate(true, '数据恢复未完成；恢复内建前须先重试恢复')
-      return refreshRuntimeEvidence({
-        phase: 'failed',
-        canRetryRestore: true,
-        restoreOutcome: 'incomplete',
-        error: '数据恢复未完成；恢复内建前须先重试恢复',
-        runtimeBlocked: true,
-        runtimeBlockedReason: '数据恢复未完成；恢复内建前须先重试恢复',
-      }).then(() => runtimeInstance.getState())
-    }
+    if (await blockResetBuiltinForRestoreState()) return runtimeInstance.getState()
     try {
       if (bundledVersion === null || !isSafeVersion(bundledVersion)) {
         throw new Error('无法确认内建 dsh 运行时版本')
@@ -363,7 +371,11 @@ export function registerRuntimeHandlersC(ctx: ShellIpcCtx): void {
         intentKind: 'reset-builtin',
       })
     } catch (error) {
-      await publishBlockedStartup(`无法持久化恢复内建事务：${describeError(error)}`)
+      await publishBlockedStartup(
+        `无法持久化恢复内建事务：${describeError(error)}`,
+        {},
+        { cause: 'runtime-gate', retryable: true },
+      )
       return runtimeInstance.getState()
     }
     await runRuntimeStartup()
@@ -493,10 +505,14 @@ export function registerRuntimeHandlersC(ctx: ShellIpcCtx): void {
     if (restoreResult.outcome === 'blocked' && restoreResult.error === null) return runtimeInstance.getState()
     // 'half' leaves the durable marker for retry-restore to resume.
     if (restoreResult.outcome === 'half') {
-      await publishBlockedStartup('恢复回滚前数据未完成（现场已保留），请重试恢复', {
-        restoreOutcome: 'half',
-        canRetryRestore: true,
-      })
+      await publishBlockedStartup(
+        '恢复回滚前数据未完成（现场已保留），请重试恢复',
+        {
+          restoreOutcome: 'half',
+          canRetryRestore: true,
+        },
+        { cause: 'metadata', retryable: true },
+      )
       return runtimeInstance.getState()
     }
     if (restoreResult.outcome === 'incomplete') {

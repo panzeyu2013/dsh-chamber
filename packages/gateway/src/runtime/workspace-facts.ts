@@ -6,6 +6,7 @@
 import { join } from 'node:path'
 import {
   listKnownGoodVersionsState,
+  isBuiltinAuthoritative,
   listValidVersionTrees,
   readAnchorVersion,
   readCurrentPointerState,
@@ -46,6 +47,9 @@ export interface RuntimeWorkspaceFacts {
 
 export function createRuntimeWorkspaceFacts(deps: RuntimeWorkspaceFactsDeps): RuntimeWorkspaceFacts {
   const { anchor, stateRoot, baseDir, platform, shellVersion, builtinVersion } = deps
+  // Captured before the win32 early returns narrow `platform`; read sites still
+  // consume the injected platform's read-only decision.
+  const readOnlyPlatform = platform === 'win32'
 
   function requireBuiltinVersion(): string {
     const actual = readAnchorVersion(anchor)
@@ -63,7 +67,7 @@ export function createRuntimeWorkspaceFacts(deps: RuntimeWorkspaceFactsDeps): Ru
       return { path: anchor, version: builtinVersion, source: 'builtin' }
     }
     const pointerState = readCurrentPointerState(baseDir)
-    const overrideState = readOverrideState(baseDir)
+    const overrideState = readOverrideState(baseDir, { readOnly: readOnlyPlatform })
     // 'unknown' (EACCES/EIO) proves neither absence nor corruption: block it.
     if (pointerState.kind === 'corrupt' || pointerState.kind === 'unknown') throw pointerMetadataRefusal(pointerState)
     if (overrideState.kind === 'corrupt' || overrideState.kind === 'unknown')
@@ -90,13 +94,7 @@ export function createRuntimeWorkspaceFacts(deps: RuntimeWorkspaceFactsDeps): Ru
         override.resolvedVersion !== null &&
         override.swapAttempted === false &&
         override.lastOutcome == null
-      const builtinIsAuthoritative =
-        stagedSelection ||
-        override.pending !== null ||
-        override.chosenVersion === null ||
-        override.resolvedVersion === null ||
-        override.lastOutcome === 'rolled-back' ||
-        override.lastOutcome === 'failed'
+      const builtinIsAuthoritative = stagedSelection || isBuiltinAuthoritative(override)
       if (!builtinIsAuthoritative) {
         throw new Error('gateway user runtime override is missing its authoritative current pointer')
       }
@@ -123,7 +121,7 @@ export function createRuntimeWorkspaceFacts(deps: RuntimeWorkspaceFactsDeps): Ru
     }
     const pointerState = readCurrentPointerState(baseDir)
     if (pointerState.kind === 'corrupt' || pointerState.kind === 'unknown') throw pointerMetadataRefusal(pointerState)
-    const overrideState = readOverrideState(baseDir)
+    const overrideState = readOverrideState(baseDir, { readOnly: readOnlyPlatform })
     if (overrideState.kind === 'corrupt' || overrideState.kind === 'unknown')
       throw overrideMetadataRefusal(overrideState)
     // The known-good ledger decides rollback trust; corrupt/unreadable

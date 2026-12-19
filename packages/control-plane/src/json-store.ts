@@ -40,7 +40,7 @@
 
 import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
-import { atomicWritePrivateFileNoFollow, readPrivateFileNoFollow } from './private-file.ts'
+import { atomicWritePrivateFileNoFollow, ownerPrivateReadOptions, readPrivateFileNoFollow } from './private-file.ts'
 
 /** Logger sink the store reports persist failures to (console-like subset). */
 export interface JsonStoreLogger {
@@ -216,7 +216,7 @@ export function createJsonStore({
   /** Read + parse one file; throws when missing or corrupt. */
   function readParsed(path: string): JsonStoreDocument {
     const read = readPrivateFileNoFollow(path, {
-      ...(fileMode === undefined ? {} : { tightenMode: fileMode, requiredMode: fileMode }),
+      ...(fileMode === undefined ? {} : ownerPrivateReadOptions(fileMode, { tighten: true })),
       maxBytes: 64 * 1024 * 1024,
     })
     return JSON.parse(read.value) as JsonStoreDocument
@@ -227,7 +227,7 @@ export function createJsonStore({
     try {
       return (
         readPrivateFileNoFollow(filePath, {
-          ...(fileMode === undefined ? {} : { tightenMode: fileMode, requiredMode: fileMode }),
+          ...(fileMode === undefined ? {} : ownerPrivateReadOptions(fileMode, { tighten: true })),
           maxBytes: 64 * 1024 * 1024,
         }).value === expected
       )

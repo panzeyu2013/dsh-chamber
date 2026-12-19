@@ -168,7 +168,7 @@ test('readLoginShellEnvironment: an already-aborted signal reports aborted and s
 
 test('readLoginShellEnvironment: Windows skips the read even with explicit shells', async () => {
   const result = await readLoginShellEnvironment(BASE, { platform: 'win32', shells: ['/bin/sh'] })
-  assert.deepEqual(result, { environment: { ...BASE }, failures: [] })
+  assert.deepEqual(result, { environment: { ...BASE }, failures: [], resolved: true })
 })
 
 test('readLoginShellEnvironment: Windows still validates the timeout config before skipping the probe', async () => {

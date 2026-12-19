@@ -120,6 +120,14 @@ function writePathRecordingHost(stateDir: string, dshWorkspacePath: string): { p
   return { pathMarker, entry }
 }
 
+/** A fake host that records the host env value it actually received. */
+function writeEnvRecordingHost(dshWorkspacePath: string, envMarker: string): void {
+  writeFakeDshEntry(dshWorkspacePath, answeringFakeHostBody([
+    "const { writeFileSync } = require('node:fs')",
+    "writeFileSync(" + JSON.stringify(envMarker) + ", process.env.TEST_HOST_ENV_PROBE ?? '')",
+  ]))
+}
+
 /** Run body with the process PATH pinned (spawnDsh copies the process env). An
  *  originally-unset PATH is deleted again, never restored as the string
  *  "undefined"; these cases rely on node:test running this file's tests serially. */
@@ -584,6 +592,34 @@ test('spawnDsh: a host PATH without pnpm reaches the child with the bundled laun
     const shim = join(shimDir, process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm')
     assert.equal(readFileSync(shim, 'utf8').includes(entry), true, 'the wrapper targets the resolved entry')
     await reapSpawned(spawned)
+  } finally {
+    controller.abort()
+    spawned?.child.kill()
+    clearAuthCookie(`http://127.0.0.1:${DEFAULT_DSH_START_PORT}`)
+    rmSync(stateDir, { recursive: true, force: true })
+  }
+})
+
+test('spawnDsh: resolves the host env provider on every spawn and passes it to the child', async () => {
+  const stateDir = tempDir()
+  const dshWorkspacePath = join(stateDir, 'ws')
+  const envMarker = join(stateDir, 'child-host-env')
+  writeEnvRecordingHost(dshWorkspacePath, envMarker)
+  let calls = 0
+  const controller = new AbortController()
+  let spawned: Awaited<ReturnType<typeof spawnDsh>> | undefined
+  try {
+    const provider = async () => {
+      calls += 1
+      return { ...process.env, TEST_HOST_ENV_PROBE: `call-${calls}` }
+    }
+    for (const expected of ['call-1', 'call-2']) {
+      spawned = await spawnHost(stateDir, dshWorkspacePath, controller.signal, { hostEnv: provider })
+      assert.equal(readFileSync(envMarker, 'utf8'), expected)
+      await reapSpawned(spawned)
+      spawned = undefined
+    }
+    assert.equal(calls, 2, 'the provider is resolved once per spawn, never cached across spawns')
   } finally {
     controller.abort()
     spawned?.child.kill()
