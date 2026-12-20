@@ -210,20 +210,13 @@ final class CrossLanguageLockstepTests: XCTestCase {
 
     // MARK: - 页面事实载波与 TS 帧语言常量锁步
 
-    /// document 语言属性名的单源在 TS（locales.ts 的
-    /// DOCUMENT_LANGUAGE_ATTRIBUTE），zh 族前缀规则也必须与 Swift
-    /// ShellPageLanguage.resolve 逐值一致。注意两侧对 nil/空是有意分歧：
-    /// TS 回落到 served markup 默认 zh（FALLBACK_FRAME_LOCALE），Swift 侧
-    /// nil/空是「无事实」哨兵（由 ShellPageFactsStore 保留旧值）——本用例只钉
-    /// 前缀规则与属性名，不钉该回落。
-    func testPageFactsLanguageConstantAndZhFamilyLockstep() throws {
+    /// 与 frame-locale.test.ts 共享非空语言标签。空值由各端单独验证：
+    /// TS 使用页面默认语言 zh，Swift 的 ShellPageFactsStore 保留旧值。
+    func testPageFactsLanguageAttributeAndLocaleResolutionLockstep() throws {
         let locales = try source("packages/renderer/src/locales.ts")
         XCTAssertTrue(
             locales.contains("export const DOCUMENT_LANGUAGE_ATTRIBUTE = 'lang'"),
             "locales.ts 必须继续以 'lang' 作为 document 语言属性单源")
-        XCTAssertTrue(
-            locales.contains("if (tag === 'zh' || tag.startsWith('zh-') || tag.startsWith('zh_')) return 'zh'"),
-            "locales.ts 的 zh 族前缀规则必须保持（S3 锁步锚）")
 
         let script = ShellPageFactsScript.source()
         XCTAssertTrue(
@@ -235,16 +228,14 @@ final class CrossLanguageLockstepTests: XCTestCase {
             script.contains(ShellPageFactsScript.messageName),
             "Swift 事实脚本的回包名必须与 messageName 一致")
 
-        // zh 族前缀规则逐值锁步：zh / zh- / zh_ → zh。
-        for tag in ["zh", "zh-CN", "zh-Hans", "zh-Hans-CN", "zh_CN", "zh-Hant-TW"] {
-            XCTAssertEqual(
-                ShellPageLanguage.resolve(lang: tag), .zh,
-                "TS zh 族 \(tag) 必须对应 Swift .zh")
-        }
-        for tag in ["en", "en-US", "it", "zhx"] {
-            XCTAssertEqual(
-                ShellPageLanguage.resolve(lang: tag), .en,
-                "英语与未知语言 \(tag) 必须对应 Swift .en")
+        let fixture = repoRoot().appendingPathComponent("packages/renderer/test/frame-chrome/frame-language-tags.json")
+        let tagsByLocale = try JSONDecoder().decode([String: [String]].self, from: Data(contentsOf: fixture))
+        XCTAssertEqual(Set(tagsByLocale.keys), Set(ShellPageLanguage.allCases.map(\.rawValue)))
+        for (locale, tags) in tagsByLocale {
+            XCTAssertFalse(tags.isEmpty, locale)
+            for tag in tags {
+                XCTAssertEqual(ShellPageLanguage.resolve(lang: tag).rawValue, locale, tag)
+            }
         }
     }
 

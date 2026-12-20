@@ -8,6 +8,22 @@ import { payloadNoticeSection } from './primary-runtime-notices.mjs'
 const ROOT = resolve(fileURLToPath(new URL('../../../', import.meta.url)))
 const LOCK = JSON.parse(readFileSync(join(ROOT, 'packages/desktop/primary-runtime-lock.json'), 'utf8'))
 
+test('中英文第三方声明均覆盖直接依赖和开发依赖', () => {
+  // Script tests can run before install. CI also regenerates versions and licenses after install.
+  const required = new Set()
+  for (const dir of ['.', 'packages/renderer', 'packages/desktop']) {
+    const pkg = JSON.parse(readFileSync(join(ROOT, dir, 'package.json'), 'utf8'))
+    for (const name of Object.keys({ ...pkg.dependencies, ...pkg.devDependencies })) {
+      if (!name.startsWith('@dsh-chamber/')) required.add(name)
+    }
+  }
+  for (const file of ['THIRD_PARTY_NOTICES.md', 'docs/THIRD_PARTY_NOTICES.en-US.md']) {
+    const [npmSection] = readFileSync(join(ROOT, file), 'utf8').split(/^## /m)
+    const missing = [...required].filter((name) => !npmSection.includes(`| \`${name}\` |`))
+    assert.deepEqual(missing, [], `${file} 缺少 ${missing.join(', ')}，请运行 pnpm run gen:notices`)
+  }
+})
+
 test('载荷声明小节：CPython/node/每个 python 发行版都在，中英同集同序', () => {
   const zh = payloadNoticeSection('zh')
   const en = payloadNoticeSection('en')

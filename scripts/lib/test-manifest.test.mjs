@@ -24,14 +24,21 @@ import {
 } from './test-manifest.mjs'
 import { roundRobinSchedule } from '../gates/runners/run-checks.mjs'
 
-test('the RAM supervisor owns every leg except the archived win32 one; macos packaging can opt out', () => {
-  assert.equal(testRamAllowedForLeg(undefined, {}), true)
-  assert.equal(testRamAllowedForLeg('linux', {}), true)
-  assert.equal(testRamAllowedForLeg('win32', {}), false)
-  assert.equal(testRamAllowedForLeg('win32', { DSH_PACK_TEST_RAM: '1' }), false)
-  assert.equal(testRamAllowedForLeg('macos', {}), true, 'packaging scratch defaults into the RAM volume')
-  assert.equal(testRamAllowedForLeg('macos', { DSH_PACK_TEST_RAM: '1' }), true)
-  assert.equal(testRamAllowedForLeg('macos', { DSH_PACK_TEST_RAM: '0' }), false, 'the escape hatch returns scratch to the real disk')
+test('the RAM supervisor follows the host for grouped runs without a platform leg', () => {
+  const groups = { shortcuts: ['shortcuts.test.ts'] }
+  const selected = selectManifest({ groups, argv: ['--group', 'shortcuts'] })
+  assert.deepEqual(selected, { groups, leg: undefined })
+  assert.equal(testRamAllowedForLeg(selected.leg, {}, 'win32'), false)
+  assert.equal(testRamAllowedForLeg(selected.leg, {}, 'linux'), true)
+  assert.equal(testRamAllowedForLeg(selected.leg, {}, 'darwin'), true)
+})
+
+test('explicit win32 runs use disk and macOS packaging can opt out of RAM', () => {
+  assert.equal(testRamAllowedForLeg('win32', {}, 'linux'), false)
+  assert.equal(testRamAllowedForLeg('win32', { DSH_PACK_TEST_RAM: '1' }, 'win32'), false)
+  assert.equal(testRamAllowedForLeg('macos', {}, 'darwin'), true)
+  assert.equal(testRamAllowedForLeg('macos', { DSH_PACK_TEST_RAM: '1' }, 'darwin'), true)
+  assert.equal(testRamAllowedForLeg('macos', { DSH_PACK_TEST_RAM: '0' }, 'darwin'), false)
 })
 
 test('CI shard indices partition repo-relative test paths exactly once', () => {

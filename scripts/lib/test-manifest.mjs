@@ -101,16 +101,18 @@ export const MANIFEST_DUMP_PREFIX = '__DSH_TEST_MANIFEST_DUMP__'
  *
  * Everything that can run inside the RAM volume does: the macOS packaging leg is
  * supervised by default too, so real .app copies, codesign scratch and the live
- * hdiutil image never touch the SSD. Only the archived Windows leg never may.
+ * hdiutil image never touch the SSD. Windows hosts and explicit --win32 runs
+ * use the system temp directory. A --group selection alone has no platform leg.
  * `DSH_PACK_TEST_RAM=0` is the one-run escape back to the real TMPDIR (useful
  * when a spike must observe on-disk bytes, or on a host whose RAM volume cannot
  * carry the packaging suite).
  * @param {'win32'|'macos'|undefined} leg - selected platform leg.
  * @param {Record<string, string | undefined>} [env] - environment to read.
+ * @param {NodeJS.Platform} [hostPlatform] - platform running the manifest.
  * @returns {boolean} true when the RAM supervisor may wrap this leg.
  */
-export function testRamAllowedForLeg(leg, env = process.env) {
-  if (leg === 'win32') return false
+export function testRamAllowedForLeg(leg, env = process.env, hostPlatform = process.platform) {
+  if (hostPlatform === 'win32' || leg === 'win32') return false
   if (leg === 'macos') return env.DSH_PACK_TEST_RAM !== '0'
   return true
 }
@@ -1081,9 +1083,7 @@ export async function runTestManifest({
     resolvedJobs = resolution.jobs
   }
 
-  // Manifest discovery above stays read-only. The archived Windows leg never uses
-  // the RAM supervisor; the macOS packaging leg runs inside it by default, and
-  // DSH_PACK_TEST_RAM=0 returns that leg's scratch to the real disk.
+  // Manifest discovery above stays read-only. Supervise only the execution phase.
   if (useTestRam && testRamAllowedForLeg(leg) && argv === process.argv && env === process.env && !inheritsTestRam()) {
     try {
       process.exitCode = await superviseTestEntry()

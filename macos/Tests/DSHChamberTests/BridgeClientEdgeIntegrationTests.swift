@@ -424,6 +424,17 @@ final class BridgeClientEdgeIntegrationTests: XCTestCase {
         case unexpectedFailure(String)
     }
 
+    /// 没有内建工作区时由启动事务拒绝，目录存在但缺少有效版本时由装配阶段提前拒绝。
+    private static func missingBuiltinReason(_ state: [String: AnyCodable]) -> String? {
+        guard state["runtimeBlocked"] == .bool(true), state["phase"] == .string("failed"),
+            state["runtimeBlockedCause"] == .string("metadata"), state["runtimeBlockedRetryable"] == .bool(false),
+            state["bundled"] == .null, state["active"] == .null, state["source"] == .string("bundled"),
+            case .string(let reason)? = state["runtimeBlockedReason"], state["error"] == .string(reason),
+            reason == "无法确认内建 dsh 运行时版本" || reason == "无法确认内建 dsh 运行时版本；已阻止本地实例启动"
+        else { return nil }
+        return reason
+    }
+
     private func runSmokeLoop(
         _ bridge: BridgeClient, channels: [String],
         runtimeReady: XCTestExpectation, registryMarker: URL
@@ -664,12 +675,7 @@ final class BridgeClientEdgeIntegrationTests: XCTestCase {
             else { return }
             if state["runtimeBlocked"] == .bool(false) {
                 terminal.set(.available)
-            } else if state["runtimeBlocked"] == .bool(true), state["phase"] == .string("failed"),
-                state["bundled"] == .null, state["active"] == .null,
-                state["source"] == .string("bundled"),
-                case .string(let reason)? = state["runtimeBlockedReason"],
-                reason == "无法确认内建 dsh 运行时版本", state["error"] == .string(reason)
-            {
+            } else if let reason = Self.missingBuiltinReason(state) {
                 terminal.set(.missingBuiltin(reason))
             } else if state["runtimeBlocked"] == .bool(true), state["phase"] == .string("failed") {
                 terminal.set(.unexpectedFailure(String(describing: state)))
@@ -718,13 +724,7 @@ final class BridgeClientEdgeIntegrationTests: XCTestCase {
                 XCTFail("blocked runtime-check must return the runtime state")
                 return
             }
-            XCTAssertEqual(state["bundled"], .null)
-            XCTAssertEqual(state["active"], .null)
-            XCTAssertEqual(state["source"], .string("bundled"))
-            XCTAssertEqual(state["phase"], .string("failed"))
-            XCTAssertEqual(state["runtimeBlocked"], .bool(true))
-            XCTAssertEqual(state["runtimeBlockedReason"], .string(reason))
-            XCTAssertEqual(state["error"], .string(reason))
+            XCTAssertEqual(Self.missingBuiltinReason(state), reason)
             XCTAssertFalse(
                 FileManager.default.fileExists(atPath: registryMarker.path),
                 "blocked runtime-check must not request metadata")

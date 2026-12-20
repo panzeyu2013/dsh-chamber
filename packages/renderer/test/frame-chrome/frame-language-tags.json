@@ -1,0 +1,10 @@
+{
+  "zh": ["zh", "zh-CN", "ZH-cn", "zh-Hans", "zh-Hans-CN", "zh_CN", "zh_TW", "zh-Hant-TW"],
+  "en": ["en", "en-US", "it", "zhx", "unsupported", "constructor"],
+  "ja": ["ja-JP"],
+  "es": ["es-MX"],
+  "fr": ["fr-FR"],
+  "de": ["de", " DE-at "],
+  "ru": ["ru"],
+  "pt": ["PT_BR"]
+}

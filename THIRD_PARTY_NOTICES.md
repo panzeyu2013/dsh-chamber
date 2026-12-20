@@ -19,6 +19,7 @@ dsh-chamber 重新分发以下第三方包。每个包的完整许可证文本�
 | `electron` | 44.11.5 | MIT |
 | `electron-builder` | 26.17.0 | MIT |
 | `electron-updater` | 6.8.9 | MIT |
+| `happy-dom` | 20.11.15 | MIT |
 | `immer` | 10.1.1 | MIT |
 | `katex` | 0.16.47 | MIT |
 | `mdast-util-from-markdown` | 2.0.3 | MIT |

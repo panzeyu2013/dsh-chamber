@@ -114,15 +114,12 @@ test('frameText substitutes placeholders and keeps unmatched ones verbatim', () 
 // ── Locale selection (the frame owns no `t` seat) ──────────────────────────
 
 test('resolveFrameLocale reads the document language and pins the served default', () => {
-  // The painted source owns the document language, including regional tags.
-  for (const tag of ['zh', 'zh-CN', 'ZH-cn', 'zh-Hans', 'zh_TW']) {
-    assert.equal(resolveFrameLocale(tag), 'zh', `${tag} must resolve to zh`)
-  }
-  for (const tag of ['en', 'en-US', 'unsupported', 'constructor']) {
-    assert.equal(resolveFrameLocale(tag), 'en')
-  }
-  for (const tag of ['ja-JP', 'de', 'fr-FR', 'es-MX', 'ru', 'PT_BR']) {
-    assert.equal(resolveFrameLocale(tag), tag.toLowerCase().slice(0, 2))
+  // Swift's CrossLanguageLockstepTests runs the same nonempty document tags.
+  const tagsByLocale: Record<string, string[]> = JSON.parse(read('./frame-language-tags.json'))
+  assert.deepEqual(Object.keys(tagsByLocale).sort(), Object.keys(FRAME_DICTIONARIES).sort())
+  for (const [locale, tags] of Object.entries(tagsByLocale)) {
+    assert.ok(tags.length > 0, locale)
+    for (const tag of tags) assert.equal(resolveFrameLocale(tag), locale, tag)
   }
   assert.equal(frameText('ja', 'boot.loading', { label: 'A' }), 'A を読み込み中…')
   assert.equal(frameText('de', 'sessionStall.reconnect'), 'Erneut verbinden')

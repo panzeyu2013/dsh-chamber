@@ -265,6 +265,7 @@ test('A10: atomic write and quarantine retry transient win32 renames with bounde
 
   const outsideAttempts = { count: 0 }
   const outsideDelays: number[] = []
+  const renameError = errWithCode('EPERM')
   const posixBase = freshBase()
   const posixRuntime = join(posixBase, 'dsh-runtime')
   mkdirSync(posixRuntime, { mode: 0o700 })
@@ -272,16 +273,18 @@ test('A10: atomic write and quarantine retry transient win32 renames with bounde
     () =>
       atomicWriteRuntimeFileNoFollow(posixBase, join(posixRuntime, 'no-retry.json'), 'x', {
         platform: 'linux',
+        // On Windows a real fchmod can fail with EPERM before the injected rename.
+        fchmod() {},
         fsync() {},
         rename() {
           outsideAttempts.count += 1
-          throw errWithCode('EPERM')
+          throw renameError
         },
         renameSleepSync(ms) {
           outsideDelays.push(ms)
         },
       }),
-    (error: unknown) => (error as NodeJS.ErrnoException).code === 'EPERM',
+    (error: unknown) => error === renameError,
   )
   assert.equal(outsideAttempts.count, 1, 'POSIX performs exactly one rename attempt')
   assert.deepEqual(outsideDelays, [], 'POSIX never touches the retry schedule')
