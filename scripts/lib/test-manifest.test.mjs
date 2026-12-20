@@ -106,6 +106,7 @@ test('evaluateChildRun: spawn failure, non-zero exit and no executed body are al
 test('evaluateChildRun: the allowlist is an explicit exception, requireNoSkips is the macOS-leg discipline', () => {
   const zeroBody = { status: 0, signal: null, stdout: 'ℹ tests 0\nℹ pass 0\nℹ fail 0\nℹ skipped 0\n' }
   assert.equal(evaluateChildRun('a.test.ts', zeroBody, [{ file: 'a.test.ts', reason: 'documented' }]).ok, true)
+  assert.equal(evaluateChildRun('a.test.ts', zeroBody, [{ file: 'a.test.ts', reason: 'local only' }], { requireNoSkips: true }).ok, false)
   assert.equal(evaluateChildRun('b.test.ts', zeroBody, [{ file: 'a.test.ts', reason: 'documented' }]).ok, false)
   const skipped = { status: 0, signal: null, stdout: 'ℹ tests 3\nℹ pass 2\nℹ fail 0\nℹ skipped 1\n' }
   assert.equal(evaluateChildRun('a.test.ts', skipped).ok, true, 'a partial skip is fine on the default leg')
@@ -207,7 +208,7 @@ test('runEntries: the bounded pool flushes transcripts in manifest order, not co
     assert.ok(transcript.includes('OUT-A') && transcript.includes('OUT-B'), 'both transcripts must be written')
     assert.ok(transcript.indexOf('OUT-A') < transcript.indexOf('OUT-B'),
       'manifest order must win over completion order (A is slow but declared first)')
-    assert.deepEqual(log, ['\n=== g ==='])
+    assert.deepEqual(log, ['\n=== g ===', '[test-evidence] platform=' + process.platform + ' reported=2/2 pass=2 fail=0 skipped=0'])
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
@@ -785,4 +786,25 @@ test('every package manifest is a wired data table for the shared runner', () =>
     assert.ok(source !== undefined, 'missing package manifest: ' + name)
     for (const pattern of patterns) assert.match(source, pattern, name + ': manifest wiring drifted')
   }
+})
+
+test('required environments reject a todo or an incomplete skip report, even with a registered guard', () => {
+  for (const stdout of ['# tests 2\n# pass 1\n# skipped 0\n# todo 1\n', '# tests 1\n# pass 1\n']) {
+    assert.equal(evaluateChildRun('test.ts', { status: 0, stdout }, [], { guard: 'registered', requireNoSkips: true }).ok, false)
+  }
+})
+
+test('execution evidence names skipped groups and excludes raw gate totals', async () => {
+  const child = stdout => ({ stdout, status: 0, signal: null, stderr: '' })
+  const entries = [
+    { file: 'gate', rawStatus: true, preResult: child('# tests 50\n# pass 50\n') },
+    { file: 'keyboard.test.ts', group: 'shortcuts', label: 'desktop',
+      preResult: child('﹣ protocol (0.1ms) # missing bundle\nℹ tests 2\nℹ pass 1\nℹ fail 0\nℹ skipped 1\n') },
+  ]
+  const log = []
+  await runEntries(entries, { log: line => log.push(line), writeStdout: () => {} })
+  assert.deepEqual(log.slice(-2), [
+    '[test-skip] desktop/shortcuts/keyboard.test.ts skipped=1 reason=missing bundle',
+    '[test-evidence] platform=' + process.platform + ' reported=1/1 pass=1 fail=0 skipped=1',
+  ])
 })

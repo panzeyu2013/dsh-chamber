@@ -47,7 +47,7 @@ export function nativeMacFeed(version) {
  * 为什么需要滚动 tag：beta 是 GitHub prerelease，`releases/latest/download/…` 恒
  * 解析不到；而版本固定形 `releases/download/v<ver>/…` 只会指向 beta.N 自己的
  * 资产——beta.N 客户端永远发现不了 beta.N+1。所以每次 beta 都把 appcast 以
- * --clobber 覆盖到这一个 tag/release 的同名 asset 上。
+ * 验证后切换到这一个 tag/release 的固定 asset 名。
  *
  * **不以 v 开头**：release.yml 的 tag 触发是 `v*`（push tags: v*），滚动 tag
  * 绝不能触发一次发布运行。

@@ -749,6 +749,9 @@ importers:
       diff:
         specifier: ^9.0.0
         version: 9.0.0
+      happy-dom:
+        specifier: 20.11.15
+        version: 20.11.15
       immer:
         specifier: ^10.1.1
         version: 10.1.1

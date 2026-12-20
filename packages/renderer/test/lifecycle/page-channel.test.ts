@@ -197,7 +197,7 @@ test('item 帧原样到达 onItem，credit ack 在分发返回之后回执', asy
   }
 })
 
-test('socket 关闭后重连并重新订阅仍然存活的订阅', async (t) => {
+test('重连仅接收当前 socket 的投递，取消后迟到帧不能复活订阅', async (t) => {
   useRetryClock(t)
   installFakeWebSocket()
   try {
@@ -210,6 +210,10 @@ test('socket 关闭后重连并重新订阅仍然存活的订阅', async (t) => 
     const first = FakeWebSocket.latest()
     first.open()
     assert.deepEqual(first.frames(), [{ type: 'subscribe', id: '1', family: 'health' }])
+    const item = (data: string) => JSON.stringify({ type: 'item', id: '1', event: 'health', data })
+    const stale = first.onmessage!
+    first.message(item('before'))
+    await Promise.resolve()
     first.drop(1006)
     t.mock.timers.tick(1_000)
     assert.equal(FakeWebSocket.instances.length, 2, '重连打开新的 socket')
@@ -218,9 +222,21 @@ test('socket 关闭后重连并重新订阅仍然存活的订阅', async (t) => 
     second.open()
     assert.deepEqual(second.frames(), [{ type: 'subscribe', id: '1', family: 'health' }],
       '通道重连后订阅必须重新发出，消费方不排自己的阶梯')
-    second.message(JSON.stringify({ type: 'item', id: '1', event: 'health', data: 'again' }))
-    assert.deepEqual(received, ['again'])
+    stale({ data: item('before') })
+    second.message(item('again'))
+    await Promise.resolve()
+    assert.deepEqual(received, ['before', 'again'])
+    assert.deepEqual(second.frames().filter(frame => frame.type === 'ack'), [{ type: 'ack', id: '1', bytes: 5 }])
+    const late = second.onmessage!
     sub.close()
+    sub.close()
+    late({ data: item('again') })
+    second.drop()
+    t.mock.timers.tick(60_000)
+    assert.deepEqual(received, ['before', 'again'])
+    assert.deepEqual(second.frames().filter(frame => frame.type === 'unsubscribe'), [{ type: 'unsubscribe', id: '1' }])
+    assert.equal(FakeWebSocket.instances.length, 2)
+    assert.equal(second.closed, true)
   } finally {
     restoreHost()
   }

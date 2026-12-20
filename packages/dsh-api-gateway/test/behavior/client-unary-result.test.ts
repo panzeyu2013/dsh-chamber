@@ -111,7 +111,7 @@ async function mountProbe(
 
 test('a unary result passes through descriptor.result.decode', async () => {
   const recorder: CallRecorder = { calls: [] }
-  const decoded: TypertCodec = {
+  const decoded = {
     ...stringCodec('@fixture#DecodedResult'),
     decode: (value: unknown) => ({ decoded: value }),
   }

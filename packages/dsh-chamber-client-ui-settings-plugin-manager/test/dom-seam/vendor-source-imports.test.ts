@@ -29,7 +29,7 @@ if (MISSING) {
 }
 
 /** 缺 vendor 树时：默认按断言失败处理（响亮），只有显式 opt-out 才 skip。 */
-const vendorTest = (name, body) => {
+const vendorTest = (name: string, body: () => void) => {
   test(name, { skip: MISSING && OPT_OUT ? 'vendor tree absent; explicit DSH_CHAMBER_VENDOR_ABSENT=skip' : false }, () => {
     if (MISSING) {
       assert.fail('vendor/harness-packages 未物化：本 lockstep 读 pin 住的 vendor 源，缺树即失败'
@@ -57,7 +57,7 @@ const EXPECTED_VENDOR_SOURCES = [
 ]
 
 /** 从一段源码文本抽取对上游插件管理页 src/client 的深导入文件名。 */
-const extractVendorSources = (text) =>
+const extractVendorSources = (text: string) =>
   [...text.matchAll(/'@deepseek-ai\/dsh-client-ui-plugin-manager\/src\/client\/([A-Za-z0-9_.-]+)'/gu)]
     .map(match => match[1])
 

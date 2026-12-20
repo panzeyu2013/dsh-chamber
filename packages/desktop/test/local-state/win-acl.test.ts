@@ -193,7 +193,7 @@ test('applyWindowsAclTightening skips missing targets, collects failures and pre
   ])
 })
 test('Windows grants and verifies a private directory and an existing child file twice', {
-  skip: process.platform !== 'win32',
+  skip: process.platform === 'win32' ? false : 'requires Windows',
 }, () => {
   const dir = mkdtempSync(join(tmpdir(), 'chamber acl '))
   try {
@@ -208,7 +208,7 @@ test('Windows grants and verifies a private directory and an existing child file
   }
 })
 
-test('tightenWindowsAcl fails closed off win32', { skip: process.platform === 'win32' }, () => {
+test('tightenWindowsAcl fails closed off win32', { skip: process.platform === 'win32' ? 'requires POSIX filesystem behavior' : false }, () => {
   assert.throws(() => tightenWindowsAcl('/tmp/whatever', 'directory'), /win32/)
 })
 test('verifyIcaclsOutput matches the principal exactly (equality or domain prefix, never substring)', () => {

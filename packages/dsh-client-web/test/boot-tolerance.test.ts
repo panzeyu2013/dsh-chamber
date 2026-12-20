@@ -63,7 +63,7 @@ test('sweep: an inactive non-required row degrades instead of failing the boot',
 })
 
 test('sweep: a tolerated extra row degrades in ANY non-active state, never fatal', () => {
-  for (const label of ['pending', 'loading', 'failed', 'disposed', 'unloading', undefined]) {
+  for (const label of ['pending', 'loading', 'failed', 'disposed', 'unloading', undefined] as const) {
     const verdict = classifySweepEntry(EXTRA, label, POLICY, [])
     assert.equal(verdict.kind, 'degraded', `fiberLabel=${String(label)}`)
   }

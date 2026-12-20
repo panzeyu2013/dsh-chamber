@@ -81,6 +81,8 @@
     "packages/renderer/src/**/*.ts",
     "packages/renderer/src/**/*.tsx",
     "packages/renderer/test/**/*.ts",
+    "packages/dsh-chamber-client-core/test/**/*.ts",
+    "packages/dsh-chamber-client-ui-settings-plugin-manager/test/**/*.ts",
     "packages/desktop/*.ts",
     "packages/desktop/electron/**/*.ts",
     "packages/desktop/test/**/*.ts",

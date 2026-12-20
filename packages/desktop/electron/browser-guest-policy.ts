@@ -914,6 +914,18 @@ export class BrowserGuestKeyboard {
     this.deadKey = false
   }
 
+  consume(
+    activeTabId: string | null, focused: boolean,
+    input: Parameters<typeof browserKeyStrokeFromInput>[0] & Parameters<BrowserGuestKeyboard['accepts']>[0],
+    combos: readonly BrowserKeyCombo[],
+  ) {
+    if (activeTabId === null || !focused || !this.accepts(input) || combos.length === 0) return undefined
+    const stroke = browserKeyStrokeFromInput(input)
+    const combo = matchBrowserKeyCombo(stroke, combos)
+    if (combo === undefined) return undefined
+    return { tabId: activeTabId, code: combo.code, modifiers: browserInputModifiers(stroke), repeat: input.isAutoRepeat }
+  }
+
   accepts(input: { type: string; key: string; isComposing: boolean; modifiers?: readonly string[] }): boolean {
     if (input.type !== 'keyDown') return false
     const continuation = this.deadKey

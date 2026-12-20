@@ -1,0 +1,9 @@
+[
+  { "active": true,  "focused": true,  "code": "KeyR", "primary": true,  "shift": false, "consume": true },
+  { "active": true,  "focused": false, "code": "KeyR", "primary": true,  "shift": false, "consume": false },
+  { "active": false, "focused": true,  "code": "KeyR", "primary": true,  "shift": false, "consume": false },
+  { "active": true,  "focused": true,  "code": "KeyR", "primary": false, "shift": false, "consume": false },
+  { "active": true,  "focused": true,  "code": "KeyR", "primary": true,  "shift": true,  "consume": false },
+  { "active": true,  "focused": true,  "code": "KeyQ", "primary": true,  "shift": false, "consume": false },
+  { "active": true,  "focused": true,  "code": "KeyW", "primary": true,  "shift": false, "consume": true }
+]

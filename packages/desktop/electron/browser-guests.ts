@@ -29,8 +29,6 @@ import {
   BrowserGuestKeyboard,
   BrowserGuestLeaseBook,
   browserGuestRectInDip,
-  browserInputModifiers,
-  browserKeyStrokeFromInput,
   browserNavigationOutcome,
   browserNewWindowOutcome,
   browserPartitionKey,
@@ -42,7 +40,6 @@ import {
   isBrowserSourceId,
   isGuestVisible,
   isValidBrowserSourceFingerprint,
-  matchBrowserKeyCombo,
   parseBrowserAcquirePayload,
   parseBrowserCommandPayload,
   parseBrowserFramePayload,
@@ -770,18 +767,11 @@ export class ElectronBrowserGuests {
         contents.setIgnoreMenuShortcuts(true)
         return
       }
-      if (!current() || !contents.isFocused() || !keyboard.accepts(input) || controller.keymap.length === 0) return
-      const stroke = browserKeyStrokeFromInput(input)
-      const combo = matchBrowserKeyCombo(stroke, controller.keymap)
-      if (combo === undefined) return
+      if (!current()) return
+      const accepted = keyboard.consume(tabId, contents.isFocused(), input, controller.keymap)
+      if (!accepted) return
       event.preventDefault()
-      this.options.push.input({
-        tabId,
-        lease,
-        code: combo.code,
-        modifiers: browserInputModifiers(stroke),
-        repeat: input.isAutoRepeat,
-      })
+      this.options.push.input({ ...accepted, lease })
     })
     contents.on('did-start-navigation', (details) => {
       if (!current() || !details.isMainFrame || details.isSameDocument) return

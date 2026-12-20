@@ -74,6 +74,8 @@ test('per-instance plugin adapters preserve the page module system across local 
       assert.equal(ctx.loader.internal, modules)
       assert.equal(ctx.modules, modules)
       assert.equal(ctx.modules.entries, modules.entries)
+      assert.ok('config' in ctx && typeof ctx.config === 'object' && ctx.config !== null)
+      assert.ok('resolveConfigByPackage' in ctx.config)
       assert.equal(typeof ctx.config.resolveConfigByPackage, 'function')
     }
     assert.deepEqual(applied.sort(), ['local', 'remote'])

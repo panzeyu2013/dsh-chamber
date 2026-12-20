@@ -462,10 +462,5 @@ node scripts/release/feed/verify-native-appcast.mjs "$VERSION" "/tmp/appcast-out
 # 「归档先于 feed」在 draft 面同样成立——任何时刻读 draft 都能解析到真实资产，
 # 不依赖「draft 对客户端不可见」这一间接论证。这里只落盘供下一步使用。
 cp "/tmp/appcast-out/${APPCAST}" "macos/release/${APPCAST}"
-# beta 的**滚动发布**不在本步执行——rolling release 是公开面
-# （beta 客户端 SUFeedURL 指向它），发布挪到 verify 步之后（下一步
-# "Upload native artifacts"），未经 codesign/stapler/架构校验的归档绝不
-# 暴露给 beta 客户端；v${VERSION} 的本次上传落在 draft 上（finalize 前
-# 不可见）。本步只保证 $STAGE_DIR（enclosure 引用集合）与 appcast 文件就绪，
-# 供下一步按「归档 → appcast」顺序滚动发布。
+# 版本草稿保存签过名的原始字节。正式公开后 publish-swift-feed 才切换滚动源。
 echo "${APPCAST} signed and staged for upload"

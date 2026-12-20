@@ -9,7 +9,7 @@
 | 安装和使用桌面应用 | [用户指南](../README.md) |
 | 搭开发环境、运行 API、构建 .app | [开发文档](./DEVELOPMENT.md) |
 | 贡献、提交和评审 | [贡献指南](../CONTRIBUTING.md) · [Agent 技能](./AGENTS.md#7-与其它入口的关系) |
-| 查验收、发布或上游升级步骤 | [清单阶段矩阵](./checklists/README.md) |
+| 查验收、发布或上游升级步骤 | [清单阶段矩阵](./checklists/README.md) · [工程质量四阶段复核](./checklists/engineering-quality.md) |
 | 定位原生交互卡顿、待机或弱网问题 | [性能排查技能](../.agents/skills/chamber-perf-debug/SKILL.md) |
 | 部署服务器 | [Gateway 部署](./deploy/deploy-gateway.md) · [远程 dsh 实例](./deploy/remote-dsh-instance.md) |
 

@@ -113,7 +113,7 @@ test('pathProvidesPnpm: first hit wins, entries resolve against the child cwd, P
 // never takes the code path this case exists for. Unrunnable there rather than failing —
 // the same uid-agnostic discipline as log-file's EPERM case.
 test('pathProvidesPnpm: a Windows App Execution Alias (stat EACCES) counts as a hit', {
-  skip: process.platform === 'win32' || (typeof process.getuid === 'function' && process.getuid() === 0),
+  skip: process.platform === 'win32' || process.getuid?.() === 0 ? 'requires non-root POSIX chmod enforcement' : false,
 }, t => {
   const root = mkdtempSync(join(tmpdir(), 'dsh-pnpm-alias-'))
   const tools = join(root, 'WindowsApps')
@@ -163,7 +163,7 @@ test('ensurePnpmShim: materializes an executable wrapper and rewrites it only wh
   }
 })
 
-test('ensurePnpmShim: a pre-existing loose wrapper directory is tightened to 0700', { skip: process.platform === 'win32' }, t => {
+test('ensurePnpmShim: a pre-existing loose wrapper directory is tightened to 0700', { skip: process.platform === 'win32' ? 'requires POSIX filesystem behavior' : false }, t => {
   const root = tempDir(t)
   const dir = join(root, PNPM_SHIM_DIR)
   mkdirSync(dir, { recursive: true })
@@ -239,7 +239,7 @@ test('withPnpmShim: the Windows probe reads PATHEXT from the patched env, not fr
 // Windows treats Path and PATH as ONE environment variable, so a second spelling as
 // a decoy is a POSIX-only scenario (the platform-simulated win32 cases are covered by
 // the PATH-key-spelling test below).
-test('withPnpmShim: a POSIX stray Path never masks the real PATH', { skip: process.platform === 'win32' }, t => {
+test('withPnpmShim: a POSIX stray Path never masks the real PATH', { skip: process.platform === 'win32' ? 'requires POSIX filesystem behavior' : false }, t => {
   const root = tempDir(t)
   const entry = writeFakePnpmEntry(root)
   const before = { Path: join(root, 'decoy'), PATH: '/usr/bin' }

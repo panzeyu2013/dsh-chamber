@@ -13,6 +13,7 @@ import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
 import { RemoteStream } from '../../src/client/remote-stream.ts'
 import { ClientUplinkQueue, RemoteStreamAuthError, RemoteStreamCarrierError, RemoteStreamMuxClient, RemoteStreamSocketLostError } from '../../src/client/stream-client.ts'
+import { createStreamForensicsReporter } from '../../src/client/stream-forensics.ts'
 import { createPageRecovery } from '../../../dsh-chamber-client-core/src/page-recovery.ts'
 import { apply } from '../../src/client/index.ts'
 import { createFakeContext } from '../support/client-service-context.ts'
@@ -199,7 +200,7 @@ test('a generated stream uplink sends item and end frames on the mux', async () 
 
   socket.answerNow(streamId)
   assert.deepEqual(await opening, { value: { type: 'opened' }, done: false })
-  await iterator.return?.()
+  await iterator.return?.(undefined)
   controller.abort()
   await client.close()
 })
@@ -473,7 +474,7 @@ test('a denied LANE rebuild is not rescheduled (no 60s carrier metronome)', asyn
   t.after(() => t.mock.timers.reset())
   const facts: string[] = []
   const client = new RemoteStreamMuxClient({
-    forensics: (kind) => { facts.push(kind) },
+    forensics: createStreamForensicsReporter({ dispatch: ({ kind }) => { facts.push(kind) } }),
     waitForReconnect: true,
   })
   client.start()
@@ -521,7 +522,7 @@ test('a denied LANE rebuild is not rescheduled (no 60s carrier metronome)', asyn
   const streamId = FakeSocket.instances[2].openStreamId()
   FakeSocket.instances[2].answerNow(streamId)
   assert.deepEqual(await opening, { value: { type: 'opened' }, done: false })
-  await iterator.return?.()
+  await iterator.return?.(undefined)
   controller.abort()
   await client.close()
 })
@@ -534,7 +535,7 @@ test('a denied opening expiry rebuild is retried at the carrier window edge', as
   // kind|cause, so the refusal's REASON (not just its existence) is asserted below.
   const causes: string[] = []
   const client = new RemoteStreamMuxClient({
-    forensics: (kind, cause) => { facts.push(kind); causes.push(kind + '|' + String(cause)) },
+    forensics: createStreamForensicsReporter({ dispatch: ({ kind, cause }) => { facts.push(kind); causes.push(kind + '|' + cause) } }),
     waitForReconnect: true,
   })
   // Keep the deadline inside the rebuild window in this fixture so it exercises
@@ -594,7 +595,7 @@ test('a denied teardownNoFrame rebuild is still retried at the 60s carrier windo
   t.after(() => t.mock.timers.reset())
   const facts: string[] = []
   const client = new RemoteStreamMuxClient({
-    forensics: (kind) => { facts.push(kind) },
+    forensics: createStreamForensicsReporter({ dispatch: ({ kind }) => { facts.push(kind) } }),
     waitForReconnect: true,
   })
   client.start()
@@ -637,7 +638,7 @@ test('a closed socket bypasses the rebuild window instead of being throttled', a
   installFakeSocket()
   const facts: string[] = []
   const client = new RemoteStreamMuxClient({
-    forensics: kind => { facts.push(kind) },
+    forensics: createStreamForensicsReporter({ dispatch: ({ kind }) => { facts.push(kind) } }),
     waitForReconnect: true,
   })
   client.start()
@@ -805,7 +806,7 @@ test('a silent socket is REPLACED when an opening item times out on it', async (
   installFakeSocket()
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const facts: Array<{ kind: string; cause: string }> = []
-  const client = new RemoteStreamMuxClient({ basePath: '', forensics: (kind, cause) => { facts.push({ kind, cause }) }, waitForReconnect: true })
+  const client = new RemoteStreamMuxClient({ basePath: '', forensics: createStreamForensicsReporter({ dispatch: ({ kind, cause }) => { facts.push({ kind, cause }) } }), waitForReconnect: true })
   client.start()
   await flushMicrotasks()
   assert.equal(FakeSocket.instances.length, 1)
@@ -839,7 +840,7 @@ test('a logical stream torn down on a socket that never delivered a frame replac
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
   t.mock.method(performance, 'now', () => Date.now())
   const facts: Array<{ kind: string; cause: string }> = []
-  const client = new RemoteStreamMuxClient({ basePath: '', forensics: (kind, cause) => { facts.push({ kind, cause }) }, waitForReconnect: true })
+  const client = new RemoteStreamMuxClient({ basePath: '', forensics: createStreamForensicsReporter({ dispatch: ({ kind, cause }) => { facts.push({ kind, cause }) } }), waitForReconnect: true })
   client.start()
   await flushMicrotasks()
   assert.equal(FakeSocket.instances.length, 1)
@@ -1001,7 +1002,7 @@ test('a stream aborted inside the evidence window never judges the socket', asyn
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
   t.mock.method(performance, 'now', () => Date.now())
   const facts: Array<{ kind: string; cause: string }> = []
-  const client = new RemoteStreamMuxClient({ basePath: '', forensics: (kind, cause) => { facts.push({ kind, cause }) }, waitForReconnect: true })
+  const client = new RemoteStreamMuxClient({ basePath: '', forensics: createStreamForensicsReporter({ dispatch: ({ kind, cause }) => { facts.push({ kind, cause }) } }), waitForReconnect: true })
   client.start()
   await flushMicrotasks()
   FakeSocket.instances[0].openNow()
@@ -1027,7 +1028,7 @@ test('a teardown on a socket that delivered a frame in the meantime leaves it al
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
   t.mock.method(performance, 'now', () => Date.now())
   const facts: Array<{ kind: string; cause: string }> = []
-  const client = new RemoteStreamMuxClient({ basePath: '', forensics: (kind, cause) => { facts.push({ kind, cause }) }, waitForReconnect: true })
+  const client = new RemoteStreamMuxClient({ basePath: '', forensics: createStreamForensicsReporter({ dispatch: ({ kind, cause }) => { facts.push({ kind, cause }) } }), waitForReconnect: true })
   client.start()
   await flushMicrotasks()
   FakeSocket.instances[0].openNow()

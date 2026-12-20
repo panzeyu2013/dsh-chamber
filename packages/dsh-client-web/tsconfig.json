@@ -1,6 +1,7 @@
 {
   "extends": "../../tsconfig.json",
   "compilerOptions": {
+    "allowJs": true,
     "paths": {
       "@deepseek-ai/dsh-client-modules/client": ["../../vendor/harness-packages/@deepseek-ai/dsh-client-modules/src/client/index.ts"],
       "@deepseek-ai/dsh-client-store": ["../../vendor/harness-packages/@deepseek-ai/dsh-client-store/src/index.ts"],
@@ -9,7 +10,8 @@
     }
   },
   "include": [
-    "src"
+    "src",
+    "test"
   ],
   "exclude": [
     "**/*.legacy.*"

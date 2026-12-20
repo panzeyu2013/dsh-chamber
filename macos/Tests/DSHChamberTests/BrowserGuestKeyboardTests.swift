@@ -71,6 +71,33 @@ final class BrowserGuestKeyboardTests: XCTestCase {
         XCTAssertNil(KeyboardBridge.domCode(keyCode: 999, charactersIgnoringModifiers: "?"))
     }
 
+    func testSharedGuestKeySequence() throws {
+        struct Step: Decodable {
+            let active, focused, primary, shift, consume: Bool
+            let code: String
+        }
+        var root = URL(fileURLWithPath: #filePath)
+        for _ in 0..<4 { root.deleteLastPathComponent() }
+        let fixture = root.appendingPathComponent("packages/desktop/test/fixtures/guest-keyboard.json")
+        let steps = try JSONDecoder().decode([Step].self, from: Data(contentsOf: fixture))
+        XCTAssertFalse(steps.isEmpty)
+        var delivered: [String] = []
+        for step in steps {
+            let key = BrowserKeyStroke(
+                code: step.code, primary: step.primary, alt: false, shift: step.shift,
+                control: false, isRepeat: false)
+            let decision = KeyboardBridge.consumeDecision(
+                activeTabId: step.active ? "current" : nil, guestFocused: step.focused,
+                stroke: key, combos: [combo("KeyR"), combo("KeyW")])
+            XCTAssertEqual(decision != nil, step.consume, step.code)
+            if let decision {
+                XCTAssertEqual(decision.tabId, "current")
+                delivered.append(decision.combo.code)
+            }
+        }
+        XCTAssertEqual(delivered, ["KeyR", "KeyW"])
+    }
+
     func testBindingMatchIsExact() {
         let combos: Set<BrowserKeyboardCombo> = [combo("KeyT"), combo("KeyW"), combo("KeyR", primary: false)]
         XCTAssertEqual(KeyboardBridge.matches(stroke: stroke("KeyT"), combos: combos), combo("KeyT"))

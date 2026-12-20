@@ -16,9 +16,9 @@ import { stripComments } from '../../../../scripts/dev/test-support/source-text.
 
 const read = (relative: string): string => readFileSync(new URL(relative, import.meta.url), 'utf8')
 
-// src/** 的反向源锁扫描面：本包没有 typecheck 程序，源码形态只能在这里钉。
+// src/** 的反向源锁扫描面：与类型程序互补，检查动态注册与调用点。
 const SRC_DIR = fileURLToPath(new URL('../../src', import.meta.url))
-const srcSources = readdirSync(SRC_DIR, { recursive: true })
+const srcSources = readdirSync(SRC_DIR, { recursive: true, encoding: 'utf8' })
   .filter(relative => /\.(?:ts|tsx)$/u.test(relative))
   .map(relative => ({ relative, code: stripComments(readFileSync(join(SRC_DIR, relative), 'utf8')) }))
 

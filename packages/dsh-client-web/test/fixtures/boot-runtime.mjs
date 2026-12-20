@@ -7,6 +7,7 @@
  * event log makes Context configuration order observable without duplicating
  * AppWebEntry itself.
  */
+/** @type {string[]} */
 const events = []
 
 export function resetBootRuntimeEvents() {
@@ -21,6 +22,7 @@ export function resetBootRuntimeEvents() {
  */
 const scenario = new Map()
 
+/** @param {{ name: string, state?: number, fiberless?: boolean, activationError?: string }[]} rows */
 export function setBootScenario(rows = []) {
   scenario.clear()
   for (const row of rows) scenario.set(row.name, row)

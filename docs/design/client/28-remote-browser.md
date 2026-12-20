@@ -45,6 +45,8 @@ forward 面由 Electron-free 的 `remote-forward-*.ts` 与 `shell-ipc-browser.ts
 
 ### 2.7 生命周期与清理
 
+每次打开标签都有独立的转发消费者。关闭时立即停止交付导航目标，逐项清空该标签的解析队列，再释放它持有的转发。关闭前发出的绑定请求即使成功，也只参与清理。解绑期间关闭同样丢弃直连目标。重新打开同一地址的标签保留自己的消费者。见[解析器行为测试](../../../packages/dsh-chamber-client-ui-browser/test/forward/resolver.test.ts)。
+
 来源持有转发，最后一个 tab 释放、来源删除或改绑、退出都会关闭前端监听和已接入连接。重连保留端口，但暂停转发到旧上游。每次 Swift 启动建立全新的 owner-only Unix socket 目录。监督进程用 stdin 管道感知 sidecar 退出，负责停止自己的 SSH 进程组和删除 socket 目录。sidecar 被强杀时，系统先释放其 TCP 监听，管道 EOF 触发监督进程清理上游。旧版 TCP 账本仍按原有身份校验规则处理，无法证明归属的存量进程留待人工处理。
 
 ### 2.8 上限、节流、认证
@@ -181,6 +183,8 @@ L1–L6 见 [remote-browser-acceptance.md](../../checklists/acceptance/remote-br
 - 紧急面：`chamberBrowser` 桥缺失 → 浏览器行不注册（fail-closed），不是 iframe 回退。
 
 ## 11. Rejected alternatives
+
+- 只在导航开始时检查标签状态会漏掉等待绑定或解绑期间的关闭事件。解析器在异步操作返回后再次检查，避免把旧地址交给调用方。按记录全局释放还会中断共享该记录的新标签，因此沿用消费者级清理。
 
 - **用已裁剪 frame 继续裁剪**会丢失窗口再次扩大时所需的原始几何。先拆视图再判断 firstResponder 会失去焦点归属依据。宿主保留原始 CSS 矩形，并在拆视图前归还焦点。
 

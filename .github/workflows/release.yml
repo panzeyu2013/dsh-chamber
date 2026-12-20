@@ -63,9 +63,7 @@ env:
 
 jobs:
   create-release:
-    # All GitHub Release mutations happen only after this commit passes the
-    # release-local validation gate. A broken tag/manual run must not delete
-    # or replace an existing release before tests finish.
+    # Early preparation may replace drafts only. Both public channels wait for validation.
     needs: validation-metadata
     runs-on: ubuntu-latest
     permissions:
@@ -270,9 +268,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-  # Release-path validation gate: the tag push runs ci.yml and
-  # release.yml in PARALLEL, so the release must validate itself — finalize
-  # must never publish an untested commit. Mirrors ci.yml's test job core.
+  # Require the exact main push CI proof as well as release-local validation.
   # Deliberately OFF the build critical path: the build legs depend on
   # create-release (hence on validation-metadata) and finalize-release requires
   # this job, so the heavy suite and the CI proof gate the PUBLISH while the
@@ -365,6 +361,8 @@ jobs:
         run: pnpm run verify:upstream-lifecycle-contract
       - name: Architecture package boundaries
         run: pnpm run verify:package-boundaries
+      - name: Every test file is reachable from a running script
+        run: pnpm run verify:test-wiring
       # Every scripts/ suite through the one entry (gates, upstream, release, gui-acceptance); the GUI driving layer stays local (needs a display).
       - name: Script unit tests — single entry (gates / upstream / release / gui-acceptance)
         run: pnpm run test:scripts
@@ -759,12 +757,14 @@ jobs:
   # 因此挡住发布）。Apple 凭据类外部阻断是已知外部约束（见 release-checklist）。
   build-swift:
     needs: [create-release]
+    outputs:
+      feed: ${{ steps.native-draft.outputs.feed }}
     permissions:
       contents: write
     runs-on: macos-latest
     # beta appcast 的滚动 release tag（单一定义，构建步与 appcast 步共用）。
     # **不以 v 开头**——release.yml 的 tag 触发是 `v*`，滚动 tag 绝不能触发一次
-    # 发布运行；tag/release 缺失时由 appcast 步幂等创建（并标 prerelease，绝不
+    # 发布运行；tag/release 缺失时由发布后的同步作业幂等创建（并标 prerelease，绝不
     # 影响 releases/latest 的稳定通道）。
     env:
       SPARKLE_BETA_ROLLING_TAG: appcast-swift-beta
@@ -1199,158 +1199,37 @@ jobs:
         env:
           VERSION: ${{ needs.create-release.outputs.version }}
 
-      - name: Upload native artifacts (draft release + rolling beta channel)
+      - name: Upload native artifacts to the version draft
+        id: native-draft
         if: ${{ github.event.inputs.dry_run != 'true' }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ needs.create-release.outputs.version }}
-          # 本步不签名（merge/verify 只搬运与断言条目）；SPARKLE_PRIVATE_KEY 在这里只是
-          # **状态判据**：配置了却没有 stable appcast = FAIL，没配 = loud 跳过刷新。
-          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
-          # 刷新后的滚动 feed 要逐条验签（本版本条目的 zip/delta 就在 /tmp/appcast-in-stable）。
           SPARKLE_PUBLIC_ED_KEY: ${{ secrets.SPARKLE_PUBLIC_ED_KEY }}
         run: |
           set -euo pipefail
           BASE="macos/release/dsh-chamber-${VERSION}-macos-arm64"
-          # 精确路径，绝不 glob（旧版本归档可能残留并与 *.dmg/*.zip 匹配）。
-          gh release upload "v${VERSION}" \
-            "${BASE}.dmg" "${BASE}.zip" --clobber
-          # beta 通道在 verify 之后才滚动发布（rolling release 是公开
-          # 面）。顺序固定「归档 → appcast」：appcast 的每个 enclosure
-          # （--download-url-prefix 钉在滚动 tag）必须先有可下载的 zip，beta 客户端
-          # 才可能解析到一个指向缺失 asset 的 enclosure。stable 通道绝不被改写
-          # （appcast-swift.xml / releases/latest 形状不变），但同一分支仍会
-          # **刷新滚动 beta appcast**（final 对 beta 客户端可见）。私钥缺失时 appcast
-          # 步 loud 跳过、这里也 loud 跳过——照常发布，只是原生腿看不到这次更新。
-          if [[ "$VERSION" == *-* ]]; then
-            BETA_APPCAST="macos/release/appcast-swift-beta.xml"
-            STAGED_ZIP="/tmp/appcast-in-beta/$(basename "${BASE}.zip")"
-            if [[ ! -f "$BETA_APPCAST" ]]; then
-              # 密钥门禁：私钥在而 appcast 缺失 = appcast 步出事却没拦住
-              # （不该到达这里）——FAIL；两把钥匙都缺才是"没有更新链"的 loud 降级。
-              if [[ -n "${SPARKLE_PRIVATE_KEY:-}" ]]; then
-                echo "::error::SPARKLE_PRIVATE_KEY 已配置但 $BETA_APPCAST 缺失（appcast 步未产出）——拒绝静默跳过滚动发布"
-                exit 1
-              fi
-              echo "::warning::beta appcast 缺失（SPARKLE_PRIVATE_KEY 未配置）——跳过滚动发布"
-            elif [[ ! -f "$STAGED_ZIP" ]]; then
-              echo "::error::appcast 引用的 beta zip 不在收件目录（$STAGED_ZIP）——拒绝滚动发布"
-              exit 1
-            else
-              ROLLING_TAG="${SPARKLE_BETA_ROLLING_TAG}"
-              if ! gh release view "$ROLLING_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-                gh release create "$ROLLING_TAG" \
-                  --repo "$GITHUB_REPOSITORY" \
-                  --target "$GITHUB_SHA" \
-                  --prerelease \
-                  --title "dsh-chamber Swift beta appcast (rolling)" \
-                  --notes "Rolling release carrying appcast-swift-beta.xml and the archives its enclosures reference for the Swift native shell's beta channel. Republished by every beta; do not delete."
-              fi
-              # 先归档再 appcast（enclosure 逐条可下载）：当前 beta zip + 本次新生成的
-              # delta。历史 beta zip 本来就在这个滚动 release 上（staging 就是从它下载的），
-              # 已在滚动 release 上的历史 ZIP 直接引用；新 delta 仍需上传。
-              # （Sparkle 会回退整包，但仍属坏链路）。
-              #
-              # 同版本重跑保护：滚动 release 是**公开且长期存在**的，已发布 feed 的 edSignature
-              # 正指向同名 zip。只有字节完全一致才允许覆盖（幂等重跑）；字节不同 = 旧 feed 的
-              # 签名会对不上新资产，必须提升 beta 号后重新发布。
-              REPUBLISH_ASSETS="$(gh release view "$ROLLING_TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' 2>/tmp/rolling-republish.err)" \
-                || { echo "::error::无法读取滚动 release 资产列表（$(tr '\n' ' ' </tmp/rolling-republish.err)）——拒绝在未知状态下覆盖已发布资产"; exit 1; }
-              if grep -qx "$(basename "$STAGED_ZIP")" <<<"$REPUBLISH_ASSETS"; then
-                rm -rf /tmp/republish-check && mkdir -p /tmp/republish-check
-                if ! gh release download "$ROLLING_TAG" --repo "$GITHUB_REPOSITORY" \
-                  --pattern "$(basename "$STAGED_ZIP")" --dir /tmp/republish-check --clobber; then
-                  echo "::error::滚动 release 上已有同名 beta zip，但取回失败（$(tr '\n' ' ' </tmp/rolling-republish.err)）——拒绝在未知字节状态下覆盖"
-                  exit 1
-                fi
-                if ! cmp -s "/tmp/republish-check/$(basename "$STAGED_ZIP")" "$STAGED_ZIP"; then
-                  echo "::error::滚动 release 上已有同名 beta zip 但字节不同（同版本重跑且构建不同）——已发布 feed 的签名会对不上新资产，请提升 beta 号后重新发布"
-                  exit 1
-                fi
-                echo "::notice::滚动 release 上的同名 beta zip 字节一致——幂等重跑，照常刷新 feed"
-              fi
-              gh release upload "$ROLLING_TAG" "$STAGED_ZIP" --clobber
-              for ARCHIVE in /tmp/appcast-in-beta/*.delta; do
-                [[ -f "$ARCHIVE" ]] || continue
-                gh release upload "$ROLLING_TAG" "$ARCHIVE" --clobber
-              done
-              gh release upload "$ROLLING_TAG" "$BETA_APPCAST" --clobber
-              echo "beta 滚动通道已发布（归档 + appcast）"
-            fi
-          else
-            # stable：delta 必须先随 draft 上传——finalize 后 stable feed 的 delta enclosure
-            # 解析为 releases/latest/download/<delta>，而合并进滚动 beta feed 的 final 条目
-            # 也引用同一批 delta（顺序：归档先于 feed）。
-            for ARCHIVE in /tmp/appcast-in-stable/*.delta; do
-              [[ -f "$ARCHIVE" ]] || continue
-              gh release upload "v${VERSION}" "$ARCHIVE" --clobber
-            done
-            # final 发布也要刷新滚动 beta appcast——beta 客户端因此能看到 final
-            # （beta 遇到对应正式版允许升级到正式版；正式版不存在时按 beta 更新）。
-            # stable 与 beta 的收件目录/feed 分开，刷新取「已发布滚动 feed 的
-            # beta 条目 + 本次新生成的 stable final 条目」合并（不重跑 generate_appcast：
-            # 两通道归档同目录 + -o 会 multiple appcasts found）。只在滚动 release 已存在且
-            # 本次 appcast 真的生成时刷新（绝不从 stable 腿创建或激活 beta 通道）。
-            ROLLING_TAG="${SPARKLE_BETA_ROLLING_TAG}"
-            STABLE_APPCAST="macos/release/appcast-swift.xml"
-            if [[ ! -f "$STABLE_APPCAST" ]]; then
-              # 同上：私钥在而 stable appcast 缺失 = 必须 FAIL，不是跳过。
-              if [[ -n "${SPARKLE_PRIVATE_KEY:-}" ]]; then
-                echo "::error::SPARKLE_PRIVATE_KEY 已配置但 $STABLE_APPCAST 缺失（appcast 步未产出）——拒绝静默跳过滚动 beta 通道刷新"
-                exit 1
-              fi
-              echo "::warning::stable appcast 缺失（SPARKLE_PRIVATE_KEY 未配置）——跳过滚动 beta 通道刷新"
-            elif ! ROLLING_PROBE_ERR="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${ROLLING_TAG}" 2>&1 >/dev/null)"; then
-              if grep -q 'Not Found' <<<"$ROLLING_PROBE_ERR"; then
-                echo "beta 滚动通道不存在——stable 发布不创建它（没有 beta 客户端需要刷新）"
-              else
-                echo "::error::探测 beta 滚动通道失败（非 404）——拒绝在未知状态下跳过 beta 通道刷新"
-                echo "$ROLLING_PROBE_ERR" >&2
-                exit 1
-              fi
-            else
-              rm -rf /tmp/rolling-feed /tmp/appcast-stable-refresh-out
-              mkdir -p /tmp/rolling-feed /tmp/appcast-stable-refresh-out
-              if gh release download "$ROLLING_TAG" --repo "$GITHUB_REPOSITORY" \
-                --pattern 'appcast-swift-beta.xml' --dir /tmp/rolling-feed --clobber; then
-                # 归档先于 appcast：合并后的 final 条目 URL 被改写到滚动前缀，所以 final zip
-                # 与其 delta 必须先落到滚动 release。
-                gh release upload "$ROLLING_TAG" "${BASE}.zip" --clobber
-                for ARCHIVE in /tmp/appcast-in-stable/*.delta; do
-                  [[ -f "$ARCHIVE" ]] || continue
-                  gh release upload "$ROLLING_TAG" "$ARCHIVE" --clobber
-                done
-                node scripts/release/feed/merge-native-feed.mjs \
-                  --beta /tmp/rolling-feed/appcast-swift-beta.xml \
-                  --stable "$STABLE_APPCAST" \
-                  --download-url-prefix "https://github.com/${GITHUB_REPOSITORY}/releases/download/${ROLLING_TAG}/" \
-                  -o /tmp/appcast-stable-refresh-out/appcast-swift-beta.xml
-                if command -v xmllint >/dev/null 2>&1; then
-                  xmllint --noout /tmp/appcast-stable-refresh-out/appcast-swift-beta.xml \
-                    || { echo "::error::刷新后的滚动 feed 不是良构 XML"; exit 1; }
-                else
-                  echo "::warning::xmllint 不可用——跳过刷新 feed 的良构校验"
-                fi
-                # 刷新后的滚动 appcast 必须宣传本版本（final 条目）且保留
-                # beta 条目——只 test -f 证明不了 final 真的在。
-                node scripts/release/feed/verify-native-appcast.mjs "$VERSION" /tmp/appcast-stable-refresh-out/appcast-swift-beta.xml \
-                  --signatures-dir /tmp/appcast-in-stable --public-key "$SPARKLE_PUBLIC_ED_KEY" --expect-final-item
-                gh release upload "$ROLLING_TAG" /tmp/appcast-stable-refresh-out/appcast-swift-beta.xml --clobber
-                echo "stable 发布已刷新滚动 beta appcast：final $VERSION 对 beta 客户端可见"
-              else
-                # 滚动 release 在、feed 却没了 = beta 通道自己坏了：正式发布照常（绝不能因为
-                # beta 通道损坏而阻塞 stable），loud 警告并跳过刷新——beta 客户端会在下一个
-                # beta 发布合并 stable feed 时看到 final。
-                echo "::warning::滚动通道存在但缺少 appcast-swift-beta.xml——本次跳过 beta 通道刷新（正式发布照常），beta 客户端将在下一个 beta 合并时看到 final"
-              fi
-            fi
+          gh release upload "v${VERSION}" "${BASE}.dmg" "${BASE}.zip" --clobber
+          if [[ -z "$SPARKLE_PUBLIC_ED_KEY" ]]; then
+            echo "::warning::Sparkle keys absent, skipping the feed and rolling publication"
+            echo "feed=disabled" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
-          # 顺序（draft 面）：到此为止 zip/delta 都已随 draft 上传，最后才放 appcast——
-          # 任何时刻（含 finalize 前）读 draft 的 appcast 都能解析到真实存在的资产。
           APPCAST="appcast-swift.xml"
-          [[ "$VERSION" == *-* ]] && APPCAST="appcast-swift-beta.xml"
+          STAGE=/tmp/appcast-in-stable
+          if [[ "$VERSION" == *-* ]]; then
+            APPCAST="appcast-swift-beta.xml"
+            STAGE=/tmp/appcast-in-beta
+          fi
+          # The post-publication job reuses these exact bytes, including beta deltas.
+          test -s "macos/release/${APPCAST}"
+          cmp "${BASE}.zip" "$STAGE/$(basename "${BASE}.zip")"
+          for ARCHIVE in "$STAGE"/*.delta; do
+            [[ -f "$ARCHIVE" ]] || continue
+            gh release upload "v${VERSION}" "$ARCHIVE" --clobber
+          done
           gh release upload "v${VERSION}" "macos/release/${APPCAST}" --clobber
-          echo "${APPCAST} uploaded to the draft release after the archives"
+          echo "feed=signed" >> "$GITHUB_OUTPUT"
 
   finalize-release:
     # needs keeps the full leg set (the publish contract): the Windows Electron
@@ -1422,3 +1301,27 @@ jobs:
           else
             gh api -X PATCH "repos/${{ github.repository }}/releases/${RELEASE_ID}" -F draft=false -F prerelease=false -f make_latest=true >/dev/null
           fi
+
+  # Retry this job on its own. It reads the public version's signed assets and
+  # never rebuilds, re-signs, or replaces a versioned release.
+  publish-swift-feed:
+    needs: [create-release, build-swift, finalize-release]
+    if: ${{ success() && !cancelled() && github.event.inputs.dry_run != 'true' && needs.finalize-release.result == 'success' && needs.build-swift.outputs.feed == 'signed' }}
+    runs-on: macos-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24.22.3
+      - name: Publish verified Swift rolling feed
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SPARKLE_PUBLIC_ED_KEY: ${{ secrets.SPARKLE_PUBLIC_ED_KEY }}
+          VERSION: ${{ needs.create-release.outputs.version }}
+          RELEASE_ID: ${{ needs.create-release.outputs.release_id }}
+        run: node scripts/release/feed/publish-native-feed.mjs

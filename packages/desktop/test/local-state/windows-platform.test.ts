@@ -151,7 +151,7 @@ test('SSH 密码 store：win32 无 DPAPI 时拒绝新明文；旧明文保留可
   }
 })
 
-test('isolated packaged desktop environment supports Windows process ownership queries', { skip: process.platform !== 'win32' }, async t => {
+test('isolated packaged desktop environment supports Windows process ownership queries', { skip: process.platform === 'win32' ? false : 'requires Windows' }, async t => {
   const smoke = await import(new URL('../../scripts/windows-app-smoke.mjs', import.meta.url).href)
   const root = mkdtempSync(path.join(tmpdir(), 'chamber-isolated-process-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))

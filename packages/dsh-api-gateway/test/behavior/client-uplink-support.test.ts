@@ -178,7 +178,7 @@ test('session follow holds its opening lease through the first item and control 
   assert.deepEqual(gated, [])
   const journal = remote.session.follow('topic')[Symbol.asyncIterator]()
   const first = journal.next()
-  assert.deepEqual(recorder.streams, [])
+  assert.equal(recorder.streams.length, 0)
   const control = remote.session.control('topic')
   assert.deepEqual(recorder.streams.map(stream => stream.endpoint), ['session/control'])
   control.dispose()

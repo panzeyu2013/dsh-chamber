@@ -51,7 +51,7 @@ export function createFakeContext(connection: unknown, inputs: Record<string, un
         if (typeof value === 'function') disposers.push(value as () => unknown)
       }, () => {})
     } else if (typeof result === 'function') {
-      disposers.push(result)
+      disposers.push(() => result())
     }
     let disposal: Promise<unknown> | undefined
     const dispose = (): Promise<unknown> => {

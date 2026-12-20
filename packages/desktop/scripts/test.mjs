@@ -218,8 +218,12 @@ export const GROUPS = {
     'test/ipc/browser-bridge-surface.test.ts',
     'test/ipc/texture-preload-surface.test.ts',
     'test/ipc/texture-main-wiring.test.ts',
-    'test/ipc/desktop-shortcuts-bridge.test.ts',
     'test/ipc/renderer-trust.test.ts',
+  ],
+  // Windows packaging replays this group after bundle:dsh with no skips.
+  shortcuts: [
+    'test/ipc/desktop-shortcuts-bridge.test.ts',
+    { file: 'test/ipc/desktop-shortcuts-regressions.test.ts', guard: 'registered' },
   ],
   // desktop-shell: OS-facing shell surfaces (deep links, open-in, notifications, badge) and the update lifecycle
   'desktop-shell': [
@@ -434,6 +438,7 @@ async function main() {
     groups: GROUPS,
     platformFiles: { win32: WIN32_FILES, macos: MACOS_FILES },
     zeroTestAllowlist: ZERO_TEST_ALLOWLIST,
+    requireNoSkips: process.env.DSH_REQUIRE_SHORTCUTS === '1',
     requireNoSkipsLegs: ['macos'],
     // The --macos leg signs and assembles real fixtures: bound each child so a
     // hung file fails loudly instead of holding the release job open. The budget

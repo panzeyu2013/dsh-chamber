@@ -16,6 +16,7 @@ import { RemoteJournalStream } from '../../src/client/journal-stream.ts'
 import { RemoteStream, type RemoteStreamOptions } from '../../src/client/remote-stream.ts'
 import { DEFAULT_STREAM_STALL_TIMING } from '../../src/client/stream-stall-policy.ts'
 
+interface PageRequest { readonly maxMessages: number }
 interface OpenedFrame { readonly type: 'opened'; readonly cursor: number; readonly page: unknown }
 
 /** One logical stream: yields the frames the test wants, then stays open forever. */
@@ -43,7 +44,7 @@ function fakeLogicalStream(frames: unknown[]) {
 }
 
 /** Concrete journal whose sibling follow yields scripted opening cursors. */
-class ScriptedJournal extends RemoteJournalStream<unknown, { readonly seq: number }, number, never> {
+class ScriptedJournal extends RemoteJournalStream<unknown, { readonly seq: number }, number, PageRequest> {
   readonly #cursors: number[]
   readonly #fail: boolean
   probeCount = 0
@@ -75,7 +76,7 @@ class ScriptedJournal extends RemoteJournalStream<unknown, { readonly seq: numbe
     throw new Error('readPage is not used by these scenarios')
   }
 
-  repairRequest(request: unknown): unknown { return request }
+  repairRequest(request: PageRequest): PageRequest { return request }
 }
 
 /**
@@ -85,7 +86,7 @@ class ScriptedJournal extends RemoteJournalStream<unknown, { readonly seq: numbe
  */
 interface TestNotification { readonly revision: number }
 
-class NotificationJournal extends RemoteJournalStream<unknown, { readonly seq: number }, number, TestNotification> {
+class NotificationJournal extends RemoteJournalStream<unknown, { readonly seq: number }, number, PageRequest, TestNotification> {
   probeCount = 0
 
   constructor(remote: unknown, options: unknown) {
@@ -104,7 +105,7 @@ class NotificationJournal extends RemoteJournalStream<unknown, { readonly seq: n
     throw new Error('readPage is not used by these scenarios')
   }
 
-  repairRequest(request: unknown): unknown { return request }
+  repairRequest(request: PageRequest): PageRequest { return request }
 }
 
 /** A sibling follow whose return() never settles (a transport ignoring the abort). */
@@ -374,7 +375,7 @@ test('promotion racing restart or disposal never probes the retired physical gen
 
 test('the watchdog uses the domain probe request after a compact opening', async () => {
   class CompactProbeJournal extends ScriptedJournal {
-    protected override stallProbeRequest(): unknown { return { maxMessages: 1 } }
+    protected override stallProbeRequest(): PageRequest { return { maxMessages: 1 } }
   }
   const stream = fakeLogicalStream([{ type: 'opened', cursor: 5, page: { entries: [{ seq: 5 }] } }])
   const journalStream = new CompactProbeJournal({ $stream: () => stream }, journalOptions([]), [5])

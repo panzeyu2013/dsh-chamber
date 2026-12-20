@@ -22,7 +22,7 @@
  *     before anything spawns;
  *   - a package with platform legs (win32/macos subsets) selects one leg with
  *     --win32 / --macos; a zero-test allowlist may name an explicit exception;
- *     the macOS leg additionally refuses skipped tests (requireNoSkips).
+ *     required environments also refuse skipped tests (requireNoSkips).
  *
  * Output is captured through pipes rather than inherited stdio so the
  * node:test summary can be parsed; the transcript is still written through in
@@ -564,8 +564,7 @@ export function parseReportedTotals(output) {
  * Decide one listed child's outcome: spawn failure, non-zero exit, or a run
  * that executed no test body (no summary / tests 0 / pass 0 and fail 0 — all
  * skipped included). `allowlist` is injectable so a package can name an
- * explicit exception; `requireNoSkips` is the macOS-leg discipline (a skipped
- * packaging prerequisite must fail the run instead of shrinking coverage).
+ * explicit exception; `requireNoSkips` requires every registered case to pass.
  * @param file - package-relative listed path.
  * @param result - spawn result (status/signal/error/stdout/stderr).
  * @param allowlist - zero-test exceptions, each { file, reason }.
@@ -595,15 +594,15 @@ export function evaluateChildRun(file, result, allowlist = [], { requireNoSkips 
   if (result.status !== 0) {
     return { ok: false, reason: 'exit ' + (result.status ?? 'signal ' + (result.signal ?? 'unknown')) }
   }
-  if (allowlist.some(entry => entry.file === file)) return { ok: true }
+  if (!requireNoSkips && allowlist.some(entry => entry.file === file)) return { ok: true }
   const totals = parseReportedTotals(String(result.stdout ?? '') + '\n' + String(result.stderr ?? ''))
   if (totals.tests === null)
     return { ok: false, reason: '未运行任何测试（无 node:test 汇总行；零测试文件不得视为通过）' }
   if (totals.tests === 0) return { ok: false, reason: 'node:test 汇总 tests 0（零测试文件不得视为通过）' }
-  if (requireNoSkips && (totals.skipped ?? 0) > 0) {
+  if (requireNoSkips && (totals.skipped !== 0 || totals.tests !== totals.pass || totals.fail !== 0)) {
     return {
       ok: false,
-      reason: 'macOS 腿不得有跳过用例（skipped ' + String(totals.skipped) + '）——缺前置必须红，不得静默降覆盖',
+      reason: `必跑套件需完整通过（tests ${totals.tests} / pass ${totals.pass} / skipped ${totals.skipped}）`,
     }
   }
   // guard 'registered': the manifest only needs the child to have ENTERED
@@ -717,7 +716,7 @@ export function emptyManifestProblems(groups) {
  * @param args.additionalJobs - promise for slots released by another lane.
  * @param args.timeoutMs - optional per-child timeout.
  * @param args.zeroTestAllowlist - explicit zero-test exceptions.
- * @param args.requireNoSkips - refuse skipped tests (macOS leg).
+ * @param args.requireNoSkips - refuse skipped tests in a required environment.
  * @param args.guard - 'executed' (default) or 'registered'.
  * @param args.keepGoing - collect every failure instead of stopping at the first.
  * @param args.env - child environment override (command entries may carry their own).
@@ -915,6 +914,38 @@ export async function runEntries(
       if (outcome.result.stderr !== '') writeStderr(outcome.result.stderr)
     }
   }
+  // Only include node:test children. A gate command can itself print summaries,
+  // and a fail-fast hole or a killed child is not a zero-case pass.
+  const totalsByIndex = results.map(outcome => {
+    if (!outcome || outcome.entry.rawStatus) return undefined
+    return parseReportedTotals((outcome.result.stdout ?? '') + '\n' + (outcome.result.stderr ?? ''))
+  })
+  const expected = entries.filter(entry => !entry.rawStatus).length
+  if (expected > 0) {
+    let reported = 0,
+      passed = 0,
+      failedCases = 0,
+      skipped = 0
+    totalsByIndex.forEach((totals, index) => {
+      if (!totals || totals.tests === null) return
+      reported++
+      passed += totals.pass ?? 0
+      failedCases += totals.fail ?? 0
+      skipped += totals.skipped ?? 0
+      if (!totals.skipped) return
+      const { entry, result } = results[index]
+      const output = (result.stdout ?? '') + '\n' + (result.stderr ?? '')
+      const reasons = new Set(
+        Array.from(output.matchAll(/^\s*(?:﹣|ok \d+ - ).*? # (?:SKIP )?([^\r\n]+)$/gmu), match => match[1]),
+      )
+      const path = [entry.label, entry.group, entry.file].filter(Boolean).join('/')
+      const reason = [...reasons].join(' | ') || 'unreported'
+      log(`[test-skip] ${path} skipped=${totals.skipped} reason=${reason}`)
+    })
+    log(
+      `[test-evidence] platform=${process.platform} reported=${reported}/${expected} pass=${passed} fail=${failedCases} skipped=${skipped}`,
+    )
+  }
   const printTiming = Boolean(process.env[TIMING_ENV])
   if (printTiming || reportTiming !== undefined) {
     const timing = {
@@ -923,10 +954,7 @@ export async function runEntries(
       capacity,
       entries: entries.map((entry, index) => {
         const outcome = results[index]
-        const cases =
-          entry.rawStatus === true || outcome === undefined
-            ? undefined
-            : parseReportedTotals((outcome.result.stdout ?? '') + '\n' + (outcome.result.stderr ?? ''))
+        const cases = totalsByIndex[index]
         return {
           label: entry.label ?? entry.group ?? '',
           file: entry.file,
@@ -953,7 +981,7 @@ export async function runEntries(
  * @param args.groups - group name -> entries (a path, or { file, nodeArgs }).
  * @param args.platformFiles - optional { win32?, macos? } leg lists.
  * @param args.zeroTestAllowlist - explicit zero-test exceptions.
- * @param args.requireNoSkips - refuse skipped tests (macOS leg).
+ * @param args.requireNoSkips - refuse skipped tests in a required environment.
  * @param args.requireNoSkipsLegs - legs that must not skip (e.g. ['macos']).
  * @param args.guard - 'executed' (default: pass+fail > 0) or 'registered'.
  * @param args.timeoutMs - per-file spawn timeout; omitted means no bound.

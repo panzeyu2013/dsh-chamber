@@ -208,10 +208,10 @@ export function inspectHostLauncher({ desktopDir = DESKTOP_DIR, root = REPO_ROOT
 
 /**
  * Verify the compiled control-plane bytes and the same inputs used at build time.
- * @param {{ desktopDir?: string, root?: string }} [options]
+ * @param {{ desktopDir?: string, root?: string, dist?: string }} [options]
  */
-export function inspectControlPlane({ desktopDir = DESKTOP_DIR, root = REPO_ROOT } = {}) {
-  const dir = join(desktopDir, 'dist', 'control-plane')
+export function inspectControlPlane({ desktopDir = DESKTOP_DIR, root = REPO_ROOT, dist = join(desktopDir, 'dist') } = {}) {
+  const dir = join(dist, 'control-plane')
   const rebuild = PACK_INPUT_REBUILD_COMMANDS.controlPlane
   const id = 'dist/control-plane'
   if (!existsSync(join(dir, 'index.js'))) return verdict(id, 'missing', '未构建（缺 dist/control-plane/index.js）', rebuild)

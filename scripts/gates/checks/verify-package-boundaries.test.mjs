@@ -57,9 +57,12 @@ test('criterion B is not vacuous: the allowlist is registered for every real pac
   }
 })
 
-test('boundary 1 + 3 + 4: the scan surface is production src only (no test/, vendor/, scripts/, dist/)', () => {
+test('boundary 1 + 3 + 4: the scan surface is production modules only (no test/, vendor/, scripts/, dist/)', () => {
   const files = collectProductionSourceFiles()
-  assert.ok(files.length > 0)
+  assert.ok(files.includes('packages/desktop/shortcuts-bridge.ts'))
+  assert.ok(files.includes('packages/desktop/electron/preload.cts'))
+  assert.ok(files.includes('packages/desktop/electron/shared-texture/wiring.ts'))
+  assert.ok(!files.some(file => file.startsWith('packages/desktop/') && file.includes('.test.')))
   assert.ok(!files.some((file) => file.includes('/test/')), 'test faces must stay outside A')
   assert.ok(!files.some((file) => file.startsWith('vendor/')), 'vendor internals must stay outside A')
   assert.ok(!files.some((file) => file.includes('/dist/') || file.includes('/lib/')), 'build output must stay outside A')

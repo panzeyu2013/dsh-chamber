@@ -164,7 +164,7 @@ test('gateway tightens a loose pre-existing gateway/ subdirectory to 0700 on POS
 
 test(
   'gateway refuses a stateDir owned by another user on POSIX',
-  { skip: process.platform === 'win32' || process.getuid?.() !== 0 },
+  { skip: process.platform === 'win32' || process.getuid?.() !== 0 ? 'requires POSIX root to change ownership' : false },
   t => {
     const stateDir = mkdtempSync(join(tmpdir(), 'gateway-foreign-state-'))
     t.after(() => rmSync(stateDir, { recursive: true, force: true }))
@@ -172,7 +172,7 @@ test(
     try {
       chownSync(stateDir, 65534, 65534)
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'EPERM') t.skip('chown unavailable')
+      if ((error as NodeJS.ErrnoException).code === 'EPERM') return t.skip('chown unavailable')
       throw error
     }
     assert.throws(
@@ -185,7 +185,7 @@ test(
 
 test(
   'gateway preserves an existing Windows stateDir ACL/mode projection',
-  { skip: process.platform !== 'win32' },
+  { skip: process.platform === 'win32' ? false : 'requires Windows' },
   t => {
     const stateDir = mkdtempSync(join(tmpdir(), 'gateway-windows-state-'))
     t.after(() => rmSync(stateDir, { recursive: true, force: true }))

@@ -26,8 +26,8 @@
  *      `--stable` 缺失时退回 `--previous` 里已有的 final 条目（绝不因一次取不到 stable feed
  *      就把 beta 客户端的升级可见性删掉）；
  *   3. 给了 `--download-url-prefix` 时，仅改写 **final 条目**里每个 enclosure url 的文件名部分
- *      （stable 的 releases/latest/download/ → 滚动 tag 下载目录），保证正式版还在 draft 期间
- *      前缀就已可下载；beta 条目不动；
+ *      （stable 的 releases/latest/download/ → 已发布的版本或滚动 tag 下载目录），避免后续
+ *      latest 移动导致链接失效。beta 条目不动。
  *   4. 条目按 sparkle:version 数值降序；重复 sparkle:version 直接失败；
  *   5. beta 条目为空 → 失败（绝不用只有 final 的 feed 覆盖滚动通道）。
  */

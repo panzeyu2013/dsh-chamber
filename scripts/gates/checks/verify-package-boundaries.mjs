@@ -3,7 +3,7 @@
  * verify-package-boundaries.mjs — R4 P7 package-boundary gate (criteria A + B).
  *
  * A — no cross-package relative import in PRODUCTION source. Scan surface:
- *     packages/<pkg>/src/** matching .ts/.tsx/.mts/.cts/.js/.mjs/.cjs.
+ *     packages/<pkg>/src/** plus desktop root modules and electron/** matching .ts/.tsx/.mts/.cts/.js/.mjs/.cjs.
  *     A relative specifier is resolved (POSIX normalization, no extension
  *     probing); when it escapes the file's own package directory it is a
  *     violation — unless it resolves into vendor/ AND the exact
@@ -28,7 +28,7 @@
  *      (seed packages only export ./dist), and text reads via
  *      readFileSync(new URL(...)) are not imports at all.
  *   2. build configuration is outside A (P6 deleted the two tsdown configs;
- *      the scan root is src/ only, so no exemption is needed).
+ *      desktop builder configs are explicitly excluded).
  *   3. scripts/** is outside A (repository tooling convention; scan root fixed).
  *   4. relative imports INSIDE vendor/ are not policed (read-only upstream tree;
  *      the scan root never enters vendor/).
@@ -71,7 +71,7 @@ const repoRel = (root, full) => relative(root, full).split(sep).join('/')
 export const vendorAllowanceKey = (consumer, vendorFile) => consumer + '\u0000' + vendorFile
 
 /**
- * Every production source file under packages/<pkg>/src (sorted, repo-relative).
+ * Production sources including desktop root modules and electron/ (sorted, repo-relative).
  * @param {string} root - repository root.
  * @returns {string[]} repo-relative source paths.
  */
@@ -81,8 +81,7 @@ export function collectProductionSourceFiles(root = ROOT) {
   if (!existsSync(packagesDir)) return files
   for (const pkg of readdirSync(packagesDir).sort()) {
     const src = join(packagesDir, pkg, 'src')
-    if (!existsSync(src) || !statSync(src).isDirectory()) continue
-    const walk = dir => {
+    const walk = (dir, desktopRoot = false) => {
       const entries = readdirSync(dir, { withFileTypes: true }).sort((a, b) =>
         a.name < b.name ? -1 : a.name > b.name ? 1 : 0,
       )
@@ -90,14 +89,21 @@ export function collectProductionSourceFiles(root = ROOT) {
         if (entry.isSymbolicLink()) continue
         const full = join(dir, entry.name)
         if (entry.isDirectory()) {
-          if (SKIP_DIRS.has(entry.name)) continue
+          if (SKIP_DIRS.has(entry.name) || entry.name.startsWith('.') || (desktopRoot && entry.name !== 'electron'))
+            continue
           walk(full)
         } else if (SOURCE_FILE.test(entry.name)) {
+          if (
+            pkg === 'desktop' &&
+            (/\.(?:test|d)\./u.test(entry.name) || (desktopRoot && entry.name.startsWith('electron-builder.')))
+          )
+            continue
           files.push(repoRel(root, full))
         }
       }
     }
-    walk(src)
+    if (existsSync(src) && statSync(src).isDirectory()) walk(src)
+    if (pkg === 'desktop') walk(join(packagesDir, pkg), true)
   }
   return files.sort()
 }
@@ -453,6 +459,10 @@ export function runSelfTest() {
     write('packages/a/tsdown.config.ts', "import { t } from '../b/src/tool.ts'\n")
     write('packages/a/scripts/tool.mjs', "import { t } from '../../b/src/tool.ts'\n")
     write('packages/a/dist/bundle.mjs', "import { b } from '../../b/src/internal.ts'\n")
+    write('packages/desktop/electron/nested/preload.cts', "import '../../../b/src/internal.ts'\n")
+    write('packages/desktop/host.ts', "export * from '../b/src/internal.ts'\n")
+    write('packages/desktop/ignored.test.ts', "import '../b/src/internal.ts'\n")
+    write('packages/desktop/electron-builder.base.cjs', "require('../b/src/internal.ts')\n")
     write('packages/b/src/internal.ts', 'export const b = 1\n')
     write('vendor/p/src/z.ts', "import { q } from '../../q/src/q.ts'\nexport const v = 1\n")
 
@@ -465,6 +475,12 @@ export function runSelfTest() {
           text: readFileSync(join(fixture, file), 'utf8'),
         }))
     const registeredKey = vendorAllowanceKey('packages/a/src/vendor-registered.ts', 'vendor/p/src/z.ts')
+
+    check('desktop flat and nested imports cannot bypass A', () => {
+      const sources = fixtureSources().filter(source => source.packageDir === 'packages/desktop')
+      const { violations } = boundaryAVerdict({ sources, vendorAllowances: new Set() })
+      assert(sources.length === 2 && violations.length === 2, JSON.stringify(violations))
+    })
 
     check('A control: cross-package relative import is a violation', () => {
       const verdict = boundaryAVerdict({

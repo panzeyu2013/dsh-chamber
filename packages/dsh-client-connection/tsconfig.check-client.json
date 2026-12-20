@@ -1,5 +1,6 @@
 {
   "extends": "./tsconfig.check-base.json",
+  "include": ["test/**/*.ts"],
   "files": [
     "src/api-path.ts",
     "src/client/api.ts",

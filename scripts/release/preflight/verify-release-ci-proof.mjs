@@ -82,6 +82,7 @@ const NON_GATE_STEPS = {
   'test-windows-pack': [
     'Assert lockfile not rewritten',
     'Windows packaging rehearsal',
+    'Windows bundled shortcut protocol (no skips)',
     'Windows Electron compiled artifacts smoke (control-plane boot + preload surface)',
     'Verify packaged Windows app rehearsal',
     'Windows packaged runtime smoke',

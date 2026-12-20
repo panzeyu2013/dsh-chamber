@@ -841,3 +841,25 @@ test('forward navigation list is bounded by the 1.5s Swift budget and fails clos
   assert.match(browserGuests, /if \(listed === null \|\| !listed\.ok\) return this\.refuse\(BROWSER_GUEST_FAILURES\.forwardUnresolved\)/)
   assert.match(browserGuests, /catch \{\s*return this\.refuse\(BROWSER_GUEST_FAILURES\.forwardUnresolved\)\s*\}/)
 })
+
+test('the active browser guest consumes the shared refresh and close sequence once per matched command', () => {
+  const steps: { active: boolean; focused: boolean; code: string; primary: boolean; shift: boolean; consume: boolean }[] =
+    JSON.parse(readFileSync(new URL('../fixtures/guest-keyboard.json', import.meta.url), 'utf8'))
+  const bindings = ['KeyR', 'KeyW'].map(code => ({ code, primary: true, shift: false, alt: false, control: false }))
+  const keyboard = new BrowserGuestKeyboard()
+  const delivered: string[] = []
+  for (const step of steps) {
+    const input = {
+      type: 'keyDown', key: step.code.slice(-1), code: step.code, isComposing: false, isAutoRepeat: false,
+      control: step.primary, meta: false, alt: false, shift: step.shift,
+    }
+    const result = keyboard.consume(step.active ? 'current' : null, step.focused, input, bindings)
+    assert.equal(result !== undefined, step.consume, JSON.stringify(step))
+    if (result !== undefined) {
+      assert.equal(result.tabId, 'current')
+      assert.deepEqual(result.modifiers, ['control'])
+      delivered.push(result.code)
+    }
+  }
+  assert.deepEqual(delivered, ['KeyR', 'KeyW'])
+})

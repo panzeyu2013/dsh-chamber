@@ -191,6 +191,7 @@ Windows Electron 腿现行（[design 23](../design/desktop/23-windows-support.md
 | 工作 | 触发与退出条件 |
 |---|---|
 | 设置页运行时分支 | Gateway 与本地渲染体仍分开。下次修改版本管理时，先对照本地订阅、gateway 轮询和 recovery 状态，再评估共享渲染。确认动作、失败提示和恢复相位等价。 [当前入口](../../packages/dsh-chamber-client-ui-settings-bridge/src/client/DshRuntimeSection.tsx) |
+| 补丁回归与 CI 基线 | 下次升级聊天或会话补丁时固定交互重放样例。评估拆分与 CI 调整前，按[第四阶段](../checklists/engineering-quality.md#四长期维护与回归基线)采集可比较的运行数据。以用户可见行为等价和同负载复测为出口。 |
 | 文件预算 | 有新模块需纳入棘轮时评估自动发现，逐包判断 `ceiling` 或锁定行的归属。以文件预算报告和现有门为验收。 [登记表](../../scripts/gates/registry/file-budgets.json) |
 | App 编排 | 再次拆分 `retireSources` 与宿主 JSX 时，先裁决单一运行时容器能否缩小依赖面。以来源退役、换代与可见交付的行为等价为出口。 [现行编排入口](../../packages/renderer/src/App.tsx) |
 | Roster 快照 | 需要在一份响应内交付健康、来源和代际时，评估把现有顺序受保护的两次读改为一个通道。按 Swift 通道白名单规则登记，并验证 partial 和旧代响应的行为。 [Swift 通道范围](./electron-frozen.md) |

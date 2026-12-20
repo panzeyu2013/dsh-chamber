@@ -11,16 +11,8 @@ import { loadRegistry, verifierForks } from '../../upstream/registry/registry.mj
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url))
 const CONFIG = 'scripts/dev/quality/'
+const normalized = path => path.replaceAll('\\', '/')
 const browser = 'packages/dsh-chamber-client-ui-browser'
-const excluded = new Set([
-  'packages/desktop/updater.ts',
-  'packages/desktop/win-acl.ts',
-  'packages/desktop/remote-forward-windows.ts',
-  'packages/dsh-runtime/src/windows-process.ts',
-  'scripts/dev/bootstrap/ensure-electron.mjs',
-  'scripts/gates/checks/verify-electron-artifacts.mjs',
-])
-
 export function ownedFiles(root = ROOT, registry = loadRegistry()) {
   const forks = new Map(verifierForks(registry).map(fork => [fork.rel, fork]))
   const upstreamBrowser = join(root, 'vendor/harness-checkout/packages/client/ui-sidebar-browser')
@@ -35,10 +27,12 @@ export function ownedFiles(root = ROOT, registry = loadRegistry()) {
     'macos/Tests',
   ]
   const isOwned = file => {
-    const path = relative(root, file)
-    if (excluded.has(path) || /\.(?:d|generated|test)\./u.test(path)) return false
+    const path = normalized(relative(root, file))
+    if (/\.(?:d|generated|test)\./u.test(path)) return false
     if (path.startsWith('macos/')) return path.endsWith('.swift')
-    if (!/\.(?:tsx?|mjs)$/u.test(path)) return false
+    if (!/\.(?:tsx?|cts|mjs)$/u.test(path)) return false
+    if (/^packages\/desktop\/electron\//u.test(path)) return true
+    if (/^packages\/(?:desktop|renderer)\/scripts\//u.test(path)) return true
     if (path.startsWith('scripts/')) return true
     if (/^packages\/desktop\/[^/]+$/u.test(path)) return true
     const match = /^(packages\/[^/]+)\/(src\/.+)$/u.exec(path)
@@ -54,14 +48,16 @@ export function ownedFiles(root = ROOT, registry = loadRegistry()) {
       fork.ownPrefix.some(prefix => local === prefix || (prefix.endsWith('/') && local.startsWith(prefix)))
     )
   }
-  const extraIgnored = ['generated', 'Generated', '.cache', 'electron', 'fixtures', 'test']
-  return roots.flatMap(dir => walkFiles(join(root, dir), isOwned, { extraIgnored })).map(file => relative(root, file))
+  const extraIgnored = ['generated', 'Generated', '.cache', 'fixtures', 'test']
+  return roots
+    .flatMap(dir => walkFiles(join(root, dir), isOwned, { extraIgnored }))
+    .map(file => normalized(relative(root, file)))
 }
 
 export function selectFiles(files, args, root = ROOT) {
   const targets = args.map(arg => {
     if (!arg || arg.startsWith('-')) throw new Error('只接受仓库内文件或目录路径：' + arg)
-    return relative(root, resolve(root, arg))
+    return normalized(relative(root, resolve(root, arg)))
   })
   return files.filter(
     file => !targets.length || targets.some(target => !target || file === target || file.startsWith(target + '/')),
@@ -77,6 +73,21 @@ function run(command, args) {
   })
 }
 
+function* inputBatches(inputs) {
+  let size = 0
+  let batch = []
+  for (const file of inputs) {
+    if (batch.length && size + file.length + 3 > 24_000) {
+      yield batch
+      size = 0
+      batch = []
+    }
+    batch.push(file)
+    size += file.length + 3
+  }
+  if (batch.length) yield batch
+}
+
 export function checkFiles(files, mode, execute = run, log = console.log) {
   const js = files.filter(file => !file.endsWith('.swift'))
   const swift = files.filter(file => file.endsWith('.swift'))
@@ -84,10 +95,15 @@ export function checkFiles(files, mode, execute = run, log = console.log) {
     [
       'lint',
       js,
-      'node_modules/.bin/oxlint',
-      ['--disable-nested-config', '-c', CONFIG + '.oxlintrc.json', '-f', 'unix'],
+      process.execPath,
+      ['node_modules/oxlint/bin/oxlint', '--disable-nested-config', '-c', CONFIG + '.oxlintrc.json', '-f', 'unix'],
     ],
-    ['format', js, 'node_modules/.bin/oxfmt', ['--list-different', '-c', CONFIG + '.oxfmtrc.json']],
+    [
+      'format',
+      js,
+      process.execPath,
+      ['node_modules/oxfmt/bin/oxfmt', '--list-different', '-c', CONFIG + '.oxfmtrc.json'],
+    ],
     [
       'swift',
       swift,
@@ -101,24 +117,31 @@ export function checkFiles(files, mode, execute = run, log = console.log) {
       log('[swift] 跳过可选检查，PATH 中需要支持 swift format 的工具链')
       continue
     }
-    const result = execute(command, [...args, ...inputs])
-    if (result.error) throw result.error
-    const lines = result.stdout.split(/\r?\n/u).filter(Boolean)
-    // Oxfmt uses exit 1 for differences and exit 2 for tool/config errors.
-    const differences =
-      name === 'format' &&
-      result.status === 1 &&
-      lines.length &&
-      !result.stderr.trim() &&
-      lines.every(line => inputs.includes(line))
-    if (result.status !== 0 && !differences) {
-      throw new Error(
-        command + ' 执行失败 (' + (result.signal ?? result.status) + ')\n' + result.stderr + result.stdout,
+    const details = []
+    // Keep the Windows process command line below its UTF-16 length limit.
+    // Launch the installed JS entrypoints directly, without a .cmd shell.
+    for (const batch of inputBatches(inputs)) {
+      const result = execute(command, [...args, ...batch])
+      if (result.error) throw result.error
+      const lines = result.stdout.split(/\r?\n/u).filter(Boolean)
+      // Oxfmt uses exit 1 for differences and exit 2 for tool/config errors.
+      const differences =
+        name === 'format' &&
+        result.status === 1 &&
+        lines.length &&
+        !result.stderr.trim() &&
+        lines.every(line => batch.includes(normalized(line)))
+      if (result.status !== 0 && !differences) {
+        throw new Error(
+          command + ' 执行失败 (' + (result.signal ?? result.status) + ')\n' + result.stderr + result.stdout,
+        )
+      }
+      details.push(
+        ...[...lines, ...result.stderr.split(/\r?\n/u).filter(Boolean)].filter(
+          line => name !== 'lint' || !/^\d+ problems?$/u.test(line),
+        ),
       )
     }
-    const details = [...lines, ...result.stderr.split(/\r?\n/u).filter(Boolean)].filter(
-      line => name !== 'lint' || !/^\d+ problems?$/u.test(line),
-    )
     const unit = name === 'format' ? '个格式差异文件' : '条提示'
     log(`[${name}] ${inputs.length} 个文件，${details.length} ${unit}`)
     for (const line of mode ? details : details.slice(0, 4)) log(line)

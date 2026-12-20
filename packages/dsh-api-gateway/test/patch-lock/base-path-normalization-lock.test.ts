@@ -22,7 +22,7 @@ const apiPathSource = readFileSync(new URL('../../../dsh-client-connection/src/a
 
 /** The private normalized field, read structurally. */
 const basePathOf = (value?: string): string =>
-  (new RemoteStreamMuxClient({ basePath: value }) as unknown as { basePath: string }).basePath
+  (new RemoteStreamMuxClient(value === undefined ? {} : { basePath: value }) as unknown as { basePath: string }).basePath
 
 test('both sides spell the same normalization rule', () => {
   // alpha.3: the fork constructor takes one options object, so the rule now

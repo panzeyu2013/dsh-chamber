@@ -49,6 +49,7 @@
       ]
     }
   },
+  "include": ["test/**/*.ts"],
   "files": [
     "src/client/index.ts",
     "src/client/journal-stream.ts",

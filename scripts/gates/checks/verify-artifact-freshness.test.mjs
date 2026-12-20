@@ -14,7 +14,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { canonRungs, compareGeneratedTree, hostPackageFreshnessArm, summarizeResults } from './verify-artifact-freshness.mjs'
+import { inspectPreloadArtifact, canonRungs, compareGeneratedTree, hostPackageFreshnessArm, summarizeResults } from './verify-artifact-freshness.mjs'
 import {
   ARTIFACT_FRESHNESS_REGISTRY,
   freshnessGuardIds,
@@ -177,4 +177,22 @@ test('G2 two-way lockstep: the freshness ids are exactly the ids the verifier em
   }
   assert.match(source, /artifactFreshnessSummary\(\)/, 'the gate must print the registry summary')
   assert.match(source, /freshnessGuardIds\(\)/, 'the gate must enforce the two-way lockstep itself')
+})
+
+test('preload distinguishes absent, stale, unverified and byte-identical artifacts without modifying dist', t => {
+  const root = mkdtempSync(join(tmpdir(), 'chamber-compare-preload-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const dist = join(root, 'preload.cjs')
+  const compiler = bytes => (_, args) => {
+    const dir = join(args.at(-1), 'electron')
+    mkdirSync(dir)
+    writeFileSync(join(dir, 'preload.cjs'), bytes)
+  }
+  assert.equal(inspectPreloadArtifact(dist).status, 'missing')
+  writeFileSync(dist, 'old')
+  assert.equal(inspectPreloadArtifact(dist, compiler('new')).status, 'stale')
+  assert.equal(inspectPreloadArtifact(dist, () => { throw new Error('failed') }).status, 'unverified')
+  assert.equal(inspectPreloadArtifact(dist, () => {}).status, 'unverified')
+  assert.equal(inspectPreloadArtifact(dist, compiler('old')).status, 'fresh')
+  assert.equal(readFileSync(dist, 'utf8'), 'old')
 })

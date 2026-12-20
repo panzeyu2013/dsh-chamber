@@ -31,7 +31,7 @@ import {
   windowsPortOwnedBy,
 } from '../../src/win-probes.ts'
 
-test('a second launch reuses the same state UUID while strict POSIX readers still reject synthetic modes', { skip: process.platform !== 'win32' }, t => {
+test('a second launch reuses the same state UUID while strict POSIX readers still reject synthetic modes', { skip: process.platform === 'win32' ? false : 'requires Windows' }, t => {
   const dir = mkdtempSync(join(tmpdir(), 'chamber-instance-id-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const first = ensureInstanceId(dir)
@@ -87,7 +87,7 @@ function alive(pid: number): boolean {
 
 test(
   'win32 lifecycle: CIM identity, netstat ownership, residual tree and taskkill tree kill',
-  { skip: process.platform !== 'win32' },
+  { skip: process.platform === 'win32' ? false : 'requires Windows' },
   async (t) => {
     const dir = mkdtempSync(join(tmpdir(), 'dsh-win-probe-'))
     const markerFile = join(dir, 'child.marker')

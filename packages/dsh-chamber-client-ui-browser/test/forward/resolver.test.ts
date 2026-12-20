@@ -234,3 +234,76 @@ test('D6 tail-dot: a local source still loads its normalized loopback directly',
     { kind: 'direct', url: 'http://localhost.:3000/a' })
   await resolver.dispose()
 })
+
+function deferred() {
+  let resolve!: () => void
+  const promise = new Promise<void>(done => { resolve = done })
+  return { resolve, promise }
+}
+
+test('closing a tab during attach discards its late target and releases only its own consumer', async () => {
+  const started = deferred()
+  const resume = deferred()
+  const { calls, bridge } = fakeBridge()
+  const request = bridge.request
+  const transport: BrowserForwardBridge = {
+    ...bridge,
+    async request(input) {
+      const result = request(input)
+      if (calls.request.length === 1) {
+        started.resolve()
+        await resume.promise
+      }
+      return result
+    },
+  }
+  const options = { source: DSH, sourceFingerprint: FINGERPRINT, bridge: transport }
+  const closing = createForwardFrameResolver(options)
+  const reopened = createForwardFrameResolver(options)
+  const page = target('http://localhost:8080/')
+  const pending = closing.resolve(page)
+  await started.promise
+  const queued = closing.resolve(target('https://example.org/'))
+  const closed = closing.dispose()
+  const current = await reopened.resolve(page)
+  assert.equal(current?.kind, 'forward')
+  assert.equal(calls.release.length, 0)
+  resume.resolve()
+  const [late, discarded] = await Promise.all([pending, queued, closed])
+  assert.equal(late, undefined, 'a closed tab cannot publish a late alias')
+  assert.equal(discarded, undefined)
+  const [old, live] = calls.request as Array<{ consumer: string }>
+  assert.notEqual(old.consumer, live.consumer)
+  const release = (consumer: string) => ({
+    sourceId: 'dsh-alpha', sourceFingerprint: FINGERPRINT, id: 'fwd-0123456789abcdef', consumer,
+  })
+  await closing.dispose()
+  assert.deepEqual(calls.release, [release(old.consumer)])
+  await reopened.dispose()
+  assert.deepEqual(calls.release, [release(old.consumer), release(live.consumer)])
+})
+
+test('closing while detaching a forwarded page also cancels the pending direct navigation', async () => {
+  const started = deferred()
+  const resume = deferred()
+  const { bridge, calls } = fakeBridge()
+  const resolver = createForwardFrameResolver({
+    source: DSH, sourceFingerprint: FINGERPRINT,
+    bridge: {
+      ...bridge,
+      async release(input) {
+        started.resolve()
+        await resume.promise
+        return bridge.release(input)
+      },
+    },
+  })
+  assert.equal((await resolver.resolve(target('http://localhost:8080/')))?.kind, 'forward')
+  const direct = resolver.resolve(target('https://example.org/'))
+  await started.promise
+  const closed = resolver.dispose()
+  resume.resolve()
+  assert.equal(await direct, undefined)
+  await closed
+  assert.equal(calls.release.length, 1)
+})

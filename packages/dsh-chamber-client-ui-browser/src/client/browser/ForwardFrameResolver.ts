@@ -174,13 +174,16 @@ export class ForwardFrameResolver implements BrowserTargetRefResolver {
       // A direct target ends any forwarded page in this pane: release its
       // consumer BEFORE the guest leaves the forwarded URL.
       if (this.controller.currentRecordId !== null) await this.controller.detachCurrent()
+      if (this.disposed) return undefined
       return { kind: 'direct', url: target.url }
     }
     if (this.options.bridge === null) return undefined
     const request = this.forwardRequest(target)
     if (request === undefined) return undefined
     const outcome = await this.controller.attach(request)
-    if (!outcome.ok) return undefined
+    // dispose() drains this chain before releasing the controller. A late
+    // claim still needs that release, but its URL must never reach a closed tab.
+    if (this.disposed || !outcome.ok) return undefined
     const record = outcome.record
     return {
       kind: 'forward',

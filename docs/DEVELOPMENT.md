@@ -46,7 +46,7 @@ pnpm run lint:swift macos/Sources
 
 汇总命令只显示前几条提示，单项命令列出全部结果。Oxlint 和 Oxfmt 由根工作区安装。Swift 格式检查优先调用 PATH 中的 `swift format`。Linux 还会查找 `/opt/swift/usr/bin/swift`。汇总时缺少支持该命令的工具链会跳过，单独调用则报错。格式差异和规则提示供人工复核，工具故障或没有匹配文件会返回非零状态。检查不会改写文件，也没有接入提交钩子或发布门禁。
 
-扫描范围包括自有客户端和服务源码、共享桌面模块、开发与验证脚本、Swift 源码和测试。路径参数只能缩小范围。上游镜像、补丁文件、生成物和归档入口不参与检查。 [范围选择](../scripts/dev/quality/check.mjs) · [编辑器约定](../.editorconfig)
+扫描范围包括自有客户端和服务源码、共享桌面模块、Windows Electron 入口与 preload、桌面与 renderer 构建脚本、开发与验证脚本、Swift 源码和测试。路径参数只能缩小范围。上游镜像、补丁文件、生成物和归档入口不参与检查。 [范围选择](../scripts/dev/quality/check.mjs) · [编辑器约定](../.editorconfig)
 
 ### 2.3 封装 dsh 运行时
 
@@ -111,6 +111,8 @@ pnpm --filter @dsh-chamber/desktop exec electron-builder --win --x64   # dry-run
 ## 5. CI 与发布
 
 提交前按改动面选验证。普通 CI 在 Linux 跑仓库门、包测试、类型检查与共享构建，在 macOS 跑 `test-macos`（Release XCTest、目录锁与桥接契约），在 Windows 跑 `test-windows`（win32 合约与 Electron 壳测试）与 `test-windows-pack`（NSIS 打包排练）；发布工作流执行原生 sidecar 装配、DMG 往返、Windows NSIS 构建（免签）、macOS 签名与公证和 feed 发布。日常模式的成员以验证门登记为准。 [提交前验证](../CONTRIBUTING.md#提交前验证) · [CI 工作流](../.github/workflows/ci.yml) · [验证门登记](../scripts/gates/registry/gate-surfaces.json)
+
+静态检查、CI 和发布验证都会核对测试文件是否接入清单。清单运行器用 `[test-evidence]` 汇总平台、返回汇总的文件数与计划文件数、通过、失败和跳过数。`[test-skip]` 逐文件列出跳过原因。Windows 打包作业在生成内置运行时后设置 `DSH_REQUIRE_SHORTCUTS=1` 并执行 `node packages/desktop/scripts/test.mjs --group shortcuts`，任一用例未通过即失败。两项桌面产物都缺失时，本地启动检查报告跳过，CI 报错。启动前先比对控制面输入摘要和 preload 重编译结果。 [工程质量四阶段复核](./checklists/engineering-quality.md)
 
 CI 并行执行 Linux 静态与类型检查、共享构建和四份包测试。包测试与远端状态验收按仓库相对路径分片，保证同一文件的验收可以复用包测试结果。CI 由 `test-linux-build` 单独构建 renderer，包测试分片跳过这一步。未分片的 `tests` 和 `full` 保留构建检查。复现单份 CI 用 `node scripts/gates/runners/run-checks.mjs tests --remote-state --shard 1/4`，完整本地门禁用 `pnpm run check:full`。衡量 CI 耗时时，分别记录各作业从开始到结束的时间，并按作业依赖取关键路径。 [运行器](../scripts/gates/runners/run-checks.mjs)
 

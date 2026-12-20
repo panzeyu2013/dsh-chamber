@@ -96,7 +96,7 @@ test('isolated entries and chunks use the upstream Realm and keep the style flag
         async expose() {},
         async execute(script: { url: string }) {
           loaded.push(script.url)
-          if (script.url === url) registration.load({ id, deps: ['./client.leaf.js'], factory: require => require('./client.leaf.js') })
+          if (script.url === url) registration.load({ id, deps: ['./client.leaf.js'], factory: require => require('./client.leaf.js') as Record<string, unknown> })
           else registration.load({ id, chunk: 'client.leaf.js', factory: () => ({ realm: 'iframe' }) })
         },
         async dispose() {},

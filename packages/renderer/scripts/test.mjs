@@ -290,6 +290,7 @@ export const GROUPS = {
   // view-runtime: 视图运行时 —— 视图过渡队列、切源揭示
   'view-runtime': [
     'test/view-runtime/view-transition.test.ts',
+    'test/view-runtime/settings-dropdown.test.mjs',
     'test/view-runtime/frame-coalescer.test.ts',
     'test/view-runtime/transcript-history-schedule.test.ts',
     { file: 'test/view-runtime/recovery-timing.test.mjs', nodeArgs: ['--import', '../../scripts/dev/test-loaders/test-dsh-web-register.mjs'] },

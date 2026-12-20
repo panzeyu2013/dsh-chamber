@@ -6,8 +6,8 @@
  * `scripts/gates/registry/gate-surfaces.json`：本地 static 模式、CI `test-linux-build`（先
  * `build:preload` + `build:control-plane`）与 Windows `test-windows-pack`（`build:desktop` 后）执行；
  * release validation 不构建这两份编译产物（release
- * build-windows 由 verify-windows-pack 校验打包产物），因此 release surface=false。两份产物都缺席时
- * loud SKIP（全新 checkout 正常）；任一存在即严格运行，半构建=红。Electron 仅保留 Windows
+ * build-windows 由 verify-windows-pack 校验打包产物），因此 release surface=false。本地两份都缺席时
+ * 报告跳过，CI 启动检查要求齐全。任一存在即比对，半构建、过期或无法比对均失败。Electron 仅保留 Windows
  * （2026-12：macOS 走 Swift 原生壳，Linux Electron 已移除）；本 gate 校验 compiled
  * control-plane + preload 两份 Electron 编译产物。
  *
@@ -49,9 +49,8 @@
  * locale assertion and its `DSH_CHAMBER_ELECTRON_APP` discovery are gone.
  *
  * Discipline: with BOTH artifacts absent the gate prints a loud `SKIP:` and
- * exits 0 (a fresh checkout has no build). When either artifact exists the
- * gate runs and any misbehaviour fails hard — a partial build is a failure,
- * never a skip.
+ * exits 0 on a local checkout. CI requires both artifacts. Partial, stale
+ * and unverifiable builds fail before booting any compiled code.
  *
  * Usage:
  *   node scripts/gates/checks/verify-electron-artifacts.mjs
@@ -67,6 +66,8 @@ import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { isCliEntry } from '../../lib/cli.mjs'
 import vm from 'node:vm'
+import { inspectControlPlane } from '../../../packages/desktop/scripts/pack-input-guards.mjs'
+import { inspectPreloadArtifact } from './verify-artifact-freshness.mjs'
 import { FACTORY_TO_NAMESPACE } from './verify-shim-payload-shape.mjs'
 
 export const DESKTOP_DIST_ENV = 'DSH_CHAMBER_DESKTOP_DIST'
@@ -100,14 +101,14 @@ export function resolveDesktopDist(env = process.env, cwd = process.cwd()) {
 
 /**
  * Decide whether the gate runs, skips loudly, or fails.
- * @param {{ controlPlaneEntry: string, controlPlaneExists: boolean, preloadEntry: string, preloadExists: boolean }} input - observed artifacts.
+ * @param {{ controlPlaneEntry: string, controlPlaneExists: boolean, preloadEntry: string, preloadExists: boolean, required?: boolean }} input - observed artifacts.
  * @returns {{ action: 'run' } | { action: 'skip', reason: string } | { action: 'fail', reason: string }} decision.
  */
-export function artifactDecision({ controlPlaneEntry, controlPlaneExists, preloadEntry, preloadExists }) {
+export function artifactDecision({ controlPlaneEntry, controlPlaneExists, preloadEntry, preloadExists, required = false }) {
   if (!controlPlaneExists && !preloadExists) {
     return {
-      action: 'skip',
-      reason: `compiled Electron artifacts absent (${controlPlaneEntry}, ${preloadEntry}) — run pnpm run build:desktop; the gate hard-fails when either exists`,
+      action: required ? 'fail' : 'skip',
+      reason: `compiled Electron artifacts absent (${controlPlaneEntry}, ${preloadEntry}) — run pnpm run build:desktop`,
     }
   }
   const missing = []
@@ -422,23 +423,36 @@ export function assertFrozenDesktopCarrier(carrier, { protocolVersion = DESKTOP_
 
 /**
  * Run the gate. Returns a verdict instead of exiting so tests can call it.
- * @param {{ desktopDist?: string, nodeBinary?: string, log?: Function }} [options] - inputs.
- * @returns {Promise<{ action: 'skip', reason: string } | { action: 'run', port: number, members: number, carrierMembers: number, health: unknown }>} verdict.
+ * @param {{ desktopDist?: string, nodeBinary?: string, log?: Function, required?: boolean }} [options] - inputs.
+ * @returns {Promise<{ action: 'skip' | 'fail', reason: string } | { action: 'run', port: number, members: number, carrierMembers: number, health: unknown }>} verdict.
  */
 export async function runElectronArtifactSmoke({
   desktopDist = resolveDesktopDist(),
   nodeBinary = process.execPath,
   log = console.log,
+  required = false,
 } = {}) {
   const controlPlaneEntry = join(desktopDist, 'control-plane', 'index.js')
   const preloadEntry = join(desktopDist, 'preload.cjs')
   const decision = artifactDecision({
+    required,
     controlPlaneEntry,
     controlPlaneExists: existsSync(controlPlaneEntry),
     preloadEntry,
     preloadExists: existsSync(preloadEntry),
   })
   if (decision.action !== 'run') return decision
+
+  const checks = [
+    inspectControlPlane({ dist: desktopDist }),
+    { id: 'dist/preload.cjs', ...inspectPreloadArtifact(preloadEntry) },
+  ]
+  for (const check of checks) log('electron-artifacts: ' + check.id + ' ' + check.status + ' — ' + check.detail)
+  const failed = checks.filter(check => check.status !== 'fresh')
+  if (failed.length > 0) {
+    return { action: 'fail', reason: failed.map(check =>
+      [check.id, check.status, check.detail, check.rebuild].filter(Boolean).join(' ')).join('\n') }
+  }
 
   const stateDir = mkdtempSync(join(tmpdir(), 'dsh-electron-artifacts-'))
   try {
@@ -490,7 +504,7 @@ async function main() {
   const desktopDist = resolveDesktopDist()
   let verdict
   try {
-    verdict = await runElectronArtifactSmoke({ desktopDist })
+    verdict = await runElectronArtifactSmoke({ desktopDist, required: Boolean(process.env.CI) && process.env.CI !== 'false' })
   } catch (error) {
     console.error('electron compiled-artifact smoke: FAILED — ' + (error instanceof Error ? error.message : String(error)))
     return 1

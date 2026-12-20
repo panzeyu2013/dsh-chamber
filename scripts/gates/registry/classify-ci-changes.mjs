@@ -8,7 +8,7 @@
  * action pins, upstream-touchpoint registry, release-workflow policy, the tooling
  * unit tests, the i18n pair gate) are NOT classified: they run on every event,
  * so a prose-only change still gets CI evidence for its docs. The markdown-link,
- * test-wiring, design-token and dead-export gates remain local-only
+ * design-token and dead-export gates remain local-only
  * (surfaces.ci=false in gate-surfaces.json); run check:static locally for those.
  *
  * Direction of the decision is deliberate: the allowlist below names what is

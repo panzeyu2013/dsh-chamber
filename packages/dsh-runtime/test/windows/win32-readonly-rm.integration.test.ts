@@ -25,7 +25,7 @@ import { join } from 'node:path'
 
 test(
   'win32: fs.rm force removes a read-only-marked tree (eviction decision gate)',
-  { skip: process.platform !== 'win32' },
+  { skip: process.platform === 'win32' ? false : 'requires Windows' },
   () => {
     const root = mkdtempSync(join(tmpdir(), 'dsh-ro-rm-'))
     const nested = join(root, 'nested')

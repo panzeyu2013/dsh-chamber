@@ -29,7 +29,7 @@ test('a plain Error carrying the code is a retryable carrier loss (domain ended(
 })
 
 test('a Host RemoteError carrying the same code is terminal, never a carrier loss', () => {
-  const host = new RemoteError('gateway/carrier-lost' as never, 'host reused the carrier code', {})
+  const host = Reflect.construct(RemoteError, ['gateway/carrier-lost', 'host reused the carrier code', {}])
   assert.equal(isRemoteStreamCarrierFailure(host), false)
 })
 

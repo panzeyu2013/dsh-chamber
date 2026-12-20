@@ -12,7 +12,7 @@
 | upstream upgrade | 升级 dsh pin 或维护上游触点 | [升级流程](./upgrade/dsh-upgrade-checklist.md) · [触点登记](./upgrade/upstream-touchpoints.md) · [双线 pin 对齐](./upgrade/pin-alignment-checklist.md) | 触点、锚点、pin 和回归验证通过，仍开放的问题归所属设计或 TODO |
 | acceptance | UI、桥或远程行为变化 | [原生 GUI](./acceptance/gui-acceptance-checklist.md) · [远程浏览器](./acceptance/remote-browser-acceptance.md) · [会话事实](./acceptance/session-authority-calibration.md) · [渲染与功耗](./acceptance/render-perf-acceptance.md) | 自动与人工证据可复核，记录未覆盖的工况 |
 | ops | 部署、回滚或故障处置 | [Gateway](../deploy/deploy-gateway.md) · [远程 dsh](../deploy/remote-dsh-instance.md) | 健康检查通过或按指引回滚 |
-| maintenance | 发版或季度复核 | [文档地图](../INDEX.md) · [设计索引](../design/INDEX.md) · 本页 | 现行契约、清单入口和归档状态对齐 |
+| maintenance | 发版或季度复核 | [文档地图](../INDEX.md) · [设计索引](../design/INDEX.md) · [工程质量四阶段复核](./engineering-quality.md) | 现行契约、清单入口和归档状态对齐 |
 
 ## 文件头部契约
 

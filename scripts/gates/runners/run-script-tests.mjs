@@ -134,6 +134,7 @@ export const GROUPS = {
     'scripts/release/preflight/release-workflow-policy.test.mjs',
     'scripts/release/preflight/release-artifacts.test.mjs',
     'scripts/release/feed/merge-native-feed.test.mjs',
+    'scripts/release/feed/publish-native-feed.test.mjs',
     'scripts/release/preflight/packaging-manifest-lockstep.test.mjs',
     'scripts/release/notices/primary-runtime-notices.test.mjs',
     'scripts/release/preflight/verify-pin-alignment.test.mjs',

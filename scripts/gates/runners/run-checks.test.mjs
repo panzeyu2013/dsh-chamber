@@ -962,6 +962,9 @@ test('runElectronArtifactSmoke returns skip for an empty dist and fail for a par
   try {
     const skipped = await runElectronArtifactSmoke({ desktopDist: empty, log: () => {} })
     assert.equal(skipped.action, 'skip')
+    const required = await runElectronArtifactSmoke({ desktopDist: empty, log: () => {}, required: true })
+    assert.equal(required.action, 'fail', 'the dedicated CI smoke requires both outputs')
+    assert.match(required.reason, /compiled Electron artifacts absent/)
     writeFileSync(join(partial, 'preload.cjs'), '"use strict";\n')
     const failed = await runElectronArtifactSmoke({ desktopDist: partial, log: () => {} })
     assert.equal(failed.action, 'fail', 'a partial build must never fall through to a run')
@@ -1095,13 +1098,9 @@ test('the dshDesktop carrier assertion fails closed on absence/protocol/member d
 test('the REAL compiled Electron artifacts execute when present (loud skip otherwise) (G4)', async (t) => {
   const controlPlaneEntry = join(DEFAULT_DESKTOP_DIST, 'control-plane', 'index.js')
   const preloadEntry = join(DEFAULT_DESKTOP_DIST, 'preload.cjs')
-  if (!existsSync(controlPlaneEntry) || !existsSync(preloadEntry)) {
-    // Fresh checkout has no compiled artifacts: the registered packaging.electron-artifacts
-    // gate loudly SKIPs in the same situation; this case stays a real execution check
-    // whenever build:preload + build:control-plane have produced the artifacts.
-    t.diagnostic('SKIP: Electron compiled-artifact smoke — artifacts absent under ' + DEFAULT_DESKTOP_DIST
-      + ' (packaging.electron-artifacts skips loudly until build:preload + build:control-plane)')
-    return
+  if (!existsSync(controlPlaneEntry) && !existsSync(preloadEntry)) {
+    // The script unit-test job has no build. Dedicated CI smoke jobs require both.
+    return t.skip('requires build:preload and build:control-plane under ' + DEFAULT_DESKTOP_DIST)
   }
   const verdict = await runElectronArtifactSmoke({ desktopDist: DEFAULT_DESKTOP_DIST })
   assert.equal(verdict.action, 'run')

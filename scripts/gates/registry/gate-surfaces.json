@@ -77,21 +77,6 @@
       }
     },
     {
-      "id": "quality.test-wiring",
-      "title": "Every test file is reachable from a running script",
-      "command": "verify:test-wiring",
-      "modes": [
-        "static"
-      ],
-      "tier": "quality",
-      "surfaces": {
-        "local": true,
-        "ci": false,
-        "release": false
-      },
-      "reason": "local-only by decision (2026-11-07): metadata/house-style gate; CI keeps only the documentation-pair gate (policy.i18n), it runs on every push including prose-only changes."
-    },
-    {
       "id": "payload.shim",
       "title": "Preload shim payload shape",
       "command": "verify:shim-payload",
@@ -427,6 +412,26 @@
         "releaseJob": "validation",
         "order": "post"
       }
+    },
+    {
+      "id": "quality.test-wiring",
+      "title": "Every test file is reachable from a running script",
+      "command": "verify:test-wiring",
+      "modes": [
+        "static"
+      ],
+      "tier": "quality",
+      "surfaces": {
+        "local": true,
+        "ci": true,
+        "release": true
+      },
+      "workflow": {
+        "ciJob": "test-linux-checks",
+        "releaseJob": "validation",
+        "order": "post"
+      },
+      "proof": true
     },
     {
       "id": "test.scripts",
@@ -1052,7 +1057,7 @@
         "ci": true,
         "release": false
       },
-      "reason": "Windows Electron is active (design 23): the compiled-artifact smoke runs on the push path on both the generic Linux build leg (ci.yml test-linux-build after build:preload + build:control-plane) and the Windows packaging leg (test-windows-pack after build:desktop), and locally; release validation does not build these artifacts (the release build-windows leg verifies its own package with verify-windows-pack), so the release surface is omitted. It loudly SKIPs when both compiled artifacts are absent and fails hard on a partial build.",
+      "reason": "Windows Electron is active (design 23): the compiled-artifact smoke runs on the push path on both the generic Linux build leg (ci.yml test-linux-build after build:preload + build:control-plane) and the Windows packaging leg (test-windows-pack after build:desktop), and locally; release validation does not build these artifacts (the release build-windows leg verifies its own package with verify-windows-pack), so the release surface is omitted. The CLI requires both artifacts on CI. Local checks skip an entirely absent build. Partial, stale or unverifiable builds fail before startup.",
       "coveredBy": "ci.yml test-linux-build and test-windows-pack: Electron compiled artifacts smoke (control-plane boot + preload surface)"
     }
   ]

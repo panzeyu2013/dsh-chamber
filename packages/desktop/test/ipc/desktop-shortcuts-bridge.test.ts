@@ -37,7 +37,7 @@ import type {
 const vendorTree = fileURLToPath(new URL('../../vendor/dsh', import.meta.url))
 
 /**
- * 运行树物化探针：CI 的 test 腿与 checkout-only 环境不跑 bundle:dsh，故真协议行为锁在
+ * 运行树物化探针：普通分片与 checkout-only 环境不跑 bundle:dsh，打包后单独要求零跳过，故真协议行为锁在
  * 缺树时按仓库惯例**响亮跳过**（本地物化树仍全跑；跳过原因带修复命令）。
  */
 const vendorTreeReady = existsSync(join(vendorTree, 'node_modules', '@deepseek-ai', 'dsh-client-shortcuts', 'package.json'))
@@ -189,6 +189,30 @@ treeTest('③ 两键 chord：第二键命中 pair 时按排序 code/secondCode �
   assert.equal(second.input.code, 'KeyK')
   assert.equal(second.input.secondCode, 'KeyO')
   assert.equal(second.preventDefault, true)
+})
+
+treeTest('Windows Dead key protects the next composed character even after keyUp', async () => {
+  const { bridge } = await makeBridge('windows')
+  await bridge.get([{ id: 'page.refresh', defaults: { 'desktop:windows': { code: 'KeyE', modifiers: [] } } }])
+  const quote = { code: 'Quote', key: 'Dead' }
+  bridge.handleKeyEvent(keyEvent(quote))
+  bridge.handleKeyEvent(keyEvent({ ...quote, type: 'keyUp', key: "'" }))
+  const composed = bridge.handleKeyEvent(keyEvent({ code: 'KeyE', key: 'é' }))
+  assert.equal(composed.input, null)
+  assert.equal(composed.preventDefault, false)
+  bridge.handleKeyEvent(keyEvent({ code: 'KeyE', key: 'é', type: 'keyUp' }))
+  assert.ok(bridge.handleKeyEvent(keyEvent({ code: 'KeyE', key: 'e' })).input, 'a new press still works')
+})
+
+treeTest('Windows chord consumes its first key once until it is pressed again', async () => {
+  const { bridge } = await makeBridge('windows')
+  await bridge.get([{ id: 'page.refresh', defaults: { 'desktop:windows': { code: 'KeyA', secondCode: 'KeyJ', modifiers: [] } } }])
+  const press = (key: string, type: 'keyDown' | 'keyUp' = 'keyDown') =>
+    bridge.handleKeyEvent(keyEvent({ code: 'Key' + key.toUpperCase(), key, type })).input !== null
+  assert.deepEqual([press('a'), press('j'), press('j', 'keyUp'), press('j')], [false, true, false, false])
+  press('j', 'keyUp')
+  press('a', 'keyUp')
+  assert.deepEqual([press('a'), press('j')], [false, true])
 })
 
 treeTest('④ edit() 落盘并换代；旧 revision 下的命中在新目录中失效', async () => {

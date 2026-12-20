@@ -107,6 +107,7 @@ async function main() {
   let apply = parallel
   const loaded = new Set()
   const compilers = new Set()
+  let checkFailed = false
   try {
     const patchedCompiler = new API({
       cwd: root,
@@ -171,15 +172,28 @@ async function main() {
       + transformed.sourceCount + ' source files, '
       + transformed.diagnostics.length + ' matched baseline diagnostics, no new errors')
     return true
+  } catch (error) {
+    checkFailed = true
+    throw error
   } finally {
-    try {
-      const closed = await Promise.allSettled([...compilers].map(compiler => compiler.close()))
-      const failed = closed.find(result => result.status === 'rejected')
-      if (failed !== undefined) throw failed.reason
-    } finally {
-      rmSync(work, { recursive: true, force: true })
-    }
+    await cleanUpCompilers(compilers, work, checkFailed)
   }
+}
+
+async function cleanUpCompilers(compilers, work, checkFailed) {
+  const closed = await Promise.allSettled([...compilers].map(async compiler => compiler.close()))
+  const failures = closed.filter(result => result.status === 'rejected').map(result => result.reason)
+  try {
+    rmSync(work, { recursive: true, force: true })
+  } catch (error) {
+    failures.push(error)
+  }
+  if (failures.length === 0) return
+  if (checkFailed) {
+    console.error('vendor types: cleanup also failed', failures)
+    return
+  }
+  throw new AggregateError(failures, 'vendor type cleanup failed: ' + failures.join(', '))
 }
 
 if (import.meta.main) {

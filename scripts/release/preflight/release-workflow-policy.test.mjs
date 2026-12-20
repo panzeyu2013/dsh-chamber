@@ -565,11 +565,6 @@ test('release workflow policy: commit-bound, published-immutable, beta-isolated,
     '主动放弃必须是 loud 警告（绝不静默）')
   assert.ok(appcastStep.includes('::warning::$UNACCOUNTED_COUNT 个基线因 delta 生成失败走整包'),
     'delta 生成失败也必须 loud 警告（与主动放弃分开报）')
-  // 滚动 release 是公开面，重跑不许静默换字节——同名 beta zip 必须字节一致才允许
-  // 覆盖（否则已发布 feed 的签名指向的字节变了，客户端先验签失败）。
-  assert.ok(uploadStep.includes('REPUBLISH_ASSETS=') && uploadStep.includes('cmp -s "/tmp/republish-check/')
-    && uploadStep.includes('::error::滚动 release 上已有同名 beta zip 但字节不同'),
-    'beta 重跑必须先证明同名 zip 字节一致（或提示提升 beta 号），不许静默 clobber')
 
   // draft 上的 appcast 必须在 zip/delta 之后上传（「归档先于 feed」在
   // draft 面同样成立，不依赖「draft 不可见」的间接论证）。
@@ -620,10 +615,6 @@ test('release workflow policy: commit-bound, published-immutable, beta-isolated,
   // 验不过」的签名——验签必须真的用 Ed25519 公钥验归档字节，且公钥必须进到验签步。
   assert.equal(appcastStep.split('--signatures-dir "$STAGE_DIR" --public-key "$SPARKLE_PUBLIC_ED_KEY"').length - 1, 1,
     'the common final-feed verification must check the actual ZIP and delta bytes')
-  assert.ok(uploadStep.includes('--signatures-dir /tmp/appcast-in-stable --public-key "$SPARKLE_PUBLIC_ED_KEY"'),
-    'stable 刷新后的滚动 feed 验签必须真验（本版本 zip/delta 就在 /tmp/appcast-in-stable）')
-  assert.ok(uploadStep.includes('SPARKLE_PUBLIC_ED_KEY: ${{ secrets.SPARKLE_PUBLIC_ED_KEY }}'),
-    'upload 步必须注入公钥，否则刷新验签没有验签依据')
 
   // tarball 版本必须与 SwiftPM pin 锁步（否则升 Sparkle 时 URL/哈希会悄悄对不上）。
   const sparklePin = /releases\/download\/([0-9.]+)\/Sparkle-\1\.tar\.xz/.exec(appcastStep)
@@ -674,8 +665,6 @@ test('release workflow policy: commit-bound, published-immutable, beta-isolated,
   // 看不到 beta 条目被丢掉这类静默退化。
   assert.equal(appcastStep.split('xmllint --noout').length - 1, 2,
     '生成 feed 与合并 feed 都必须过 xmllint --noout（非良构 feed 会让 Sparkle 拒绝整个通道）')
-  assert.ok(uploadStep.includes('xmllint --noout /tmp/appcast-stable-refresh-out/appcast-swift-beta.xml'),
-    '刷新后的滚动 feed 同样要过良构校验')
   assert.ok(appcastStep.includes('FRESH_ITEMS=') && appcastStep.includes('MERGED_ITEMS=')
     && appcastStep.includes('::error::合并后条目数减少'),
     '合并必须只增不减：beta 条目丢失必须 FAIL')
@@ -685,10 +674,6 @@ test('release workflow policy: commit-bound, published-immutable, beta-isolated,
     && appcastStep.includes('::error::读取滚动 beta feed 失败（非 404/缺资产）')
     && appcastStep.includes('/tmp/rolling-feed.err'),
     'beta 腿的两处 feed 读取必须保留 stderr 并区分 404/缺资产 与真实错误')
-  assert.ok(uploadStep.includes('::error::探测 beta 滚动通道失败（非 404）')
-    && uploadStep.includes('ROLLING_PROBE_ERR')
-    && uploadStep.includes('releases/tags/${ROLLING_TAG}'),
-    'stable 刷新必须把「滚动通道不存在（404）」与「探测失败（网络/鉴权）」分开，后者 fail-closed')
   assert.match(appcastStep, /\[\[ "\$CHANNEL" == "stable" \]\] && VERIFY_ARGS\+=\(--single-item\)/,
     'stable feed 必须恰好 1 个条目（历史条目会引用 releases/latest 上的死链）')
   // 变异测试暴露的死 flag 面：只钉 += 赋值不够，必须钉「调用点真的展开数组」与 guard 表达式，
@@ -762,8 +747,6 @@ test('release workflow policy: commit-bound, published-immutable, beta-isolated,
     'the appcast must be written to an explicit channel-named .xml file path (-o takes a filename)')
   assert.doesNotMatch(appcastStep, /-o \/tmp\/appcast-out /,
     'passing a directory to -o fails at runtime (Sparkle expects a file path)')
-  assert.ok(uploadStep.includes('-o /tmp/appcast-stable-refresh-out/appcast-swift-beta.xml'),
-    'the stable refresh must write the merged rolling feed under its exact asset name')
   assert.match(
     swiftBuild,
     /if \[\[ "\$VERSION" == \*-\* \]\]; then\n\s+SPARKLE_FEED="\$SPARKLE_FEED_BETA"\n\s+else\n\s+SPARKLE_FEED="\$SPARKLE_FEED_STABLE"\n\s+fi/,
@@ -774,106 +757,24 @@ test('release workflow policy: commit-bound, published-immutable, beta-isolated,
     appcastStep.includes('APPCAST="appcast-swift-beta.xml"') && appcastStep.includes('APPCAST="appcast-swift.xml"'),
     'the appcast output name must be channel-selected to match the injected feed')
 
-  // Rolling publish happens in the POST-verify upload step: archives first, then the appcast
-  // that references them. The probe/create-if-absent guard keeps the same rule (prerelease → never
-  // releases/latest); the stable branch never publishes its own appcast there — only the
-  // refresh writes to the rolling release, and it does so after the archives.
-  assert.match(appcastStep, /ROLLING_TAG=""/,
-    'the stable branch must not touch the rolling release (only beta republishes it)')
-  assert.doesNotMatch(appcastStep, /gh release upload "\$ROLLING_TAG"/,
-    'S-36: the public rolling publish must not run before the fail-closed verify step')
-  assert.match(verifyStep, /spctl --assess --type execute --verbose=4 "\$ZIP_APP"/,
-    'the fail-closed executable assessment must be part of the step that precedes the rolling publish')
-  assert.ok(appcastIndex < verifyIndex && verifyIndex < uploadIndex,
-    'order must be generate/sign → verify uploaded blobs → rolling publish + draft upload')
-  assert.match(uploadStep, /if \[\[ "\$VERSION" == \*-\* \]\]; then/,
-    'only a beta release republishes the rolling channel')
-  assert.match(uploadStep, /ROLLING_TAG="\$\{SPARKLE_BETA_ROLLING_TAG\}"/,
-    'the beta upload step must select the rolling tag from the job env')
-  assert.match(uploadStep, /gh release view "\$ROLLING_TAG" --repo "\$GITHUB_REPOSITORY"/,
-    'the rolling release must be probed before creating it')
-  assert.match(uploadStep, /gh release create "\$ROLLING_TAG"/,
-    'the rolling release/tag must be created when absent')
-  assert.ok(
-    uploadStep.indexOf('gh release view "$ROLLING_TAG"') < uploadStep.indexOf('gh release create "$ROLLING_TAG"'),
-    'the create must be guarded by the existence probe')
-  assert.match(uploadStep, /--prerelease/,
-    'the rolling release must be a prerelease so releases/latest stays on stable')
-  assert.ok(uploadStep.includes('STAGED_ZIP="/tmp/appcast-in-beta/$(basename "${BASE}.zip")"'),
-    'the appcast-referenced beta zip must be located by its exact basename in the beta staging dir')
-  assert.ok(uploadStep.includes('gh release upload "$ROLLING_TAG" "$STAGED_ZIP" --clobber'),
-    'the current beta zip must be published to the rolling release (it is the beta enclosure)')
-  assert.ok(uploadStep.includes('for ARCHIVE in /tmp/appcast-in-beta/*.delta; do'),
-    'delta archives the appcast references must be published to the rolling release (S-36)')
-  assert.ok(
-    uploadStep.indexOf('gh release upload "$ROLLING_TAG" "$STAGED_ZIP" --clobber')
-    < uploadStep.indexOf('gh release upload "$ROLLING_TAG" "$BETA_APPCAST" --clobber'),
-    'archives must be published BEFORE the appcast that references them')
-  assert.ok(
-    uploadStep.indexOf('for ARCHIVE in /tmp/appcast-in-beta/*.delta; do')
-    < uploadStep.indexOf('gh release upload "$ROLLING_TAG" "$BETA_APPCAST" --clobber'),
-    'delta 归档必须先于引用它的 appcast 上传（S-36：delta enclosure 不留 404）')
-  assert.ok(!uploadStep.includes('/tmp/appcast-in/'),
-    '旧的两通道共用收件目录必须彻底消失（历史 beta zip 已在滚动 release 上，不重复上传）')
-  assert.match(uploadStep, /::error::appcast 引用的 beta zip 不在收件目录/,
-    'an appcast whose staged zip vanished must fail closed, never publish a 404 enclosure')
-  // Key gate, both arms in the UPLOAD step too: the keyless repo keeps the loud
-  // skip, but a CONFIGURED private key with a missing appcast must never be silently skipped.
-  assert.match(uploadStep, /::warning::beta appcast 缺失（SPARKLE_PRIVATE_KEY 未配置）/,
-    'a missing SPARKLE_PRIVATE_KEY stays a loud skip (release still ships)')
-  assert.match(uploadStep, /::error::SPARKLE_PRIVATE_KEY 已配置但 \$BETA_APPCAST 缺失/,
-    'a configured key with no beta appcast must fail closed, never skip the rolling publish')
-
-  // A FINAL release also refreshes the rolling beta appcast, so a beta client discovers
-  // the final version even when the final ships after the last beta (the native analog of
-  // Electron's latest.yml fallback). stable 与 beta 的收件目录/feed 分开，刷新用
-  // 「已发布滚动 feed 的 beta 条目 + 本次 stable final 条目」合并（不重跑 generate_appcast：
-  // 两通道归档同目录 + -o 会 multiple appcasts found）。刷新 gated on 滚动 release 存在且本次
-  // stable appcast 已生成；stable appcast 本身绝不被改写。
-  assert.ok(uploadStep.includes('STABLE_APPCAST="macos/release/appcast-swift.xml"'),
-    'the stable branch must gate the rolling refresh on the generated stable appcast')
-  assert.match(uploadStep, /::warning::stable appcast 缺失（SPARKLE_PRIVATE_KEY 未配置）/,
-    'a missing stable appcast (no private key) must skip the refresh loudly, never red the release')
-  assert.match(uploadStep, /::error::SPARKLE_PRIVATE_KEY 已配置但 \$STABLE_APPCAST 缺失/,
-    'a configured key with no stable appcast must fail closed, never skip the refresh silently')
-  assert.ok(uploadStep.includes('node scripts/release/feed/merge-native-feed.mjs'),
-    'the refresh must merge the published rolling feed with the new stable final item')
-  assert.ok(uploadStep.includes('gh release download "$ROLLING_TAG" --repo "$GITHUB_REPOSITORY"')
-    && uploadStep.includes("--pattern 'appcast-swift-beta.xml' --dir /tmp/rolling-feed --clobber"),
-    'the refresh must read the published rolling feed (beta items are its only source)')
-  assert.match(uploadStep, /::warning::滚动通道存在但缺少 appcast-swift-beta\.xml——本次跳过 beta 通道刷新/,
-    'G42：滚动 release 在却缺 feed = beta 通道损坏——loud 跳过刷新（beta 客户端在下一个 beta 合并时看到 final），绝不用它阻塞正式发布')
-  assert.match(uploadStep, /if gh release download "\$ROLLING_TAG" --repo "\$GITHUB_REPOSITORY" \\\n\s+--pattern 'appcast-swift-beta\.xml' --dir \/tmp\/rolling-feed --clobber; then/,
-    '刷新必须在下载成功分支里做（缺 feed 走 warning 分支，而不是先合并再失败）')
-  assert.ok(!uploadStep.includes('BETA_ZIP_NAME=') && !uploadStep.includes('sort -V'),
-    'the refresh must no longer download the newest beta zip (beta items come from the feed)')
-  assert.doesNotMatch(uploadStep, /generate_appcast/,
-    'the refresh must not re-run generate_appcast (two feeds + -o = multiple appcasts found)')
-  assert.ok(uploadStep.includes(
-    '--download-url-prefix "https://github.com/${GITHUB_REPOSITORY}/releases/download/${ROLLING_TAG}/"'),
-    'the refreshed rolling appcast must rewrite the final item onto the rolling download prefix')
-  // Content gate: the merged feed must carry this final version (and keep the beta
-  // items) — test -f alone proves nothing.
-  assert.ok(uploadStep.includes('--signatures-dir /tmp/appcast-in-stable --public-key "$SPARKLE_PUBLIC_ED_KEY" --expect-final-item'),
-    'the merged rolling feed must be proven to carry this final version before upload')
-  assert.ok(uploadStep.includes('/tmp/appcast-stable-refresh-out/appcast-swift-beta.xml'),
-    'the refreshed feed must be uploaded under the exact SUFeedURL asset name')
-  // 归档先于 feed：final zip 与 stable delta 先落到滚动 release（合并后的 final 条目 URL 指向滚动前缀）。
-  assert.ok(uploadStep.includes('gh release upload "$ROLLING_TAG" "${BASE}.zip" --clobber'),
-    'the final zip must land on the rolling release before the merged feed references it')
-  assert.ok(uploadStep.includes('for ARCHIVE in /tmp/appcast-in-stable/*.delta; do'),
-    'the final item deltas must be published too (merged enclosure URLs point at them)')
-  assert.ok(
-    uploadStep.indexOf('gh release upload "$ROLLING_TAG" "${BASE}.zip" --clobber')
-    < uploadStep.indexOf('gh release upload "$ROLLING_TAG" /tmp/appcast-stable-refresh-out/appcast-swift-beta.xml --clobber'),
-    'the refresh must publish archives before the merged feed')
-  assert.ok(
-    uploadStep.indexOf('gh release upload "$ROLLING_TAG" "$ARCHIVE" --clobber', uploadStep.indexOf('STABLE_APPCAST='))
-    < uploadStep.indexOf('gh release upload "$ROLLING_TAG" /tmp/appcast-stable-refresh-out/appcast-swift-beta.xml --clobber'),
-    '刷新步的 delta 归档同样必须先于合并 feed 上传（S-36）')
   // stable feed 自己的 delta 也必须随 draft 上传（enclosure 指向 releases/latest/download/<delta>）。
   assert.ok(uploadStep.includes('gh release upload "v${VERSION}" "$ARCHIVE" --clobber'),
     'the stable deltas must be uploaded to the draft release before finalize')
+
+  // Only versioned draft writes here. publish-native-feed.test runs the actual
+  // signed archive, immutable retry, refresh and feed rollback paths.
+  assert.match(verifyStep, /spctl --assess --type execute --verbose=4 "\$ZIP_APP"/)
+  assert.ok(appcastIndex < verifyIndex && verifyIndex < uploadIndex)
+  assert.doesNotMatch(swiftBuild + appcastScript, /gh release (?:create|upload) .*ROLLING|publish-native-feed\.mjs/)
+  assert.match(uploadStep, /if: \$\{\{ github\.event\.inputs\.dry_run != 'true' \}\}/)
+  for (const expected of [
+    'STAGE=/tmp/appcast-in-beta', 'STAGE=/tmp/appcast-in-stable',
+    'SPARKLE_PUBLIC_ED_KEY: ${{ secrets.SPARKLE_PUBLIC_ED_KEY }}',
+    'test -s "macos/release/${APPCAST}"', 'cmp "${BASE}.zip" "$STAGE/',
+    'echo "feed=disabled"', 'echo "feed=signed"',
+  ]) assert.ok(uploadStep.includes(expected), expected)
+  assert.ok(uploadStep.indexOf('for ARCHIVE in "$STAGE"/*.delta') > 0)
+  assert.ok(uploadStep.indexOf('"$ARCHIVE" --clobber') < uploadStep.indexOf('"macos/release/${APPCAST}" --clobber'))
 
   // G29: a reused output dir can hold older versions side by side (0.3.1 + 0.3.2-beta.1
   // reproduced locally), so the leg never globs — every reference and the upload are exact paths.
@@ -1121,6 +1022,10 @@ test('release workflow policy: commit-bound, published-immutable, beta-isolated,
     'the Windows rehearsal verifies the exact installer path instead of ls|head')
   assert.doesNotMatch(ciWindowsPack, /ls packages\/desktop\/release\/\*\.exe/,
     'the Windows rehearsal must not select an installer through ls|head')
+  const shortcuts = ciWindowsPack.split('- name: Windows bundled shortcut protocol (no skips)')[1]?.split('- name:')[0]
+  assert.ok(shortcuts?.includes("DSH_REQUIRE_SHORTCUTS: '1'") && shortcuts.includes('run: node packages/desktop/scripts/test.mjs --group shortcuts'))
+  assert.ok(ciWindowsPack.indexOf('pnpm run build:desktop') < ciWindowsPack.indexOf(shortcuts))
+  assert.doesNotMatch(shortcuts, /continue-on-error/u)
   assert.match(ciWindowsPack, /- name: Windows packaged runtime smoke/,
     'the Windows rehearsal must execute the packaged Python runtime smoke')
   assert.match(ciWindowsPack, /windows-runtime-smoke\.mjs/)
@@ -1372,7 +1277,7 @@ test('release workflow policy: commit-bound, published-immutable, beta-isolated,
   // must build from the exact SHA create-release validated and bound the tag to; a default-branch
   // advance must never ship an unvalidated commit under a validated tag. macOS
   // and Linux Electron were removed, so there are three build-job checkout pins.
-  const buildJobs = workflow.slice(workflow.indexOf('  build-gateway:'))
+  const buildJobs = workflow.slice(workflow.indexOf('  build-gateway:'), workflow.indexOf('  finalize-release:'))
   const buildRefPins = buildJobs.match(/ref: \$\{\{ github\.sha \}\}/g) ?? []
   assert.equal(
     buildRefPins.length,
@@ -1427,6 +1332,7 @@ test('release workflow policy: commit-bound, published-immutable, beta-isolated,
     ['test-macos', CI_MACOS_VERIFICATION_STEP],
     ['test-linux-checks', CI_PACKAGE_CHECK_STEPS.typecheck],
     ['test-linux-build', 'Gateway package build and installed CLI smoke'],
+    ['test-windows-pack', 'Windows bundled shortcut protocol (no skips)'],
     ['test-windows-pack', 'Windows packaged desktop smoke'],
     ...CI_PACKAGE_JOB_IDS.map(name => [name, CI_PACKAGE_CHECK_STEPS.tests]),
   ]) {
@@ -2185,4 +2091,41 @@ test('release workflow verifies Windows feed after upload and draft assets befor
   assert.ok(workflow.indexOf('Verify draft Windows release assets (feed + installer)') < workflow.indexOf('  finalize-release:'), 'draft readback runs before the finalize job')
   const finalize = jobBlock(workflow, 'finalize-release')
   assert.ok(finalize.includes(`needs.build-windows.result == 'success'`), 'finalize requires the Windows leg (including draft readback) to succeed')
+})
+
+test('the rolling channel waits for public signed bytes, every required job and a live non-dry run', () => {
+  const finalize = jobBlock(workflow, 'finalize-release')
+  const sync = jobBlock(workflow, 'publish-swift-feed')
+  const command = 'node scripts/release/feed/publish-native-feed.mjs'
+  assert.equal(workflow.split(command).length, 2)
+  assert.ok(sync.includes('run: ' + command))
+  assert.ok(sync.includes('ref: ${{ github.sha }}'))
+  assert.match(sync, /needs: \[create-release, build-swift, finalize-release\]/u)
+  assert.doesNotMatch(sync, /SPARKLE_PRIVATE_KEY|continue-on-error/u)
+  assert.match(sync, /SPARKLE_PUBLIC_ED_KEY: \$\{\{ secrets\.SPARKLE_PUBLIC_ED_KEY \}\}/u)
+  assert.doesNotMatch(workflow, /gh release (?:upload|create) .*ROLLING_TAG/u)
+  // Evaluate the actual conjuncts with a closed grammar. Any new expression
+  // must describe its skip/failure semantics before it can pass this policy.
+  function eligible(job, results, { dryRun=false, cancelled=false, signed=true } = {}) {
+    const terms = job.match(/^    if: \$\{\{ (.+) \}\}$/mu)[1].split(' && ')
+    const matches = terms.map(term => {
+      if (term === 'always()') return true
+      if (term === 'success()') return !cancelled && Object.values(results).every(x=>x==='success')
+      if (term === '!cancelled()') return !cancelled
+      if (term === "github.event.inputs.dry_run != 'true'") return !dryRun
+      if (term === "needs.build-swift.outputs.feed == 'signed'") return signed
+      const id = term.match(/^needs\.([\w-]+)\.result == 'success'$/u)?.[1]
+      assert.ok(id && Object.hasOwn(results,id),term)
+      return results[id] === 'success'
+    })
+    return matches.every(Boolean)
+  }
+  const all = Object.fromEntries(['create-release','validation','build-gateway','build-swift','build-windows'].map(x=>[x,'success']))
+  const publish = (results,opts) => eligible(finalize,results,opts)
+    && eligible(sync,{'finalize-release':'success','build-swift':'success','create-release':'success'},opts)
+  assert.equal(publish(all),true)
+  for (const id of Object.keys(all)) for (const state of ['failure','cancelled','skipped'])
+    assert.equal(publish({...all,[id]:state}),false,id+' '+state)
+  for (const opts of [{dryRun:true},{cancelled:true},{signed:false}]) assert.equal(publish(all,opts),false)
+  assert.equal(eligible(sync,{'finalize-release':'failure'}),false)
 })

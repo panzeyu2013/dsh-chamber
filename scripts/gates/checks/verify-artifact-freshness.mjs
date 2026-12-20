@@ -134,36 +134,35 @@ export function canonRungs(line) {
 }
 
 /** 2. preload.cjs：tsc -p tsconfig.preload.build.json --outDir <tmp> 后比对。 */
-function checkPreload() {
-  const dist = join(ROOT, 'packages', 'desktop', 'dist', 'preload.cjs')
-  if (!existsSync(dist)) {
-    note('desktop/preload.cjs', 'skip', '未构建（无 dist/preload.cjs）')
-    return
-  }
+export function inspectPreloadArtifact(dist, compile = execFileSync) {
+  if (!existsSync(dist)) return { status: 'missing', detail: '未构建（无 dist/preload.cjs）' }
   const work = mkdtempSync(join(tmpdir(), 'dsh-preload-fresh-'))
   try {
-    execFileSync(
+    compile(
       process.execPath,
       [join(ROOT, 'node_modules', 'typescript', 'bin', 'tsc'), '-p', 'tsconfig.preload.build.json', '--outDir', work],
       { cwd: join(ROOT, 'packages', 'desktop'), stdio: 'pipe' },
     )
     const emitted = join(work, 'electron', 'preload.cjs')
-    if (!existsSync(emitted)) {
-      note('desktop/preload.cjs', 'skip', 'tsc 未产出 preload.cjs（配置变了？）')
-      return
+    if (!existsSync(emitted)) return { status: 'unverified', detail: 'tsc 未产出 preload.cjs' }
+    if (!sameBytes(emitted, dist)) {
+      return {
+        status: 'stale',
+        detail: '与 preload.cts 的编译结果不一致（重建：pnpm --filter @dsh-chamber/desktop run build:preload）',
+      }
     }
-    if (!sameBytes(emitted, dist))
-      note(
-        'desktop/preload.cjs',
-        'stale',
-        '与 preload.cts 的编译结果不一致（重建：pnpm --filter @dsh-chamber/desktop run build:preload）',
-      )
-    else note('desktop/preload.cjs', 'ok', '与 preload.cts 编译结果逐字节一致')
+    return { status: 'fresh', detail: '与 preload.cts 编译结果逐字节一致' }
   } catch (error) {
-    note('desktop/preload.cjs', 'skip', 'tsc 不可用：' + String(error.message ?? error).split('\n')[0])
+    return { status: 'unverified', detail: 'tsc 无法复验：' + String(error.message ?? error).split('\n')[0] }
   } finally {
     rmSync(work, { recursive: true, force: true })
   }
+}
+
+function checkPreload() {
+  const result = inspectPreloadArtifact(join(ROOT, 'packages', 'desktop', 'dist', 'preload.cjs'))
+  const statuses = { fresh: 'ok', missing: 'skip', stale: 'stale', unverified: 'stale' }
+  note('desktop/preload.cjs', statuses[result.status], result.detail)
 }
 
 /**

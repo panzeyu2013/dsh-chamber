@@ -22,7 +22,7 @@ import {
   writeSshFixture,
 } from '../support/browser-forward-fixture.ts'
 
-const mac = { skip: process.platform !== 'darwin', timeout: 15_000 }
+const mac = { skip: process.platform === 'darwin' ? false : 'requires macOS listener support', timeout: 15_000 }
 
 async function fixtureDirectory(t: TestContext): Promise<string> {
   const dir = await mkdtemp('/tmp/chamber-forward-test-')

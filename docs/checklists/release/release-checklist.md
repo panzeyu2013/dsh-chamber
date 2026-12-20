@@ -25,7 +25,7 @@
 
 ## 3. 精确发布提交上的全量套件（§3 = 完整单测，不在 preflight 里跑）
 
-- [ ] 在精确发布提交上完成 `pnpm run check:full`。macOS 同时覆盖 Release XCTest 和 renderer 校验。发布流程核对该 SHA 在 `main` 上的 Linux 检查和构建、包测试与远端状态分片、`test-macos` 的 XCTest / 桥接契约、`test-windows` 的 win32 合约套件与 Electron 壳测试、`test-windows-pack` 的 Windows 打包排练（NSIS + 精确 `-unsigned` 安装器路径 + app-update.yml + `verify-windows-pack` 的 asar 载荷/main/preload/control-plane/web + pnpm 四文件 + primary-runtime win32 布局 + office-skills + native texture 三 addon/三记录/两许可证与 win32-x64 PE 校验 + `runtime-tree.json` 四树（含 pnpm）/ASAR-unpacked/build commit-dirty/`PACKAGED_ASAR_REQUIRED` 五成员 digest 校验，以及 `verify-electron-artifacts` 编译产物 smoke〔stdin EOF 关停〕与 `windows-runtime-smoke`），以及 push 路径的 `packaging.electron-artifacts` compiled control-plane/preload smoke，要求必跑步骤实际成功；`verify-release-ci-proof` 与 release-workflow-policy 断言 `test-windows-pack` 的 smoke 步骤必跑。在构建后执行 `node scripts/gates/checks/verify-artifact-freshness.mjs --require-compare`（手工/发布清单项，未注册为自动门），在 PR 证据中记录未执行项。 [流程与覆盖](../../../CONTRIBUTING.md#提交前验证) · [CI 证据门](../../../scripts/release/preflight/verify-release-ci-proof.mjs)
+- [ ] 在精确发布提交上完成 `pnpm run check:full`。macOS 同时覆盖 Release XCTest 和 renderer 校验。发布流程核对该 SHA 在 `main` 上的 Linux 检查和构建、包测试与远端状态分片、`test-macos` 的 XCTest / 桥接契约、`test-windows` 的 win32 合约套件与 Electron 壳测试、`test-windows-pack` 的 Windows 打包排练（内置快捷键协议零跳过、NSIS + 精确 `-unsigned` 安装器路径 + app-update.yml + `verify-windows-pack` 的 asar 载荷/main/preload/control-plane/web + pnpm 四文件 + primary-runtime win32 布局 + office-skills + native texture 三 addon/三记录/两许可证与 win32-x64 PE 校验 + `runtime-tree.json` 四树（含 pnpm）/ASAR-unpacked/build commit-dirty/`PACKAGED_ASAR_REQUIRED` 五成员 digest 校验，以及 `verify-electron-artifacts` 编译产物 smoke〔stdin EOF 关停〕与 `windows-runtime-smoke`），以及 push 路径的 `packaging.electron-artifacts` compiled control-plane/preload smoke，要求必跑步骤实际成功；`verify-release-ci-proof` 与 release-workflow-policy 断言 `test-windows-pack` 的 smoke 步骤必跑。在构建后执行 `node scripts/gates/checks/verify-artifact-freshness.mjs --require-compare`（手工/发布清单项，未注册为自动门），在 PR 证据中记录未执行项。 [流程与覆盖](../../../CONTRIBUTING.md#提交前验证) · [CI 证据门](../../../scripts/release/preflight/verify-release-ci-proof.mjs)
 
 ## 4. 构建、打包与打包态验收
 
@@ -48,4 +48,6 @@
 
 ## 8. 收口、回滚与记录
 
-- [ ] draft → public 后核对 Release 资产与 `CHANGELOG.md` 段落一致、正文非空（`release.yml` 缺段即红）；失败处置：任何红都 fail-closed（不发半成品）；已转公开的 Release 不可变，修正需新版本；stale draft 只能整体重建（`release.yml` 的「Refuse published release and replace stale drafts」语义）。回滚 = 发布一个修复版本（tag 不可移动）；紧急下架只改 Release 状态/资产，不删 tag，并在 `CHANGELOG.md` 发布节记录；记录纪律：发布叙述只进 `CHANGELOG.md` 发布节；仍 open 的发布阻断项留在本清单（❌），已落地判据归 design；本清单只留流程，不写版本值、不写门禁计数。
+- [ ] 有签名 appcast 时，在版本转公开后核对 `publish-swift-feed` 的发布身份、签名、归档和 feed 回读结果。没有 beta 源时正式版跳过滚动刷新。源同步失败时只重跑该作业，核对旧入口已恢复或新入口可读。同名归档内容冲突时停止，按[更新设计](../../design/desktop/25-macos-swift-native-shell.md)核实版本和资产，不重建已公开版本。
+
+- [ ] draft → public 后核对 Release 资产与 `CHANGELOG.md` 段落一致、正文非空（`release.yml` 缺段即红）；转公开前任一必需检查失败都阻断版本发布；已转公开的 Release 不可变，修正需新版本；stale draft 只能整体重建（`release.yml` 的「Refuse published release and replace stale drafts」语义）。回滚 = 发布一个修复版本（tag 不可移动）；紧急下架只改 Release 状态/资产，不删 tag，并在 `CHANGELOG.md` 发布节记录；记录纪律：发布叙述只进 `CHANGELOG.md` 发布节；仍 open 的发布阻断项留在本清单（❌），已落地判据归 design；本清单只留流程，不写版本值、不写门禁计数。

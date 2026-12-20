@@ -34,6 +34,7 @@
     "anser": "^2.3.5",
     "clsx": "^2.1.1",
     "diff": "^9.0.0",
+    "happy-dom": "20.11.15",
     "immer": "^10.1.1",
     "katex": "^0.16.47",
     "mdast-util-from-markdown": "^2.0.3",
