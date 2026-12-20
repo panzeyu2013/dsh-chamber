@@ -681,7 +681,8 @@ test('native file actions/drag wiring + combined will-download gate + crash repo
   assert.match(transfers, /win\.webContents\.downloadURL\(url\)/, 'file-save starts the native download')
   assert.match(transfers, /win\.webContents\.startDrag\(\{ file, icon \}\)/, 'fileDragStart hands the verified temp file to OS drag')
   assert.match(transfers, /app\.getFileIcon\(prepared, \{ size: 'normal' \}\)/)
-  assert.match(transfers, /fileDragFiles = new DragFiles\(app\.getPath\('temp'\)\)/)
+  assert.match(transfers, /fileDragFiles = new DragFiles\(app\.getPath\('temp'\), \{\s*onExpire: handle => \{\s*fileDragIcons\.delete\(handle\);?\s*borrowedDragFiles\.delete\(handle\)/,
+    'idle expiry drops both the icon and the borrowed-file identity')
   assert.match(transfers, /async function disposeFileTransfers\(\): Promise<void> \{[\s\S]*?ipcMain\.removeHandler\(channel\)[\s\S]*?files\.dispose\(\)/,
     'quit cleanup aborts preparations, removes handlers and disposes DragFiles')
   const cleanup = balancedBlock(main, main.indexOf('function runQuitCleanupChain()'))
@@ -1259,6 +1260,8 @@ test('F17: fileDragPrepare borrows only local-source Host resources; start reval
   const disposeAt = transfers.indexOf('async function disposeFileTransfers')
   assert.notEqual(disposeAt, -1, 'disposeFileTransfers is gone')
   const dispose = balancedBlock(transfers, disposeAt)
-  assert.match(dispose, /fileDragIcons\.clear\(\);?\s*borrowedDragFiles\.clear\(\);?\s*const files = fileDragFiles;?$/m, 'quit dispose clears borrowed mapping before DragFiles.dispose')
-  assert.doesNotMatch(dispose, /rm\(|rmSync\(|unlink\(/, 'cleanup never deletes borrowed Host files')
+  const retire = balancedBlock(transfers, transfers.indexOf('function retireDocument()'))
+  assert.match(retire, /fileDragIcons\.clear\(\);?\s*borrowedDragFiles\.clear\(\)/)
+  assert.match(dispose, /retireDocument\(\)[\s\S]*?await files\.dispose\(\)/, 'quit retires the document before DragFiles.dispose')
+  assert.doesNotMatch(retire + dispose, /rm\(|rmSync\(|unlink\(/, 'cleanup never deletes borrowed Host files')
 })

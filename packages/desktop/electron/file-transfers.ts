@@ -82,6 +82,7 @@ export function createFileTransfers({ app, ipcMain, shell, getMainWindow, getLoc
   /** v2 browser download gate is session-scoped; install once even when the window is recreated. */
   let browserDownloadGateInstalled = false
   const pendingFileSaves = new Map<string, PendingFileSaveEntry>()
+  const clipboardReads = new Set<AbortController>()
   // Native file drag (upstream file-drag.ts file-drag-files.ts): temp files, prep aborts and
   // per-handle icons live until drag start/release or quit cleanup.
   let fileTransferIpcInstalled = false
@@ -220,24 +221,28 @@ export function createFileTransfers({ app, ipcMain, shell, getMainWindow, getLoc
     return true
   }
 
-  /** A late completion from a crashed renderer must never grant the next document a receipt. */
+  /** Revoke the retiring document's work. Delivered files keep their OS read grace period. */
   function retireDocument(): void {
     savedFileReceipts.clear()
     for (const requestId of pendingFileSaves.keys()) cancelPendingFileSave(requestId)
+    for (const read of clipboardReads) read.abort(new Error('File action cancelled'))
+    clipboardReads.clear()
+    for (const controller of fileDragPreparations.values()) controller.abort(new Error('File preparation cancelled'))
+    fileDragPreparations.clear()
+    // Preparations still awaiting a write or icon release their own handle on abort.
+    for (const handle of fileDragIcons.keys()) void fileDragFiles?.release(handle).catch(() => undefined)
+    fileDragIcons.clear()
+    borrowedDragFiles.clear()
   }
 
   /** Abort/settle all native file transfers and release the DragFiles temp tree (quit leg). */
   async function disposeFileTransfers(): Promise<void> {
     retireDocument()
-    for (const controller of fileDragPreparations.values()) controller.abort(new Error('File transfer closed'))
-    fileDragPreparations.clear()
     if (fileTransferIpcInstalled) {
       fileTransferIpcInstalled = false
       for (const channel of Object.values(DESKTOP_FILE_CHANNELS)) ipcMain.removeHandler(channel)
     }
     await Promise.allSettled([...pendingFileDragOperations])
-    fileDragIcons.clear()
-    borrowedDragFiles.clear()
     const files = fileDragFiles
     fileDragFiles = null
     if (files !== null) await files.dispose()
@@ -246,7 +251,12 @@ export function createFileTransfers({ app, ipcMain, shell, getMainWindow, getLoc
   function install(trustedIpc: TrustedIpc, rendererOrigin: string): void {
     if (fileTransferIpcInstalled) return
     fileTransferIpcInstalled = true
-    fileDragFiles = new DragFiles(app.getPath('temp'))
+    fileDragFiles = new DragFiles(app.getPath('temp'), {
+      onExpire: handle => {
+        fileDragIcons.delete(handle)
+        borrowedDragFiles.delete(handle)
+      },
+    })
     ipcMain.handle(
       DESKTOP_FILE_CHANNELS.fileSave,
       trustedIpc(
@@ -314,6 +324,7 @@ export function createFileTransfers({ app, ipcMain, shell, getMainWindow, getLoc
         }
         win.once('closed', onClosed)
         win.webContents.on('did-start-navigation', onNavigate)
+        clipboardReads.add(controller)
         try {
           return await readClipboardImage({
             url: value,
@@ -323,6 +334,7 @@ export function createFileTransfers({ app, ipcMain, shell, getMainWindow, getLoc
             signal: controller.signal,
           })
         } finally {
+          clipboardReads.delete(controller)
           win.removeListener('closed', onClosed)
           if (!win.isDestroyed()) win.webContents.removeListener('did-start-navigation', onNavigate)
         }
@@ -351,6 +363,7 @@ export function createFileTransfers({ app, ipcMain, shell, getMainWindow, getLoc
                 borrowedDragFiles.delete(handle)
                 throw controller.signal.reason ?? new Error('File preparation cancelled')
               }
+              if (files.take(handle, false) === undefined) throw new Error('File preparation expired')
               fileDragIcons.set(handle, icon)
               return handle
             } catch (error) {
@@ -406,7 +419,7 @@ export function createFileTransfers({ app, ipcMain, shell, getMainWindow, getLoc
         try {
           return await operation
         } finally {
-          fileDragPreparations.delete(requestId)
+          if (fileDragPreparations.get(requestId) === controller) fileDragPreparations.delete(requestId)
         }
       }),
     )

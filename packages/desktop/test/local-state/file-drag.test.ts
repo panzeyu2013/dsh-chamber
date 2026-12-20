@@ -25,7 +25,7 @@ import {
   verifyLocalDragResource,
 } from '../../file-drag.ts'
 import type { LocalFileDragHost } from '../../file-drag.ts'
-import { DragFiles, MIME_EXTENSIONS, resolveDragFileName } from '../../file-drag-files.ts'
+import { DragFiles, IDLE_DRAG_FILE_RETENTION_MS, MIME_EXTENSIONS, resolveDragFileName } from '../../file-drag-files.ts'
 
 const POSIX = process.platform !== 'win32'
 const LOCAL_FILE_DRAG_RESOURCE_CANCEL = 'dsh-chamber:local-file-drag-resource-cancel'
@@ -229,6 +229,30 @@ test('DragFiles: borrowed files are never deleted; unknown handles are ignored',
     assert.equal(files.take('missing'), undefined)
     await files.release('missing')
   } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('an idle borrowed handle expires without deleting the host file or exhausting the slot budget', async t => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'dsh-drag-borrow-idle-'))
+  const source = path.join(dir, 'source.txt')
+  writeFileSync(source, 'host-owned')
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const expired: string[] = []
+  const files = new DragFiles(dir, { onExpire: handle => expired.push(handle) })
+  try {
+    const handles = Array.from({ length: 64 }, () => files.borrow(source))
+    assert.throws(() => files.borrow(source), /temporary storage unavailable/)
+    t.mock.timers.tick(IDLE_DRAG_FILE_RETENTION_MS - 1)
+    assert.equal(files.take(handles[0], false), source)
+    t.mock.timers.tick(1)
+    assert.equal(files.take(handles[0], false), undefined)
+    assert.deepEqual(new Set(expired), new Set(handles))
+    await Promise.resolve()
+    assert.equal(files.take(files.borrow(source), false), source)
+    assert.equal(readFileSync(source, 'utf8'), 'host-owned')
+  } finally {
+    await files.dispose()
     rmSync(dir, { recursive: true, force: true })
   }
 })

@@ -6,13 +6,14 @@ import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import type { BrowserWindow, IpcMainInvokeEvent, NativeImage, Session } from 'electron'
 import { createFileTransfers } from '../../electron/file-transfers.ts'
+import { IDLE_DRAG_FILE_RETENTION_MS } from '../../file-drag-files.ts'
 import { DESKTOP_FILE_CHANNELS } from '../../file-transfer-channels.ts'
 import { createTrustedIpc } from '../../renderer-trust.ts'
 
 const source = 'https://example.invalid/sample.txt'
 const request = { url: source, name: 'sample.txt', mode: 'download' }
 
-function setup(t: TestContext) {
+function setup(t: TestContext, getFileIcon: Electron.App['getFileIcon'] = async () => ({}) as NativeImage) {
   const root = mkdtempSync(join(tmpdir(), 'chamber-transfers-'))
   const handlers = new Map<string, Parameters<Electron.IpcMain['handle']>[1]>()
   const session = new EventEmitter()
@@ -26,7 +27,7 @@ function setup(t: TestContext) {
   })
   const win = Object.assign(new EventEmitter(), { webContents: contents, isDestroyed: () => false })
   const transfers = createFileTransfers({
-    app: { getPath: () => root, getFileIcon: async () => ({}) as NativeImage },
+    app: { getPath: () => root, getFileIcon },
     ipcMain: {
       handle: (channel, listener) => {
         assert.ok(!handlers.has(channel))
@@ -169,6 +170,57 @@ test('ordinary page downloads reject guests and unsafe schemes and reserve uniqu
   blob.done('completed')
   assert.ok(existsSync(blob.state.path))
   assert.throws(() => invoke('fileReveal', blob.state.path), /not available/)
+})
+
+test('retiring a document revokes unused drags without deleting a file already handed to the OS', async t => {
+  const { transfers, invoke, dragged } = setup(t)
+  const bytes = { kind: 'bytes', mediaType: 'text/plain', name: request.name, bytes: Uint8Array.of(65) }
+  const delivered = await invoke('fileDragPrepare', bytes, 'delivered')
+  const unused = await invoke('fileDragPrepare', bytes, 'unused')
+  assert.equal(invoke('fileDragStart', delivered), true)
+  transfers.retireDocument()
+  assert.equal(invoke('fileDragStart', unused), false)
+  assert.equal(dragged.length, 1)
+  assert.equal(readFileSync(dragged[0]!, 'utf8'), 'A')
+})
+
+test('the next document can reuse the request ID while the retired preparation settles', async t => {
+  const { transfers, invoke } = setup(t)
+  const bytes = { kind: 'bytes', mediaType: 'text/plain', name: request.name, bytes: Uint8Array.of(65) }
+  const previous = invoke('fileDragPrepare', bytes, 'shared')
+  transfers.retireDocument()
+  const current = invoke('fileDragPrepare', bytes, 'shared')
+  await Promise.all([
+    assert.rejects(previous, /cancelled|closed/),
+    current.then((handle: string) => assert.equal(invoke('fileDragStart', handle), true)),
+  ])
+})
+
+test('a slow icon lookup cannot revive a drag that expired while it was waiting', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const { invoke } = setup(t, async () => {
+    t.mock.timers.tick(IDLE_DRAG_FILE_RETENTION_MS)
+    return {} as NativeImage
+  })
+  const pending = invoke(
+    'fileDragPrepare',
+    { kind: 'bytes', mediaType: 'text/plain', bytes: Uint8Array.of(65) },
+    'slow',
+  )
+  await assert.rejects(pending, /expired|closed/)
+})
+
+test('renderer loss aborts pending clipboard downloads even without a navigation event', async t => {
+  const { transfers, invoke } = setup(t)
+  let signal: AbortSignal | undefined
+  t.mock.method(globalThis, 'fetch', async (_url: URL, options: RequestInit) => {
+    signal = options.signal ?? undefined
+    return new Response('late image')
+  })
+  const pending = invoke('clipboardImageRead', source)
+  transfers.retireDocument()
+  await assert.rejects(pending, /cancelled|closed/)
+  assert.ok(signal?.aborted)
 })
 
 test('drag handles are single-use and quit removes handlers, cancels pending work and cleans temporary files', async t => {

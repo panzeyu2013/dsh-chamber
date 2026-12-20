@@ -167,12 +167,14 @@ interface DragFile {
   timer?: ReturnType<typeof setTimeout>
 }
 
-/** Optional retention overrides (tests use short windows; production uses the defaults). */
+/** Retention windows and lifecycle notifications for native drag preparations. */
 export interface DragFilesOptions {
   /** Idle lifetime for prepared-but-unstarted exports (default 90s). */
   readonly idleRetentionMs?: number
   /** Read grace after the OS accepted an export (default 60s). */
   readonly deliveredRetentionMs?: number
+  /** Drop caller-owned metadata when an unused handle expires. */
+  readonly onExpire?: (handle: FileDragHandle) => void
 }
 
 /** Borrowed files are never deleted; temporary exports retain cleanup ownership until removal succeeds. */
@@ -187,12 +189,14 @@ export class DragFiles {
   private readonly temporaryDirectory: string
   private readonly idleRetentionMs: number
   private readonly deliveredRetentionMs: number
+  private readonly onExpire: DragFilesOptions['onExpire']
 
   /** @param temporaryDirectory - OS directory for private temporary exports. @param options - retention overrides. */
   constructor(temporaryDirectory: string, options: DragFilesOptions = {}) {
     this.temporaryDirectory = temporaryDirectory
     this.idleRetentionMs = options.idleRetentionMs ?? IDLE_DRAG_FILE_RETENTION_MS
     this.deliveredRetentionMs = options.deliveredRetentionMs ?? DELIVERED_FILE_RETENTION_MS
+    this.onExpire = options.onExpire
   }
 
   /**
@@ -272,7 +276,9 @@ export class DragFiles {
       throw new Error('File drag temporary storage unavailable')
     }
     const handle: FileDragHandle = randomUUID()
-    this.files.set(handle, { path, bytes: 0, used: false, ready: true })
+    const file: DragFile = { path, bytes: 0, used: false, ready: true }
+    this.files.set(handle, file)
+    this.armRemoval(handle, file, this.idleRetentionMs)
     return handle
   }
 
@@ -299,6 +305,7 @@ export class DragFiles {
       void this.remove(handle, file).catch((error: unknown) => {
         console.error(error)
       })
+      if (!file.used) this.onExpire?.(handle)
     }, delayMs)
     file.timer.unref?.()
   }
