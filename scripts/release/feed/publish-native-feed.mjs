@@ -109,7 +109,8 @@ function promote(remote, candidate, previous, checkDir) {
 }
 
 export function publishNativeFeed({ version, repository, releaseId, publicKey }, remote) {
-  const beta = releaseChannel(version) === 'beta'
+  const channel = releaseChannel(version)
+  const beta = channel === 'beta'
   const tag = 'v' + version
   if (!publicKey || !releaseId || remote.lookup(tag) !== releaseId)
     throw new Error('Expected public version release and public key')
@@ -120,17 +121,23 @@ export function publishNativeFeed({ version, repository, releaseId, publicKey },
     const checkDir = join(dir, 'readback')
     mkdirSync(checkDir)
     const files = exists ? remote.assets() : new Map()
-    if (!files.has(feed) && files.has(backup)) {
-      remote.rename(files.get(backup), feed)
-      files.set(feed, files.get(backup))
-    }
-    if (!beta && !files.has(feed)) return '::warning::rolling release has no beta feed, skipping stable refresh'
-    const previous = files.has(feed) ? remote.download(rolling, feed, checkDir) : null
+    const previousName = files.has(feed) ? feed : files.has(backup) ? backup : null
+    if (!beta && !previousName) return '::warning::rolling release has no beta feed, skipping stable refresh'
+    const previous = previousName ? remote.download(rolling, previousName, checkDir) : null
+    if (previous) remote.checkXml(previous)
     const previousXml = previous && readFileSync(previous, 'utf8')
-    if (previousXml) {
-      for (const item of appcastItemBlocks(previousXml)) {
+    if (previousXml !== null) {
+      // A truncated download must not turn an existing channel into a first publication.
+      const history = appcastItemBlocks(previousXml).map(item => {
+        if (!/^\d+(?:\.\d+)*$/u.test(appcastSparkleField(item, 'version')))
+          throw new Error('Invalid rolling feed comparison version')
         const old = appcastSparkleField(item, 'shortVersionString')
-        if (releaseChannel(old) === releaseChannel(version) && compareReleaseVersions(old, version) > 0)
+        return { version: old, channel: releaseChannel(old) }
+      })
+      if (!history.some(item => item.channel === 'beta')) throw new Error('Rolling feed is missing its beta history')
+      if (previousName === backup) remote.rename(files.get(backup), feed)
+      for (const item of history) {
+        if (item.channel === channel && compareReleaseVersions(item.version, version) > 0)
           throw new Error('Refusing to replace a newer rolling entry')
       }
     }

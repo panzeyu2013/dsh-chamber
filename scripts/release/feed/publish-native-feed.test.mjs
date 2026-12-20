@@ -170,6 +170,25 @@ test('a stale rerun cannot move a newer beta backwards', () => {
   assert.deepEqual(old.writes, [])
 })
 
+test('an invalid live feed or interrupted backup must not erase the rolling history', () => {
+  const original = initialFeed()
+  for (const name of [feed, feed + '.previous']) {
+    for (const bad of [
+      'truncated',
+      '<rss><channel></channel></rss>',
+      original.replace(/<sparkle:version>[^<]+<\/sparkle:version>/u, ''),
+      original.replace(beta, 'invalid-version'),
+    ]) {
+      const f = fixture('1.2.3-beta.2', original)
+      f.assets.delete(feed)
+      f.assets.set(name, bad)
+      assert.throws(f.run)
+      assert.deepEqual(f.writes, [])
+      assert.equal(f.assets.get(name), bad)
+    }
+  }
+})
+
 test('a delayed beta sync retains a stable published since the beta build', () => {
   const newer = fixture(stable, initialFeed())
   newer.run()
@@ -227,8 +246,7 @@ test('a missing staged download cannot be satisfied by the local file uploaded e
   const previous = initialFeed()
   const f = fixture(stable, previous)
   const download = f.remote.download
-  f.remote.download = (tag, name, dir) =>
-    name === feed + '.next' ? join(dir, name) : download(tag, name, dir)
+  f.remote.download = (tag, name, dir) => (name === feed + '.next' ? join(dir, name) : download(tag, name, dir))
   assert.throws(f.run, /ENOENT|readback/)
   assert.equal(f.assets.get(feed), previous)
 })
