@@ -71,10 +71,12 @@ if (!existsSync(INDEX_HTML)) fail(`dist/index.html missing (${INDEX_HTML})`)
 
 const viteManifest = JSON.parse(readFileSync(VITE_MANIFEST, 'utf8'))
 const chamberRow = Object.values(viteManifest).find(
-  (row) => row?.isEntry === true && typeof row?.file === 'string' && CHAMBER_FILE_PATTERN.test(row.file),
+  row => row?.isEntry === true && typeof row?.file === 'string' && CHAMBER_FILE_PATTERN.test(row.file),
 )
 if (chamberRow === undefined) {
-  fail(`vite manifest has no "${CHAMBER_ID}" chamber entry (${CHAMBER_FILE_PATTERN}) — keys: ${Object.keys(viteManifest).join(', ')}`)
+  fail(
+    `vite manifest has no "${CHAMBER_ID}" chamber entry (${CHAMBER_FILE_PATTERN}) — keys: ${Object.keys(viteManifest).join(', ')}`,
+  )
 }
 
 const bundleFile = chamberRow.file // e.g. assets/chamber-abc123.js
@@ -107,15 +109,17 @@ const bundleRev = shortHash(readFileSync(bundlePath))
  */
 const bundleUrl = `/${bundleFile}`
 
-const entries = [{
-  id: CHAMBER_ID,
-  url: bundleUrl,
-  rev: bundleRev,
-  immediately: true,
-  // The composite occupies the kernel-provided slots root for directory-picker
-  // routing (chamber-entry inject: ['slots']); the graph edge names that dependency.
-  inject: ['slots'],
-}]
+const entries = [
+  {
+    id: CHAMBER_ID,
+    url: bundleUrl,
+    rev: bundleRev,
+    immediately: true,
+    // The composite occupies the kernel-provided slots root for directory-picker
+    // routing (chamber-entry inject: ['slots']); the graph edge names that dependency.
+    inject: ['slots'],
+  },
+]
 /**
  * The chamber bundle is its own single bootstrap batch: `phase: 'bootstrap'`
  * makes the boot kernel execute it as the parser-blocking first script (the
@@ -126,12 +130,14 @@ const entries = [{
  * above). The parse-time "belongs to no initial-load batch" and duplicate-id
  * hard failures are structurally impossible for this one-row graph.
  */
-const batches = [{
-  phase: 'bootstrap',
-  url: bundleUrl,
-  rev: bundleRev,
-  entries: [CHAMBER_ID],
-}]
+const batches = [
+  {
+    phase: 'bootstrap',
+    url: bundleUrl,
+    rev: bundleRev,
+    entries: [CHAMBER_ID],
+  },
+]
 const graph = {
   // Consistency anchor over the WHOLE graph (entries + batches — the same
   // content the upstream host hashes; see client-modules compose()).
@@ -163,15 +169,16 @@ collectBootAssets(chamberRow)
 let html = readFileSync(INDEX_HTML, 'utf8')
 
 // Link render-blocking styles first, before the additional module requests.
-const linkedCss = new Set([...html.matchAll(/<link\b[^>]*rel="stylesheet"[^>]*href="([^"]+)"/g)]
-  .map(([, href]) => href.replace(/^(?:\.\/|\/)/, '')))
+const linkedCss = new Set(
+  [...html.matchAll(/<link\b[^>]*rel="stylesheet"[^>]*href="([^"]+)"/g)].map(([, href]) =>
+    href.replace(/^(?:\.\/|\/)/, ''),
+  ),
+)
 for (const css of cssAssets) {
   if (linkedCss.has(css)) continue
   const href = `./${css}`
   const link = `<link rel="stylesheet" href="${href}" />`
-  html = html.includes('</head>')
-    ? html.replace('</head>', `  ${link}\n  </head>`)
-    : `${html}\n${link}`
+  html = html.includes('</head>') ? html.replace('</head>', `  ${link}\n  </head>`) : `${html}\n${link}`
   console.log(`gen-boot-manifest: linked chamber css ${href}`)
 }
 
@@ -181,12 +188,18 @@ for (const css of cssAssets) {
 // Drop obsolete entry addresses from an older generation of the build script.
 html = html
   .split('\n')
-  .filter((line) => !line.includes(`href="./${bundleFile}"`)
-    && !line.includes(`href="./${bundleFile}?rev=`)
-    && !line.includes(`href="/${bundleFile}?rev=`))
+  .filter(
+    line =>
+      !line.includes(`href="./${bundleFile}"`) &&
+      !line.includes(`href="./${bundleFile}?rev=`) &&
+      !line.includes(`href="/${bundleFile}?rev=`),
+  )
   .join('\n')
-const linkedModules = new Set([...html.matchAll(/<link\b[^>]*rel="modulepreload"[^>]*href="([^"]+)"/g)]
-  .map(([, href]) => href.replace(/^(?:\.\/|\/)/, '')))
+const linkedModules = new Set(
+  [...html.matchAll(/<link\b[^>]*rel="modulepreload"[^>]*href="([^"]+)"/g)].map(([, href]) =>
+    href.replace(/^(?:\.\/|\/)/, ''),
+  ),
+)
 const preloads = []
 for (const file of seenChunks) {
   if (linkedModules.has(file)) continue
@@ -198,9 +211,7 @@ for (const file of seenChunks) {
 }
 if (preloads.length > 0) {
   const links = preloads.join('\n    ')
-  html = html.includes('</head>')
-    ? html.replace('</head>', `  ${links}\n  </head>`)
-    : `${html}\n${links}`
+  html = html.includes('</head>') ? html.replace('</head>', `  ${links}\n  </head>`) : `${html}\n${links}`
   console.log(`gen-boot-manifest: preloaded ${preloads.length} chamber modules`)
 }
 

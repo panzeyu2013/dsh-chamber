@@ -51,7 +51,7 @@ test('渲染器重新就绪时补发 held resume（F2：Swift 形态没有窗口
   // ——即时重连退化成等 15–45s 看门狗。因此「渲染器重新就绪」也必须当作补发边沿。
   assert.match(
     source,
-    /if \(event === 'did-finish-load'\) \{\s*handleMainWindowShown\(\);?/,
+    /if \(event === 'did-finish-load'\) \{\s*handleMainWindowShown\(\);?$/m,
     'did-finish-load 必须调用 held resume 重试入口',
   )
 })
@@ -470,7 +470,7 @@ function functionBodyBlock(source: string, signature: string): string {
 }
 
 test('S-08 main.ts: the close handler defers the teardown to the shared close decision', () => {
-  const marker = "win.on('close', (event) => {"
+  const marker = "win.on('close', event => {"
   const first = desktopMainCode.indexOf(marker)
   assert.notEqual(first, -1, 'the main-window close handler is gone from main.ts')
   assert.equal(desktopMainCode.indexOf(marker, first + 1), -1, 'a second close handler appeared')
@@ -503,7 +503,7 @@ test('S-08 main.ts: cancelling the quit restores the living window, never rebuil
   // The cp===null allow path must confirm the quit: the defer branch
   // re-enters app.quit() from the close event, so a false quitConfirmed would
   // loop app.quit() ↔ close forever.
-  assert.match(handler, /if \(cp === null\) \{[\s\S]*?quitConfirmed = true;/,
+  assert.match(handler, /if \(cp === null\) \{[\s\S]*?quitConfirmed = true;?$/m,
     'the cp===null allow path must set quitConfirmed (the defer branch re-enters app.quit from close)')
 })
 test('S-41 main.ts: a corrupt settings file never moves the OS login item', () => {
@@ -521,8 +521,8 @@ test('P-20 main.ts: applyLaunchAtLogin reads the OS state back before reporting 
   assert.match(fn, /app\.getLoginItemSettings\(\)/, 'the darwin/win32 leg must read the item back')
   assert.match(fn, /verifyLaunchAtLoginReadBack\(enabled, observed, process\.platform\)/,
     'the read-back verdict must go through the tested predicate')
-  assert.doesNotMatch(fn, /setLoginItemSettings\(\{ openAtLogin: enabled \}\);\s*return \{ ok: true \}/,
+  assert.doesNotMatch(fn, /setLoginItemSettings\(\{ openAtLogin: enabled \}\);?\s*return \{ ok: true \}/,
     'the write must not answer ok:true without the read-back')
-  assert.match(fn, /if \(process\.platform !== 'win32'\) \{\s*return \{ ok: false, error: 'login autostart is only supported on Windows' \};\s*\}/,
+  assert.match(fn, /if \(process\.platform !== 'win32'\) \{\s*return \{ ok: false, error: 'login autostart is only supported on Windows' \};?\s*\}/,
     'Linux Electron is removed: non-Windows honestly reports unsupported')
 })

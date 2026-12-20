@@ -65,7 +65,8 @@ export function allowsMicrophoneRequest(facts: MicrophoneRequestFacts): boolean 
   if (!facts.isPrimaryContents || !facts.isMainFrame) return false
   if (facts.mediaTypes === undefined || facts.mediaTypes.length !== 1 || facts.mediaTypes[0] !== 'audio') return false
   if (!isTrustedRendererUrl(facts.requestingUrl, facts.controlPlaneOrigin)) return false
-  if (facts.securityOrigin !== undefined && !isTrustedOrigin(facts.securityOrigin, facts.controlPlaneOrigin)) return false
+  if (facts.securityOrigin !== undefined && !isTrustedOrigin(facts.securityOrigin, facts.controlPlaneOrigin))
+    return false
   return true
 }
 
@@ -75,6 +76,7 @@ export function allowsMicrophoneCheck(facts: MicrophoneCheckFacts): boolean {
   if (!facts.isPrimaryContents || !facts.isMainFrame) return false
   if (facts.mediaType !== 'audio') return false
   if (!isTrustedOrigin(facts.requestingOrigin, facts.controlPlaneOrigin)) return false
-  if (facts.requestingUrl !== undefined && !isTrustedRendererUrl(facts.requestingUrl, facts.controlPlaneOrigin)) return false
+  if (facts.requestingUrl !== undefined && !isTrustedRendererUrl(facts.requestingUrl, facts.controlPlaneOrigin))
+    return false
   return true
 }

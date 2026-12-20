@@ -69,13 +69,17 @@ export async function buildHostLauncher({ desktopDir = DESKTOP_DIR, outFile = LA
     logLevel: 'warning',
   })
   if (result.errors.length > 0) {
-    throw new Error('[build-host-launcher] esbuild failed: ' + result.errors.map((error) => error.text).join('; '))
+    throw new Error('[build-host-launcher] esbuild failed: ' + result.errors.map(error => error.text).join('; '))
   }
   if (!existsSync(outFile)) throw new Error('[build-host-launcher] esbuild produced no ' + outFile)
   const text = readFileSync(outFile, 'utf8')
   const bare = bareLauncherSpecifiers(text)
   if (bare.length > 0) {
-    throw new Error('[build-host-launcher] launcher still has bare imports (' + bare.join(', ') + '); it must be self-contained with Node built-ins only')
+    throw new Error(
+      '[build-host-launcher] launcher still has bare imports (' +
+        bare.join(', ') +
+        '); it must be self-contained with Node built-ins only',
+    )
   }
   return { output: outFile, bytes: Buffer.byteLength(text) }
 }
@@ -98,7 +102,7 @@ async function main() {
 }
 
 if (isCliEntry(import.meta.url, argv[1])) {
-  main().catch((error) => {
+  main().catch(error => {
     console.error(error instanceof Error ? error.message : String(error))
     process.exitCode = 1
   })

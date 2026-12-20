@@ -81,9 +81,7 @@ export const EXPECTED_SELF_MOUNTED_REMOTES = Object.freeze([
 ])
 
 /** Every artifact gen-typert-remotes must emit (assembly mounts + self-mounted faces). */
-export const EXPECTED_GENERATED_REMOTES = Object.freeze([
-  ...EXPECTED_MOUNT_PACKAGES, ...EXPECTED_SELF_MOUNTED_REMOTES,
-])
+export const EXPECTED_GENERATED_REMOTES = Object.freeze([...EXPECTED_MOUNT_PACKAGES, ...EXPECTED_SELF_MOUNTED_REMOTES])
 
 export const REMOTE_CLIENT_ARTIFACTS = Object.freeze({
   runtime: 'typert.remote-client.js',
@@ -92,10 +90,7 @@ export const REMOTE_CLIENT_ARTIFACTS = Object.freeze({
 
 const REMOTE_SPECIFIER = '@deepseek-ai/(dsh-[a-z0-9]+(?:-[a-z0-9]+)*)/remote'
 const REMOTE_SUFFIX = /@deepseek-ai\/(dsh-[a-z0-9]+(?:-[a-z0-9]+)*)\/remote/g
-const IMPORT_CLAUSE = new RegExp(
-  `^\\s*import\\s+([^'"\\n]+?)\\s+from\\s+['\"]${REMOTE_SPECIFIER}['\"]`,
-  'gm',
-)
+const IMPORT_CLAUSE = new RegExp(`^\\s*import\\s+([^'"\\n]+?)\\s+from\\s+['\"]${REMOTE_SPECIFIER}['\"]`, 'gm')
 
 /**
  * Is this import clause type-only? `import type X` and
@@ -109,7 +104,10 @@ function isTypeOnlyClause(clause) {
   if (/^type\b/.test(trimmed)) return true
   if (!trimmed.startsWith('{')) return false
   const inner = trimmed.slice(1, trimmed.lastIndexOf('}'))
-  const specifiers = inner.split(',').map(part => part.trim()).filter(part => part !== '')
+  const specifiers = inner
+    .split(',')
+    .map(part => part.trim())
+    .filter(part => part !== '')
   if (specifiers.length === 0) return true
   return specifiers.every(specifier => /^type\b/.test(specifier))
 }
@@ -155,17 +153,14 @@ export function remoteAssembly(source) {
   // Every `/remote` specifier occurrence must be explained by a recognised
   // import or a type-only re-export; anything else (multi-line import, value
   // re-export, dynamic import) fails loudly instead of staying invisible.
-  const typeReexport = new RegExp(
-    `^\\s*export\\s+type\\b[^'"\\n]*?\\s+from\\s+['\"]${REMOTE_SPECIFIER}['\"]`,
-    'gm',
-  )
+  const typeReexport = new RegExp(`^\\s*export\\s+type\\b[^'"\\n]*?\\s+from\\s+['\"]${REMOTE_SPECIFIER}['\"]`, 'gm')
   const allEdges = [...code.matchAll(REMOTE_SUFFIX)].length
   const explained = matchedEdges + [...code.matchAll(typeReexport)].length
   if (allEdges !== explained) {
     throw new Error(
-      `Remote assembly has ${allEdges} '/remote' specifier(s) but only ${explained} recognised edge(s) `
-      + `(${matchedEdges} import(s) + ${explained - matchedEdges} type re-export(s)) — `
-      + 'a multi-line import, value re-export, or dynamic import is unmodelled; re-derive the parser before trusting the contract',
+      `Remote assembly has ${allEdges} '/remote' specifier(s) but only ${explained} recognised edge(s) ` +
+        `(${matchedEdges} import(s) + ${explained - matchedEdges} type re-export(s)) — ` +
+        'a multi-line import, value re-export, or dynamic import is unmodelled; re-derive the parser before trusting the contract',
     )
   }
   if (packages.length === 0) {
@@ -191,7 +186,8 @@ export function remoteMountPackages(source) {
   const open = code.indexOf('[', arrayStart)
   const close = code.indexOf(']', open)
   if (close === -1) throw new Error('Remote assembly mount array is unterminated')
-  const identifiers = code.slice(open + 1, close)
+  const identifiers = code
+    .slice(open + 1, close)
     .split(',')
     .map(part => part.trim())
     .filter(part => part !== '')
@@ -218,12 +214,17 @@ export function assertRemotePackageContract(packageName, manifest) {
   if (manifest.name !== packageName) {
     throw new Error(`${packageName}: package.json name is ${JSON.stringify(manifest.name)}`)
   }
-  const actual = manifest.exports !== null && typeof manifest.exports === 'object'
-    && !Array.isArray(manifest.exports)
-    ? manifest.exports['./remote']
-    : undefined
-  if (actual === null || typeof actual !== 'object' || Array.isArray(actual)
-    || actual.types !== REMOTE_EXPORT.types || actual.default !== REMOTE_EXPORT.default) {
+  const actual =
+    manifest.exports !== null && typeof manifest.exports === 'object' && !Array.isArray(manifest.exports)
+      ? manifest.exports['./remote']
+      : undefined
+  if (
+    actual === null ||
+    typeof actual !== 'object' ||
+    Array.isArray(actual) ||
+    actual.types !== REMOTE_EXPORT.types ||
+    actual.default !== REMOTE_EXPORT.default
+  ) {
     throw new Error(`${packageName}: ./remote must export ${JSON.stringify(REMOTE_EXPORT)}`)
   }
   const files = Array.isArray(manifest.files) ? manifest.files : []

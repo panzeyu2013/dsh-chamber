@@ -173,7 +173,9 @@ function probeWindowsProcessTable(): WinProcessRow[] {
   ])
   const rows = status === 0 ? parseProcessTable(stdout) : []
   if (rows.length === 0) {
-    throw new Error(`windows CIM process table unavailable (exit ${String(status)}): ${stderr.trim().slice(0, 512) || 'empty output'}`)
+    throw new Error(
+      `windows CIM process table unavailable (exit ${String(status)}): ${stderr.trim().slice(0, 512) || 'empty output'}`,
+    )
   }
   tableCache = { at: Date.now(), rows }
   return rows
@@ -276,7 +278,9 @@ export function killWindowsTreeWithResidual(pid: number): boolean {
       const verdict = cimRowStillIdentifies(scanned.get(childPid) as WinProcessRow, fresh.get(childPid) ?? null)
       if (verdict === 'mismatch') continue
       if (verdict === 'unprovable') {
-        throw new Error(`taskkill residual ${childPid} (tree ${pid}): identity cannot be re-established; refusing to terminate`)
+        throw new Error(
+          `taskkill residual ${childPid} (tree ${pid}): identity cannot be re-established; refusing to terminate`,
+        )
       }
       if (killWindowsTree(childPid)) killedAny = true
     }

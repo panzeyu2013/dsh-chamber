@@ -62,7 +62,7 @@ const LOCATION_PREFIX_EDITS = [
     '  appendBoundary(event: SessionEvent): ReadonlySet<number> {',
     '  appendNonBoundary(event: SessionEventLike): void {',
     '  removeAssistantTransients(events: readonly AssistantLiveChunkEvent[]): void {',
-    '    event: SessionEvent<\'assistant/message\'> | SessionEvent<\'assistant/attempt\'>,\n  ): void {',
+    "    event: SessionEvent<'assistant/message'> | SessionEvent<'assistant/attempt'>,\n  ): void {",
   ].map(expect => ({
     expect,
     replace: expect + '\n    this.prefixRebuildSafe = false',
@@ -94,8 +94,10 @@ const CHAT_PREFIX_EDITS = [
       const key = order[index]!`,
   },
   {
-    expect: '      if (coordinates.turn === undefined) continue\n      const turnKeys = turns.get(coordinates.turn) ?? []',
-    replace: '      if (coordinates.turn === undefined || index === prefixLength) continue\n      const turnKeys = turns.get(coordinates.turn) ?? []',
+    expect:
+      '      if (coordinates.turn === undefined) continue\n      const turnKeys = turns.get(coordinates.turn) ?? []',
+    replace:
+      '      if (coordinates.turn === undefined || index === prefixLength) continue\n      const turnKeys = turns.get(coordinates.turn) ?? []',
   },
   {
     expect: '    for (const [key, position] of this.positions) {\n      if (!positions.has(key)',
@@ -206,7 +208,8 @@ declare module '../contract/slots.ts' {
   },
   {
     expect: '          useChatGroup={useChatGroup} useGroupHeaderAction={useGroupHeaderAction} />',
-    replace: '          useChatGroup={useChatGroup} useGroupHeaderAction={useGroupHeaderAction} chamberMemory={chamberTranscriptGroups} />',
+    replace:
+      '          useChatGroup={useChatGroup} useGroupHeaderAction={useGroupHeaderAction} chamberMemory={chamberTranscriptGroups} />',
   },
   {
     expect: `  })
@@ -235,11 +238,14 @@ declare module '../contract/slots.ts' {
 const CHAT_GROUP_WINDOW_EDITS = [
   {
     expect: "import { useDisclosure } from './use-disclosure.ts'",
-    replace: "import { useTranscriptGroupBody, useTranscriptGroupOpen, type TranscriptGroupMemory } from '@dsh-chamber/renderer/transcript-window'",
+    replace:
+      "import { useTranscriptGroupBody, useTranscriptGroupOpen, type TranscriptGroupMemory } from '@dsh-chamber/renderer/transcript-window'",
   },
   {
-    expect: '  readonly groupKey: GroupKey\n  readonly useChatGroup: ChatFlowSlotProps[\'useChatGroup\']\n  readonly useGroupHeaderAction:',
-    replace: '  readonly groupKey: GroupKey\n  readonly chamberMemory?: TranscriptGroupMemory | undefined\n  readonly useChatGroup: ChatFlowSlotProps[\'useChatGroup\']\n  readonly useGroupHeaderAction:',
+    expect:
+      "  readonly groupKey: GroupKey\n  readonly useChatGroup: ChatFlowSlotProps['useChatGroup']\n  readonly useGroupHeaderAction:",
+    replace:
+      "  readonly groupKey: GroupKey\n  readonly chamberMemory?: TranscriptGroupMemory | undefined\n  readonly useChatGroup: ChatFlowSlotProps['useChatGroup']\n  readonly useGroupHeaderAction:",
   },
   {
     expect: 'function ChatGroupSeat({ groupKey, useChatGroup, useGroupHeaderAction, ...props }',
@@ -323,21 +329,43 @@ import { useTranscriptWindow } from '@dsh-chamber/renderer/transcript-window'`,
   },
 ]
 
-export const TRANSCRIPT_PATCHES = Object.freeze([
-    ['ui-conversation', 'conversation/location-index.ts', LOCATION_PREFIX_EDITS,
+export const TRANSCRIPT_PATCHES = Object.freeze(
+  [
+    [
+      'ui-conversation',
+      'conversation/location-index.ts',
+      LOCATION_PREFIX_EDITS,
       'Paired Swift WKWebView replay, three runs per arm with six pages of 250 events each after 2,200 loaded Chat rows. The Location index fell from 4–6 ms per page to 0–1 ms at timer resolution, and indexed 250 events instead of 11,250–12,500. Reuse the suffix index for a disjoint, closed prefix and rebuild across ambiguous boundaries.',
-      'Retire with the assembler call when the upstream index can prepend an independently closed location window.'],
-    ['ui-chat', 'conversation-nodes/chat-snapshot-builder.ts', CHAT_PREFIX_EDITS,
+      'Retire with the assembler call when the upstream index can prepend an independently closed location window.',
+    ],
+    [
+      'ui-chat',
+      'conversation-nodes/chat-snapshot-builder.ts',
+      CHAT_PREFIX_EDITS,
       'In the same Swift WKWebView replay, ChatSnapshotBuilder.apply fell from 4–6 ms per page to 0–2 ms. Insert and index the 50 new nodes, repair the head neighbour, and re-derive only the affected rail items. Shared turns and altered existing nodes continue through the complete builder.',
-      'Retire when the upstream Chat builder incrementally orders and indexes a standalone older prefix.'],
-    ['ui-chat', 'chat/ChatFlow.tsx', CHAT_FLOW_WINDOW_EDITS,
+      'Retire when the upstream Chat builder incrementally orders and indexes a standalone older prefix.',
+    ],
+    [
+      'ui-chat',
+      'chat/ChatFlow.tsx',
+      CHAT_FLOW_WINDOW_EDITS,
       'In three same-display Swift WKWebView replays per arm with the real ChatView and fixed 50-row pages, six pages after 2,200 loaded rows left 46,676 transcript elements at the floor before the fix and 1,500 with bounded mounting. Page-to-second-frame was 65–88 ms before and 23–25 ms after, with the same keyed reader anchor. A separate replay exercised a loaded Turn jump, saved-position restore, and selection. Find now searches the loaded model and mounts the match window instead of the full transcript.',
-      'Retire the Flow and scroll adapters once the upstream Chat owns bounded mounting with semantic jumps, prepends and read-position restoration.'],
-    ['ui-chat', 'chat/ChatGroupSeat.tsx', CHAT_GROUP_WINDOW_EDITS,
+      'Retire the Flow and scroll adapters once the upstream Chat owns bounded mounting with semantic jumps, prepends and read-position restoration.',
+    ],
+    [
+      'ui-chat',
+      'chat/ChatGroupSeat.tsx',
+      CHAT_GROUP_WINDOW_EDITS,
       'The outer window cannot bound the children of a hidden process group. In the paired WKWebView replay, 48 collapsed groups went from 35,280 elements to 720, and 96 groups went from 58,801 to 1,201. Release completed group members after the native fold hides the body. Preserve live seats, inner scroll and the existing disclosure actions for semantic navigation.',
-      'Retire when upstream releases hidden completed process members while retaining scroll memory and semantic reveal across the window.'],
-  ].map(([pkg, path, edits, reason, noRetireForm]) => Object.freeze({
-    idSuffixes: Object.freeze([`dsh-client-${pkg}/src/client/${path}`, `packages/client/${pkg}/src/client/${path}`]),
-    vendorFile: `dsh-client-${pkg}/src/client/${path}`,
-    edits: Object.freeze(edits), reason, noRetireForm,
-  })))
+      'Retire when upstream releases hidden completed process members while retaining scroll memory and semantic reveal across the window.',
+    ],
+  ].map(([pkg, path, edits, reason, noRetireForm]) =>
+    Object.freeze({
+      idSuffixes: Object.freeze([`dsh-client-${pkg}/src/client/${path}`, `packages/client/${pkg}/src/client/${path}`]),
+      vendorFile: `dsh-client-${pkg}/src/client/${path}`,
+      edits: Object.freeze(edits),
+      reason,
+      noRetireForm,
+    }),
+  ),
+)

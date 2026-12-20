@@ -15,7 +15,9 @@ import { isCliEntry } from '../../../scripts/lib/cli.mjs'
 
 export function normalizeThumbprint(value) {
   if (value === undefined || value === null) return ''
-  return String(value).replace(/[^0-9a-f]/giu, '').toUpperCase()
+  return String(value)
+    .replace(/[^0-9a-f]/giu, '')
+    .toUpperCase()
 }
 
 function base64PayloadLength(value) {
@@ -37,15 +39,18 @@ export function planWindowsSigningPreflight({
   requireSigned = false,
   dryRun = false,
   exists = existsSync,
-  size = (path) => statSync(path).size,
+  size = path => statSync(path).size,
 } = {}) {
   if (dryRun) return { action: 'skip', problems: [], plan: { reason: 'dry-run skips Windows signing preflight' } }
-  if (platform !== 'win32') return { action: 'skip', problems: [], plan: { reason: 'Windows signing preflight is Windows-only' } }
+  if (platform !== 'win32')
+    return { action: 'skip', problems: [], plan: { reason: 'Windows signing preflight is Windows-only' } }
   const problems = []
   const link = (environment.WIN_CSC_LINK ?? '').trim()
   const password = environment.WIN_CSC_KEY_PASSWORD ?? ''
   const publisherName = (environment.WIN_CSC_PUBLISHER_NAME ?? '').trim()
-  const thumbprint = normalizeThumbprint(environment.WIN_CSC_THUMBPRINT ?? environment.DSH_CHAMBER_EXPECTED_SIGNER_THUMBPRINT ?? '')
+  const thumbprint = normalizeThumbprint(
+    environment.WIN_CSC_THUMBPRINT ?? environment.DSH_CHAMBER_EXPECTED_SIGNER_THUMBPRINT ?? '',
+  )
   if (link === '') {
     if (requireSigned) problems.push('WIN_CSC_LINK is required for a signed Windows release')
     else return { action: 'skip', problems: [], plan: { reason: 'unsigned build (WIN_CSC_LINK not configured)' } }
@@ -53,8 +58,14 @@ export function planWindowsSigningPreflight({
   if (password === '') problems.push('WIN_CSC_KEY_PASSWORD is required for a signed Windows release')
   let linkKind = 'base64'
   if (link !== '') {
-    const pathLike = link.includes('\\') || /^[A-Za-z]:[\\/]/u.test(link) || link.startsWith('./') || link.startsWith('../')
-      || link.startsWith('/') || /\.(?:p12|pfx|cer|crt)$/iu.test(link) || link.startsWith('file://')
+    const pathLike =
+      link.includes('\\') ||
+      /^[A-Za-z]:[\\/]/u.test(link) ||
+      link.startsWith('./') ||
+      link.startsWith('../') ||
+      link.startsWith('/') ||
+      /\.(?:p12|pfx|cer|crt)$/iu.test(link) ||
+      link.startsWith('file://')
     if (exists(link)) {
       linkKind = 'file'
       try {
@@ -68,7 +79,8 @@ export function planWindowsSigningPreflight({
       problems.push('WIN_CSC_LINK is neither an existing certificate path nor non-empty base64 data')
     }
   }
-  if (publisherName !== '' && /[\r\n]/u.test(publisherName)) problems.push('WIN_CSC_PUBLISHER_NAME must be a single-line value')
+  if (publisherName !== '' && /[\r\n]/u.test(publisherName))
+    problems.push('WIN_CSC_PUBLISHER_NAME must be a single-line value')
   const rawThumbprint = environment.WIN_CSC_THUMBPRINT ?? environment.DSH_CHAMBER_EXPECTED_SIGNER_THUMBPRINT ?? ''
   if (String(rawThumbprint).trim() !== '' && !/^[0-9A-F]{40}$/u.test(thumbprint)) {
     problems.push('WIN_CSC_THUMBPRINT must be a 40-hex SHA-1 certificate thumbprint')
@@ -77,7 +89,12 @@ export function planWindowsSigningPreflight({
   return {
     action: 'run',
     problems: [],
-    plan: { linkKind, hasPassword: password !== '', publisherName: publisherName === '' ? null : publisherName, thumbprint: thumbprint === '' ? null : thumbprint },
+    plan: {
+      linkKind,
+      hasPassword: password !== '',
+      publisherName: publisherName === '' ? null : publisherName,
+      thumbprint: thumbprint === '' ? null : thumbprint,
+    },
   }
 }
 

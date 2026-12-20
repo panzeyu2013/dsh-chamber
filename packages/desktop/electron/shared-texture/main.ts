@@ -2,7 +2,11 @@
 import type { BrowserWindow } from 'electron'
 import { createSharedTextureChannel, type SharedTextureHostChannel } from './channel.ts'
 import { createElectronSharedTextureEnvironment } from './environment.ts'
-import { loadSharedTextureIngressBindings, sharedTextureHopAddonPath, sharedTextureIngressAddonPath } from './ingress.ts'
+import {
+  loadSharedTextureIngressBindings,
+  sharedTextureHopAddonPath,
+  sharedTextureIngressAddonPath,
+} from './ingress.ts'
 import { DesktopSharedTexturePresenter, type SharedTextureResetOptions } from './presenter.ts'
 
 /** Shared textures for the product window, as Electron Main wires them. */
@@ -46,7 +50,10 @@ export interface DesktopSharedTextures {
  * @param window - Current product window, or undefined while none exists.
  * @returns The Host channel and the cleanup operations.
  */
-export function createDesktopSharedTextures(appRoot: string, window: () => BrowserWindow | undefined): DesktopSharedTextures {
+export function createDesktopSharedTextures(
+  appRoot: string,
+  window: () => BrowserWindow | undefined,
+): DesktopSharedTextures {
   const presenter = new DesktopSharedTexturePresenter(
     window,
     sharedTextureHopAddonPath(appRoot),
@@ -57,7 +64,11 @@ export function createDesktopSharedTextures(appRoot: string, window: () => Brows
     channel: createSharedTextureChannel(presenter.request.bind(presenter)),
     reset: options => presenter.reset(options),
     dispose: () => presenter.dispose(),
-    rendererImported: (id, result) => { presenter.rendererImported(id, result) },
-    rendererReleased: (id) => { presenter.rendererReleased(id) },
+    rendererImported: (id, result) => {
+      presenter.rendererImported(id, result)
+    },
+    rendererReleased: id => {
+      presenter.rendererReleased(id)
+    },
   }
 }

@@ -61,5 +61,7 @@ export function runtimePatchGateFailurePlan({ refreshLockfile, gatePath, vendorR
  * @returns {{ packageId: string }[]} missing entries
  */
 export function missingRuntimePatchPayloads(patches, vendorRoot) {
-  return patches.filter((patch) => !existsSync(path.join(vendorRoot, 'node_modules', patch.packageId, 'lib', 'client.js')))
+  return patches.filter(
+    patch => !existsSync(path.join(vendorRoot, 'node_modules', patch.packageId, 'lib', 'client.js')),
+  )
 }

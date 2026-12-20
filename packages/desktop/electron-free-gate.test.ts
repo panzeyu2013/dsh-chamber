@@ -176,6 +176,7 @@ const ELECTRON_ENTRY_FILES = ['electron/main.ts', 'electron/electron-edges.ts', 
 const ELECTRON_MODULE_FILES = [
   'electron/browser-guests.ts',
   'electron/browser-guest-policy.ts',
+  'electron/file-transfers.ts',
   'electron/windows-layout.ts',
   // Windows caption UI channels / session-todo snapshot / microphone policy (design 23
   // F13 alignment; electron-free pure modules used by main.ts and lockstep tests).
@@ -722,4 +723,3 @@ test('自测 ⑧：electron 子目录（shared-texture/）未登记源码文件�
     },
   )
 })
-

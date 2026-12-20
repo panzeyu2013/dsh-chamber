@@ -1,4 +1,4 @@
-import { existsSync, renameSync, rmSync } from 'node:fs';
+import { existsSync, renameSync, rmSync } from 'node:fs'
 
 /**
  * Recover the only interrupted directory-swap state: the old bundle has
@@ -7,14 +7,14 @@ import { existsSync, renameSync, rmSync } from 'node:fs';
  */
 export function recoverBundleSwap(dest, backup) {
   if (!existsSync(dest) && existsSync(backup)) {
-    renameSync(backup, dest);
-    return 'restored';
+    renameSync(backup, dest)
+    return 'restored'
   }
   if (existsSync(dest) && existsSync(backup)) {
-    rmSync(backup, { recursive: true, force: true });
-    return 'cleaned';
+    rmSync(backup, { recursive: true, force: true })
+    return 'cleaned'
   }
-  return 'clean';
+  return 'clean'
 }
 
 /**
@@ -23,14 +23,14 @@ export function recoverBundleSwap(dest, backup) {
  * surfacing the error.
  */
 export function commitBundleSwap(work, dest, backup) {
-  recoverBundleSwap(dest, backup);
-  const hadPrevious = existsSync(dest);
-  if (hadPrevious) renameSync(dest, backup);
+  recoverBundleSwap(dest, backup)
+  const hadPrevious = existsSync(dest)
+  if (hadPrevious) renameSync(dest, backup)
   try {
-    renameSync(work, dest);
+    renameSync(work, dest)
   } catch (error) {
-    if (!existsSync(dest) && existsSync(backup)) renameSync(backup, dest);
-    throw error;
+    if (!existsSync(dest) && existsSync(backup)) renameSync(backup, dest)
+    throw error
   }
-  if (existsSync(backup)) rmSync(backup, { recursive: true, force: true });
+  if (existsSync(backup)) rmSync(backup, { recursive: true, force: true })
 }

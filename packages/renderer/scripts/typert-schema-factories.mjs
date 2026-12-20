@@ -14,9 +14,14 @@ const MIN_LENGTH = 512
 export function factorRemoteSchemas(source) {
   if (source.includes(PREFIX) || source.length < MIN_LENGTH * 2) return source
   const { body } = parseAst(source)
-  const importsZod = body.some(node => node.type === 'ImportDeclaration' && node.source.value === 'zod'
-    && node.specifiers.some(spec => spec.type === 'ImportSpecifier'
-      && spec.imported.name === 'z' && spec.local.name === 'z'))
+  const importsZod = body.some(
+    node =>
+      node.type === 'ImportDeclaration' &&
+      node.source.value === 'zod' &&
+      node.specifiers.some(
+        spec => spec.type === 'ImportSpecifier' && spec.imported.name === 'z' && spec.local.name === 'z',
+      ),
+  )
   if (!importsZod) return source
 
   // Only descend through literal data and method chains on the module-level
@@ -29,10 +34,18 @@ export function factorRemoteSchemas(source) {
     if (node.type === 'Literal') return true
     if (node.type === 'Identifier') return node.name === 'z'
     if (node.type === 'ArrayExpression') return node.elements.every(visit)
-    if (node.type === 'ObjectExpression') return node.properties.every(prop =>
-      prop.type === 'Property' && prop.kind === 'init' && !prop.computed && !prop.method && visit(prop.value))
-    if (node.type !== 'CallExpression' || node.callee.type !== 'MemberExpression'
-      || node.callee.computed || !visit(node.callee.object) || !node.arguments.every(visit)) return false
+    if (node.type === 'ObjectExpression')
+      return node.properties.every(
+        prop => prop.type === 'Property' && prop.kind === 'init' && !prop.computed && !prop.method && visit(prop.value),
+      )
+    if (
+      node.type !== 'CallExpression' ||
+      node.callee.type !== 'MemberExpression' ||
+      node.callee.computed ||
+      !visit(node.callee.object) ||
+      !node.arguments.every(visit)
+    )
+      return false
     if (node.callee.object.name === 'z' && node.end - node.start >= MIN_LENGTH) {
       const text = source.slice(node.start, node.end)
       counts.set(text, (counts.get(text) ?? 0) + 1)
@@ -44,8 +57,13 @@ export function factorRemoteSchemas(source) {
   for (const statement of body) {
     if (statement.type !== 'VariableDeclaration') continue
     for (const { init } of statement.declarations) {
-      if (init?.type === 'ArrowFunctionExpression' && !init.params.length
-        && init.body.type === 'AssignmentExpression' && init.body.operator === '??=') visit(init.body.right)
+      if (
+        init?.type === 'ArrowFunctionExpression' &&
+        !init.params.length &&
+        init.body.type === 'AssignmentExpression' &&
+        init.body.operator === '??='
+      )
+        visit(init.body.right)
     }
   }
 

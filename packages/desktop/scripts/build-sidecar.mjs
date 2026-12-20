@@ -113,8 +113,8 @@ export function assertHostPackageArtifacts(hostPackages, resolveSourceDir) {
     const manifest = path.join(sourceDir, 'package.json')
     if (!existsSync(artifact) || !existsSync(manifest)) {
       throw new Error(
-        `host 包 ${host.name} 缺少构建产物：${!existsSync(artifact) ? artifact : manifest}`
-        + '（先跑 pnpm run build:host-packages；或显式 --skip-host-packages 表达本次不要 host 包）',
+        `host 包 ${host.name} 缺少构建产物：${!existsSync(artifact) ? artifact : manifest}` +
+          '（先跑 pnpm run build:host-packages；或显式 --skip-host-packages 表达本次不要 host 包）',
       )
     }
   }
@@ -152,8 +152,10 @@ export function missingArtifactOutputs(root, groups) {
 export function assertArtifactOutputsPresent(root, groups) {
   const missing = missingArtifactOutputs(root, groups)
   if (missing.length > 0) {
-    throw new Error(`--no-artifact-rebuild 但构建期产物缺失：${missing.join('、')}`
-      + '（先跑 pnpm run build:artifacts；或去掉该开关让 build-sidecar 重建）')
+    throw new Error(
+      `--no-artifact-rebuild 但构建期产物缺失：${missing.join('、')}` +
+        '（先跑 pnpm run build:artifacts；或去掉该开关让 build-sidecar 重建）',
+    )
   }
 }
 
@@ -167,7 +169,7 @@ export function sidecarLayout(outDir) {
     dist: path.join(outDir, 'dist'),
     controlPlaneDist: path.join(outDir, 'dist', 'control-plane'),
     controlPlaneEntry: path.join(outDir, 'dist', 'control-plane', 'index.js'),
-    hostPackageDist: (name) => path.join(outDir, 'dist', name),
+    hostPackageDist: name => path.join(outDir, 'dist', name),
     // 内置 dsh 工作区与内嵌 pnpm（design 25 §3.2：打包态本地实例/运行时安装
     // 依赖它们；与 Electron 侧 extraResources 同布局同过滤器）。
     vendorDsh: path.join(outDir, 'vendor', 'dsh'),
@@ -200,9 +202,10 @@ export const PNPM_BIN_FILES = ['pnpm.cjs', 'pnpm.mjs']
  * @returns {string} 期望的 pnpm 版本。
  */
 export function resolvePnpmPin(manifest = JSON.parse(readFileSync(path.join(desktopDir, 'package.json'), 'utf8'))) {
-  const version = manifest !== null && typeof manifest === 'object' && manifest.dependencies !== undefined
-    ? manifest.dependencies.pnpm
-    : undefined
+  const version =
+    manifest !== null && typeof manifest === 'object' && manifest.dependencies !== undefined
+      ? manifest.dependencies.pnpm
+      : undefined
   if (typeof version !== 'string' || version === '') {
     throw new Error('desktop package.json 缺少 dependencies.pnpm —— sidecar 内嵌 pnpm 的版本 pin 无来源（G18）')
   }
@@ -253,7 +256,7 @@ export function copyTree(sourceDir, destDir) {
 export function normalizeSymlinks(rootDir) {
   if (!existsSync(rootDir)) return 0
   const realRoot = realpathSync(rootDir)
-  const inside = (p) => p === realRoot || p.startsWith(realRoot + path.sep)
+  const inside = p => p === realRoot || p.startsWith(realRoot + path.sep)
   let rewritten = 0
   const stack = [realRoot]
   while (stack.length > 0) {
@@ -325,8 +328,8 @@ export function verifyVendorDshRuntime(vendorDir, platform = process.platform) {
   const recordedVersion = runtimeManifest.dependencies?.['@deepseek-ai/dsh']
   if (recordedVersion !== dshManifest.version) {
     throw new Error(
-      `vendor/dsh 版本漂移：runtime manifest=${JSON.stringify(recordedVersion)}，包内 dsh=${JSON.stringify(dshManifest.version)}`
-      + '（G39；与 Electron afterPack 的 verifyPackagedDshRuntime 同款断言）',
+      `vendor/dsh 版本漂移：runtime manifest=${JSON.stringify(recordedVersion)}，包内 dsh=${JSON.stringify(dshManifest.version)}` +
+        '（G39；与 Electron afterPack 的 verifyPackagedDshRuntime 同款断言）',
     )
   }
   if (typeof runtimeManifest.dsh?.platform !== 'string' || !runtimeManifest.dsh.platform.startsWith(`${platform}-`)) {
@@ -343,8 +346,8 @@ export function verifyVendorDshRuntime(vendorDir, platform = process.platform) {
   const kitDir = path.join(vendorDir, 'node_modules', '@deepseek-ai', 'libreoffice-kit')
   if (!existsSync(kitDir)) {
     throw new Error(
-      'vendor/dsh 缺 @deepseek-ai/libreoffice-kit 闭包——office 能力会静默不可用（若确为旧 pin，先升级 pin 并重建 runtime）'
-      + '（G39/LibreOffice 载荷断言）',
+      'vendor/dsh 缺 @deepseek-ai/libreoffice-kit 闭包——office 能力会静默不可用（若确为旧 pin，先升级 pin 并重建 runtime）' +
+        '（G39/LibreOffice 载荷断言）',
     )
   }
   {
@@ -361,15 +364,22 @@ export function verifyVendorDshRuntime(vendorDir, platform = process.platform) {
       engineManifest = null
     }
     const engineKind = engineManifest?.engine?.kind
-    const engineEntry = engineKind === 'native' ? engineManifest?.engine?.executable
-      : engineKind === 'wasm' ? engineManifest?.engine?.loader
-        : undefined
-    if (!existsSync(engineDir) || engineManifest === null
-      || typeof engineEntry !== 'string' || engineEntry === ''
-      || !existsSync(path.join(engineDir, engineEntry))) {
+    const engineEntry =
+      engineKind === 'native'
+        ? engineManifest?.engine?.executable
+        : engineKind === 'wasm'
+          ? engineManifest?.engine?.loader
+          : undefined
+    if (
+      !existsSync(engineDir) ||
+      engineManifest === null ||
+      typeof engineEntry !== 'string' ||
+      engineEntry === '' ||
+      !existsSync(path.join(engineDir, engineEntry))
+    ) {
       throw new Error(
-        `vendor/dsh 缺少目标平台的 LibreOffice 引擎：${enginePackage}（期望 ${engineDir}，其 prebuilds.json 声明 native executable 或 wasm loader 且文件在场）`
-        + '——G39/LibreOffice 载荷断言',
+        `vendor/dsh 缺少目标平台的 LibreOffice 引擎：${enginePackage}（期望 ${engineDir}，其 prebuilds.json 声明 native executable 或 wasm loader 且文件在场）` +
+          '——G39/LibreOffice 载荷断言',
       )
     }
   }
@@ -450,8 +460,8 @@ export function copyPnpm(sourceDir, destDir, { expectedVersion = PNPM_PINNED_VER
   }
   if (parsed.version !== expectedVersion) {
     throw new Error(
-      `内嵌 pnpm 版本漂移：源 ${String(parsed.version)} != 仓库 pin ${String(expectedVersion)}`
-      + '（desktop package.json dependencies.pnpm；与 Electron after-pack 校验同一来源）',
+      `内嵌 pnpm 版本漂移：源 ${String(parsed.version)} != 仓库 pin ${String(expectedVersion)}` +
+        '（desktop package.json dependencies.pnpm；与 Electron after-pack 校验同一来源）',
     )
   }
   rmSync(destDir, { recursive: true, force: true })
@@ -472,7 +482,6 @@ export function copyPnpm(sourceDir, destDir, { expectedVersion = PNPM_PINNED_VER
   }
   return true
 }
-
 
 /**
  * 拷贝 office 技能资产（缺源时返回 false，与 copyVendorDsh/copyPnpm 同姿态）。
@@ -553,23 +562,19 @@ export function parseBuildSidecarArgs(argv) {
     else if (arg === '--office-assets') {
       options.officeAssetsDir = path.resolve(next())
       options.officeAssetsExplicit = true
-    }
-    else if (arg === '--vendor-dsh') {
+    } else if (arg === '--vendor-dsh') {
       options.vendorDshDir = path.resolve(next())
       options.vendorDshExplicit = true
-    }
-    else if (arg === '--pnpm-dir') {
+    } else if (arg === '--pnpm-dir') {
       options.pnpmDir = path.resolve(next())
       options.pnpmExplicit = true
-    }
-    else if (arg === '--arch') {
+    } else if (arg === '--arch') {
       const arch = next()
       // 架构白名单（对照 build-swift-app.mjs 的同款校验）：拼错或空值会一路
       // 传进 payload 目标断言与发布腿产物，失败点距参数很远。
       if (arch !== 'arm64' && arch !== 'x64') throw new Error(`--arch 只接受 arm64|x64，收到：${arch}`)
       options.arch = arch
-    }
-    else if (arg === '--help' || arg === '-h') options.help = true
+    } else if (arg === '--help' || arg === '-h') options.help = true
     else throw new Error(`未知参数：${arg}`)
   }
   for (const [skip, require, label] of [
@@ -591,18 +596,17 @@ export function payloadPlatformFor(platform = process.platform) {
 
 export function buildPlan(options) {
   const layout = sidecarLayout(options.outDir)
-  const steps = [
-    '[1] tsc -p tsconfig.sidecar.build.json（编译闭包校验，noEmit）',
-  ]
+  const steps = ['[1] tsc -p tsconfig.sidecar.build.json（编译闭包校验，noEmit）']
   if (options.skipBundle) steps.push('[2] 跳过 esbuild 打包（--skip-bundle）')
-  else steps.push(`[2] esbuild 打包 sidecar-entry.ts 与 local-host-launcher.ts → ${layout.entry}、${layout.hostLauncher}`)
+  else
+    steps.push(`[2] esbuild 打包 sidecar-entry.ts 与 local-host-launcher.ts → ${layout.entry}、${layout.hostLauncher}`)
   if (!options.skipBundle && process.platform === 'darwin') {
     steps.push(`[2b] 编译本机实时预览模块（${options.arch ?? process.arch}）→ ${layout.textures}`)
   }
   steps.push(`[3] 拷贝 dist/control-plane → ${layout.controlPlaneDist}`)
   steps.push(`[3b] 写装配 package.json（shell-core 模块级 version 读取依赖）→ ${layout.packageJson}`)
   if (options.skipHostPackages) steps.push('[3c] 跳过 host 包拷贝（--skip-host-packages）')
-  else steps.push(`[3c] 拷贝 chamber host 包（${HOST_PACKAGES.map((p) => p.name).join(' / ')}）→ ${layout.dist}`)
+  else steps.push(`[3c] 拷贝 chamber host 包（${HOST_PACKAGES.map(p => p.name).join(' / ')}）→ ${layout.dist}`)
   if (options.skipVendor) steps.push('[3d] 跳过 vendor/dsh + pnpm 拷贝（--skip-vendor）')
   else {
     steps.push(`[3d] 拷贝内置 dsh 工作区 → ${layout.vendorDsh}（${VENDOR_DSH_FILES.join(' / ')} + node_modules）`)
@@ -612,21 +616,33 @@ export function buildPlan(options) {
   // 单 Node 裁决：没有「Node 捆绑」步骤；装配内唯一的 Node 来自 payload。
   if (options.skipPython) steps.push('[4] 跳过 python 载荷（--skip-python）')
   else {
-    steps.push(`[4] python 载荷：${options.pythonPayloadDir} → ${layout.primaryRuntime}`
-      + (options.requirePython ? '（--require-python：缺件 fail-closed）' : '（未准备则跳过；发布腿用 --require-python）'))
+    steps.push(
+      `[4] python 载荷：${options.pythonPayloadDir} → ${layout.primaryRuntime}` +
+        (options.requirePython
+          ? '（--require-python：缺件 fail-closed）'
+          : '（未准备则跳过；发布腿用 --require-python）'),
+    )
   }
   if (options.skipNode) steps.push('[4a] 跳过 payload node 要求（--skip-node：dev/CI 用调用者 node 启动 sidecar.js）')
-  else if (options.requireNode) steps.push(`[4a] 断言 payload node：${layout.payloadNode}（--require-node：缺件 fail-closed）`)
+  else if (options.requireNode)
+    steps.push(`[4a] 断言 payload node：${layout.payloadNode}（--require-node：缺件 fail-closed）`)
   else steps.push(`[4a] payload node：${layout.payloadNode}（未要求；发布腿用 --require-node）`)
-  if (options.requirePnpm) steps.push(`[4b] 断言 payload pnpm：${layout.payloadPnpmEntry}（--require-pnpm：缺件 fail-closed）`)
+  if (options.requirePnpm)
+    steps.push(`[4b] 断言 payload pnpm：${layout.payloadPnpmEntry}（--require-pnpm：缺件 fail-closed）`)
   else steps.push(`[4b] payload pnpm：${layout.payloadPnpmEntry}（未要求；发布腿用 --require-pnpm）`)
   if (options.arch !== null) {
-    steps.push(`[4c] payload 目标架构：${payloadPlatformFor(process.platform)}-${options.arch}（与 runtime.json 比对；payload node 的真实架构由 build-swift-app lipo 断言）`)
+    steps.push(
+      `[4c] payload 目标架构：${payloadPlatformFor(process.platform)}-${options.arch}（与 runtime.json 比对；payload node 的真实架构由 build-swift-app lipo 断言）`,
+    )
   }
   if (options.skipOfficeAssets) steps.push('[4d] 跳过 office 技能资产（--skip-office-assets）')
   else {
-    steps.push(`[4d] office 技能资产：${options.officeAssetsDir} → ${layout.officeSkills}`
-      + (options.requireOfficeAssets ? '（--require-office-assets：缺件 fail-closed）' : '（未准备则跳过；发布腿用 --require-office-assets）'))
+    steps.push(
+      `[4d] office 技能资产：${options.officeAssetsDir} → ${layout.officeSkills}` +
+        (options.requireOfficeAssets
+          ? '（--require-office-assets：缺件 fail-closed）'
+          : '（未准备则跳过；发布腿用 --require-office-assets）'),
+    )
   }
   steps.push('[5] 断言：sidecar.js / local-host-launcher.js / dist/control-plane / package.json 产物存在')
   return steps
@@ -651,8 +667,7 @@ export function verifyPayloadNodeAndPnpm(payloadDir, options = {}) {
     } else if (!statSync(node).isFile()) {
       problems.push('payload node 不是常规文件：' + node)
     } else if (platform !== 'win32' && (statSync(node).mode & 0o111) === 0) {
-      problems.push('payload node 没有可执行位：' + node
-        + '（mode ' + (statSync(node).mode & 0o777).toString(8) + '）')
+      problems.push('payload node 没有可执行位：' + node + '（mode ' + (statSync(node).mode & 0o777).toString(8) + '）')
     }
   }
   if (options.requirePnpm === true && !existsSync(pnpm)) {
@@ -680,23 +695,29 @@ export function assertPayloadTarget(payloadDir, arch, platform = 'darwin') {
   try {
     manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
   } catch (error) {
-    throw new Error('payload runtime.json 不是合法 JSON（' + manifestPath + '）：'
-      + (error instanceof Error ? error.message : String(error)))
+    throw new Error(
+      'payload runtime.json 不是合法 JSON（' +
+        manifestPath +
+        '）：' +
+        (error instanceof Error ? error.message : String(error)),
+    )
   }
   if (manifest.payload !== 'complete') return null
   if (manifest.platform !== platform) {
-    throw new Error('payload 目标平台不是 ' + platform + '：' + JSON.stringify(manifest.platform) + '（' + manifestPath + '）')
+    throw new Error(
+      'payload 目标平台不是 ' + platform + '：' + JSON.stringify(manifest.platform) + '（' + manifestPath + '）',
+    )
   }
   if (manifest.arch !== arch) {
-    throw new Error('payload 目标架构 ' + JSON.stringify(manifest.arch) + ' != --arch ' + arch + '（' + manifestPath + '）')
+    throw new Error(
+      'payload 目标架构 ' + JSON.stringify(manifest.arch) + ' != --arch ' + arch + '（' + manifestPath + '）',
+    )
   }
   return manifest.arch
 }
 
 function resolveEsbuild() {
-  const requireFromRenderer = createRequire(
-    fileURLToPath(new URL('../../renderer/package.json', import.meta.url)),
-  )
+  const requireFromRenderer = createRequire(fileURLToPath(new URL('../../renderer/package.json', import.meta.url)))
   const viteEntry = requireFromRenderer.resolve('vite')
   return createRequire(viteEntry).resolve('esbuild')
 }
@@ -723,7 +744,7 @@ async function bundleSidecar(layout) {
     logLevel: 'warning',
   })
   if (result.errors.length > 0) {
-    throw new Error(`esbuild 打包失败：${result.errors.map((e) => e.text).join('; ')}`)
+    throw new Error(`esbuild 打包失败：${result.errors.map(e => e.text).join('; ')}`)
   }
   return result
 }
@@ -750,14 +771,19 @@ export async function runBuildSidecar(options, io = {}) {
     if (!options.skipPython) {
       const payload = verifyPayload(options.pythonPayloadDir)
       if (!payload.ok && options.requirePython) {
-        throw new Error(`--require-python 但 python 载荷不可用（${options.pythonPayloadDir}）：${payload.problems.join('；')}`)
+        throw new Error(
+          `--require-python 但 python 载荷不可用（${options.pythonPayloadDir}）：${payload.problems.join('；')}`,
+        )
       }
       if (!payload.ok) {
         io.warn(`[build-sidecar] 警告：python 载荷未准备（${payload.problems[0]}）——发布腿必须 --require-python`)
       }
     }
     // 单 Node：node/pnpm 要求只核对 payload 内容（不下载任何 Node）。
-    const components = verifyPayloadNodeAndPnpm(options.pythonPayloadDir, { ...options, platform: payloadPlatformFor(process.platform) })
+    const components = verifyPayloadNodeAndPnpm(options.pythonPayloadDir, {
+      ...options,
+      platform: payloadPlatformFor(process.platform),
+    })
     if (!components.ok) {
       throw new Error(`payload node/pnpm 不可用（${options.pythonPayloadDir}）：${components.problems.join('；')}`)
     }
@@ -768,10 +794,14 @@ export async function runBuildSidecar(options, io = {}) {
       }
       const assets = verifyOfficeAssets(options.officeAssetsDir)
       if (!assets.ok && options.requireOfficeAssets) {
-        throw new Error(`--require-office-assets 但 office 技能资产不可用（${options.officeAssetsDir}）：${assets.problems.join('；')}`)
+        throw new Error(
+          `--require-office-assets 但 office 技能资产不可用（${options.officeAssetsDir}）：${assets.problems.join('；')}`,
+        )
       }
       if (!assets.ok) {
-        io.warn(`[build-sidecar] 警告：office 技能资产未准备（${assets.problems[0]}）——发布腿必须先跑 prepare:office-assets`)
+        io.warn(
+          `[build-sidecar] 警告：office 技能资产未准备（${assets.problems[0]}）——发布腿必须先跑 prepare:office-assets`,
+        )
       }
     }
     if (!options.skipVendor) {
@@ -782,7 +812,9 @@ export async function runBuildSidecar(options, io = {}) {
         throw new Error(`--pnpm-dir 源不存在：${options.pnpmDir}`)
       }
       if (!vendorPresent) {
-        io.warn(`[build-sidecar] 警告：未找到内置 dsh 工作区 ${options.vendorDshDir}（干净 checkout 正常；release 腿先跑 bundle:dsh）`)
+        io.warn(
+          `[build-sidecar] 警告：未找到内置 dsh 工作区 ${options.vendorDshDir}（干净 checkout 正常；release 腿先跑 bundle:dsh）`,
+        )
       } else {
         // dry-run 也必须是真校验：存在性通过不等于 payload 可用。G39（版本/平台/kit 引擎
         // 闭包）与 M19（dsh-doc docs 面）在 vendor 在场时同样 fail-closed。
@@ -818,8 +850,8 @@ export async function runBuildSidecar(options, io = {}) {
   if (!options.skipVendor) {
     if (!existsSync(path.join(options.vendorDshDir, 'package.json'))) {
       throw new Error(
-        `内置 dsh 工作区源不存在：${options.vendorDshDir}`
-        + '（先跑 bundle:dsh；或显式 --skip-vendor 表达本次不要 vendor）',
+        `内置 dsh 工作区源不存在：${options.vendorDshDir}` +
+          '（先跑 bundle:dsh；或显式 --skip-vendor 表达本次不要 vendor）',
       )
     }
     if (!existsSync(path.join(options.pnpmDir, 'bin', 'pnpm.cjs'))) {
@@ -827,15 +859,20 @@ export async function runBuildSidecar(options, io = {}) {
     }
   }
 
-  const { verdicts: [controlPlane] } = assertPackArtifactsFresh({ mode: 'sidecar', requirePresence: true, log: io.log })
+  const {
+    verdicts: [controlPlane],
+  } = assertPackArtifactsFresh({ mode: 'sidecar', requirePresence: true, log: io.log })
   const controlPlaneBytes = readFileSync(controlPlaneSource)
   if (createHash('sha256').update(controlPlaneBytes).digest('hex') !== controlPlane.outputSha256) {
     throw new Error('装配准备期间 control-plane 产物发生变化，请重跑 build:sidecar')
   }
   // Recompile the selected inputs and publish only changed bundle bytes.
   const hostPackageDirs = new Set(HOST_PACKAGES.map(host => 'packages/' + host.name))
-  const groups = ARTIFACT_GROUPS.filter(group => group.name === 'dsh-runtime'
-    ? !options.skipBundle : !options.skipHostPackages && hostPackageDirs.has(group.packageDir))
+  const groups = ARTIFACT_GROUPS.filter(group =>
+    group.name === 'dsh-runtime'
+      ? !options.skipBundle
+      : !options.skipHostPackages && hostPackageDirs.has(group.packageDir),
+  )
   if (options.noArtifactRebuild) {
     // Fail closed: the caller asserted it already built the selected groups. A
     // missing output is a construction-order error, never a reason to reuse a
@@ -905,12 +942,19 @@ export async function runBuildSidecar(options, io = {}) {
   // 3b. 装配目录的 package.json：shell-core 的模块级 version 读取
   // （new URL('./package.json', import.meta.url)）与 ESM 判定都依赖它。
   const desktopPkg = JSON.parse(readFileSync(path.join(desktopDir, 'package.json'), 'utf8'))
-  writeFileSync(layout.packageJson, `${JSON.stringify({
-    name: '@dsh-chamber/sidecar',
-    version: typeof desktopPkg.version === 'string' ? desktopPkg.version : '0.0.0',
-    private: true,
-    type: 'module',
-  }, null, 2)}\n`)
+  writeFileSync(
+    layout.packageJson,
+    `${JSON.stringify(
+      {
+        name: '@dsh-chamber/sidecar',
+        version: typeof desktopPkg.version === 'string' ? desktopPkg.version : '0.0.0',
+        private: true,
+        type: 'module',
+      },
+      null,
+      2,
+    )}\n`,
+  )
   io.log(`[build-sidecar] package.json（version=${desktopPkg.version ?? 'unknown'}）→ ${layout.packageJson}`)
 
   // 3c. chamber host 包（打包态 seed 源）。**fail closed**：Electron
@@ -952,7 +996,8 @@ export async function runBuildSidecar(options, io = {}) {
     const plugins = adaptPackagedPlugins(layout.vendorDsh)
     io.log(`[build-sidecar] Packaged plugin startup adaptations: ${plugins.join(', ') || 'none'}`)
     const skillWatchDefaults = tunePackagedSkillWatchers(layout.vendorDsh)
-    if (skillWatchDefaults.length > 0) io.log(`[build-sidecar] skill watcher defaults: ${skillWatchDefaults.join(', ')}`)
+    if (skillWatchDefaults.length > 0)
+      io.log(`[build-sidecar] skill watcher defaults: ${skillWatchDefaults.join(', ')}`)
     io.log(`[build-sidecar] vendor/dsh → ${layout.vendorDsh}`)
     if (!copyPnpm(options.pnpmDir, layout.pnpm)) {
       throw new Error(`内嵌 pnpm 源不存在：${options.pnpmDir}（先 pnpm install；或显式 --skip-vendor）`)
@@ -968,7 +1013,9 @@ export async function runBuildSidecar(options, io = {}) {
   } else {
     const payload = verifyPayload(options.pythonPayloadDir)
     if (!payload.ok && options.requirePython) {
-      throw new Error(`--require-python 但 python 载荷不可用（${options.pythonPayloadDir}）：${payload.problems.join('；')}`)
+      throw new Error(
+        `--require-python 但 python 载荷不可用（${options.pythonPayloadDir}）：${payload.problems.join('；')}`,
+      )
     }
     rmSync(layout.primaryRuntime, { recursive: true, force: true })
     if (!payload.ok) {
@@ -980,7 +1027,10 @@ export async function runBuildSidecar(options, io = {}) {
   }
 
   // 4a/4b. payload node/pnpm 门控（只核对内容，不下载任何 Node）。
-  const components = verifyPayloadNodeAndPnpm(layout.primaryRuntime, { ...options, platform: payloadPlatformFor(process.platform) })
+  const components = verifyPayloadNodeAndPnpm(layout.primaryRuntime, {
+    ...options,
+    platform: payloadPlatformFor(process.platform),
+  })
   if (!components.ok) {
     throw new Error(`payload node/pnpm 不可用（${layout.primaryRuntime}）：${components.problems.join('；')}`)
   }
@@ -1010,7 +1060,9 @@ export async function runBuildSidecar(options, io = {}) {
     if (copied) {
       io.log(`[build-sidecar] office 技能资产 → ${layout.officeSkills}`)
     } else {
-      io.log(`[build-sidecar] office 技能资产未准备，跳过（先把 assets 准备到 ${options.officeAssetsDir}）——发布腿必须 --require-office-assets`)
+      io.log(
+        `[build-sidecar] office 技能资产未准备，跳过（先把 assets 准备到 ${options.officeAssetsDir}）——发布腿必须 --require-office-assets`,
+      )
     }
   }
 

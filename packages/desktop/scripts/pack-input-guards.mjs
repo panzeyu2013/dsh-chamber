@@ -45,7 +45,8 @@ export const PACK_INPUT_REBUILD_COMMANDS = Object.freeze({
   preload: 'pnpm --filter @dsh-chamber/desktop run build:preload',
   controlPlane: CONTROL_PLANE_REBUILD_COMMAND,
   hostPackages: HOST_PACKAGE_REBUILD_COMMAND,
-  nativeTextures: 'DSH_NODE_API_HEADERS=<node-api-headers> node packages/desktop/scripts/build-textures.mjs --out packages/desktop/lib/native/win32-x64 --arch x64',
+  nativeTextures:
+    'DSH_NODE_API_HEADERS=<node-api-headers> node packages/desktop/scripts/build-textures.mjs --out packages/desktop/lib/native/win32-x64 --arch x64',
   hostLauncher: 'node packages/desktop/scripts/build-host-launcher.mjs',
 })
 
@@ -112,7 +113,11 @@ function verdict(id, status, detail, rebuild) {
  * toolchain + output fingerprints).
  * @param {{ desktopDir?: string, webDistDir?: string, root?: string }} [options]
  */
-export function inspectWebDist({ desktopDir = DESKTOP_DIR, webDistDir = join(desktopDir, 'dist', 'web'), root = REPO_ROOT } = {}) {
+export function inspectWebDist({
+  desktopDir = DESKTOP_DIR,
+  webDistDir = join(desktopDir, 'dist', 'web'),
+  root = REPO_ROOT,
+} = {}) {
   const dir = webDistDir
   const rebuild = PACK_INPUT_REBUILD_COMMANDS.web
   if (!existsSync(join(dir, 'index.html'))) {
@@ -127,11 +132,25 @@ export function inspectWebDist({ desktopDir = DESKTOP_DIR, webDistDir = join(des
     })
     // verifyBuildManifest 的成功态是 'ok'；G5 的判词只有 fresh/missing/stale。
     if (result.status === 'ok') {
-      return verdict('dist/web', 'fresh', '构建清单一致（' + String(result.manifest.inputsCount) + ' 输入 / ' + String(result.manifest.outputs.length) + ' 输出）', rebuild)
+      return verdict(
+        'dist/web',
+        'fresh',
+        '构建清单一致（' +
+          String(result.manifest.inputsCount) +
+          ' 输入 / ' +
+          String(result.manifest.outputs.length) +
+          ' 输出）',
+        rebuild,
+      )
     }
     return verdict('dist/web', result.status, result.problems.join('；'), rebuild)
   } catch (error) {
-    return verdict('dist/web', 'stale', '无法判定新鲜度：' + (error instanceof Error ? error.message : String(error)), rebuild)
+    return verdict(
+      'dist/web',
+      'stale',
+      '无法判定新鲜度：' + (error instanceof Error ? error.message : String(error)),
+      rebuild,
+    )
   }
 }
 
@@ -142,11 +161,26 @@ export function inspectWebDist({ desktopDir = DESKTOP_DIR, webDistDir = join(des
 export function inspectPreload({ desktopDir = DESKTOP_DIR, root = REPO_ROOT } = {}) {
   const artifact = join(desktopDir, 'dist', 'preload.cjs')
   const rebuild = PACK_INPUT_REBUILD_COMMANDS.preload
-  if (!existsSync(artifact)) return verdict('dist/preload.cjs', 'missing', '未构建（Electron 打包需要 preload 编译产物；先跑 build:preload）', rebuild)
+  if (!existsSync(artifact))
+    return verdict(
+      'dist/preload.cjs',
+      'missing',
+      '未构建（Electron 打包需要 preload 编译产物；先跑 build:preload）',
+      rebuild,
+    )
   const newest = newestMtime(root, [], PRELOAD_INPUT_FILES)
   const artifactMtime = statSync(artifact).mtimeMs
   if (artifactMtime + MTIME_TOLERANCE_MS < newest) {
-    return verdict('dist/preload.cjs', 'stale', '产物早于编译输入（artifact mtime ' + new Date(artifactMtime).toISOString() + ' < input ' + new Date(newest).toISOString() + '）', rebuild)
+    return verdict(
+      'dist/preload.cjs',
+      'stale',
+      '产物早于编译输入（artifact mtime ' +
+        new Date(artifactMtime).toISOString() +
+        ' < input ' +
+        new Date(newest).toISOString() +
+        '）',
+      rebuild,
+    )
   }
   return verdict('dist/preload.cjs', 'fresh', '产物不早于全部编译输入', rebuild)
 }
@@ -162,14 +196,29 @@ export function inspectWindowsNativeTextures({ desktopDir = DESKTOP_DIR } = {}) 
   const dir = join(desktopDir, ...WINDOWS_NATIVE_TEXTURE_DIR.split('/'))
   const rebuild = PACK_INPUT_REBUILD_COMMANDS.nativeTextures
   const id = WINDOWS_NATIVE_TEXTURE_DIR
-  const missing = WINDOWS_NATIVE_TEXTURE_FILES.filter((file) => !existsSync(join(dir, file)))
+  const missing = WINDOWS_NATIVE_TEXTURE_FILES.filter(file => !existsSync(join(dir, file)))
   if (missing.length > 0) {
-    return verdict(id, 'missing', '未构建（缺 ' + missing.join(' / ') + '；Windows Electron 打包需要 win32-x64 shared-texture addons/记录/LICENSE）', rebuild)
+    return verdict(
+      id,
+      'missing',
+      '未构建（缺 ' +
+        missing.join(' / ') +
+        '；Windows Electron 打包需要 win32-x64 shared-texture addons/记录/LICENSE）',
+      rebuild,
+    )
   }
   const check = inspectNativeTextureDirectory(dir, { platform: 'win32-x64', arch: 'x64' })
   if (check.problems.length > 0) return verdict(id, 'stale', check.problems.join('；'), rebuild)
   const record = check.records['frame-forwarding']
-  return verdict(id, 'fresh', WINDOWS_NATIVE_TEXTURE_FILES.length + ' 个 win32-x64 addon/记录/LICENSE 在场且哈希/PE 架构/记录一致（protocol ' + record.protocolVersion + '）', rebuild)
+  return verdict(
+    id,
+    'fresh',
+    WINDOWS_NATIVE_TEXTURE_FILES.length +
+      ' 个 win32-x64 addon/记录/LICENSE 在场且哈希/PE 架构/记录一致（protocol ' +
+      record.protocolVersion +
+      '）',
+    rebuild,
+  )
 }
 
 /**
@@ -183,25 +232,54 @@ export function inspectHostLauncher({ desktopDir = DESKTOP_DIR, root = REPO_ROOT
   const rebuild = PACK_INPUT_REBUILD_COMMANDS.hostLauncher
   const id = 'dist/local-host-launcher.js'
   if (!existsSync(artifact)) {
-    return verdict(id, 'missing', '未构建（Electron 打包需要 local-host-launcher 单文件 JS；先跑 build-host-launcher）', rebuild)
+    return verdict(
+      id,
+      'missing',
+      '未构建（Electron 打包需要 local-host-launcher 单文件 JS；先跑 build-host-launcher）',
+      rebuild,
+    )
   }
   const packageJsonPath = join(desktopDir, 'dist', 'package.json')
   if (!existsSync(packageJsonPath)) {
-    return verdict(id, 'missing', '缺 dist/package.json（unpacked launcher 需 {\"type\":\"module\"} 才按 ESM 执行；先跑 build-host-launcher）', rebuild)
+    return verdict(
+      id,
+      'missing',
+      '缺 dist/package.json（unpacked launcher 需 {\"type\":\"module\"} 才按 ESM 执行；先跑 build-host-launcher）',
+      rebuild,
+    )
   }
   let distPackage
   try {
     distPackage = JSON.parse(readFileSync(packageJsonPath, 'utf8'))
   } catch (error) {
-    return verdict(id, 'stale', 'dist/package.json 无法解析：' + (error instanceof Error ? error.message : String(error)), rebuild)
+    return verdict(
+      id,
+      'stale',
+      'dist/package.json 无法解析：' + (error instanceof Error ? error.message : String(error)),
+      rebuild,
+    )
   }
   if (distPackage?.type !== 'module') {
-    return verdict(id, 'stale', 'dist/package.json type 必须为 module，实际 ' + JSON.stringify(distPackage?.type), rebuild)
+    return verdict(
+      id,
+      'stale',
+      'dist/package.json type 必须为 module，实际 ' + JSON.stringify(distPackage?.type),
+      rebuild,
+    )
   }
   const newest = newestMtime(root, [], HOST_LAUNCHER_INPUT_FILES)
   const artifactMtime = statSync(artifact).mtimeMs
   if (artifactMtime + MTIME_TOLERANCE_MS < newest) {
-    return verdict(id, 'stale', '产物早于打包输入（artifact mtime ' + new Date(artifactMtime).toISOString() + ' < input ' + new Date(newest).toISOString() + '）', rebuild)
+    return verdict(
+      id,
+      'stale',
+      '产物早于打包输入（artifact mtime ' +
+        new Date(artifactMtime).toISOString() +
+        ' < input ' +
+        new Date(newest).toISOString() +
+        '）',
+      rebuild,
+    )
   }
   return verdict(id, 'fresh', '产物不早于全部打包输入', rebuild)
 }
@@ -210,11 +288,16 @@ export function inspectHostLauncher({ desktopDir = DESKTOP_DIR, root = REPO_ROOT
  * Verify the compiled control-plane bytes and the same inputs used at build time.
  * @param {{ desktopDir?: string, root?: string, dist?: string }} [options]
  */
-export function inspectControlPlane({ desktopDir = DESKTOP_DIR, root = REPO_ROOT, dist = join(desktopDir, 'dist') } = {}) {
+export function inspectControlPlane({
+  desktopDir = DESKTOP_DIR,
+  root = REPO_ROOT,
+  dist = join(desktopDir, 'dist'),
+} = {}) {
   const dir = join(dist, 'control-plane')
   const rebuild = PACK_INPUT_REBUILD_COMMANDS.controlPlane
   const id = 'dist/control-plane'
-  if (!existsSync(join(dir, 'index.js'))) return verdict(id, 'missing', '未构建（缺 dist/control-plane/index.js）', rebuild)
+  if (!existsSync(join(dir, 'index.js')))
+    return verdict(id, 'missing', '未构建（缺 dist/control-plane/index.js）', rebuild)
   try {
     const result = verifyBuildManifest(dir, {
       artifactId: CONTROL_PLANE_ARTIFACT_ID,
@@ -239,7 +322,11 @@ export function inspectControlPlane({ desktopDir = DESKTOP_DIR, root = REPO_ROOT
  * row set from silently shrinking to the one directory that happens to exist.
  * @param {{ desktopDir?: string, root?: string, rows?: readonly {label: string, sourceDir: string, outDir: string}[] }} [options]
  */
-export function inspectHostPackages({ desktopDir = DESKTOP_DIR, root = REPO_ROOT, rows = HOST_PACKAGE_BUILD_ROWS } = {}) {
+export function inspectHostPackages({
+  desktopDir = DESKTOP_DIR,
+  root = REPO_ROOT,
+  rows = HOST_PACKAGE_BUILD_ROWS,
+} = {}) {
   const rebuild = PACK_INPUT_REBUILD_COMMANDS.hostPackages
   const results = []
   for (const row of rows) {
@@ -257,14 +344,26 @@ export function inspectHostPackages({ desktopDir = DESKTOP_DIR, root = REPO_ROOT
       })
       results.push({ label: row.label, status: result.status, problems: result.problems })
     } catch (error) {
-      results.push({ label: row.label, status: 'stale', problems: ['无法判定新鲜度：' + (error instanceof Error ? error.message : String(error))] })
+      results.push({
+        label: row.label,
+        status: 'stale',
+        problems: ['无法判定新鲜度：' + (error instanceof Error ? error.message : String(error))],
+      })
     }
   }
-  const missing = results.filter((result) => result.status === 'missing')
-  const stale = results.filter((result) => result.status === 'stale')
-  const detail = results.filter((result) => result.status !== 'fresh').map((result) => result.label + '：' + result.problems.join('；')).join('、')
+  const missing = results.filter(result => result.status === 'missing')
+  const stale = results.filter(result => result.status === 'stale')
+  const detail = results
+    .filter(result => result.status !== 'fresh')
+    .map(result => result.label + '：' + result.problems.join('；'))
+    .join('、')
   if (missing.length === results.length) {
-    return verdict(HOST_PACKAGE_ARTIFACT_ID, 'missing', '未构建（Electron Windows 打包需要 host 包副本；先跑 build:host-graph-package）', rebuild)
+    return verdict(
+      HOST_PACKAGE_ARTIFACT_ID,
+      'missing',
+      '未构建（Electron Windows 打包需要 host 包副本；先跑 build:host-graph-package）',
+      rebuild,
+    )
   }
   if (stale.length > 0 || missing.length > 0) {
     return verdict(HOST_PACKAGE_ARTIFACT_ID, 'stale', detail, rebuild)
@@ -286,7 +385,8 @@ export function inspectPackArtifacts(options = {}) {
   if (!PACK_INPUT_MODES.includes(mode)) throw new Error('pack-input-guards: 未知 mode ' + JSON.stringify(mode))
   if (mode === 'sidecar') return [inspectControlPlane(options)]
   if (mode === 'swift-app') return [inspectWebDist(options)]
-  if (platform !== 'win32') throw new Error('pack-input-guards: Electron packaging supports Windows (win32) only; got ' + String(platform))
+  if (platform !== 'win32')
+    throw new Error('pack-input-guards: Electron packaging supports Windows (win32) only; got ' + String(platform))
   return [
     inspectWebDist(options),
     inspectPreload(options),
@@ -304,7 +404,16 @@ export function inspectPackArtifacts(options = {}) {
  * @returns {{ verdicts: readonly object[] }}
  * @throws Error aggregating every stale/missing problem and its rebuild command.
  */
-export function assertPackArtifactsFresh({ desktopDir = DESKTOP_DIR, webDistDir, root = REPO_ROOT, rows = HOST_PACKAGE_BUILD_ROWS, mode = 'electron-pack', platform = 'win32', requirePresence = false, log = console.log } = {}) {
+export function assertPackArtifactsFresh({
+  desktopDir = DESKTOP_DIR,
+  webDistDir,
+  root = REPO_ROOT,
+  rows = HOST_PACKAGE_BUILD_ROWS,
+  mode = 'electron-pack',
+  platform = 'win32',
+  requirePresence = false,
+  log = console.log,
+} = {}) {
   const verdicts = inspectPackArtifacts({ desktopDir, webDistDir, root, rows, mode, platform })
   const failures = []
   for (const item of verdicts) {
@@ -317,8 +426,13 @@ export function assertPackArtifactsFresh({ desktopDir = DESKTOP_DIR, webDistDir,
     }
   }
   if (failures.length > 0) {
-    const lines = failures.map((item) => '  ✗ ' + item.id + '：' + item.detail + '（重建：' + item.rebuild + '）')
-    throw new Error('打包前输入断言失败（' + failures.length + ' 项）——产物存在但已陈旧（或严格档下缺失），拒绝打包：\n' + lines.join('\n'))
+    const lines = failures.map(item => '  ✗ ' + item.id + '：' + item.detail + '（重建：' + item.rebuild + '）')
+    throw new Error(
+      '打包前输入断言失败（' +
+        failures.length +
+        ' 项）——产物存在但已陈旧（或严格档下缺失），拒绝打包：\n' +
+        lines.join('\n'),
+    )
   }
   return { verdicts }
 }

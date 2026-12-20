@@ -384,7 +384,7 @@ test('electron-edges carries no macOS Electron branches (no darwin gate, no Glas
     /const created = new Notification\(\{\s*title: spec\.title,\s*body: spec\.body,\s*silent: spec\.silent \?\? false,\s*\}\)/,
     'notification construction keeps Windows title/body/silent only',
   );
-  assert.match(source, /if \(process\.platform === 'win32' && details\?\.reason === 'timedOut'\) return;/, 'Windows Action Center retention stays');
+  assert.match(source, /if \(process\.platform === 'win32' && details\?\.reason === 'timedOut'\) return;?$/m, 'Windows Action Center retention stays');
   assert.match(source, /name: WINDOWS_APP_USER_MODEL_ID/, 'Windows login-item Run value name stays pinned to the AUMID');
   assert.doesNotMatch(source, /app\.setBadgeCount\(/, 'Linux setBadgeCount badge path is removed (Electron is Windows-only)');
   assert.match(source, /host\.setTaskbarOverlayBadge\(count\)/, 'Windows overlay badge delegates to the main-window overlay hook');

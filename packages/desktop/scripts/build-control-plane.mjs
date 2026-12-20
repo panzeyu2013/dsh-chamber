@@ -36,8 +36,11 @@ import { fileURLToPath } from 'node:url'
 import { loadEsbuild } from '../../../scripts/lib/esbuild.mjs'
 import { commitBundleSwap } from './bundle-swap.mjs'
 import {
-  CONTROL_PLANE_ARTIFACT_ID, controlPlaneInputFiles, controlPlaneToolVersion,
-  digestEntries, writeBuildManifest,
+  CONTROL_PLANE_ARTIFACT_ID,
+  controlPlaneInputFiles,
+  controlPlaneToolVersion,
+  digestEntries,
+  writeBuildManifest,
 } from './build-manifest.mjs'
 
 const desktopDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -63,7 +66,8 @@ const defaultOutDir = path.join(desktopDir, 'dist', 'control-plane')
  */
 export function runtimeImportSpecifiers(source) {
   const found = new Set()
-  for (const match of source.matchAll(/(?:^|[\n;])\s*(?:import|export)\b[^;]*?\bfrom\s*["']([^"']+)["']/gu)) found.add(match[1])
+  for (const match of source.matchAll(/(?:^|[\n;])\s*(?:import|export)\b[^;]*?\bfrom\s*["']([^"']+)["']/gu))
+    found.add(match[1])
   for (const match of source.matchAll(/(?:^|[\n;])\s*import\s*\(?\s*["']([^"']+)["']/gu)) found.add(match[1])
   return [...found]
 }
@@ -123,7 +127,9 @@ export async function buildControlPlane({ outDir = defaultOutDir, loadBundler = 
     shell: false,
   })
   if (checked.error || checked.status !== 0) {
-    throw new Error(`[build-control-plane] 编译闭包校验失败（exit ${checked.status ?? 'null'}）`, { cause: checked.error })
+    throw new Error(`[build-control-plane] 编译闭包校验失败（exit ${checked.status ?? 'null'}）`, {
+      cause: checked.error,
+    })
   }
 
   const esbuild = await loadBundler()
@@ -153,18 +159,28 @@ export async function buildControlPlane({ outDir = defaultOutDir, loadBundler = 
     const inputs = await residualBundleInputs(esbuild, entry, desktopDir)
     if (inputs.length !== 1 || realpathSync(path.resolve(desktopDir, inputs[0])) !== realpathSync(entry)) {
       const named = nonBuiltinSpecifiers(runtimeImportSpecifiers(readFileSync(entry, 'utf8')))
-      throw new Error(`[build-control-plane] 产物不是自包含单文件：重建输入 = ${JSON.stringify(inputs)}（期望 ${entry}）`
-        + (named.length > 0 ? `；非内建说明符：${named.join(', ')}` : ''))
+      throw new Error(
+        `[build-control-plane] 产物不是自包含单文件：重建输入 = ${JSON.stringify(inputs)}（期望 ${entry}）` +
+          (named.length > 0 ? `；非内建说明符：${named.join(', ')}` : ''),
+      )
     }
     const knownInputs = new Set(sourceInputs.map(input => input.path))
     for (const input of Object.keys(bundle.metafile.inputs)) {
       const relative = path.relative(repoRoot, path.resolve(desktopDir, input)).split(path.sep).join('/')
-      if (!knownInputs.has(relative)) throw new Error(`control-plane build manifest does not cover bundle input ${relative}`)
+      if (!knownInputs.has(relative))
+        throw new Error(`control-plane build manifest does not cover bundle input ${relative}`)
     }
-    if (digestEntries(sourceInputs) !== digestEntries(controlPlaneInputFiles()) || toolVersion !== controlPlaneToolVersion()) {
+    if (
+      digestEntries(sourceInputs) !== digestEntries(controlPlaneInputFiles()) ||
+      toolVersion !== controlPlaneToolVersion()
+    ) {
       throw new Error('control-plane inputs changed while compiling — rebuild')
     }
-    const manifest = writeBuildManifest(candidate, { artifactId: CONTROL_PLANE_ARTIFACT_ID, inputs: sourceInputs, toolVersion })
+    const manifest = writeBuildManifest(candidate, {
+      artifactId: CONTROL_PLANE_ARTIFACT_ID,
+      inputs: sourceInputs,
+      toolVersion,
+    })
     if (manifest.outputs.length !== 1 || manifest.outputs[0].path !== 'index.js') {
       throw new Error('control-plane build must publish exactly one index.js')
     }
@@ -176,6 +192,6 @@ export async function buildControlPlane({ outDir = defaultOutDir, loadBundler = 
   console.log('[build-control-plane] 自包含 ESM -> ' + path.join(outDir, 'index.js'))
 }
 
-const isEntry = process.argv[1] !== undefined
-  && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url))
+const isEntry =
+  process.argv[1] !== undefined && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url))
 if (isEntry) await buildControlPlane()

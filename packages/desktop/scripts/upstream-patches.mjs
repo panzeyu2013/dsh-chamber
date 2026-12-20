@@ -35,14 +35,18 @@ export function upstreamPatchedDependencies(workspacePath = VENDOR_WORKSPACE) {
     text = readFileSync(workspacePath, 'utf8')
   } catch (error) {
     throw new Error(
-      '[upstream-patches] 读不到上游 patch 源 ' + workspacePath + '：'
-      + (error instanceof Error ? error.message : String(error))
-      + '（先跑 ensure-harness-vendor）',
+      '[upstream-patches] 读不到上游 patch 源 ' +
+        workspacePath +
+        '：' +
+        (error instanceof Error ? error.message : String(error)) +
+        '（先跑 ensure-harness-vendor）',
     )
   }
   const match = PATCH_BLOCK.exec(text)
   if (match === null) {
-    throw new Error('[upstream-patches] ' + workspacePath + ' 没有 patchedDependencies 块——上游 patch 集合变化必须显式处理（§17-C）')
+    throw new Error(
+      '[upstream-patches] ' + workspacePath + ' 没有 patchedDependencies 块——上游 patch 集合变化必须显式处理（§17-C）',
+    )
   }
   return match[0]
 }
@@ -53,8 +57,10 @@ export function upstreamPatchedDependencies(workspacePath = VENDOR_WORKSPACE) {
  * @returns {{ spec: string, file: string }[]}.
  */
 export function parsePatchedDependencies(block) {
-  return [...block.matchAll(/^ {2}["']?([^"':\n]+)["']?: (patches\/[^\n]+)$/gmu)]
-    .map(match => ({ spec: match[1], file: match[2] }))
+  return [...block.matchAll(/^ {2}["']?([^"':\n]+)["']?: (patches\/[^\n]+)$/gmu)].map(match => ({
+    spec: match[1],
+    file: match[2],
+  }))
 }
 
 /** Select patch specs for the runtime install, preserving the vendor paths. */
@@ -62,9 +68,9 @@ export function runtimePatchedDependencies(block = upstreamPatchedDependencies()
   const { patches } = loadRegistry()
   const wanted = new Set(patches.filter(patch => patch.runtimeClosure).map(patch => patch.spec))
   const selected = parsePatchedDependencies(block).filter(({ spec }) => wanted.has(spec))
-  if (selected.length !== wanted.size) throw new Error('[upstream-patches] runtime selection has unknown vendor patch specs')
-  return 'patchedDependencies:\n'
-    + selected.map(({ spec, file }) => "  '" + spec + "': " + file + '\n').join('')
+  if (selected.length !== wanted.size)
+    throw new Error('[upstream-patches] runtime selection has unknown vendor patch specs')
+  return 'patchedDependencies:\n' + selected.map(({ spec, file }) => "  '" + spec + "': " + file + '\n').join('')
 }
 
 /**
@@ -73,7 +79,9 @@ export function runtimePatchedDependencies(block = upstreamPatchedDependencies()
  * @returns {string[]}.
  */
 export function upstreamPatchFiles(patchesDir = VENDOR_PATCHES) {
-  return readdirSync(patchesDir).filter(name => name.endsWith('.patch')).sort()
+  return readdirSync(patchesDir)
+    .filter(name => name.endsWith('.patch'))
+    .sort()
 }
 
 /** Split a `name@version` patch specifier; patch keys must carry an exact version to pin. */
@@ -118,8 +126,7 @@ export function renderRuntimeWorkspace(allowBuilds, patchBlock) {
   const overrides = patchOverrides(patchBlock)
     .map(({ name, version }) => "  '" + name + "': " + version + '\n')
     .join('')
-  return 'minimumReleaseAge: 0\noverrides:\n' + overrides
-    + 'allowBuilds:\n' + allowBuilds + '\n' + patchBlock
+  return 'minimumReleaseAge: 0\noverrides:\n' + overrides + 'allowBuilds:\n' + allowBuilds + '\n' + patchBlock
 }
 
 /**
@@ -142,18 +149,29 @@ export function assertPatchesApplied(lockText, block, label) {
   const section = /^snapshots:(?: \{\})?$/mu.exec(lockText)
   if (section === null) throw new Error('[upstream-patches] ' + label + ' 缺少 snapshots 块（§17-C）')
   const snapshots = lockText.slice(section.index + section[0].length).split(/\n(?=\S)/u, 1)[0]
-  const keys = [...snapshots.matchAll(/^ {2}(?:'([^'\n]+)'|"([^"\n]+)"|([^\s'"][^\n]*?)):[ \t]*(?:\{\})?[ \t]*$/gmu)]
-    .map(match => match[1] ?? match[2] ?? match[3])
+  const keys = [
+    ...snapshots.matchAll(/^ {2}(?:'([^'\n]+)'|"([^"\n]+)"|([^\s'"][^\n]*?)):[ \t]*(?:\{\})?[ \t]*$/gmu),
+  ].map(match => match[1] ?? match[2] ?? match[3])
   for (const { spec } of parsePatchedDependencies(block)) {
     const { name } = specName(spec)
     const hash = hashes.get(spec)
     const expected = spec + '(patch_hash=' + hash + ')'
-    const unpatched = keys.find(key => key.startsWith(name + '@') && (
-      hash === undefined || !(key === expected || key.startsWith(expected + '('))
-    ))
+    const unpatched = keys.find(
+      key =>
+        key.startsWith(name + '@') && (hash === undefined || !(key === expected || key.startsWith(expected + '('))),
+    )
     if (unpatched !== undefined) {
-      throw new Error('[upstream-patches] ' + label + ': ' + name
-        + ' 在图内但补丁未生效（snapshot ' + unpatched + ' 缺少 ' + spec + ' 的 patch_hash）——拒绝继续（§17-C）')
+      throw new Error(
+        '[upstream-patches] ' +
+          label +
+          ': ' +
+          name +
+          ' 在图内但补丁未生效（snapshot ' +
+          unpatched +
+          ' 缺少 ' +
+          spec +
+          ' 的 patch_hash）——拒绝继续（§17-C）',
+      )
     }
   }
 }

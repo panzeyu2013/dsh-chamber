@@ -152,9 +152,9 @@ test('shell locale: update-install task protection and Help copy aligns Swift Na
 })
 
 test('shell chrome resolves the cached locale instead of hardcoding copy', () => {
-  assert.match(main, /function currentShellCopy\(\): ShellStrings \{\s*return shellStrings\(shellLanguage \?\? app\.getLocale\(\)\);/,
+  assert.match(main, /function currentShellCopy\(\): ShellStrings \{\s*return shellStrings\(shellLanguage \?\? app\.getLocale\(\)\);?$/m,
     'main.ts chrome copy resolves the cached shell language with OS fallback')
-  assert.match(main, /shellLanguage = readShellLocaleCache\(app\.getPath\('userData'\)\) \?\? app\.getLocale\(\);/,
+  assert.match(main, /shellLanguage = readShellLocaleCache\(app\.getPath\('userData'\)\) \?\? app\.getLocale\(\);?$/m,
     'startup prefers the cached shell locale and falls back to app.getLocale()')
   for (const literal of [
     "'显示窗口'",

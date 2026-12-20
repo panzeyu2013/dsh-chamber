@@ -11,7 +11,7 @@ import { EXACT_SEMVER, assertSafeVersion, compareSemverAsc, isSafeVersion } from
 test('EXACT_SEMVER: 与 bundle-dsh.mjs 的同一正则源文本锁步（精确 semver，含 prerelease/build）', () => {
   // 跨产物锁：打包侧与运行时的 semver 口径必须逐字相同。
   const bundle = readFileSync(new URL('../../../desktop/scripts/bundle-dsh.mjs', import.meta.url), 'utf8');
-  const captured = /^const EXACT_SEMVER = (\/.*\/);$/m.exec(bundle);
+  const captured = /^const EXACT_SEMVER =\s*(\/.*\/[a-z]*);?$/m.exec(bundle);
   assert.ok(captured !== null, 'bundle-dsh.mjs must still declare EXACT_SEMVER');
   assert.equal(captured[1], `/${EXACT_SEMVER.source}/${EXACT_SEMVER.flags}`,
     'the packaged and runtime EXACT_SEMVER must stay byte-identical');

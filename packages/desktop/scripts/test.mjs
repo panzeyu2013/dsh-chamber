@@ -218,6 +218,7 @@ export const GROUPS = {
     'test/ipc/browser-bridge-surface.test.ts',
     'test/ipc/texture-preload-surface.test.ts',
     'test/ipc/texture-main-wiring.test.ts',
+    'test/ipc/file-transfers.test.ts',
     'test/ipc/renderer-trust.test.ts',
   ],
   // Windows packaging replays this group after bundle:dsh with no skips.
@@ -243,7 +244,11 @@ export const GROUPS = {
     'test/desktop-shell/shared-texture-host.test.ts',
     {
       file: 'test/desktop-shell/shared-texture-host-real-context.test.ts',
-      nodeArgs: ['--experimental-transform-types', '--import', '../../scripts/dev/test-loaders/test-cordis-src-register.mjs'],
+      nodeArgs: [
+        '--experimental-transform-types',
+        '--import',
+        '../../scripts/dev/test-loaders/test-cordis-src-register.mjs',
+      ],
     },
     'test/desktop-shell/open-in.test.ts',
     'test/desktop-shell/updater.test.ts',
@@ -357,6 +362,7 @@ export const WIN32_FILES = [
   'test/desktop-shell/windows-texture-protocol.test.ts',
   'test/ipc/texture-preload-surface.test.ts',
   'test/ipc/texture-main-wiring.test.ts',
+  'test/ipc/file-transfers.test.ts',
   // design 28 §9.6 ssh argv golden: argv + the shared `-o` discipline are
   // platform-neutral (the ssh binary differs, the argv contract does not), so
   // the Windows leg runs the same lockstep. The win32-only forward pieces
@@ -399,7 +405,6 @@ export const MACOS_FILES = [
  * @type {readonly { file: string, reason: string }[]}
  */
 export const ZERO_TEST_ALLOWLIST = []
-
 
 async function main() {
   // Packaging suites spawn tsc/esbuild, assemble the real Swift shell and run the
@@ -454,7 +459,7 @@ async function main() {
 
 const isMain = process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)
 if (isMain) {
-  main().catch((error) => {
+  main().catch(error => {
     console.error('[test] ' + error.message)
     process.exitCode = 1
   })

@@ -62,10 +62,14 @@ export const updateTaskErrorCode = classifyRecoveryTaskError
 /** Update/install refusal detail (Swift UpdateTaskProtection.Refusal.detail copy). */
 export function updateTaskRefusalDetail(code: RecoveryTaskFailureCode, copy: UpdateTaskFailureCopy): string {
   switch (code) {
-    case 'update-tasks-changed': return copy.updateTasksChanged
-    case 'update-tasks-stop-unproven': return copy.updateTasksStopUnproven
-    case 'update-tasks-stop-failed': return copy.updateTasksStopFailed
-    default: return copy.updateTasksUnavailable
+    case 'update-tasks-changed':
+      return copy.updateTasksChanged
+    case 'update-tasks-stop-unproven':
+      return copy.updateTasksStopUnproven
+    case 'update-tasks-stop-failed':
+      return copy.updateTasksStopFailed
+    default:
+      return copy.updateTasksUnavailable
   }
 }
 
@@ -73,10 +77,14 @@ export function updateTaskRefusalDetail(code: RecoveryTaskFailureCode, copy: Upd
  *  changed copy while stop failures keep UpdateTaskProtection.Refusal.detail. */
 export function recoveryTaskFailureMessage(error: unknown, copy: RecoveryTaskCopy): string {
   switch (classifyRecoveryTaskError(error)) {
-    case 'update-tasks-changed': return copy.recoveryTasksChanged
-    case 'update-tasks-stop-unproven': return copy.updateTasksStopUnproven
-    case 'update-tasks-stop-failed': return copy.updateTasksStopFailed
-    default: return copy.recoveryTasksUnavailable
+    case 'update-tasks-changed':
+      return copy.recoveryTasksChanged
+    case 'update-tasks-stop-unproven':
+      return copy.updateTasksStopUnproven
+    case 'update-tasks-stop-failed':
+      return copy.updateTasksStopFailed
+    default:
+      return copy.recoveryTasksUnavailable
   }
 }
 
@@ -124,8 +132,13 @@ export async function prepareRecoveryTaskStop(deps: RecoveryTaskProtectionDeps):
       deps.log?.('[dsh-chamber] 更新安装/退出确认在途，拒绝恢复退出')
       return { status: 'failed', message: copy.recoveryWaitForUpdate }
     }
-  } else if (deps.updatePending || deps.updateInstallInFlight || deps.quitRequested
-    || deps.quitConfirmed || deps.confirmingQuit) {
+  } else if (
+    deps.updatePending ||
+    deps.updateInstallInFlight ||
+    deps.quitRequested ||
+    deps.quitConfirmed ||
+    deps.confirmingQuit
+  ) {
     deps.log?.('[dsh-chamber] 更新待装/安装授权在途，拒绝恢复动作')
     return { status: 'failed', message: copy.recoveryWaitForUpdate }
   }

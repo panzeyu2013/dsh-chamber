@@ -8,11 +8,21 @@ function clientModules(source) {
   // nearestPackage already parsed the matching manifest. Preserve the regular
   // read for the require.resolve fallback, which only returns a filename.
   let code = replaceOnce(source, 'let name;\n\t\t\t\ttry {', 'let name, manifest;\n\t\t\t\ttry {')
-  code = replaceOnce(code, 'name = JSON.parse(readFileSync(candidate, "utf8")).name;',
-    'manifest = JSON.parse(readFileSync(candidate, "utf8")); name = manifest.name;')
-  code = replaceOnce(code, 'path: candidate,\n\t\t\t\t\tpackageName: name', 'path: candidate, manifest, packageName: name')
-  return replaceOnce(code, 'const pkg = JSON.parse(readFileSync(pkgPath, "utf8"));',
-    'const pkg = located.manifest ?? JSON.parse(readFileSync(pkgPath, "utf8"));')
+  code = replaceOnce(
+    code,
+    'name = JSON.parse(readFileSync(candidate, "utf8")).name;',
+    'manifest = JSON.parse(readFileSync(candidate, "utf8")); name = manifest.name;',
+  )
+  code = replaceOnce(
+    code,
+    'path: candidate,\n\t\t\t\t\tpackageName: name',
+    'path: candidate, manifest, packageName: name',
+  )
+  return replaceOnce(
+    code,
+    'const pkg = JSON.parse(readFileSync(pkgPath, "utf8"));',
+    'const pkg = located.manifest ?? JSON.parse(readFileSync(pkgPath, "utf8"));',
+  )
 }
 
 function pluginManager(source) {
@@ -35,17 +45,24 @@ function pluginManager(source) {
 
 function webTools(source) {
   // Both dependencies are CommonJS. formatFetchOutput is a synchronous API.
-  let code = replaceOnce(source, 'import TurndownService from "turndown";',
-    'import { createRequire as converterRequire } from "node:module";')
+  let code = replaceOnce(
+    source,
+    'import TurndownService from "turndown";',
+    'import { createRequire as converterRequire } from "node:module";',
+  )
   code = replaceOnce(code, 'import { gfm } from "@joplin/turndown-plugin-gfm";', '')
   const start = 'const turndown = new TurndownService({'
-  code = replaceOnce(code, start, `let converter;
+  code = replaceOnce(
+    code,
+    start,
+    `let converter;
 function createConverter() {
   const require = converterRequire(import.meta.url);
   const TurndownService = require("turndown");
   const { gfm } = require("@joplin/turndown-plugin-gfm");
-  ${start}`)
-  const end = '/**\n* Validate value constraints the schema DSL can\'t express: a non-blank `url`.'
+  ${start}`,
+  )
+  const end = "/**\n* Validate value constraints the schema DSL can't express: a non-blank `url`."
   code = replaceOnce(code, end, 'return turndown;\n}\n' + end)
   return replaceOnce(code, 'turndown.turndown(content)', '(converter ??= createConverter()).turndown(content)')
 }
@@ -85,12 +102,15 @@ function mcpClient(source, dir) {
     code = replaceOnce(code, start, start + '\n\tif (!Client) await loadMcpSdk();')
   }
   writeFileSync(join(dir, 'chamber-mcp-sdk.mjs'), module.join('\n') + '\n', { flag: 'wx' })
-  return code + `
+  return (
+    code +
+    `
 let ${names};
 async function loadMcpSdk() {
   ({ ${names} } = await import("./chamber-mcp-sdk.mjs"));
 }
 `
+  )
 }
 
 // Independent digests allow an unfamiliar module to keep its original behavior.

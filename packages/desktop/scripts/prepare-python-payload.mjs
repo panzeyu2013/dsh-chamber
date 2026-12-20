@@ -39,7 +39,16 @@
  */
 import { createHash, randomUUID } from 'node:crypto'
 import {
-  chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync,
+  chmodSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  statSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs'
 import path from 'node:path'
@@ -86,7 +95,12 @@ export function parseLock(text, source = LOCK_PATH) {
   try {
     parsed = JSON.parse(text)
   } catch (error) {
-    throw new Error('primary runtime lock 不是合法 JSON（' + source + '）：' + (error instanceof Error ? error.message : String(error)))
+    throw new Error(
+      'primary runtime lock 不是合法 JSON（' +
+        source +
+        '）：' +
+        (error instanceof Error ? error.message : String(error)),
+    )
   }
   return assertLock(parsed, source)
 }
@@ -113,7 +127,15 @@ export function assertLock(lock, source = LOCK_PATH) {
   }
   for (const [target, artifact] of Object.entries(targets)) {
     if (!Object.prototype.hasOwnProperty.call(REGISTERED_TARGETS, target)) {
-      throw new Error('锁登记了未出货的目标 ' + target + '——只允许 ' + Object.keys(REGISTERED_TARGETS).join(' / ') + '（' + source + '）')
+      throw new Error(
+        '锁登记了未出货的目标 ' +
+          target +
+          '——只允许 ' +
+          Object.keys(REGISTERED_TARGETS).join(' / ') +
+          '（' +
+          source +
+          '）',
+      )
     }
     for (const field of ['nodeArchive', 'pythonTarget']) {
       if (typeof artifact[field] !== 'string' || artifact[field] === '') {
@@ -122,14 +144,29 @@ export function assertLock(lock, source = LOCK_PATH) {
     }
     for (const field of ['nodeSha256', 'pythonSha256']) {
       if (typeof artifact[field] !== 'string' || !SHA256_PATTERN.test(artifact[field])) {
-        throw new Error('targets.' + target + '.' + field + ' 必须是小写 64 位 hex：' + JSON.stringify(artifact[field]) + '（' + source + '）')
+        throw new Error(
+          'targets.' +
+            target +
+            '.' +
+            field +
+            ' 必须是小写 64 位 hex：' +
+            JSON.stringify(artifact[field]) +
+            '（' +
+            source +
+            '）',
+        )
       }
     }
     assertWheelList(artifact.wheels, 'targets.' + target + '.wheels', source)
   }
   assertWheelList(lock.wheels, 'wheels', source)
   const packages = lock.pythonPackages
-  if (packages === null || typeof packages !== 'object' || Array.isArray(packages) || Object.keys(packages).length === 0) {
+  if (
+    packages === null ||
+    typeof packages !== 'object' ||
+    Array.isArray(packages) ||
+    Object.keys(packages).length === 0
+  ) {
     throw new Error('primary runtime lock 的 pythonPackages 必须是非空对象（' + source + '）')
   }
   for (const [name, version] of Object.entries(packages)) {
@@ -159,30 +196,48 @@ function assertWheelList(wheels, label, source) {
 
 /** 宿主（或显式 --target）→ 锁里的目标键。未登记的组合直接拒绝，绝不猜。 */
 export function resolveTarget(lock, platform = process.platform, arch = process.arch) {
-  const found = Object.entries(REGISTERED_TARGETS)
-    .find(([, value]) => value.platform === platform && value.arch === arch)
+  const found = Object.entries(REGISTERED_TARGETS).find(
+    ([, value]) => value.platform === platform && value.arch === arch,
+  )
   if (found === undefined) {
     throw new Error(
-      '没有登记 ' + platform + '/' + arch + ' 的 python 载荷目标——本仓只出货 '
-      + Object.keys(REGISTERED_TARGETS).join(' / ') + '；未出货平台不注册锁目标',
+      '没有登记 ' +
+        platform +
+        '/' +
+        arch +
+        ' 的 python 载荷目标——本仓只出货 ' +
+        Object.keys(REGISTERED_TARGETS).join(' / ') +
+        '；未出货平台不注册锁目标',
     )
   }
   const [target] = found
-  if (lock.targets[target] === undefined) throw new Error('锁缺 targets.' + target + '（--target 与 REGISTERED_TARGETS 漂移）')
+  if (lock.targets[target] === undefined)
+    throw new Error('锁缺 targets.' + target + '（--target 与 REGISTERED_TARGETS 漂移）')
   return target
 }
 
 /** astral-sh/python-build-standalone 的归档名（上游同式）。 */
 export function pythonArchiveName(lock, target) {
-  return 'cpython-' + lock.pythonVersion + '+' + lock.pythonRelease + '-' + lock.targets[target].pythonTarget
-    + '-install_only_stripped.tar.gz'
+  return (
+    'cpython-' +
+    lock.pythonVersion +
+    '+' +
+    lock.pythonRelease +
+    '-' +
+    lock.targets[target].pythonTarget +
+    '-install_only_stripped.tar.gz'
+  )
 }
 
 /** 归档 URL（上游同式：release tag = pythonRelease，文件名 URI 编码）。 */
 export function pythonArchiveUrl(lock, target) {
   const name = pythonArchiveName(lock, target)
-  return 'https://github.com/astral-sh/python-build-standalone/releases/download/'
-    + lock.pythonRelease + '/' + encodeURIComponent(name)
+  return (
+    'https://github.com/astral-sh/python-build-standalone/releases/download/' +
+    lock.pythonRelease +
+    '/' +
+    encodeURIComponent(name)
+  )
 }
 
 /** node 归档名（与上游锁 target 的 nodeArchive 同式）。 */
@@ -282,7 +337,8 @@ export function pnpmBinaryRelative() {
 /** wheel URL 的文件名（上游锁不记文件名，由 URL 派生）。 */
 export function wheelFileName(url) {
   const name = new URL(url).pathname.split('/').pop()
-  if (name === undefined || name === '' || !name.endsWith('.whl')) throw new Error('wheel url 取不到 .whl 文件名：' + url)
+  if (name === undefined || name === '' || !name.endsWith('.whl'))
+    throw new Error('wheel url 取不到 .whl 文件名：' + url)
   return decodeURIComponent(name)
 }
 
@@ -293,17 +349,21 @@ export function wheelFileName(url) {
  *   因此既有 python-only 载荷身份不变）。
  */
 export function payloadDigest(lock, target, pnpmVersion) {
-  return createHash('sha256').update(JSON.stringify({
-    format: PAYLOAD_FORMAT,
-    target,
-    pythonVersion: lock.pythonVersion,
-    pythonRelease: lock.pythonRelease,
-    nodeVersion: lock.nodeVersion,
-    pnpm: pnpmVersion,
-    artifact: lock.targets[target],
-    wheels: lock.wheels,
-    pythonPackages: lock.pythonPackages,
-  })).digest('hex')
+  return createHash('sha256')
+    .update(
+      JSON.stringify({
+        format: PAYLOAD_FORMAT,
+        target,
+        pythonVersion: lock.pythonVersion,
+        pythonRelease: lock.pythonRelease,
+        nodeVersion: lock.nodeVersion,
+        pnpm: pnpmVersion,
+        artifact: lock.targets[target],
+        wheels: lock.wheels,
+        pythonPackages: lock.pythonPackages,
+      }),
+    )
+    .digest('hex')
 }
 
 /**
@@ -320,7 +380,12 @@ export function payloadPlan(lock, target, options = {}) {
   const includeNode = options.includeNode === true || pnpm !== null
   const entries = []
   if (includeNode) {
-    entries.push({ kind: 'node', archive: nodeArchiveName(lock, target), url: nodeDistUrl(lock, target), sha256: artifact.nodeSha256 })
+    entries.push({
+      kind: 'node',
+      archive: nodeArchiveName(lock, target),
+      url: nodeDistUrl(lock, target),
+      sha256: artifact.nodeSha256,
+    })
   }
   entries.push({
     kind: 'python',
@@ -427,18 +492,32 @@ export async function fetchVerifiedArchive(entry, options = {}) {
     if (error?.code !== 'ENOENT') throw error
   }
   if (typeof fetchImpl !== 'function') throw new Error('当前运行时没有 fetch——下载需要 node >= 18 的全局 fetch')
-  log('[python-payload] 下载 ' + entry.archive + ' ← ' + downloadUrl
-    + (downloadUrl === entry.url ? '' : '（镜像；官方 ' + entry.url + '）'))
+  log(
+    '[python-payload] 下载 ' +
+      entry.archive +
+      ' ← ' +
+      downloadUrl +
+      (downloadUrl === entry.url ? '' : '（镜像；官方 ' + entry.url + '）'),
+  )
   const response = await fetchImpl(downloadUrl, { signal: options.signal })
   if (response === null || typeof response !== 'object' || response.ok !== true) {
-    throw new Error('下载失败 ' + entry.archive + '：HTTP ' + String(response?.status ?? '?') + '（' + downloadUrl + '）')
+    throw new Error(
+      '下载失败 ' + entry.archive + '：HTTP ' + String(response?.status ?? '?') + '（' + downloadUrl + '）',
+    )
   }
   const bytes = Buffer.from(await response.arrayBuffer())
   options.signal?.throwIfAborted()
   const actual = sha256Hex(bytes)
   if (actual !== entry.sha256) {
-    throw new Error('sha256 不匹配（' + entry.archive + '）：锁 ' + entry.sha256 + '，实际 ' + actual
-      + '——锁与构件已经不一致，拒绝落位')
+    throw new Error(
+      'sha256 不匹配（' +
+        entry.archive +
+        '）：锁 ' +
+        entry.sha256 +
+        '，实际 ' +
+        actual +
+        '——锁与构件已经不一致，拒绝落位',
+    )
   }
   mkdirSync(cacheDir, { recursive: true })
   const temporary = `${cached}.${randomUUID()}.tmp`
@@ -466,16 +545,21 @@ async function fetchArchiveBatch(entries, options) {
 /** 载荷内相对路径的联合校验（拒绝绝对路径、..、盘符与 NUL）。 */
 export function safeEntryPath(name) {
   const normalized = String(name).replaceAll('\\', '/')
-  if (normalized === '' || normalized.includes('\u0000')) throw new Error('归档条目名为空或含 NUL：' + JSON.stringify(name))
+  if (normalized === '' || normalized.includes('\u0000'))
+    throw new Error('归档条目名为空或含 NUL：' + JSON.stringify(name))
   if (normalized.startsWith('/') || /^[A-Za-z]:/u.test(normalized)) throw new Error('归档条目是绝对路径：' + normalized)
-  const segments = normalized.split('/').filter((segment) => segment !== '' && segment !== '.')
+  const segments = normalized.split('/').filter(segment => segment !== '' && segment !== '.')
   if (segments.includes('..')) throw new Error('归档条目越出载荷根：' + normalized)
   return segments.join('/')
 }
 
 /** tar 的八进制字段（允许结尾 NUL/空格，空字段读作 0）。 */
 function octalField(header, offset, length) {
-  const raw = header.subarray(offset, offset + length).toString('latin1').replace(/\0.*$/u, '').trim()
+  const raw = header
+    .subarray(offset, offset + length)
+    .toString('latin1')
+    .replace(/\0.*$/u, '')
+    .trim()
   return raw === '' ? 0 : Number.parseInt(raw, 8)
 }
 
@@ -490,7 +574,7 @@ export function readTar(buffer) {
   let pendingPaxPath = null
   while (offset + 512 <= buffer.length) {
     const header = buffer.subarray(offset, offset + 512)
-    if (header.every((byte) => byte === 0)) break
+    if (header.every(byte => byte === 0)) break
     const size = octalField(header, 124, 12)
     const typeflag = String.fromCharCode(header[156] === 0 ? 0x30 : header[156])
     const dataStart = offset + 512
@@ -505,9 +589,12 @@ export function readTar(buffer) {
       if (match !== null) pendingPaxPath = match[1]
       continue
     }
-    const prefix = header.subarray(345, 345 + 155).toString('utf8').replace(/\0.*$/u, '')
+    const prefix = header
+      .subarray(345, 345 + 155)
+      .toString('utf8')
+      .replace(/\0.*$/u, '')
     const base = header.subarray(0, 100).toString('utf8').replace(/\0.*$/u, '')
-    const name = pendingPaxPath ?? pendingLongName ?? [prefix, base].filter((part) => part !== '').join('/')
+    const name = pendingPaxPath ?? pendingLongName ?? [prefix, base].filter(part => part !== '').join('/')
     pendingLongName = null
     pendingPaxPath = null
     if (name === '') continue
@@ -516,7 +603,10 @@ export function readTar(buffer) {
       type: typeflag,
       mode: octalField(header, 100, 8),
       size,
-      linkname: header.subarray(157, 157 + 100).toString('utf8').replace(/\0.*$/u, ''),
+      linkname: header
+        .subarray(157, 157 + 100)
+        .toString('utf8')
+        .replace(/\0.*$/u, ''),
       data,
     })
   }
@@ -579,8 +669,14 @@ function applyMode(target, mode) {
   try {
     chmodSync(target, mode & 0o777)
   } catch (error) {
-    throw new Error('无法设置权限 ' + (mode & 0o777).toString(8) + '（' + target + '）：'
-      + (error instanceof Error ? error.message : String(error)))
+    throw new Error(
+      '无法设置权限 ' +
+        (mode & 0o777).toString(8) +
+        '（' +
+        target +
+        '）：' +
+        (error instanceof Error ? error.message : String(error)),
+    )
   }
 }
 
@@ -588,7 +684,7 @@ const CRC_TABLE = (() => {
   const table = new Uint32Array(256)
   for (let index = 0; index < 256; index += 1) {
     let value = index
-    for (let bit = 0; bit < 8; bit += 1) value = (value & 1) === 1 ? 0xEDB88320 ^ (value >>> 1) : value >>> 1
+    for (let bit = 0; bit < 8; bit += 1) value = (value & 1) === 1 ? 0xedb88320 ^ (value >>> 1) : value >>> 1
     table[index] = value >>> 0
   }
   return table
@@ -596,9 +692,9 @@ const CRC_TABLE = (() => {
 
 /** zip 条目的 CRC-32（与 central directory 的 crc 字段比对）。 */
 export function crc32(buffer) {
-  let crc = 0xFFFFFFFF
-  for (const byte of buffer) crc = CRC_TABLE[(crc ^ byte) & 0xFF] ^ (crc >>> 8)
-  return (crc ^ 0xFFFFFFFF) >>> 0
+  let crc = 0xffffffff
+  for (const byte of buffer) crc = CRC_TABLE[(crc ^ byte) & 0xff] ^ (crc >>> 8)
+  return (crc ^ 0xffffffff) >>> 0
 }
 
 /** zip central directory → 条目（只支持 store/deflate，够 wheel 用；zip64 直接拒绝）。 */
@@ -606,11 +702,12 @@ export function readZip(buffer) {
   const eocd = findEndOfCentralDirectory(buffer)
   const total = buffer.readUInt16LE(eocd + 10)
   const cdOffset = buffer.readUInt32LE(eocd + 16)
-  if (cdOffset === 0xFFFFFFFF || total === 0xFFFF) throw new Error('zip64 归档不受支持')
+  if (cdOffset === 0xffffffff || total === 0xffff) throw new Error('zip64 归档不受支持')
   const entries = []
   let cursor = cdOffset
   for (let index = 0; index < total; index += 1) {
-    if (buffer.readUInt32LE(cursor) !== 0x02014B50) throw new Error('zip central directory 记录签名不符（offset ' + cursor + '）')
+    if (buffer.readUInt32LE(cursor) !== 0x02014b50)
+      throw new Error('zip central directory 记录签名不符（offset ' + cursor + '）')
     const versionMadeBy = buffer.readUInt16LE(cursor + 4)
     const method = buffer.readUInt16LE(cursor + 10)
     const crc = buffer.readUInt32LE(cursor + 16)
@@ -628,7 +725,7 @@ export function readZip(buffer) {
       compressedSize,
       uncompressedSize,
       localOffset,
-      unixMode: (versionMadeBy >> 8) === 3 ? (externalAttributes >>> 16) & 0xFFFF : 0,
+      unixMode: versionMadeBy >> 8 === 3 ? (externalAttributes >>> 16) & 0xffff : 0,
     })
     cursor += 46 + nameLength + extraLength + commentLength
   }
@@ -638,7 +735,7 @@ export function readZip(buffer) {
 function findEndOfCentralDirectory(buffer) {
   const minimum = Math.max(0, buffer.length - 65_557)
   for (let cursor = buffer.length - 22; cursor >= minimum; cursor -= 1) {
-    if (buffer.readUInt32LE(cursor) === 0x06054B50) return cursor
+    if (buffer.readUInt32LE(cursor) === 0x06054b50) return cursor
   }
   throw new Error('zip 缺 End of Central Directory（不是合法 zip）')
 }
@@ -646,7 +743,7 @@ function findEndOfCentralDirectory(buffer) {
 /** 一个 zip 条目的解压字节（CRC 校验；store 与 deflate 两种方法）。 */
 export function readZipEntryData(buffer, entry) {
   const local = entry.localOffset
-  if (buffer.readUInt32LE(local) !== 0x04034B50) throw new Error('zip local header 签名不符：' + entry.name)
+  if (buffer.readUInt32LE(local) !== 0x04034b50) throw new Error('zip local header 签名不符：' + entry.name)
   const nameLength = buffer.readUInt16LE(local + 26)
   const extraLength = buffer.readUInt16LE(local + 28)
   const start = local + 30 + nameLength + extraLength
@@ -656,10 +753,13 @@ export function readZipEntryData(buffer, entry) {
   else if (entry.method === 8) data = inflateRawSync(raw)
   else throw new Error('zip 压缩方法 ' + entry.method + ' 不受支持：' + entry.name)
   if (data.length !== entry.uncompressedSize) {
-    throw new Error('zip 条目长度不符（' + entry.name + '）：' + String(data.length) + ' != ' + String(entry.uncompressedSize))
+    throw new Error(
+      'zip 条目长度不符（' + entry.name + '）：' + String(data.length) + ' != ' + String(entry.uncompressedSize),
+    )
   }
   const actual = crc32(data)
-  if (actual !== entry.crc) throw new Error('zip 条目 CRC 不符（' + entry.name + '）：' + actual.toString(16) + ' != ' + entry.crc.toString(16))
+  if (actual !== entry.crc)
+    throw new Error('zip 条目 CRC 不符（' + entry.name + '）：' + actual.toString(16) + ' != ' + entry.crc.toString(16))
   return data
 }
 
@@ -683,7 +783,7 @@ export function extractWheel(buffer, destination) {
     const target = path.join(destination, relative)
     mkdirSync(path.dirname(target), { recursive: true })
     writeFileSync(target, readZipEntryData(buffer, entry))
-    applyMode(target, entry.unixMode === 0 ? 0o644 : (entry.unixMode & 0o777) || 0o644)
+    applyMode(target, entry.unixMode === 0 ? 0o644 : entry.unixMode & 0o777 || 0o644)
     written += 1
   }
   return written
@@ -714,7 +814,7 @@ export function extractNodePayload(buffer, destination, options = {}) {
       const segments = safeEntryPath(entry.name).split('/')
       const mapped = wanted.get(segments.slice(1).join('/'))
       if (mapped === undefined) continue
-      write(mapped, readZipEntryData(buffer, entry), entry.unixMode === 0 ? 0o755 : (entry.unixMode & 0o777) || 0o755)
+      write(mapped, readZipEntryData(buffer, entry), entry.unixMode === 0 ? 0o755 : entry.unixMode & 0o777 || 0o755)
     }
   } else {
     for (const entry of readTarGz(buffer)) {
@@ -726,8 +826,13 @@ export function extractNodePayload(buffer, destination, options = {}) {
     }
   }
   if (written !== wanted.size) {
-    throw new Error('node 归档缺件（期望 ' + [...wanted.keys()].join(' / ') + '，实际命中 ' + String(written)
-      + '）——归档布局与 extractNodePayload 不一致')
+    throw new Error(
+      'node 归档缺件（期望 ' +
+        [...wanted.keys()].join(' / ') +
+        '，实际命中 ' +
+        String(written) +
+        '）——归档布局与 extractNodePayload 不一致',
+    )
   }
   mkdirSync(path.join(destination, 'node', 'node_modules'), { recursive: true })
   writeFileSync(
@@ -771,10 +876,7 @@ export function desktopPnpmVersion(manifest = DESKTOP_MANIFEST) {
 export function pnpmSourceCandidates(options = {}) {
   const desktopDir = options.desktopDir ?? DESKTOP_DIR
   const repoRoot = options.repoRoot ?? path.resolve(DESKTOP_DIR, '..', '..')
-  return [
-    path.join(desktopDir, 'node_modules', 'pnpm'),
-    path.join(repoRoot, 'node_modules', 'pnpm'),
-  ]
+  return [path.join(desktopDir, 'node_modules', 'pnpm'), path.join(repoRoot, 'node_modules', 'pnpm')]
 }
 
 /**
@@ -791,10 +893,14 @@ export function resolvePnpmSource(options = {}) {
     source = path.resolve(explicit)
     if (!isDirectory(source)) throw new Error('--pnpm-source 指向的 pnpm 包不存在：' + source)
   } else {
-    source = candidates.find((candidate) => isDirectory(candidate)) ?? null
+    source = candidates.find(candidate => isDirectory(candidate)) ?? null
     if (source === null) {
-      throw new Error('找不到构建机 pnpm 包（依次尝试：' + candidates.join(' / ') + '）'
-        + '——请先在仓库根 pnpm install，或用 --pnpm-source <dir> 显式注入')
+      throw new Error(
+        '找不到构建机 pnpm 包（依次尝试：' +
+          candidates.join(' / ') +
+          '）' +
+          '——请先在仓库根 pnpm install，或用 --pnpm-source <dir> 显式注入',
+      )
     }
   }
   const manifestPath = path.join(source, 'package.json')
@@ -803,7 +909,12 @@ export function resolvePnpmSource(options = {}) {
   try {
     manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
   } catch (error) {
-    throw new Error('pnpm 源 package.json 不是合法 JSON（' + manifestPath + '）：' + (error instanceof Error ? error.message : String(error)))
+    throw new Error(
+      'pnpm 源 package.json 不是合法 JSON（' +
+        manifestPath +
+        '）：' +
+        (error instanceof Error ? error.message : String(error)),
+    )
   }
   if (manifest.name !== 'pnpm') {
     throw new Error('pnpm 源不是 pnpm 包：' + manifestPath + '（name=' + JSON.stringify(manifest.name) + '）')
@@ -811,8 +922,13 @@ export function resolvePnpmSource(options = {}) {
   const version = manifest.version
   if (typeof version !== 'string' || version === '') throw new Error('pnpm 源 package.json 缺 version：' + manifestPath)
   if (version !== expectedVersion) {
-    throw new Error('pnpm 版本漂移：构建机 pnpm=' + String(version) + ' != desktop dependencies.pnpm='
-      + String(expectedVersion) + '（单一来源；请 pnpm install 对齐，绝不让两个版本的 pnpm 混进载荷）')
+    throw new Error(
+      'pnpm 版本漂移：构建机 pnpm=' +
+        String(version) +
+        ' != desktop dependencies.pnpm=' +
+        String(expectedVersion) +
+        '（单一来源；请 pnpm install 对齐，绝不让两个版本的 pnpm 混进载荷）',
+    )
   }
   const binary = path.join(source, 'bin', 'pnpm.mjs')
   if (!isRegularFile(binary)) throw new Error('pnpm 源缺 bin/pnpm.mjs（载荷入口）：' + binary)
@@ -825,10 +941,10 @@ export function resolvePnpmSource(options = {}) {
  */
 export function acceptsNpmPlatform(value, current) {
   if (value === undefined) return true
-  if (!Array.isArray(value) || !value.every((tag) => typeof tag === 'string')) {
+  if (!Array.isArray(value) || !value.every(tag => typeof tag === 'string')) {
     throw new Error('npm platform constraints must be arrays of strings')
   }
-  let accepted = value.every((tag) => tag.startsWith('!'))
+  let accepted = value.every(tag => tag.startsWith('!'))
   for (const tag of value) {
     if (tag === '!' + current) return false
     if (tag === current || (tag === 'any' && value.length === 1)) accepted = true
@@ -868,13 +984,23 @@ export function foreignPnpmNativePackages(pnpmDir, platform, arch) {
     try {
       manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
     } catch (error) {
-      throw new Error('pnpm 内嵌包缺/坏 package.json（' + manifestPath + '）：' + (error instanceof Error ? error.message : String(error)))
+      throw new Error(
+        'pnpm 内嵌包缺/坏 package.json（' +
+          manifestPath +
+          '）：' +
+          (error instanceof Error ? error.message : String(error)),
+      )
     }
     let admitted
     try {
       admitted = acceptsNpmPlatform(manifest.os, platform) && acceptsNpmPlatform(manifest.cpu, arch)
     } catch (error) {
-      throw new Error('pnpm 内嵌包 ' + manifestPath + ' 的 os/cpu 字段非法：' + (error instanceof Error ? error.message : String(error)))
+      throw new Error(
+        'pnpm 内嵌包 ' +
+          manifestPath +
+          ' 的 os/cpu 字段非法：' +
+          (error instanceof Error ? error.message : String(error)),
+      )
     }
     if (!admitted) foreign.push(directory)
   }
@@ -934,7 +1060,9 @@ export function distInfoName(name, version) {
 
 function listDirectories(root) {
   try {
-    return readdirSync(root, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name)
+    return readdirSync(root, { withFileTypes: true })
+      .filter(entry => entry.isDirectory())
+      .map(entry => entry.name)
   } catch {
     return []
   }
@@ -950,16 +1078,26 @@ export function parseRecordCsv(text) {
     const char = text[index]
     if (quoted) {
       if (char === '"') {
-        if (text[index + 1] === '"') { field += '"'; index += 1 }
-        else quoted = false
+        if (text[index + 1] === '"') {
+          field += '"'
+          index += 1
+        } else quoted = false
       } else field += char
       continue
     }
-    if (char === '"') { quoted = true; continue }
-    if (char === ',') { row.push(field); field = ''; continue }
+    if (char === '"') {
+      quoted = true
+      continue
+    }
+    if (char === ',') {
+      row.push(field)
+      field = ''
+      continue
+    }
     if (char === '\n' || char === '\r') {
       if (char === '\r' && text[index + 1] === '\n') index += 1
-      row.push(field); field = ''
+      row.push(field)
+      field = ''
       if (row.length > 1 || row[0] !== '') rows.push(row)
       row = []
       continue
@@ -967,7 +1105,10 @@ export function parseRecordCsv(text) {
     field += char
   }
   if (quoted) throw new Error('unterminated quoted CSV field')
-  if (field !== '' || row.length > 0) { row.push(field); if (row.length > 1 || row[0] !== '') rows.push(row) }
+  if (field !== '' || row.length > 0) {
+    row.push(field)
+    if (row.length > 1 || row[0] !== '') rows.push(row)
+  }
   return rows
 }
 
@@ -1016,13 +1157,18 @@ export function prunePrimaryRuntimePythonTests(sitePackages, lock) {
     try {
       rows = parseRecordCsv(readFileSync(recordPath, 'utf8'))
     } catch (error) {
-      throw new Error(`primary runtime: invalid wheel RECORD: ${recordPath}: ${error instanceof Error ? error.message : String(error)}`)
+      throw new Error(
+        `primary runtime: invalid wheel RECORD: ${recordPath}: ${error instanceof Error ? error.message : String(error)}`,
+      )
     }
     if (rows.length === 0 || !rows.every(row => row.length === 3 && row[0] !== '')) {
       throw new Error(`primary runtime: invalid wheel RECORD: ${recordPath}`)
     }
     const removed = removePythonTestDirectories(sitePackages, name)
-    if (removed.length === 0) { result.push({ name, removed: [], rowsRemoved: 0 }); continue }
+    if (removed.length === 0) {
+      result.push({ name, removed: [], rowsRemoved: 0 })
+      continue
+    }
     const retained = rows.filter(([file]) => !removed.some(directory => file.startsWith(`${directory}/`)))
     writeFileSync(recordPath, formatRecordCsv(retained))
     result.push({ name, removed, rowsRemoved: rows.length - retained.length })
@@ -1083,7 +1229,12 @@ export function pruneDistlibForeignLaunchers(sitePackages, platform, arch) {
 export function verifyPayload(dir) {
   const manifestPath = path.join(dir, 'runtime.json')
   if (!existsSync(manifestPath)) {
-    return { ok: false, state: PAYLOAD_ABSENT, target: null, problems: ['缺 runtime.json（载荷未准备）：' + manifestPath] }
+    return {
+      ok: false,
+      state: PAYLOAD_ABSENT,
+      target: null,
+      problems: ['缺 runtime.json（载荷未准备）：' + manifestPath],
+    }
   }
   let manifest
   try {
@@ -1099,21 +1250,37 @@ export function verifyPayload(dir) {
   const problems = []
   const platform = typeof manifest.platform === 'string' ? manifest.platform : 'darwin'
   const components = manifest.components !== null && typeof manifest.components === 'object' ? manifest.components : {}
-  if (manifest.format !== PAYLOAD_FORMAT) problems.push('runtime.json format=' + String(manifest.format) + '，期望 ' + String(PAYLOAD_FORMAT))
-  if (manifest.payload !== PAYLOAD_COMPLETE) problems.push('runtime.json payload=' + String(manifest.payload) + '，只有 ' + PAYLOAD_COMPLETE + ' 才是真实载荷')
-  if (typeof manifest.target !== 'string' || !Object.prototype.hasOwnProperty.call(REGISTERED_TARGETS, manifest.target)) {
+  if (manifest.format !== PAYLOAD_FORMAT)
+    problems.push('runtime.json format=' + String(manifest.format) + '，期望 ' + String(PAYLOAD_FORMAT))
+  if (manifest.payload !== PAYLOAD_COMPLETE)
+    problems.push('runtime.json payload=' + String(manifest.payload) + '，只有 ' + PAYLOAD_COMPLETE + ' 才是真实载荷')
+  if (
+    typeof manifest.target !== 'string' ||
+    !Object.prototype.hasOwnProperty.call(REGISTERED_TARGETS, manifest.target)
+  ) {
     problems.push('runtime.json target 非法：' + JSON.stringify(manifest.target))
   }
   const pythonVersion = typeof components.python === 'string' ? components.python : '3.12'
-  const pythonBinary = path.join(dir, typeof manifest.layout?.python === 'string' ? manifest.layout.python : pythonBinaryRelative(platform))
+  const pythonBinary = path.join(
+    dir,
+    typeof manifest.layout?.python === 'string' ? manifest.layout.python : pythonBinaryRelative(platform),
+  )
   if (!existsSync(pythonBinary)) problems.push('缺 python 解释器：' + pythonBinary)
-  const sitePackages = path.join(dir, typeof manifest.layout?.sitePackages === 'string' ? manifest.layout.sitePackages : sitePackagesRelative({ pythonVersion }, platform))
+  const sitePackages = path.join(
+    dir,
+    typeof manifest.layout?.sitePackages === 'string'
+      ? manifest.layout.sitePackages
+      : sitePackagesRelative({ pythonVersion }, platform),
+  )
   const sitePackagesExists = existsSync(sitePackages)
   if (!sitePackagesExists) problems.push('缺 site-packages 目录：' + sitePackages)
   const distributions = sitePackagesExists ? listDirectories(sitePackages) : []
-  const distlibArch = typeof manifest.arch === 'string'
-    ? manifest.arch
-    : (typeof manifest.target === 'string' ? REGISTERED_TARGETS[manifest.target]?.arch : undefined)
+  const distlibArch =
+    typeof manifest.arch === 'string'
+      ? manifest.arch
+      : typeof manifest.target === 'string'
+        ? REGISTERED_TARGETS[manifest.target]?.arch
+        : undefined
   if (platform === 'win32' && sitePackagesExists && typeof distlibArch === 'string') {
     try {
       const foreign = foreignDistlibLaunchers(sitePackages, platform, distlibArch)
@@ -1125,7 +1292,12 @@ export function verifyPayload(dir) {
     }
   }
   const packages = manifest.pythonPackages
-  if (packages === null || typeof packages !== 'object' || Array.isArray(packages) || Object.keys(packages).length === 0) {
+  if (
+    packages === null ||
+    typeof packages !== 'object' ||
+    Array.isArray(packages) ||
+    Object.keys(packages).length === 0
+  ) {
     // 缺元数据不是「没有可核对的包」而是「无法证明载荷完整」——fail-closed，否则
     // release.yml 与 build:sidecar --require-python 共用的闸门会凭空放行。
     problems.push('runtime.json 缺 pythonPackages（或为空）——无法核对 site-packages 里的锁定发行版')
@@ -1134,13 +1306,15 @@ export function verifyPayload(dir) {
       // 必须精确命中 distInfoName(name, version)：同名 dist-info 的错版本不得算过。
       const expected = typeof version === 'string' && version !== '' ? distInfoName(name, version) : null
       if (expected === null || !distributions.includes(expected)) {
-        problems.push('site-packages 缺 ' + name + ' ' + String(version) + '（期望 ' + (expected ?? '合法版本号') + '）')
+        problems.push(
+          'site-packages 缺 ' + name + ' ' + String(version) + '（期望 ' + (expected ?? '合法版本号') + '）',
+        )
       }
     }
     // 反向（精确集合）：site-packages 里**多出**的发行版同样是「载荷与锁不一致」。
     // 只查「锁 ⊆ 实装」会让一个被换过/夹带了额外 wheel 的载荷静默放行；上游
     // prepare.ts 的 smoke.py 断言的正是精确集合（升级计划 §22.4.2-8）。
-    const locked = new Set(Object.keys(packages).map((name) => normalizeDistributionName(name)))
+    const locked = new Set(Object.keys(packages).map(name => normalizeDistributionName(name)))
     for (const directory of distributions) {
       const match = /^(.+)-([0-9][^-]*)\.dist-info$/u.exec(directory)
       if (match === null) continue
@@ -1151,7 +1325,10 @@ export function verifyPayload(dir) {
   }
   // 声明了 node/pnpm 的载荷必须真有对应构件，且 pnpm 版本与清单一致、不夹带外平台原生包。
   if (components.node !== undefined) {
-    const nodeBinary = path.join(dir, typeof manifest.layout?.node === 'string' ? manifest.layout.node : nodeBinaryRelative(platform))
+    const nodeBinary = path.join(
+      dir,
+      typeof manifest.layout?.node === 'string' ? manifest.layout.node : nodeBinaryRelative(platform),
+    )
     if (!isRegularFile(nodeBinary)) {
       problems.push('components.node 声明了 node ' + String(components.node) + '，但缺 ' + nodeBinary)
     } else if (platform !== 'win32' && (statSync(nodeBinary).mode & 0o111) === 0) {
@@ -1161,7 +1338,10 @@ export function verifyPayload(dir) {
   }
   if (components.pnpm !== undefined) {
     const pnpmDir = path.join(dir, pnpmDirectoryRelative())
-    const pnpmBinary = path.join(dir, typeof manifest.layout?.pnpm === 'string' ? manifest.layout.pnpm : pnpmBinaryRelative())
+    const pnpmBinary = path.join(
+      dir,
+      typeof manifest.layout?.pnpm === 'string' ? manifest.layout.pnpm : pnpmBinaryRelative(),
+    )
     if (!isRegularFile(pnpmBinary)) {
       problems.push('components.pnpm 声明了 pnpm ' + String(components.pnpm) + '，但缺 ' + pnpmBinary)
     }
@@ -1172,11 +1352,20 @@ export function verifyPayload(dir) {
       try {
         const pnpmManifest = JSON.parse(readFileSync(pnpmManifestPath, 'utf8'))
         if (pnpmManifest.version !== components.pnpm) {
-          problems.push('pnpm package.json version=' + JSON.stringify(pnpmManifest.version)
-            + ' != components.pnpm=' + JSON.stringify(components.pnpm))
+          problems.push(
+            'pnpm package.json version=' +
+              JSON.stringify(pnpmManifest.version) +
+              ' != components.pnpm=' +
+              JSON.stringify(components.pnpm),
+          )
         }
       } catch (error) {
-        problems.push('pnpm package.json 不是合法 JSON（' + pnpmManifestPath + '）：' + (error instanceof Error ? error.message : String(error)))
+        problems.push(
+          'pnpm package.json 不是合法 JSON（' +
+            pnpmManifestPath +
+            '）：' +
+            (error instanceof Error ? error.message : String(error)),
+        )
       }
     }
     const registered = typeof manifest.target === 'string' ? REGISTERED_TARGETS[manifest.target] : undefined
@@ -1184,8 +1373,14 @@ export function verifyPayload(dir) {
       try {
         const foreign = foreignPnpmNativePackages(pnpmDir, registered.platform, registered.arch)
         if (foreign.length > 0) {
-          problems.push('pnpm 夹带 ' + registered.platform + '/' + registered.arch + ' 不匹配的原生包：'
-            + foreign.map((foreignDir) => path.relative(pnpmDir, foreignDir)).join(' / '))
+          problems.push(
+            'pnpm 夹带 ' +
+              registered.platform +
+              '/' +
+              registered.arch +
+              ' 不匹配的原生包：' +
+              foreign.map(foreignDir => path.relative(pnpmDir, foreignDir)).join(' / '),
+          )
         }
       } catch (error) {
         problems.push('pnpm 原生包平台核验失败：' + (error instanceof Error ? error.message : String(error)))
@@ -1217,12 +1412,19 @@ export async function materialize(options) {
   const target = options.target ?? resolveTarget(lock, options.platform, options.arch)
   if (!Object.prototype.hasOwnProperty.call(lock.targets, target)) throw new Error('锁缺 targets.' + target)
   // pnpm 版本再以 desktop dependencies.pnpm 复核一次（单一来源；调用方传错不得静默落位）。
-  const pnpm = options.pnpm === null || options.pnpm === undefined ? null
-    : resolvePnpmSource({ source: options.pnpm.source, expectedVersion: desktopPnpmVersion() })
+  const pnpm =
+    options.pnpm === null || options.pnpm === undefined
+      ? null
+      : resolvePnpmSource({ source: options.pnpm.source, expectedVersion: desktopPnpmVersion() })
   const plan = payloadPlan(lock, target, { includeNode: options.includeNode === true, pnpm })
   if (options.dryRun === true) {
-    log('[python-payload] dry-run：锁/布局校验通过（target=' + target + '，entries=' + String(plan.entries.length)
-      + '，downloads=0，writes=0）；未联网、未写盘')
+    log(
+      '[python-payload] dry-run：锁/布局校验通过（target=' +
+        target +
+        '，entries=' +
+        String(plan.entries.length) +
+        '，downloads=0，writes=0）；未联网、未写盘',
+    )
     return { dryRun: true, plan }
   }
   const outDir = options.outDir ?? DEFAULT_OUT_DIR
@@ -1235,14 +1437,18 @@ export async function materialize(options) {
     for (let offset = 0; offset < plan.entries.length; offset += ARCHIVE_DOWNLOAD_CONCURRENCY) {
       const entries = plan.entries.slice(offset, offset + ARCHIVE_DOWNLOAD_CONCURRENCY)
       const archives = await fetchArchiveBatch(entries, {
-        cacheDir, fetchImpl: options.fetchImpl, log, mirrors: options.mirrors ?? null,
+        cacheDir,
+        fetchImpl: options.fetchImpl,
+        log,
+        mirrors: options.mirrors ?? null,
       })
       // Keep extraction in lock order even if a wheel finishes before its interpreter.
       for (const [index, entry] of entries.entries()) {
         const { bytes } = archives[index]
         if (entry.kind === 'python') files += extractTarGz(bytes, path.join(staging, 'dependencies'))
         else if (entry.kind === 'wheel') files += extractWheel(bytes, path.join(staging, plan.sitePackages))
-        else if (entry.kind === 'node') files += extractNodePayload(bytes, path.join(staging, 'dependencies'), { platform: plan.platform })
+        else if (entry.kind === 'node')
+          files += extractNodePayload(bytes, path.join(staging, 'dependencies'), { platform: plan.platform })
         else throw new Error('未知载荷条目：' + String(entry.kind))
       }
     }
@@ -1251,15 +1457,34 @@ export async function materialize(options) {
         expectedVersion: plan.pnpm.version,
       })
       const pruned = prunePnpmForeignNativePackages(
-        path.join(staging, pnpmDirectoryRelative()), plan.platform, plan.arch,
+        path.join(staging, pnpmDirectoryRelative()),
+        plan.platform,
+        plan.arch,
       )
-      log('[python-payload] pnpm ' + copied.version + ' 已落位（prune ' + String(pruned.length)
-        + ' 个 ' + plan.platform + '/' + plan.arch + ' 不匹配的原生包）')
+      log(
+        '[python-payload] pnpm ' +
+          copied.version +
+          ' 已落位（prune ' +
+          String(pruned.length) +
+          ' 个 ' +
+          plan.platform +
+          '/' +
+          plan.arch +
+          ' 不匹配的原生包）',
+      )
     }
     const prunedTests = prunePrimaryRuntimePythonTests(path.join(staging, plan.sitePackages), lock)
     for (const entry of prunedTests) {
       if (entry.removed.length > 0) {
-        log('[python-payload] prune ' + entry.name + ' tests：' + entry.removed.join(', ') + '（RECORD −' + String(entry.rowsRemoved) + ' 行）')
+        log(
+          '[python-payload] prune ' +
+            entry.name +
+            ' tests：' +
+            entry.removed.join(', ') +
+            '（RECORD −' +
+            String(entry.rowsRemoved) +
+            ' 行）',
+        )
       }
     }
     const prunedDistlib = pruneDistlibForeignLaunchers(path.join(staging, plan.sitePackages), plan.platform, plan.arch)
@@ -1275,8 +1500,17 @@ export async function materialize(options) {
     rmSync(outDir, { recursive: true, force: true })
     mkdirSync(path.dirname(outDir), { recursive: true })
     renameSync(staging, outDir)
-    log('[python-payload] 完成：' + outDir + '（target=' + target + '，files=' + String(files)
-      + '，payloadDigest=' + manifest.payloadDigest + '）')
+    log(
+      '[python-payload] 完成：' +
+        outDir +
+        '（target=' +
+        target +
+        '，files=' +
+        String(files) +
+        '，payloadDigest=' +
+        manifest.payloadDigest +
+        '）',
+    )
     return { dryRun: false, plan, manifest, files }
   } finally {
     rmSync(staging, { recursive: true, force: true })
@@ -1295,8 +1529,16 @@ const USAGE = [
 /** 解析 CLI 参数（未知参数 = 失败；--dry-run 不写盘不联网；--with-pnpm 隐含 --with-node）。 */
 export function parseArgs(argv) {
   const options = {
-    dryRun: false, target: null, outDir: null, cacheDir: null, withNode: false, withPnpm: false,
-    pnpmSource: null, verifyDir: null, lockPath: LOCK_PATH, help: false,
+    dryRun: false,
+    target: null,
+    outDir: null,
+    cacheDir: null,
+    withNode: false,
+    withPnpm: false,
+    pnpmSource: null,
+    verifyDir: null,
+    lockPath: LOCK_PATH,
+    help: false,
   }
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index]
@@ -1331,18 +1573,37 @@ export function formatPlan(plan, options = {}) {
     '[python-payload] target: ' + plan.target + '（' + plan.platform + '/' + plan.arch + '）',
     '[python-payload] components: ' + JSON.stringify(plan.components),
     '[python-payload] payloadDigest: ' + plan.payloadDigest,
-    '[python-payload] 布局：' + plan.pythonBinary + '；site-packages=' + plan.sitePackages
-      + (plan.components.node === undefined ? '' : '；node=' + nodeBinaryRelative(plan.platform))
-      + (plan.pnpm === null ? '' : '；pnpm=' + pnpmBinaryRelative()),
+    '[python-payload] 布局：' +
+      plan.pythonBinary +
+      '；site-packages=' +
+      plan.sitePackages +
+      (plan.components.node === undefined ? '' : '；node=' + nodeBinaryRelative(plan.platform)) +
+      (plan.pnpm === null ? '' : '；pnpm=' + pnpmBinaryRelative()),
     plan.pnpm === null
       ? '[python-payload] pnpm: 未启用（--with-pnpm 打开后随 node 一起落位）'
-      : '[python-payload] pnpm: ' + plan.pnpm.version + ' ← ' + plan.pnpm.source
-        + '（dependencies/pnpm，按 ' + plan.platform + '/' + plan.arch + ' prune 外平台原生包）',
+      : '[python-payload] pnpm: ' +
+        plan.pnpm.version +
+        ' ← ' +
+        plan.pnpm.source +
+        '（dependencies/pnpm，按 ' +
+        plan.platform +
+        '/' +
+        plan.arch +
+        ' prune 外平台原生包）',
   ]
   for (const entry of plan.entries) {
     const url = mirrorDownloadUrl(entry.url, mirrors)
-    lines.push('[python-payload]   [' + entry.kind + '] ' + entry.archive + ' sha256=' + entry.sha256.slice(0, 12)
-      + '… ← ' + url + (url === entry.url ? '' : '（镜像）'))
+    lines.push(
+      '[python-payload]   [' +
+        entry.kind +
+        '] ' +
+        entry.archive +
+        ' sha256=' +
+        entry.sha256.slice(0, 12) +
+        '… ← ' +
+        url +
+        (url === entry.url ? '' : '（镜像）'),
+    )
   }
   if (options.outDir !== undefined) lines.push('[python-payload] out: ' + options.outDir)
   return lines
@@ -1357,7 +1618,15 @@ async function main() {
   if (options.verifyDir !== null) {
     const result = verifyPayload(options.verifyDir)
     if (result.ok) {
-      console.log('[python-payload] 载荷完整：' + options.verifyDir + '（target=' + String(result.target) + '，state=' + result.state + '）')
+      console.log(
+        '[python-payload] 载荷完整：' +
+          options.verifyDir +
+          '（target=' +
+          String(result.target) +
+          '，state=' +
+          result.state +
+          '）',
+      )
       return 0
     }
     console.error('[python-payload] 载荷不完整（' + options.verifyDir + '）：\n  - ' + result.problems.join('\n  - '))
@@ -1366,17 +1635,26 @@ async function main() {
   const lock = parseLock(readFileSync(options.lockPath, 'utf8'), options.lockPath)
   // 显式 --target 也要过登记表：否则未出货架构会在下游以'Cannot read properties of undefined' 的形态炸掉。
   if (options.target !== null && !Object.prototype.hasOwnProperty.call(REGISTERED_TARGETS, options.target)) {
-    throw new Error('未登记的 --target ' + options.target + '——本仓只出货 ' + Object.keys(REGISTERED_TARGETS).join(' / ')
-      + '（x64 腿不在本版出货范围）')
+    throw new Error(
+      '未登记的 --target ' +
+        options.target +
+        '——本仓只出货 ' +
+        Object.keys(REGISTERED_TARGETS).join(' / ') +
+        '（x64 腿不在本版出货范围）',
+    )
   }
   const target = options.target ?? resolveTarget(lock)
   const pnpm = options.withPnpm ? resolvePnpmSource({ source: options.pnpmSource }) : null
   const mirrors = resolveMirrors(process.env)
   const plan = payloadPlan(lock, target, { includeNode: options.withNode, pnpm })
-  console.log(mirrors === null
-    ? '[python-payload] 下载源：官方（镜像关闭）'
-    : '[python-payload] 下载源：镜像 ' + [mirrors.pypi, mirrors.node, mirrors.github]
-      .filter((value) => value !== null && value !== undefined).join(' / '))
+  console.log(
+    mirrors === null
+      ? '[python-payload] 下载源：官方（镜像关闭）'
+      : '[python-payload] 下载源：镜像 ' +
+          [mirrors.pypi, mirrors.node, mirrors.github]
+            .filter(value => value !== null && value !== undefined)
+            .join(' / '),
+  )
   for (const line of formatPlan(plan, { outDir: options.outDir ?? DEFAULT_OUT_DIR, mirrors })) console.log(line)
   if (options.dryRun) {
     console.log('[python-payload] dry-run：锁/布局校验通过；未联网、未写盘')
@@ -1390,14 +1668,20 @@ async function main() {
     includeNode: options.withNode,
     pnpm,
     mirrors,
-    log: (line) => { console.log(line) },
+    log: line => {
+      console.log(line)
+    },
   })
   return 0
 }
 
 if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  main().then((code) => { process.exitCode = code }).catch((error) => {
-    console.error('[python-payload] 失败：' + (error instanceof Error ? error.message : String(error)))
-    process.exitCode = 1
-  })
+  main()
+    .then(code => {
+      process.exitCode = code
+    })
+    .catch(error => {
+      console.error('[python-payload] 失败：' + (error instanceof Error ? error.message : String(error)))
+      process.exitCode = 1
+    })
 }

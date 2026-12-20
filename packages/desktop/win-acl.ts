@@ -54,7 +54,10 @@ export function inspectWindowsAclTarget(
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code
     if (code === 'ENOENT' || code === 'ENOTDIR') return { kind: 'missing' }
-    return { kind: 'unsafe', reason: `cannot lstat ACL target: ${error instanceof Error ? error.message : String(error)}` }
+    return {
+      kind: 'unsafe',
+      reason: `cannot lstat ACL target: ${error instanceof Error ? error.message : String(error)}`,
+    }
   }
   if (stat.isSymbolicLink()) {
     return { kind: 'unsafe', reason: 'refusing to tighten ACL on a symbolic link/junction/reparse point' }
@@ -175,11 +178,7 @@ export function currentWindowsUserName(
 
 /** icacls argv removing inherited ACEs: directories get (OI)(CI)F (propagating
  *  to children), files get F. */
-export function buildIcaclsTightenArgs(
-  target: string,
-  kind: 'directory' | 'file',
-  userName: string,
-): string[] {
+export function buildIcaclsTightenArgs(target: string, kind: 'directory' | 'file', userName: string): string[] {
   const principal = `${userName}:${kind === 'directory' ? '(OI)(CI)F' : 'F'}`
   // A protected directory can retain explicit SYSTEM and Administrators
   // grants after inheritance is removed. Remove only their allow entries by
@@ -256,16 +255,16 @@ export function verifyIcaclsOutput(
     // is not the current user and is rejected, and a non-ASCII name returned as
     // mojibake fails loudly. Boundary: a localized rendering equal to the
     // current user's own name needs a SID query (Get-Acl) to distinguish.
-    const principalMatch = acePrincipal === principal
-      || acePrincipal.endsWith(`\\${principal}`)
+    const principalMatch = acePrincipal === principal || acePrincipal.endsWith(`\\${principal}`)
     if (!principalMatch) {
       return { ok: false, reason: `foreign principal ACE remains (${acePrincipalRaw}): ${aceText}` }
     }
     // Full control as a token set so both renderings work: directories need
     // (OI)+(CI)+F; files need F and must NOT carry the directory-only groups.
-    const fullControl = kind === 'directory'
-      ? tokens.has('oi') && tokens.has('ci') && tokens.has('f')
-      : tokens.has('f') && !tokens.has('oi') && !tokens.has('ci')
+    const fullControl =
+      kind === 'directory'
+        ? tokens.has('oi') && tokens.has('ci') && tokens.has('f')
+        : tokens.has('f') && !tokens.has('oi') && !tokens.has('ci')
     // Only the current user's ACEs reach here, so this mask is a user grant.
     if (fullControl) sawUserGrant = true
   }
@@ -292,7 +291,10 @@ export function tightenWindowsAcl(
   if (inspection.kind === 'unsafe') return { ok: false, error: `${inspection.reason}: ${target}` }
   const userName = deps.userName !== undefined ? deps.userName : currentWindowsUserName(deps.env)
   if (userName === null) {
-    return { ok: false, error: 'cannot tighten ACL: current user name unavailable (os.userInfo and USERNAME are both empty)' }
+    return {
+      ok: false,
+      error: 'cannot tighten ACL: current user name unavailable (os.userInfo and USERNAME are both empty)',
+    }
   }
   // Verify-first: this runs per target every launch, so an already-private
   // target skips the rewrite churn (and up to two icacls spawns); a probe exec
@@ -313,7 +315,10 @@ export function tightenWindowsAcl(
   })
   if (apply.error !== undefined) return { ok: false, error: `icacls apply failed: ${apply.error.message}` }
   if (apply.status !== 0) {
-    return { ok: false, error: `icacls apply exited ${String(apply.status)}: ${(apply.stderr || apply.stdout).trim().slice(0, 512)}` }
+    return {
+      ok: false,
+      error: `icacls apply exited ${String(apply.status)}: ${(apply.stderr || apply.stdout).trim().slice(0, 512)}`,
+    }
   }
   const verify = spawnSync('icacls.exe', [target], {
     encoding: 'utf8',

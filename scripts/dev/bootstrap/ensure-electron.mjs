@@ -19,7 +19,10 @@
  * 已移除，本脚本在非 win32 直接跳过。
  * 全新环境跑 gateway/单测无需白下 ~100MB 二进制。
  */
-import { ensureSharedElectronDist, resolveElectronPackageDir } from '../../../packages/desktop/scripts/electron-shared.mjs'
+import {
+  ensureSharedElectronDist,
+  resolveElectronPackageDir,
+} from '../../../packages/desktop/scripts/electron-shared.mjs'
 
 if (process.env.DSH_CHAMBER_ELECTRON !== '1') {
   console.log(

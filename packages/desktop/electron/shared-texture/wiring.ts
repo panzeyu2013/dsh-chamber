@@ -78,7 +78,11 @@ export function createSharedTextureRuntime(window: () => BrowserWindow | undefin
         void textures.dispose().catch((disposeError: unknown) => {
           console.error('[dsh-chamber] 共享纹理清理失败：', describeError(disposeError))
         })
-        try { child.kill() } catch { /* the process may already be gone */ }
+        try {
+          child.kill()
+        } catch {
+          /* the process may already be gone */
+        }
       },
     })
     const release = (): void => {

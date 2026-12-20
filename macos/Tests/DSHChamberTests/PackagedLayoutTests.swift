@@ -257,10 +257,14 @@ final class PackagedLayoutTests: XCTestCase {
         for anchor in [
             "pnpm: path.join(outDir, 'pnpm')",
             "pnpmEntry: path.join(outDir, 'pnpm', 'bin', 'pnpm.cjs')",
-            "hostPackageDist: (name) => path.join(outDir, 'dist', name)",
         ] {
             XCTAssertTrue(buildSidecar.contains(anchor), "build-sidecar.mjs 布局锚点缺失：\(anchor)")
         }
+        XCTAssertNotNil(
+            buildSidecar.range(
+                of: #"hostPackageDist:\s*(?:name|\(name\))\s*=>\s*path\.join\(outDir, 'dist', name\)"#,
+                options: .regularExpression),
+            "build-sidecar.mjs 必须把 host 包装配到 outDir/dist/<name>")
     }
 
     /// 资源查找候选：打包态扁平资源包 → swiftbuild（Swift 6.4+ 默认后端）的

@@ -52,8 +52,10 @@ export const VENDOR_PATCH_MARKERS = [
   {
     vendorFile: 'dsh-client-ui-settings-general/src/client/GeneralSection.module.css',
     what: 'both General Settings divider selectors use the final output marker',
-    present: /\[data-slot-item\]:where\(\[data-chamber-settings-last-output\]\)\s*>\s*:last-child\s*,[^{}]+\[data-slot-error\]:where\(\[data-chamber-settings-last-output\]\)\s*\{\s*border-bottom\s*:\s*none\s*;?\s*\}/u,
-    absent: /\[data-slot=["']settings\.general\.group["']\][^{}]*:has\(\s*~\s*\[data-slot-error\]\s*,\s*~\s*\[data-slot-item\]\s*>\s*\*\s*\)/u,
+    present:
+      /\[data-slot-item\]:where\(\[data-chamber-settings-last-output\]\)\s*>\s*:last-child\s*,[^{}]+\[data-slot-error\]:where\(\[data-chamber-settings-last-output\]\)\s*\{\s*border-bottom\s*:\s*none\s*;?\s*\}/u,
+    absent:
+      /\[data-slot=["']settings\.general\.group["']\][^{}]*:has\(\s*~\s*\[data-slot-error\]\s*,\s*~\s*\[data-slot-item\]\s*>\s*\*\s*\)/u,
   },
   {
     what: 'document theme compares the current inline color scheme',
@@ -68,12 +70,14 @@ export const VENDOR_PATCH_MARKERS = [
   {
     vendorFile: 'dsh-client-ui-primitives/src/client/Menu.tsx',
     what: 'contextual menu cleanup removes its own IDREF from the current trigger controls',
-    present: /\.getAttribute\(["']aria-controls["']\)[\s\S]{0,320}?\.filter\(([\w$]+)\s*=>\s*\1\s*!==\s*[\w$]+\)[\s\S]{0,120}?\.removeAttribute\(["']aria-controls["']\)/u,
+    present:
+      /\.getAttribute\(["']aria-controls["']\)[\s\S]{0,320}?\.filter\(([\w$]+)\s*=>\s*\1\s*!==\s*[\w$]+\)[\s\S]{0,120}?\.removeAttribute\(["']aria-controls["']\)/u,
   },
   {
     vendorFile: 'dsh-client-ui-primitives/src/client/Tooltip.tsx',
     what: 'tooltip placement requires an anchor with a layout box',
-    present: /(?:const|let)\s+([\w$]+)\s*=\s*[\w$]+\.getBoundingClientRect\(\);?\s*return\s+\1\.width\s*>\s*0\s*&&\s*\1\.height\s*>\s*0\s*\?\s*\1\s*:\s*null/u,
+    present:
+      /(?:const|let)\s+([\w$]+)\s*=\s*[\w$]+\.getBoundingClientRect\(\);?\s*return\s+\1\.width\s*>\s*0\s*&&\s*\1\.height\s*>\s*0\s*\?\s*\1\s*:\s*null/u,
   },
   {
     vendorFile: 'dsh-client-ui-primitives/src/client/HoverCard.tsx',
@@ -83,7 +87,8 @@ export const VENDOR_PATCH_MARKERS = [
   {
     vendorFile: 'dsh-client-ui-renderer/src/client/document-viewport.ts',
     what: 'subscribed document viewports share resize-driven geometry',
-    present: /getSnapshot:\s*\(\)\s*=>\s*[\w$]+\.size\s*===\s*0\s*\?[\s\S]{0,600}?new\s+[\w$]+\.ResizeObserver\([\w$]+\)[\s\S]{0,100}?\.observe\([\w$]+\.documentElement\)/u,
+    present:
+      /getSnapshot:\s*\(\)\s*=>\s*[\w$]+\.size\s*===\s*0\s*\?[\s\S]{0,600}?new\s+[\w$]+\.ResizeObserver\([\w$]+\)[\s\S]{0,100}?\.observe\([\w$]+\.documentElement\)/u,
   },
   {
     vendorFile: 'dsh-client-ui-conversation/src/client/skeleton/ConversationMainPanel.tsx',
@@ -104,17 +109,20 @@ export const VENDOR_PATCH_MARKERS = [
     vendorFile: 'dsh-client-ui-conversation/src/client/skeleton/InputBar.tsx',
     what: 'composer input activity finds its owning source',
     // Vite can lower the optional access to a null check.
-    present: /\.closest\(["']\[data-instance\]["']\)(?:\?\.|\)\s*==\s*null\s*\?\s*void 0\s*:\s*[\w$]+\.)dataset\.instance/u,
+    present:
+      /\.closest\(["']\[data-instance\]["']\)(?:\?\.|\)\s*==\s*null\s*\?\s*void 0\s*:\s*[\w$]+\.)dataset\.instance/u,
   },
   {
     vendorFile: 'dsh-client-ui-chat/src/client/chat/searchable-hidden.ts',
     what: 'searchable fold attribute write guard',
-    present: /\.getAttribute\(["']hidden["']\)\s*!==\s*["']until-found["']|["']until-found["']\s*!==\s*[^;]{0,32}\.getAttribute\(["']hidden["']\)/u,
+    present:
+      /\.getAttribute\(["']hidden["']\)\s*!==\s*["']until-found["']|["']until-found["']\s*!==\s*[^;]{0,32}\.getAttribute\(["']hidden["']\)/u,
   },
   {
     vendorFile: 'dsh-api-session-controller/src/client/transport.ts',
     what: 'the Session journal addresses and sends a passive one-message progress probe',
-    present: /probeAddress:\s*[$\w]+[\s\S]*?activate:\s*![A-Za-z_$][\w$]*,\s*assistantStream:\s*(?:true|!0)[\s\S]*?stallProbeRequest\(\)\s*\{\s*return\s*\{\s*maxMessages:\s*1\s*\}/u,
+    present:
+      /probeAddress:\s*[$\w]+[\s\S]*?activate:\s*![A-Za-z_$][\w$]*,\s*assistantStream:\s*(?:true|!0)[\s\S]*?stallProbeRequest\(\)\s*\{\s*return\s*\{\s*maxMessages:\s*1\s*\}/u,
   },
   {
     vendorFile: 'dsh-api-session-controller/src/client/sessions/manager.ts',
@@ -130,12 +138,14 @@ export const VENDOR_PATCH_MARKERS = [
     vendorFile: 'dsh-api-session-controller/src/client/sessions/session.ts',
     what: 'remote tail opening and reconnect share the selected compact budget',
     // Bind both budgets and the variable passed to both compact-request positions.
-    present: /\b([A-Za-z_$][\w$]*)\s*=\s*\{\s*\.\.\.[\w$]+,\s*maxMessages:\s*240\s*\}[\s\S]{0,160}?([A-Za-z_$][\w$]*)\s*=\s*\{\s*maxMessages:\s*18,\s*turnWindow:\s*\{\s*minMessages:\s*14,\s*minTurns:\s*2\s*\}\s*\}[\s\S]{0,20000}?\b([A-Za-z_$][\w$]*)\s*=\s*[^;]{1,200}?\?\s*\2\s*:\s*(?:void 0|undefined)\s*;\s*(?:if\s*\(\s*)?await\s+[\w$]+\.open\(\s*\1,\s*\3,\s*\3\s*\)/u,
+    present:
+      /\b([A-Za-z_$][\w$]*)\s*=\s*\{\s*\.\.\.[\w$]+,\s*maxMessages:\s*240\s*\}[\s\S]{0,160}?([A-Za-z_$][\w$]*)\s*=\s*\{\s*maxMessages:\s*18,\s*turnWindow:\s*\{\s*minMessages:\s*14,\s*minTurns:\s*2\s*\}\s*\}[\s\S]{0,20000}?\b([A-Za-z_$][\w$]*)\s*=\s*[^;]{1,200}?\?\s*\2\s*:\s*(?:void 0|undefined)\s*;\s*(?:if\s*\(\s*)?await\s+[\w$]+\.open\(\s*\1,\s*\3,\s*\3\s*\)/u,
   },
   {
     vendorFile: 'dsh-client-ui-chat/src/client/apply.ts',
     what: 'the chat context checks one or all saved reading positions against the same map',
-    present: /([\w$]+)\.provide\(["']chamberHasSavedReadingPosition["'],\s*\(?([\w$]+)\)?\s*=>\s*([\w$]+)\.has\(\2\)\)\s*[,;]\s*\1\.provide\(["']chamberHasAnySavedReadingPosition["'],\s*\(\)\s*=>\s*\3\.size\s*>\s*0\)/u,
+    present:
+      /([\w$]+)\.provide\(["']chamberHasSavedReadingPosition["'],\s*\(?([\w$]+)\)?\s*=>\s*([\w$]+)\.has\(\2\)\)\s*[,;]\s*\1\.provide\(["']chamberHasAnySavedReadingPosition["'],\s*\(\)\s*=>\s*\3\.size\s*>\s*0\)/u,
   },
   {
     vendorFile: 'dsh-client-ui-settings-account/src/client/index.ts',
@@ -167,7 +177,8 @@ export const VENDOR_PATCH_MARKERS = [
     // name is bound (the chunk minifier renames
     // those); disjointness from the sibling ChatView marker comes from the const+return shape,
     // which that inline-argument site never has.
-    present: /(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*([A-Za-z_$][\w$]*)\s*===\s*void 0\s*\|\|\s*\2\s*===\s*(?:"{2}|'{2})\s*\?\s*document\.baseURI\s*:\s*new URL\(`\$\{\2\}\/`,?\s*document\.baseURI\)\.href\s*;?\s*return\s*\{\s*resolve:\s*[^}]{0,40}?=>\s*(?:\(\s*0\s*,\s*[A-Za-z_$][\w$]*\s*\)|[A-Za-z_$][\w$]*)\(\s*\1\s*,/,
+    present:
+      /(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*([A-Za-z_$][\w$]*)\s*===\s*void 0\s*\|\|\s*\2\s*===\s*(?:"{2}|'{2})\s*\?\s*document\.baseURI\s*:\s*new URL\(`\$\{\2\}\/`,?\s*document\.baseURI\)\.href\s*;?\s*return\s*\{\s*resolve:\s*[^}]{0,40}?=>\s*(?:\(\s*0\s*,\s*[A-Za-z_$][\w$]*\s*\)|[A-Za-z_$][\w$]*)\(\s*\1\s*,/,
   },
   {
     vendorFile: 'dsh-client-ui-chat/src/client/chat/ChatView.tsx',
@@ -177,14 +188,16 @@ export const VENDOR_PATCH_MARKERS = [
     // marker cannot bind the callee; disjointness from the AssistantMarkdown marker
     // (same package chunk) comes from the `"image.open"` labels block only the chat
     // view carries, which the guard must still precede.
-    present: /([A-Za-z_$][\w$]*)\s*===\s*void 0\s*\|\|\s*\1\s*===\s*(?:"{2}|'{2})\s*\?\s*document\.baseURI\s*:\s*new URL\(`\$\{\1\}\/`,?\s*document\.baseURI\)\.href[\s\S]{0,120}?"image\.open"[\s\S]{0,10000}?beforePrepend:\s*[\w$]+\.beforePrepend/,
+    present:
+      /([A-Za-z_$][\w$]*)\s*===\s*void 0\s*\|\|\s*\1\s*===\s*(?:"{2}|'{2})\s*\?\s*document\.baseURI\s*:\s*new URL\(`\$\{\1\}\/`,?\s*document\.baseURI\)\.href[\s\S]{0,120}?"image\.open"[\s\S]{0,10000}?beforePrepend:\s*[\w$]+\.beforePrepend/,
   },
   {
     vendorFile: 'dsh-client-file-upload/src/client/runtime.ts',
     what: 'file-upload upload URL carries the per-entry base path',
     // The source-bound read sits beside the
     // `__DSH_FILE_UPLOAD__` transport selection it prefixes and normalizes trailing slashes.
-    present: /__DSH_FILE_UPLOAD__[^;{}]{0,100}\.get\("chamberSourceBoundBasePath"\)[\s\S]{0,140}?\.replace\(\/\\\/\+\$\/,["']{2}\)/u,
+    present:
+      /__DSH_FILE_UPLOAD__[^;{}]{0,100}\.get\("chamberSourceBoundBasePath"\)[\s\S]{0,140}?\.replace\(\/\\\/\+\$\/,["']{2}\)/u,
   },
   {
     vendorFile: 'dsh-session-log-export/src/client/controller.ts',
@@ -200,7 +213,8 @@ export const VENDOR_PATCH_MARKERS = [
     // K-1: the entry normalizes the base prefix, binds it as the download
     // controller's third argument, and prefixes the Markdown copy fetcher while
     // stripping duplicate leading slashes from the route.
-    present: /([\w$]+)=\(([\w$]+)\.get\("chamberSourceBoundBasePath"\)\?\?\2\.get\("chamberBasePath"\)\?\?""\)\.replace\(\/\\\/\+\$\/,["']{2}\),([\w$]+)=\1===["']{2}\?["']{2}:`\$\{\1\}\/`,([\w$]+)=new [\w$]+\(void 0,void 0,\3\),([\w$]+)=([\w$]+)=>typeof \6==["']string["']\?`\$\{\3\}\$\{\6\.replace\(\/\^\\\/\+\/,["']{2}\)\}`:\6,([\w$]+)=\3===["']{2}\?void 0:\([\w$]+,[\w$]+\)=>fetch\(\5\([\w$]+\),[\w$]+\)[,;]?[\s\S]{0,4}?[\w$]+=new [\w$]+\(\7\)/u,
+    present:
+      /([\w$]+)=\(([\w$]+)\.get\("chamberSourceBoundBasePath"\)\?\?\2\.get\("chamberBasePath"\)\?\?""\)\.replace\(\/\\\/\+\$\/,["']{2}\),([\w$]+)=\1===["']{2}\?["']{2}:`\$\{\1\}\/`,([\w$]+)=new [\w$]+\(void 0,void 0,\3\),([\w$]+)=([\w$]+)=>typeof \6==["']string["']\?`\$\{\3\}\$\{\6\.replace\(\/\^\\\/\+\/,["']{2}\)\}`:\6,([\w$]+)=\3===["']{2}\?void 0:\([\w$]+,[\w$]+\)=>fetch\(\5\([\w$]+\),[\w$]+\)[,;]?[\s\S]{0,4}?[\w$]+=new [\w$]+\(\7\)/u,
   },
   {
     vendorFile: 'dsh-client-ui-deliverables/src/client/present-open.ts',
@@ -213,14 +227,16 @@ export const VENDOR_PATCH_MARKERS = [
     // A join across the sibling store classes is excluded by the host-read tail above.
     // An impostor inserted INSIDE the `.json()`-to-POST gap is not excluded by the window:
     // only the executed fixture covers that mutation — the window bounds reach, not class.
-    present: /fetch\(\`\$\{this\.chamberFileApiBase\}\$\{[A-Za-z_$][\w$]*\}`,?\s*\{\s*signal[^}]{0,40}\}\)[\s\S]{0,60}?\.json\(\)[\s\S]{0,550}?fetch\(\`\$\{this\.chamberFileApiBase\}\$\{[A-Za-z_$][\w$]*\}`,?\s*\{\s*method:\s*"POST"/,
+    present:
+      /fetch\(\`\$\{this\.chamberFileApiBase\}\$\{[A-Za-z_$][\w$]*\}`,?\s*\{\s*signal[^}]{0,40}\}\)[\s\S]{0,60}?\.json\(\)[\s\S]{0,550}?fetch\(\`\$\{this\.chamberFileApiBase\}\$\{[A-Za-z_$][\w$]*\}`,?\s*\{\s*method:\s*"POST"/,
     route: '/api/present.host',
   },
   {
     vendorFile: 'dsh-client-ui-deliverables/src/client/index.ts',
     what: 'ui-deliverables plugin hands the controller its base path',
     // The controller receives the normalized source-bound/public base (trailing slashes removed).
-    present: /new\s+[A-Za-z_$][\w$]*\s*\(\s*\(?\s*([A-Za-z_$][\w$]*)\.get\("chamberSourceBoundBasePath"\)\s*\?\?\s*\1\.get\("chamberBasePath"\)\s*\?\?\s*""\s*\)\s*\.replace\(\/\\\/\+\$\/,\s*(?:"{2}|'{2})\)\s*\)/u,
+    present:
+      /new\s+[A-Za-z_$][\w$]*\s*\(\s*\(?\s*([A-Za-z_$][\w$]*)\.get\("chamberSourceBoundBasePath"\)\s*\?\?\s*\1\.get\("chamberBasePath"\)\s*\?\?\s*""\s*\)\s*\.replace\(\/\\\/\+\$\/,\s*(?:"{2}|'{2})\)\s*\)/u,
   },
   {
     vendorFile: 'dsh-client-ui-workspace/src/client/navigation.ts',
@@ -280,7 +296,8 @@ export const VENDOR_PATCH_MARKERS = [
   {
     vendorFile: 'dsh-client-ui-conversation/src/client/conversation/assembly.ts',
     what: 'conversation schedules live updates and extends staged history on an older page',
-    present: /lastFlushAt[^\n]{0,40}?lastArrivalAt[^\n]{0,40}?flushTimer[\s\S]{0,30000}?case\s*["']prepend["']:[\s\S]{0,150}?\.updateStagedWindow\(/u,
+    present:
+      /lastFlushAt[^\n]{0,40}?lastArrivalAt[^\n]{0,40}?flushTimer[\s\S]{0,30000}?case\s*["']prepend["']:[\s\S]{0,150}?\.updateStagedWindow\(/u,
   },
   {
     vendorFile: 'dsh-client-ui-conversation/src/client/conversation/location-index.ts',
@@ -300,12 +317,14 @@ export const VENDOR_PATCH_MARKERS = [
   {
     vendorFile: 'dsh-client-ui-chat/src/client/chat/ChatGroupSeat.tsx',
     what: 'the group binds member lifetime and inner scroll to the transcript window',
-    present: /\{\s*mountMembers:\s*[\w$]+,\s*onScroll:\s*[\w$]+\s*\}\s*=[\s\S]{0,200}?revealBody:\s*[\w$]+,\s*onProcessScroll:\s*[\w$]+\.onScroll/u,
+    present:
+      /\{\s*mountMembers:\s*[\w$]+,\s*onScroll:\s*[\w$]+\s*\}\s*=[\s\S]{0,200}?revealBody:\s*[\w$]+,\s*onProcessScroll:\s*[\w$]+\.onScroll/u,
   },
   {
     vendorFile: 'dsh-client-ui-chat/src/client/chat/use-chat-reading.ts',
     what: 'the reader confirms a physical move before cancelling a tail landing',
-    present: /confirmReaderIntent\([\w$]+\)\s*\{[\s\S]{0,500}?\.confirmed\s*=\s*(?:true|!0)[\s\S]{0,140}?\.settle\((?:true|!0),/u,
+    present:
+      /confirmReaderIntent\([\w$]+\)\s*\{[\s\S]{0,500}?\.confirmed\s*=\s*(?:true|!0)[\s\S]{0,140}?\.settle\((?:true|!0),/u,
   },
   {
     vendorFile: 'dsh-client-ui-chat/src/client/chat/use-chat-navigation.ts',
@@ -315,7 +334,8 @@ export const VENDOR_PATCH_MARKERS = [
   {
     vendorFile: 'dsh-client-ui-chat/src/client/chat/use-chat-scroll.ts',
     what: 'a staged prepend preserves reader position and accepts confirmed reader input before restoration',
-    present: /getSnapshotBeforeUpdate\([^)]*\)\s*\{[^}]*\.beforePrepend\(\)[\s\S]{0,10000}?\.historyStaged[\s\S]{0,300}?\.firstSeq\s*<\s*[\w$]+\.firstSeq\s*\|\|\s*[\w$]+\.scheduleTailFollow\([\w$]+\)[\s\S]{0,2400}?\.readerIntentPending[\s\S]{0,900}?\.beginReaderScroll\([\w$]+,/u,
+    present:
+      /getSnapshotBeforeUpdate\([^)]*\)\s*\{[^}]*\.beforePrepend\(\)[\s\S]{0,10000}?\.historyStaged[\s\S]{0,300}?\.firstSeq\s*<\s*[\w$]+\.firstSeq\s*\|\|\s*[\w$]+\.scheduleTailFollow\([\w$]+\)[\s\S]{0,2400}?\.readerIntentPending[\s\S]{0,900}?\.beginReaderScroll\([\w$]+,/u,
   },
   {
     vendorFile: 'dsh-client-ui-layout/src/client/index.ts',
@@ -323,7 +343,8 @@ export const VENDOR_PATCH_MARKERS = [
     // Patched vendor ui-layout entry publishes the root props the patched
     // ui-chat resolver reads. Presence-only: the prop has no unpatched token of
     // its own.
-    present: /\.get\("chamberSourceBoundBasePath",!1\)[\s\S]{0,900}?props:\s*\{\s*\.\.\.\(?[\w$]+\s*===\s*void 0\s*\?\s*\{\}\s*:\s*\{\s*chamberFileApiBase:\s*[\w$]+\s*\}\)?\s*,\s*\.\.\.\(?[\w$]+\s*===\s*void 0\s*\?\s*\{\}\s*:\s*\{\s*chamberStageWarmHistory:\s*[\w$]+\s*\}/u,
+    present:
+      /\.get\("chamberSourceBoundBasePath",!1\)[\s\S]{0,900}?props:\s*\{\s*\.\.\.\(?[\w$]+\s*===\s*void 0\s*\?\s*\{\}\s*:\s*\{\s*chamberFileApiBase:\s*[\w$]+\s*\}\)?\s*,\s*\.\.\.\(?[\w$]+\s*===\s*void 0\s*\?\s*\{\}\s*:\s*\{\s*chamberStageWarmHistory:\s*[\w$]+\s*\}/u,
   },
   {
     vendorFile: 'dsh-client-ui-file-actions/src/client/context-menus.tsx',
@@ -331,7 +352,8 @@ export const VENDOR_PATCH_MARKERS = [
     // Patched: the native short-circuit (chamber-only) precedes the upstream a4 reveal call,
     // and the file-action source URL resolves against this entry's normalized API base
     // (falling back to document.baseURI when the chamber fact is absent).
-    present: /\.dshDesktop[\s\S]{0,45}\.fileActions[\s\S]{0,85}\.reveal\([\w$]+\.path\)[\s\S]{0,260}?desktopFiles\s*\.\s*open\([\s\S]{0,650}?\.get\("chamberSourceBoundBasePath"\)[\s\S]{0,120}?document\.baseURI[\s\S]{0,40}?new URL\(`\$\{/u,
+    present:
+      /\.dshDesktop[\s\S]{0,45}\.fileActions[\s\S]{0,85}\.reveal\([\w$]+\.path\)[\s\S]{0,260}?desktopFiles\s*\.\s*open\([\s\S]{0,650}?\.get\("chamberSourceBoundBasePath"\)[\s\S]{0,120}?document\.baseURI[\s\S]{0,40}?new URL\(`\$\{/u,
   },
   {
     vendorFile: 'dsh-client-ui-deliverables/src/client/Deliverables.tsx',
@@ -340,7 +362,8 @@ export const VENDOR_PATCH_MARKERS = [
     // base stays upstream. The base is a destructured local (the minifier renames
     // it), so the marker binds the prop name to the SAME local the prefix ternary
     // reads, then the slot-name literal that owns this call site.
-    present: /chamberFileApiBase\s*:\s*([A-Za-z_$][\w$]*)[\s\S]{0,4000}?["']deliverables\.file\.actions["'],\s*\{\s*actionUrl:\s*\(\s*\1\s*===\s*void 0\s*\|\|\s*\1\s*===\s*(?:"{2}|'{2})\s*\?\s*(?:"{2}|'{2})\s*:\s*`\$\{\1\}\/`\s*\)\s*\+\s*[A-Za-z_$][\w$]*\([^)]{0,100}\),\s*(?:\.\.\.\{\s*)?artifactPath:\s*[\w$]+\.path/,
+    present:
+      /chamberFileApiBase\s*:\s*([A-Za-z_$][\w$]*)[\s\S]{0,4000}?["']deliverables\.file\.actions["'],\s*\{\s*actionUrl:\s*\(\s*\1\s*===\s*void 0\s*\|\|\s*\1\s*===\s*(?:"{2}|'{2})\s*\?\s*(?:"{2}|'{2})\s*:\s*`\$\{\1\}\/`\s*\)\s*\+\s*[A-Za-z_$][\w$]*\([^)]{0,100}\),\s*(?:\.\.\.\{\s*)?artifactPath:\s*[\w$]+\.path/,
     route: '/api/present.open',
   },
   {
@@ -349,7 +372,8 @@ export const VENDOR_PATCH_MARKERS = [
     // Same prop-to-local binding; the slot-name literal (`deliverables.review.file.actions`)
     // keeps the two same-chunk markers disjoint without leaning on an expression
     // the minifier may reorder.
-    present: /chamberFileApiBase\s*:\s*([A-Za-z_$][\w$]*)[\s\S]{0,4000}?["']deliverables\.review\.file\.actions["'],\s*\{\s*actionUrl:\s*\(\s*\1\s*===\s*void 0\s*\|\|\s*\1\s*===\s*(?:"{2}|'{2})\s*\?\s*(?:"{2}|'{2})\s*:\s*`\$\{\1\}\/`\s*\)\s*\+\s*[A-Za-z_$][\w$]*\(/,
+    present:
+      /chamberFileApiBase\s*:\s*([A-Za-z_$][\w$]*)[\s\S]{0,4000}?["']deliverables\.review\.file\.actions["'],\s*\{\s*actionUrl:\s*\(\s*\1\s*===\s*void 0\s*\|\|\s*\1\s*===\s*(?:"{2}|'{2})\s*\?\s*(?:"{2}|'{2})\s*:\s*`\$\{\1\}\/`\s*\)\s*\+\s*[A-Za-z_$][\w$]*\(/,
     route: '/api/changes.open',
   },
   {
@@ -363,13 +387,15 @@ export const VENDOR_PATCH_MARKERS = [
   {
     vendorFile: 'dsh-client-ui-subagent/src/client/sidebar-chat/index.tsx',
     what: 'the right-sidebar drop portal accepts session drags only from its visible source',
-    present: /\.getAttribute\(["']data-instance["']\)\s*===\s*[\w$]+\s*&&\s*![\w$]+\.matches\(["']\.instance-hidden, \.instance-pending, \.instance-veil-held["']\)/u,
+    present:
+      /\.getAttribute\(["']data-instance["']\)\s*===\s*[\w$]+\s*&&\s*![\w$]+\.matches\(["']\.instance-hidden, \.instance-pending, \.instance-veil-held["']\)/u,
   },
   {
     vendorFile: 'dsh-client-ui-attachment/src/client/drop-events.ts',
     what: 'the drop target and modal dialogs are scoped to the mounting shell',
     // Both checks belong to the same guard. A page-level portal has no instance ancestor.
-    present: /instanceof Element\s*\?[\s\S]{0,80}instanceof Node\s*\?[\s\S]{0,60}\.parentElement[\s\S]{0,60}:\s*null[\s\S]{0,240}\.contains\([\s\S]{0,400}?\.querySelectorAll\([^)]{0,60}aria-modal[^)]*\)[\s\S]{0,180}?\.closest\(["']\[data-instance\]["']\)/u,
+    present:
+      /instanceof Element\s*\?[\s\S]{0,80}instanceof Node\s*\?[\s\S]{0,60}\.parentElement[\s\S]{0,60}:\s*null[\s\S]{0,240}\.contains\([\s\S]{0,400}?\.querySelectorAll\([^)]{0,60}aria-modal[^)]*\)[\s\S]{0,180}?\.closest\(["']\[data-instance\]["']\)/u,
   },
   {
     vendorFile: 'dsh-client-ui-attachment/src/client/ComposerAttachments.tsx',
@@ -377,7 +403,8 @@ export const VENDOR_PATCH_MARKERS = [
     // A string literal survives minification; only the patched component carries it.
     // Six arguments after the 0.2.2 upstream signature: canAcceptDrop, onAddFiles, dragDepth,
     // setDragActive, readFileDrag, then the chamber owner resolver.
-    present: /closest\((["'])\[data-instance\]\1\)[\s\S]{0,700}?=>\s*\{?\s*(?:return\s+)?[A-Za-z_$][\w$]*\(\s*[A-Za-z_$][\w$]*\s*,\s*[A-Za-z_$][\w$]*\s*,\s*[A-Za-z_$][\w$]*\s*,\s*[A-Za-z_$][\w$]*\s*,\s*[A-Za-z_$][\w$]*\s*,\s*[A-Za-z_$][\w$]*\s*\)/u,
+    present:
+      /closest\((["'])\[data-instance\]\1\)[\s\S]{0,700}?=>\s*\{?\s*(?:return\s+)?[A-Za-z_$][\w$]*\(\s*[A-Za-z_$][\w$]*\s*,\s*[A-Za-z_$][\w$]*\s*,\s*[A-Za-z_$][\w$]*\s*,\s*[A-Za-z_$][\w$]*\s*,\s*[A-Za-z_$][\w$]*\s*,\s*[A-Za-z_$][\w$]*\s*\)/u,
   },
   {
     vendorFile: 'dsh-client-ui-theme/src/client/icon-sprite.ts',
@@ -414,15 +441,15 @@ export const VENDOR_PATCH_MARKERS = [
 
 /** Registered vendor files with no marker above — every patch needs one. */
 function uncoveredVendorFiles() {
-  return VENDOR_PATCHES
-    .filter((patch) => !VENDOR_PATCH_MARKERS.some((marker) => marker.vendorFile === patch.vendorFile))
-    .map((patch) => patch.vendorFile)
+  return VENDOR_PATCHES.filter(
+    patch => !VENDOR_PATCH_MARKERS.some(marker => marker.vendorFile === patch.vendorFile),
+  ).map(patch => patch.vendorFile)
 }
 
 /** Assets carrying a route literal (leading slash optional) = chunk identity. */
 function routeOwned(assets, route) {
   const relative = route.replace(/^\//, '')
-  return assets.filter((asset) => asset.includes(route) || asset.includes(relative))
+  return assets.filter(asset => asset.includes(route) || asset.includes(relative))
 }
 
 /**
@@ -437,8 +464,8 @@ export function checkVendorPatchBundle(assets) {
   const failures = []
   for (const marker of VENDOR_PATCH_MARKERS) {
     const candidates = marker.route === undefined ? list : routeOwned(list, marker.route)
-    if (!candidates.some((asset) => marker.present.test(asset))
-      || candidates.some((asset) => marker.absent?.test(asset))) failures.push({ what: marker.what })
+    if (!candidates.some(asset => marker.present.test(asset)) || candidates.some(asset => marker.absent?.test(asset)))
+      failures.push({ what: marker.what })
   }
   return failures
 }
@@ -448,8 +475,8 @@ function allSourcemaps() {
   const assets = join(WEB, 'assets')
   if (!existsSync(assets)) return []
   return readdirSync(assets)
-    .filter((name) => name.endsWith('.js.map'))
-    .map((name) => join(assets, name))
+    .filter(name => name.endsWith('.js.map'))
+    .map(name => join(assets, name))
 }
 
 /**
@@ -460,17 +487,16 @@ function allSourcemaps() {
  * @returns {{ sources: readonly string[], sourcesContent: readonly (string | null | undefined)[], segmentCounts: Map<number, number> }[]}
  */
 function loadSourcemaps(files) {
-  return files.map((file) => {
+  return files.map(file => {
     const map = JSON.parse(readFileSync(file, 'utf8'))
     const sources = Array.isArray(map.sources) ? map.sources : []
-    const registered = sources.some((source) =>
-      VENDOR_PATCHES.some((patch) => patch.idSuffixes.some((suffix) => source.endsWith(suffix))))
+    const registered = sources.some(source =>
+      VENDOR_PATCHES.some(patch => patch.idSuffixes.some(suffix => source.endsWith(suffix))),
+    )
     return {
       sources,
       sourcesContent: Array.isArray(map.sourcesContent) ? map.sourcesContent : [],
-      segmentCounts: registered && typeof map.mappings === 'string'
-        ? countSourcemapSegments(map.mappings)
-        : new Map(),
+      segmentCounts: registered && typeof map.mappings === 'string' ? countSourcemapSegments(map.mappings) : new Map(),
     }
   })
 }
@@ -491,7 +517,7 @@ export function checkVendorPatchSourcemaps(maps) {
     let reason = 'is not a source of any emitted chunk map'
     let mapped = false
     for (const map of maps) {
-      const index = map.sources.findIndex((source) => patch.idSuffixes.some((suffix) => source.endsWith(suffix)))
+      const index = map.sources.findIndex(source => patch.idSuffixes.some(suffix => source.endsWith(suffix)))
       if (index === -1) continue
       if ((map.segmentCounts.get(index) ?? 0) === 0) {
         reason = 'is a source of a chunk map but no mapping points at it'
@@ -515,8 +541,8 @@ function allAssets() {
   const assets = join(WEB, 'assets')
   if (!existsSync(assets)) return []
   return readdirSync(assets)
-    .filter((name) => name.endsWith('.js') || name.endsWith('.css'))
-    .map((name) => join(assets, name))
+    .filter(name => name.endsWith('.js') || name.endsWith('.css'))
+    .map(name => join(assets, name))
 }
 
 function main() {
@@ -530,17 +556,21 @@ function main() {
     console.error('verify-vendor-patch-applied: no emitted JS/CSS assets under dist/web/assets — run after vite build')
     return 1
   }
-  const failures = checkVendorPatchBundle(files.map((file) => readFileSync(file, 'utf8')))
+  const failures = checkVendorPatchBundle(files.map(file => readFileSync(file, 'utf8')))
   for (const failure of failures) {
     console.error(`✗ vendor patch assertion failed in the served bundle: ${failure.what}`)
   }
   if (failures.length > 0) {
-    console.error('verify-vendor-patch-applied: the served assets do not match the registered vendor patches (design 09 §3.6)')
+    console.error(
+      'verify-vendor-patch-applied: the served assets do not match the registered vendor patches (design 09 §3.6)',
+    )
     return 1
   }
   const sourcemapFiles = allSourcemaps()
   if (sourcemapFiles.length === 0) {
-    console.error('verify-vendor-patch-applied: no emitted chunk sourcemaps under dist/web/assets — the renderer build must keep build.sourcemap on')
+    console.error(
+      'verify-vendor-patch-applied: no emitted chunk sourcemaps under dist/web/assets — the renderer build must keep build.sourcemap on',
+    )
     return 1
   }
   /** @type {{ vendorFile: string, reason: string }[]} */
@@ -552,16 +582,21 @@ function main() {
     return 1
   }
   for (const failure of sourcemapFailures) {
-    console.error(`✗ patched vendor module absent from the emitted sourcemap chain: ${failure.vendorFile} (${failure.reason})`)
+    console.error(
+      `✗ patched vendor module absent from the emitted sourcemap chain: ${failure.vendorFile} (${failure.reason})`,
+    )
   }
   if (sourcemapFailures.length > 0) {
-    console.error('verify-vendor-patch-applied: the patch transform must return a sourcemap, not only code — rollup drops an unmapped module from every chunk map (design 09 §3.6)')
+    console.error(
+      'verify-vendor-patch-applied: the patch transform must return a sourcemap, not only code — rollup drops an unmapped module from every chunk map (design 09 §3.6)',
+    )
     return 1
   }
-  console.log(`✓ vendor patch assertions passed (${VENDOR_PATCH_MARKERS.length} markers, ${VENDOR_PATCHES.length} registered files) and every patched script rides the emitted sourcemaps`)
+  console.log(
+    `✓ vendor patch assertions passed (${VENDOR_PATCH_MARKERS.length} markers, ${VENDOR_PATCHES.length} registered files) and every patched script rides the emitted sourcemaps`,
+  )
   return 0
 }
 
-const isEntry = process.argv[1] !== undefined
-  && pathToFileURL(process.argv[1]).href === import.meta.url
+const isEntry = process.argv[1] !== undefined && pathToFileURL(process.argv[1]).href === import.meta.url
 if (isEntry) process.exit(main())

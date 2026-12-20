@@ -97,7 +97,7 @@ test('the boot manifest declares the composite app row immediately so it may pro
   // generator drops or flips that flag, the real boot becomes boot-fatal while the
   // source-declaration tests above stay green — so the generated row is locked here.
   const script = stripComments(readFileSync(new URL('../../scripts/gen-boot-manifest.mjs', import.meta.url), 'utf8'))
-  const entries = /const entries = \[\{([\s\S]*?)\}\]/u.exec(script)?.[1]
+  const entries = /const entries = \[\s*\{([^{}]*)\},?\s*\]/u.exec(script)?.[1]
   assert.ok(entries !== undefined, 'gen-boot-manifest writes one literal boot entry row')
   assert.equal((entries.match(/immediately:/gu) ?? []).length, 1,
     'the single composite row must carry exactly one immediately flag')

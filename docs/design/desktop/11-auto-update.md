@@ -41,7 +41,7 @@
 ## 5. 启动清理已安装版本的更新缓存
 
 electron-updater 6.x 安装成功后不删下载产物，控制器启动即做保守清理：
-- `resolveUpdaterCacheDir` 按 electron-updater 同款推导缓存目录（含 `updaterCacheDirName`；拒绝分隔符与 `.`/`..` 逃逸；dev 不解析），读 `pending/update-info.json` 解析缓存版本。
+- [`update-cache.ts`](../../../packages/desktop/update-cache.ts) 的 `resolveUpdaterCacheDir` 按 electron-updater 同款推导缓存目录（含 `updaterCacheDirName`；拒绝分隔符与 `.`/`..` 逃逸；dev 不解析），读 `pending/update-info.json` 解析缓存版本。
 - **仅当缓存版本 ≤ 运行版本**才整目录删除；更新的未装版本、缺元数据、不可解析一律保留（失败保守，绝不误删）；fire-and-forget 永不 throw；DI seam `UpdateControllerDeps.staleCache`。
 - 整目录删除安全的前提 = feed 从不发布 blockmap（Windows `nsis.differentialPackage=false`）；**若重新发布 blockmap**，该删除点必须改为保留 pending 安装器/下载缓存（Windows NSIS 安装器与 `pending/`；不写旧词 `update.zip`；LATENT COUPLING）。
 - 清理失败不抛出：读取/解析/删除失败分别经 `cleanupFailureDetails` 归为 `{operation:'read'|'parse'|'remove', path, code, error}` 并交 logger 告警（ENOENT 视为正常无缓存；保守保留，绝不误删）；`UpdateCleanupFailure` 字段与上游 cleanup-log 对齐。

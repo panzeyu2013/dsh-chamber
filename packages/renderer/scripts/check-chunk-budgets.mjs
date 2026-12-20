@@ -55,23 +55,27 @@ const manifest = JSON.parse(readFileSync(VITE_MANIFEST, 'utf8'))
 const rows = Object.values(manifest)
 
 /** 主入口行：HTML 输入（file 形如 assets/main-*.js 的 isEntry 行）。 */
-const mainRow = rows.find((row) => row?.isEntry === true && typeof row?.file === 'string' && /^assets\/main-[^/]+\.js$/.test(row.file))
+const mainRow = rows.find(
+  row => row?.isEntry === true && typeof row?.file === 'string' && /^assets\/main-[^/]+\.js$/.test(row.file),
+)
 /** chamber 入口行：与 gen-boot-manifest.mjs 同款定位（isEntry + assets/chamber-*.js）。 */
 const chamberRow = rows.find(
-  (row) => row?.isEntry === true && typeof row?.file === 'string' && /^assets\/chamber-[^/]+\.js$/.test(row.file),
+  row => row?.isEntry === true && typeof row?.file === 'string' && /^assets\/chamber-[^/]+\.js$/.test(row.file),
 )
 if (mainRow === undefined) fail('no main entry row in vite manifest (assets/main-*.js, isEntry)')
 if (chamberRow === undefined) fail('no chamber entry row in vite manifest (assets/chamber-*.js, isEntry)')
 
 /** manifest "imports" 是 chunk 名（形如 `_chamber-covered-xxx.js`，偶带 assets/
  * 前缀或深层相对路径）；按 "assets/" + 去前导下划线 归一化解析到 row.file。 */
-const byFile = new Map(rows.filter((row) => typeof row?.file === 'string').map((row) => [row.file, row]))
-const resolveRow = (name) => {
+const byFile = new Map(rows.filter(row => typeof row?.file === 'string').map(row => [row.file, row]))
+const resolveRow = name => {
   if (name.includes('/') && !name.startsWith('assets/')) return undefined // 深层路径不参与首屏静态图
   const norm = name.replace(/^assets\//, '').replace(/^_/, '')
-  return byFile.get(name)
-    ?? byFile.get(`assets/${norm}`)
-    ?? [...byFile.values()].find((row) => row.file === norm || row.file.endsWith(`/${norm}`))
+  return (
+    byFile.get(name) ??
+    byFile.get(`assets/${norm}`) ??
+    [...byFile.values()].find(row => row.file === norm || row.file.endsWith(`/${norm}`))
+  )
 }
 
 function statBytes(relPath) {
@@ -119,7 +123,7 @@ function graphBytes(entryRow) {
 /** dist/index.html 中全部 render-blocking 样式表（含 gen-boot-manifest 注入的 chamber CSS）。 */
 function headCssBytes() {
   const html = readFileSync(INDEX_HTML, 'utf8')
-  const hrefs = [...html.matchAll(/<link[^>]*rel="stylesheet"[^>]*href="([^"]+)"/g)].map((m) => m[1])
+  const hrefs = [...html.matchAll(/<link[^>]*rel="stylesheet"[^>]*href="([^"]+)"/g)].map(m => m[1])
   let raw = 0
   let gzip = 0
   let missing = 0
@@ -165,7 +169,9 @@ const lines = [
 ]
 let failed = mainGraph.missing > 0 || headCss.missing > 0
 if (failed) {
-  console.error(`check-chunk-budgets: ${mainGraph.missing + headCss.missing} missing/unresolved asset(s) — metrics are incomplete, refusing to pass`)
+  console.error(
+    `check-chunk-budgets: ${mainGraph.missing + headCss.missing} missing/unresolved asset(s) — metrics are incomplete, refusing to pass`,
+  )
 }
 for (const line of lines) console.log(`check-chunk-budgets: ${line}`)
 

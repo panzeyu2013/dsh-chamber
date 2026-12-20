@@ -35,6 +35,9 @@ const REPO_ROOT = join(DESKTOP, '..', '..')
 const read = (file: string): string => readFileSync(file, 'utf8')
 const code = (file: string): string => stripComments(read(file))
 const main = code(join(DESKTOP, 'electron', 'main.ts'))
+const readyAt = main.search(/app\s*\.whenReady\(\)\s*\.then\(async \(\) => \{/)
+const ready = balancedBlock(main, readyAt)
+const transfers = code(join(DESKTOP, 'electron', 'file-transfers.ts'))
 const preload = code(join(DESKTOP, 'electron', 'preload.cts'))
 const electronEdges = code(join(DESKTOP, 'electron', 'electron-edges.ts'))
 const upstreamMain = code(join(REPO_ROOT, 'vendor', 'harness-checkout', 'apps', 'desktop', 'src', 'main.ts'))
@@ -63,11 +66,11 @@ test('Windows caption: hidden titlebar + 40dip overlay + theme-following opaque 
   const themeAt = main.indexOf('const updateBackground = (): void => {')
   assert.notEqual(themeAt, -1, 'win32 theme update listener is gone')
   const updateBackground = balancedBlock(main, themeAt)
-  assert.match(updateBackground, /win\.setBackgroundColor\(chromeFallbackFill\(\)\);/)
+  assert.match(updateBackground, /win\.setBackgroundColor\(chromeFallbackFill\(\)\);?$/m)
   assert.match(updateBackground, /win\.setTitleBarOverlay\(\{/, 'theme switch refreshes the caption overlay colors')
   assert.match(updateBackground, /symbolColor: nativeTheme\.shouldUseDarkColors \? '#f9fafb' : '#0f1115'/)
-  assert.match(main, /nativeTheme\.on\('updated', updateBackground\);/)
-  assert.match(main, /win\.once\('closed', \(\) => \{ nativeTheme\.removeListener\('updated', updateBackground\); \}\);/)
+  assert.match(main, /nativeTheme\.on\('updated', updateBackground\);?$/m)
+  assert.match(main, /win\.once\('closed', \(\) => \{\s*nativeTheme\.removeListener\('updated', updateBackground\);?\s*\}\);?$/m)
   // macOS/Linux Electron are removed: no darwin/Linux window chrome branch remains.
   assert.doesNotMatch(main, /acceptFirstMouse|hiddenInset|trafficLightPosition|vibrancy:|visualEffectState/)
   assert.doesNotMatch(main, /: \{ backgroundColor: '#0f1115' \}\)/, 'Linux Electron first-frame fallback is removed')
@@ -78,60 +81,58 @@ test('Windows tray: always present on win32, click restores, show/quit menu, dis
   const trayAt = main.indexOf('function maybeCreateTray() {')
   assert.notEqual(trayAt, -1, 'tray factory is gone')
   const trayFn = balancedBlock(main, trayAt)
-  assert.match(trayFn, /if \(process\.platform !== 'win32'\) return;/,
+  assert.match(trayFn, /if \(process\.platform !== 'win32'\) return;?$/m,
     'tray is Windows-only (Linux Electron removed)')
   assert.match(trayFn, /'tray\.ico', 'tray-windows\.ico', 'icon\.ico', 'icon\.png'/,
     'win32 tray accepts multi-size ICO candidates and the icon.png fallback')
-  assert.match(trayFn, /tray\.on\('click', \(\) => \{ showMainWindow\(\); \}\);/, 'Windows tray click restores the main window (upstream DesktopTray click -> open)')
+  assert.match(trayFn, /tray\.on\('click', \(\) => \{\s*showMainWindow\(\);?\s*\}\);?$/m, 'Windows tray click restores the main window (upstream DesktopTray click -> open)')
   assert.doesNotMatch(trayFn, /!app\.isPackaged \|\| process\.platform === 'linux'/, 'Linux tray packaged gate is removed')
   assert.match(trayFn, /const resourceRoots = app\.isPackaged/, 'Windows tray resource roots are unconditional')
-  assert.match(trayFn, /const iconNames = \['tray\.ico', 'tray-windows\.ico', 'icon\.ico', 'icon\.png'\];/, 'Windows tray always accepts multi-size ICO candidates')
+  assert.match(trayFn, /const iconNames = \['tray\.ico', 'tray-windows\.ico', 'icon\.ico', 'icon\.png'\];?$/m, 'Windows tray always accepts multi-size ICO candidates')
   assert.match(trayFn, /tray\.setToolTip\(APP_DISPLAY_NAME\)/,
     'tooltip is the product display name (Swift displayName / upstream aboutProduct)')
-  assert.match(trayFn, /refreshTrayMenu\(\);/, 'tray creation installs the shared menu builder')
-  assert.match(trayFn, /catch \(error\) \{[\s\S]*?tray = null;[\s\S]*?console\.warn/, 'tray failure is loud and never blocks startup')
+  assert.match(trayFn, /refreshTrayMenu\(\);?$/m, 'tray creation installs the shared menu builder')
+  assert.match(trayFn, /catch \(error\) \{[\s\S]*?tray = null;?[\s\S]*?console\.warn/, 'tray failure is loud and never blocks startup')
   const refreshAt = main.indexOf('function refreshTrayMenu(): void {')
   assert.notEqual(refreshAt, -1, 'tray menu builder is gone')
   const refreshFn = balancedBlock(main, refreshAt)
-  assert.match(refreshFn, /label: copy\.trayShowWindow, click: \(\) => \{ showMainWindow\(\); \}/)
-  assert.match(refreshFn, /label: copy\.trayQuit, click: \(\) => \{ app\.quit\(\); \}/)
+  assert.match(refreshFn, /label: copy\.trayShowWindow,\s*click: \(\) => \{\s*showMainWindow\(\);?\s*\}/)
+  assert.match(refreshFn, /label: copy\.trayQuit,\s*click: \(\) => \{\s*app\.quit\(\);?\s*\}/)
   assert.match(refreshFn, /sessionTodoMenuLabel\(item, copy\)/, 'session-todo entries render through the bounded label projection')
   assert.match(refreshFn, /formatShellCopy\(copy\.trayTodoMore, snapshot\.remaining\)/, 'remaining count entry uses the localized template')
-  assert.match(main, /import \{ DesktopBackgroundNotice \} from '\.\.\/background-notice\.ts';/)
-  const readyAt = main.indexOf('app.whenReady().then(async () => {')
-  const ready = balancedBlock(main, readyAt)
+  assert.match(main, /import \{ DesktopBackgroundNotice \} from '\.\.\/background-notice\.ts';?$/m)
   assert.match(ready, /if \(process\.platform === 'win32'\) \{\s*backgroundCloseNotice = new DesktopBackgroundNotice\(\{\s*markerPath: path\.join\(runtimeBaseDir, 'background-close-confirmed'\),\s*copy: \(\) => currentShellCopy\(\),\s*show: options => showVisibleMessageBox\(options\),/,
     'D-06: Windows creates the async first-hide confirmation with the private marker under userData')
-  assert.match(main, /const recoveryAvailable = tray !== null;/,
+  assert.match(main, /const recoveryAvailable = tray !== null;?$/m,
     'without a tray the close path falls back to quit instead of hiding without a way back')
-  const closeHandler = balancedBlock(main, main.indexOf("win.on('close', (event) => {"))
+  const closeHandler = balancedBlock(main, main.indexOf("win.on('close', event => {"))
   assert.match(closeHandler, /behavior: chamberSettings\.windowCloseBehavior/,
     'close-to-tray/quit still follows chamber settings')
   assert.match(closeHandler, /decideMainWindowClose\(\{/)
-  assert.match(closeHandler, /if \(closeAction === 'hide'\) \{\s*event\.preventDefault\(\);\s*if \(systemSessionEnding\) \{\s*app\.quit\(\);\s*return;\s*\}\s*const hide = \(\): void => \{\s*if \(quitRequested \|\| systemSessionEnding \|\| updaterQuitArmed \|\| win\.isDestroyed\(\)\) return;\s*win\.hide\(\);\s*dispatchShellVisibility\(\);\s*\};\s*if \(backgroundCloseNotice === null\) hide\(\);\s*else backgroundCloseNotice\.close\(hide\);\s*return;\s*\}/,
+  assert.match(closeHandler, /if \(closeAction === 'hide'\) \{\s*event\.preventDefault\(\);?\s*if \(systemSessionEnding\) \{\s*app\.quit\(\);?\s*return;?\s*\}\s*const hide = \(\): void => \{\s*if \(quitRequested \|\| systemSessionEnding \|\| updaterQuitArmed \|\| win\.isDestroyed\(\)\) return;?\s*win\.hide\(\);?\s*dispatchShellVisibility\(\);?\s*\};?\s*if \(backgroundCloseNotice === null\) hide\(\);?\s*else backgroundCloseNotice\.close\(hide\);?\s*return;?\s*\}/,
     'D-06/P3-1: system session end skips hide+notice; only hide-to-tray asks the notice')
   assert.doesNotMatch(closeHandler, /if \(closeAction === 'defer-quit'\) \{[\s\S]*?backgroundCloseNotice/, 'quit confirmation paths never open the hide notice')
-  assert.match(main, /function runQuitCleanupChain\(\): Promise<QuitCleanupResult> \{\s*if \(quitCleanupPromise !== null\) return quitCleanupPromise;\s*shellLog\.append\('\[shell\] 退出清理链开始'\);\s*backgroundCloseNotice\?\.dispose\(\);\s*backgroundCloseNotice = null;/,
+  assert.match(main, /function runQuitCleanupChain\(\): Promise<QuitCleanupResult> \{\s*if \(quitCleanupPromise !== null\) return quitCleanupPromise;?\s*shellLog\.append\('\[shell\] 退出清理链开始'\);?\s*backgroundCloseNotice\?\.dispose\(\);?\s*backgroundCloseNotice = null;?$/m,
     'D-06/F15: quit/relaunch cleanup logs the cleanup start and disposes late dialog responses')
-  const willQuit = balancedBlock(main, main.indexOf("app.on('will-quit', (event) => {"))
+  const willQuit = balancedBlock(main, main.indexOf("app.on('will-quit', event => {"))
   assert.match(willQuit, /tray\.destroy\(\)/, 'tray is disposed once quit is committed')
 })
 
 test('system session end exempts quit confirmation (Windows session-end; no Linux shutdown branch)', () => {
-  assert.match(main, /let systemSessionEnding = false;/)
-  assert.match(main, /function attachMainWindowSessionEndExemption\(win: BrowserWindow\): void \{[\s\S]*?win\.on\('session-end', \(\) => \{\s*systemSessionEnding = true;[\s\S]*?backgroundCloseNotice\?\.dispose\(\);\s*backgroundCloseNotice = null;\s*\}\);\s*\}/,
+  assert.match(main, /let systemSessionEnding = false;?$/m)
+  assert.match(main, /function attachMainWindowSessionEndExemption\(win: BrowserWindow\): void \{[\s\S]*?win\.on\('session-end', \(\) => \{\s*systemSessionEnding = true;?[\s\S]*?backgroundCloseNotice\?\.dispose\(\);?\s*backgroundCloseNotice = null;?\s*\}\);?\s*\}/,
     'win32 BrowserWindow session-end helper sets the exemption and disposes the first-hide notice (P3-1)')
-  assert.match(main, /attachMainWindowSessionEndExemption\(win\);/, 'session-end guard is attached for fresh/rebuild and precreated windows')
+  assert.match(main, /attachMainWindowSessionEndExemption\(win\);?$/m, 'session-end guard is attached for fresh/rebuild and precreated windows')
   assert.doesNotMatch(main, /powerMonitor\.on\('shutdown'/, 'Linux Electron powerMonitor shutdown branch is removed')
-  const beforeQuit = balancedBlock(main, main.indexOf("app.on('before-quit', async (event) => {"))
-  assert.match(beforeQuit, /if \(systemSessionEnding\) \{\s*quitRequested = true;\s*quitConfirmed = true;\s*return;\s*\}/,
+  const beforeQuit = balancedBlock(main, main.indexOf("app.on('before-quit', async event => {"))
+  assert.match(beforeQuit, /if \(systemSessionEnding\) \{\s*quitRequested = true;?\s*quitConfirmed = true;?\s*return;?\s*\}/,
     'before-quit skips the confirmation dialog while the OS session is ending')
   assert.doesNotMatch(main, /computeQuitRisk\(/, 'quit confirmation no longer uses the rejected process-alive risk projection')
   assert.match(main, /createLocalTaskProtection\(\(\) => controlPlane\)/, 'main owns the shared local task protection inspector')
   assert.match(beforeQuit, /activity = await quitTaskProtection\.inspect\('quit', updatePending\)/,
     'before-quit inspects fresh local task facts (activeTasks/scheduledTasks + install token when update pending)')
-  assert.match(beforeQuit, /if \(activity\.activeTasks\) reasons\.push\(copy\.quitActiveTasks\);/)
-  assert.match(beforeQuit, /if \(activity\.scheduledTasks\) reasons\.push\(copy\.quitScheduledTasks\);/)
+  assert.match(beforeQuit, /if \(activity\.activeTasks\) reasons\.push\(copy\.quitActiveTasks\);?$/m)
+  assert.match(beforeQuit, /if \(activity\.scheduledTasks\) reasons\.push\(copy\.quitScheduledTasks\);?$/m)
   assert.match(beforeQuit, /copy\.quitUnavailableTitle/, 'unavailable task facts show the wait/force prompt')
   assert.match(beforeQuit, /formatShellCopy\(copy\.quitUnavailableDetail, 2\)/)
   assert.match(beforeQuit, /copy\.quitWaitButton, copy\.quitForceButton/,
@@ -139,14 +140,14 @@ test('system session end exempts quit confirmation (Windows session-end; no Linu
 })
 
 test('Windows identity: AppUserModelId literal and login item named by it with read-back', () => {
-  assert.match(electronEdges, /export const WINDOWS_APP_USER_MODEL_ID = 'com\.dshchamber\.desktop';/,
+  assert.match(electronEdges, /export const WINDOWS_APP_USER_MODEL_ID = 'com\.dshchamber\.desktop';?$/m,
     'electron-edges owns the AUMID literal (notifications + login item + NSIS uninstaller agree)')
-  assert.match(main, /import \{ createElectronEdges, visibleDialogParent, WINDOWS_APP_USER_MODEL_ID, WINDOWS_TOAST_ACTIVATOR_CLSID \} from '\.\/electron-edges\.ts';/,
+  assert.match(main, /import \{\s*createElectronEdges,\s*visibleDialogParent,\s*WINDOWS_APP_USER_MODEL_ID,\s*WINDOWS_TOAST_ACTIVATOR_CLSID,?\s*\} from '\.\/electron-edges\.ts';?$/m,
     'main.ts consumes the single AUMID + toast activator CLSID source and shared dialog-parent helper')
   assert.doesNotMatch(main, /const WINDOWS_APP_USER_MODEL_ID = /, 'no second AUMID literal in main.ts')
-  assert.match(electronEdges, /export const WINDOWS_TOAST_ACTIVATOR_CLSID = '8f6c2a3e-4b1d-4f5a-9c7e-2d6b8a1f0c3e';/,
+  assert.match(electronEdges, /export const WINDOWS_TOAST_ACTIVATOR_CLSID = '8f6c2a3e-4b1d-4f5a-9c7e-2d6b8a1f0c3e';?$/m,
     'electron-edges owns the fixed ToastActivator CLSID (lead ruling, Windows reliability fix)')
-  assert.match(electronEdges, /export const WINDOWS_TOAST_ACTIVATOR_CLSID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';/,
+  assert.match(electronEdges, /export const WINDOWS_TOAST_ACTIVATOR_CLSID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';?$/m,
     'the CLSID keeps the GUID shape')
   const edgesAt = main.indexOf('const edges = createElectronEdges({')
   assert.notEqual(edgesAt, -1, 'electron edges construction is gone')
@@ -154,20 +155,19 @@ test('Windows identity: AppUserModelId literal and login item named by it with r
   assert.match(edgesHost, /trayAvailable: \(\) => tray !== null,/, 'tray availability fact is injected from the tray owner')
   assert.match(edgesHost, /setKeepAwake: setKeepAwakeActive,/, 'main keeps the single keep-awake blocker')
   assert.match(edgesHost, /setLoginItem: applyLaunchAtLogin,/, 'main keeps the single login-item writer (platform branch + read-back)')
-  const readyBlock = balancedBlock(main, main.indexOf('app.whenReady().then(async () => {'))
-  const aumidAt = readyBlock.indexOf('app.setAppUserModelId(WINDOWS_APP_USER_MODEL_ID)')
-  const windowAt = readyBlock.indexOf('createMainWindow(rendererOrigin, true)')
+  const aumidAt = ready.indexOf('app.setAppUserModelId(WINDOWS_APP_USER_MODEL_ID)')
+  const windowAt = ready.indexOf('createMainWindow(rendererOrigin, true)')
   assert.ok(aumidAt >= 0, 'whenReady binds the AppUserModelId')
   assert.ok(aumidAt < windowAt, 'AUMID is bound before the window/notifications exist')
-  const toastAt = readyBlock.indexOf('app.setToastActivatorCLSID(WINDOWS_TOAST_ACTIVATOR_CLSID)')
+  const toastAt = ready.indexOf('app.setToastActivatorCLSID(WINDOWS_TOAST_ACTIVATOR_CLSID)')
   assert.ok(toastAt >= 0, 'whenReady registers the fixed ToastActivator CLSID')
   assert.ok(toastAt < windowAt, 'ToastActivator CLSID is bound before the window/notifications exist')
-  assert.match(main, /if \(process\.platform === 'win32'\) app\.setToastActivatorCLSID\(WINDOWS_TOAST_ACTIVATOR_CLSID\);/,
+  assert.match(main, /if \(process\.platform === 'win32'\) app\.setToastActivatorCLSID\(WINDOWS_TOAST_ACTIVATOR_CLSID\);?$/m,
     'the toast activator call is win32-gated (other platforms do not call it)')
   assert.equal(main.split('app.setToastActivatorCLSID(').length - 1, 1, 'single guarded call site')
-  assert.match(main, /if \(process\.platform !== 'win32'\) \{\s*return \{ ok: false, error: 'login autostart is only supported on Windows' \};\s*\}\s*app\.setLoginItemSettings\(\{ openAtLogin: enabled, name: WINDOWS_APP_USER_MODEL_ID \}\);/,
+  assert.match(main, /if \(process\.platform !== 'win32'\) \{\s*return \{ ok: false, error: 'login autostart is only supported on Windows' \};?\s*\}\s*app\.setLoginItemSettings\(\{ openAtLogin: enabled, name: WINDOWS_APP_USER_MODEL_ID \}\);?$/m,
     'win32 Run value name is pinned to the AUMID; non-Windows honestly unsupported (Linux Electron removed)')
-  assert.match(main, /const observed = app\.getLoginItemSettings\(\);/)
+  assert.match(main, /const observed = app\.getLoginItemSettings\(\);?$/m)
   assert.match(main, /verifyLaunchAtLoginReadBack\(enabled, observed, process\.platform\)/,
     'the write is read back before reporting ok')
   assert.match(main, /function applyLaunchAtLogin\(/m, 'applyLaunchAtLogin stays the single login-item writer')
@@ -185,7 +185,7 @@ test('macOS/Linux Electron removal: no darwin or Linux branches/lock remain; Win
   assert.doesNotMatch(main, /'macos'/, 'DesktopShortcutsBridge platform no longer reports macos')
   assert.match(main, /platform: 'windows',/, 'shortcuts platform is Windows-only')
   assert.doesNotMatch(main, /'linux'|process\.platform === 'linux'/, 'no Linux Electron platform branch remains')
-  assert.match(main, /app\.on\('window-all-closed', \(\) => \{[\s\S]*?app\.quit\(\);[\s\S]*?\}\);/,
+  assert.match(main, /app\.on\('window-all-closed', \(\) => \{[\s\S]*?app\.quit\(\);?[\s\S]*?\}\);?$/m,
     'window-all-closed quits unconditionally (no darwin Dock stay-alive)')
   assert.doesNotMatch(main, /acquireChamberLock|chamberLockHandle|chamber-lock/,
     'the macOS Electron chamber lock and its main wiring are gone')
@@ -199,39 +199,33 @@ test('macOS/Linux Electron removal: no darwin or Linux branches/lock remain; Win
 })
 
 test('Windows application menu follows upstream: hidden DevTools roles + F12 before window creation (no File menu)', () => {
-  const readyAt = main.indexOf('app.whenReady().then(async () => {')
-  assert.notEqual(readyAt, -1, 'whenReady entry is gone')
-  const ready = balancedBlock(main, readyAt)
-  const menuAt = ready.indexOf('refreshApplicationMenu();')
+  const menuAt = ready.indexOf('refreshApplicationMenu()')
   assert.notEqual(menuAt, -1, 'refreshApplicationMenu() installs the upstream Windows menu shape')
   const windowAt = ready.indexOf('createMainWindow(')
   assert.ok(windowAt > 0 && menuAt < windowAt, 'application menu refresh must run before the first window is created')
-  assert.match(main, /const windowsDevToolsShortcuts: MenuItemConstructorOptions\[\] = \[\s*\{ role: 'toggleDevTools', visible: false \},\s*\{ role: 'toggleDevTools', visible: false, accelerator: 'F12' \},\s*\];/)
-  assert.match(main, /function refreshApplicationMenu\(\): void \{\s*Menu\.setApplicationMenu\(process\.platform === 'win32'\s*\? Menu\.buildFromTemplate\(windowsDevToolsShortcuts\)\s*: null\);\s*\}/)
+  assert.match(main, /const windowsDevToolsShortcuts: MenuItemConstructorOptions\[\] = \[\s*\{ role: 'toggleDevTools', visible: false \},\s*\{ role: 'toggleDevTools', visible: false, accelerator: 'F12' \},\s*\];?$/m)
+  assert.match(main, /function refreshApplicationMenu\(\): void \{\s*Menu\.setApplicationMenu\(process\.platform === 'win32'\s*\? Menu\.buildFromTemplate\(windowsDevToolsShortcuts\)\s*: null\);?\s*\}/)
   assert.equal((main.match(/Menu\.setApplicationMenu\(/g) ?? []).length, 1, 'only refreshApplicationMenu sets the native application menu')
-  assert.doesNotMatch(main, /Menu\.setApplicationMenu\(null\);/, 'the old null suppression is gone')
+  assert.doesNotMatch(main, /Menu\.setApplicationMenu\(null\);?/, 'the old null suppression is gone')
   assert.match(main, /role: 'toggleDevTools', label: copy\.menuToggleDevTools/, 'caption Application menu gains Toggle DevTools')
 })
 
 test('P2 main wiring: visible-parent dialogs, host-root lock conflict, startupPluginCapabilities, bounded main-frame recovery', () => {
-  const readyAt = main.indexOf('app.whenReady().then(async () => {')
-  assert.notEqual(readyAt, -1)
-  const ready = balancedBlock(main, readyAt)
   // Host-root lease conflict (state_root_locked) uses the limited already-running recovery.
-  assert.match(ready, /const conflict = isHostRootLeaseConflict\(error\);\s*const copy = currentShellCopy\(\);\s*reportFatalStartupFailure\(\s*\{ title: conflict \? copy\.alreadyRunningTitle : copy\.startupFailedTitle, detail \},\s*conflict \? 'already-running' : 'startup',/)
-  assert.match(main, /function isHostRootLeaseConflict\(error: unknown\): boolean \{[\s\S]*?'code' in error[\s\S]*?=== 'state_root_locked';?\s*\}/,
+  assert.match(ready, /const conflict = isHostRootLeaseConflict\(error\);?\s*const copy = currentShellCopy\(\);?\s*reportFatalStartupFailure\(\s*\{ title: conflict \? copy\.alreadyRunningTitle : copy\.startupFailedTitle, detail \},\s*conflict \? 'already-running' : 'startup',/)
+  assert.match(main, /function isHostRootLeaseConflict\(error: unknown\): boolean \{[\s\S]*?'code' in error[\s\S]*?=== 'state_root_locked'\s*\)?;?\s*\}/,
     'only state_root_locked maps to already-running; other lease failures stay startup')
   // Security confirmations use a visible parent or no parent (hidden-to-tray safe).
-  assert.match(main, /function visibleDialogWindow\(\): BrowserWindow \| null \{\s*return visibleDialogParent\(mainWindow\);\s*\}/,
+  assert.match(main, /function visibleDialogWindow\(\): BrowserWindow \| null \{\s*return visibleDialogParent\(mainWindow\);?\s*\}/,
     'main dialogs share electron-edges visibleDialogParent')
-  assert.match(main, /import \{[^}]*visibleDialogParent[^}]*\} from '\.\/electron-edges\.ts';/)
+  assert.match(main, /import \{[^}]*visibleDialogParent[^}]*\} from '\.\/electron-edges\.ts';?$/m)
   const parentAt = electronEdges.indexOf('export function visibleDialogParent')
   assert.notEqual(parentAt, -1, 'electron-edges owns the shared dialog-parent predicate')
   const parentFn = electronEdges.slice(parentAt, electronEdges.indexOf('/** Electron 边沿对象', parentAt))
   assert.match(parentFn, /candidate\.isDestroyed\(\) \|\| !candidate\.isVisible\(\) \|\| candidate\.isMinimized\(\)\s*\? null\s*: candidate/,
     'hidden/minimized/destroyed windows drop the dialog parent')
-  assert.match(main, /async function showVisibleMessageBox\(options: MessageBoxOptions\): Promise<MessageBoxReturnValue> \{\s*const win = visibleDialogWindow\(\);\s*return win !== null \? dialog\.showMessageBox\(win, options\) : dialog\.showMessageBox\(options\);/)
-  assert.match(main, /function showVisibleMessageBoxSync\(options: MessageBoxOptions\): number \{\s*const win = visibleDialogWindow\(\);\s*return win !== null \? dialog\.showMessageBoxSync\(win, options\) : dialog\.showMessageBoxSync\(options\);/)
+  assert.match(main, /async function showVisibleMessageBox\(options: MessageBoxOptions\): Promise<MessageBoxReturnValue> \{\s*const win = visibleDialogWindow\(\);?\s*return win !== null \? dialog\.showMessageBox\(win, options\) : dialog\.showMessageBox\(options\);?$/m)
+  assert.match(main, /function showVisibleMessageBoxSync\(options: MessageBoxOptions\): number \{\s*const win = visibleDialogWindow\(\);?\s*return win !== null \? dialog\.showMessageBoxSync\(win, options\) : dialog\.showMessageBoxSync\(options\);?$/m)
   const nativeAt = main.indexOf('showNativeMessage: opts => edges.showMessage(opts),')
   assert.notEqual(nativeAt, -1, 'host showNativeMessage delegates to electron-edges.showMessage')
   const assemblyAt = main.indexOf('const assembly = await createHostAssembly({')
@@ -240,8 +234,8 @@ test('P2 main wiring: visible-parent dialogs, host-root lock conflict, startupPl
   assert.match(main.slice(nativeAt, nativeAt + 80), /showNativeMessage: opts => edges\.showMessage\(opts\),/, 'the callback captures the already-defined edges object')
   assert.doesNotMatch(main.slice(nativeAt, nativeAt + 120), /showVisibleMessageBox/, 'native message no longer duplicates dialog parenting in main')
   assert.doesNotMatch(main.slice(nativeAt, nativeAt + 120), /throw new Error\('native confirmation unavailable'\)/, 'hidden tray must show the confirm parentless, not throw')
-  assert.match(electronEdges, /win = visibleDialogParent\(host\.mainWindow\(\)\);/, 'electron-edges showMessage shares the visible-parent predicate')
-  assert.match(electronEdges, /win !== null\s*\? await dialog\.showMessageBox\(win, opts\)\s*: await dialog\.showMessageBox\(opts\);/, 'electron-edges showMessage falls back parentless')
+  assert.match(electronEdges, /win = visibleDialogParent\(host\.mainWindow\(\)\);?$/m, 'electron-edges showMessage shares the visible-parent predicate')
+  assert.match(electronEdges, /win !== null\s*\? await dialog\.showMessageBox\(win, opts\)\s*: await dialog\.showMessageBox\(opts\);?$/m, 'electron-edges showMessage falls back parentless')
   assert.match(read(join(DESKTOP, 'electron', 'electron-edges.ts')), /托盘可用性事实（必需：main\.ts 持有 Tray 实例/,
     'host hooks are documented as required, not optional')
   assert.match(read(join(DESKTOP, 'electron', 'main.ts')), /以必需 host 钩子/, 'main documents required host hook injection')
@@ -249,19 +243,20 @@ test('P2 main wiring: visible-parent dialogs, host-root lock conflict, startupPl
   assert.match(shellCoreSource, /supported: computeSupported\(\s*hostFacts\.platform,\s*hostFacts\.trayPresent\(\),\s*hostFacts\.flavor,\s*hostFacts\.flavor === 'swift' && deps\.ctx\.nativeBetaChannelSwitch === true,\s*deps\.edges\.badgeCountApiAvailable\(\),\s*\)/,
     'settings supported passes badgeCountApiAvailable as computeSupported 5th arg')
   // main-page ordinary downloads: silent Downloads with unique naming (Swift WebDownloads).
-  assert.match(ready, /resolveMainPageDownloadName\(item\.getFilename\(\)\)/)
+  assert.match(ready, /fileTransfers\.installDownloadGate\(session\.defaultSession\)/)
+  assert.match(transfers, /resolveMainPageDownloadName\(item\.getFilename\(\)\)/)
   // primary-runtime/office-skills capabilities wired to createControlPlane (packaged + dev).
   const cpAt = main.indexOf('createControlPlane({')
   assert.notEqual(cpAt, -1)
   const cp = balancedBlock(main, cpAt)
   assert.match(cp, /startupPluginCapabilities: \{\s*primaryRuntimeDir: app\.isPackaged\s*\? path\.join\(process\.resourcesPath, 'primary-runtime'\)\s*: path\.join\(pkgDir, 'resources', 'primary-runtime'\),\s*officeSkillsDir: app\.isPackaged\s*\? path\.join\(process\.resourcesPath, 'office-skills'\)\s*: path\.join\(pkgDir, 'resources', 'office-skills'\),\s*\},/)
   // Main-frame did-fail-load/preload-error share the renderer recovery budget.
-  assert.match(main, /win\.webContents\.on\('did-fail-load', \(_event, errorCode, description, validatedURL, isMainFrame\) => \{[\s\S]*?if \(!isMainFrame\) return;\s*if \(!shouldRecoverMainFrameLoadFailure\(errorCode, quitRequested, win\.isDestroyed\(\)\)\) return;\s*rendererFailure = \{[\s\S]*?loadFailure: createMainFrameLoadFailure\(errorCode, description, validatedURL, isMainFrame\),[\s\S]*?if \(startupLoadPending\) return;[\s\S]*?reload\(\);/)
-  assert.match(main, /win\.webContents\.on\('preload-error', \(_event, preloadPath, error\) => \{[\s\S]*?preloadFailure: createPreloadFailure\(preloadPath, errorText\),[\s\S]*?reload\(\);/)
-  assert.match(main, /installRendererRecovery\(win, fatalOnLoadFailure\);/)
-  assert.match(main, /win\.webContents\.on\('did-finish-load', \(\) => \{\s*loadedOnce = true;\s*startupLoadPending = false;\s*recoveryGaveUp = false;\s*rendererFailure = \{\};/, 'bounded recovery coordination: initial load settles on finish')
+  assert.match(main, /win\.webContents\.on\('did-fail-load', \(_event, errorCode, description, validatedURL, isMainFrame\) => \{[\s\S]*?if \(!isMainFrame\) return;?\s*if \(!shouldRecoverMainFrameLoadFailure\(errorCode, quitRequested, win\.isDestroyed\(\)\)\) return;?\s*rendererFailure = \{[\s\S]*?loadFailure: createMainFrameLoadFailure\(errorCode, description, validatedURL, isMainFrame\),[\s\S]*?if \(startupLoadPending\) return;?[\s\S]*?reload\(\);?$/m)
+  assert.match(main, /win\.webContents\.on\('preload-error', \(_event, preloadPath, error\) => \{[\s\S]*?preloadFailure: createPreloadFailure\(preloadPath, errorText\),[\s\S]*?reload\(\);?$/m)
+  assert.match(main, /installRendererRecovery\(win, fatalOnLoadFailure\);?$/m)
+  assert.match(main, /win\.webContents\.on\('did-finish-load', \(\) => \{\s*loadedOnce = true;?\s*startupLoadPending = false;?\s*recoveryGaveUp = false;?\s*rendererFailure = \{\};?$/m, 'bounded recovery coordination: initial load settles on finish')
   // P2-1: exhausted reload attaches the bounded last failure context to the fatal detail/report.
-  assert.match(main, /const failureContext = formatRendererFailureContext\(rendererFailure\);[\s\S]*?const origin: CrashReportOrigin = rendererFailure\.preloadFailure !== undefined[\s\S]*?reportFatalStartupFailure\(\{ title: copy\.rendererCrashedTitle, detail \}, 'startup', origin, 'running'\);/,
+  assert.match(main, /const failureContext = formatRendererFailureContext\(rendererFailure\);?[\s\S]*?const origin: CrashReportOrigin =\s+rendererFailure\.preloadFailure !== undefined[\s\S]*?reportFatalStartupFailure\(\{ title: copy\.rendererCrashedTitle, detail \}, 'startup', origin, 'running'\);?$/m,
     'fatal recovery must include the bounded last did-fail-load/preload-error context')
   assert.match(main, /loadErrorCode\.errno === -3 \|\| loadErrorCode\.code === 'ERR_ABORTED'/, 'a superseded initial loadURL rejection is not a false startup fatal')
 })
@@ -281,16 +276,14 @@ test('P1-1/P2-2 perf alignment: ACL tightening only in host assembly; hidden-cre
   assert.match(winOptions, /show: false,/)
   assert.match(winOptions, /webPreferences: \{[\s\S]*?sandbox: true,[\s\S]*?webSecurity: true,[\s\S]*?devTools: true,/)
   assert.doesNotMatch(winOptions, /webviewTag/, 'chamber uses WebContentsView guests, never webviewTag')
-  assert.match(main, /let startupFirstFrameMarked = false;/)
-  assert.match(main, /win\.once\('ready-to-show', \(\) => \{\s*if \(quitRequested \|\| win\.isDestroyed\(\) \|\| mainWindow !== win\) return;\s*if \(!startupReadyShownMarked\) \{\s*startupReadyShownMarked = true;\s*logStartupMark\('ready-to-show'\);\s*\}\s*if \(!win\.isVisible\(\)\) win\.show\(\);\s*if \(!startupFirstFrameMarked\) \{\s*startupFirstFrameMarked = true;\s*logStartupMark\('first-frame'\);\s*\}\s*\}\);/,
+  assert.match(main, /let startupFirstFrameMarked = false;?$/m)
+  assert.match(main, /win\.once\('ready-to-show', \(\) => \{\s*if \(quitRequested \|\| win\.isDestroyed\(\) \|\| mainWindow !== win\) return;?\s*if \(!startupReadyShownMarked\) \{\s*startupReadyShownMarked = true;?\s*logStartupMark\('ready-to-show'\);?\s*\}\s*if \(!win\.isVisible\(\)\) win\.show\(\);?\s*if \(!startupFirstFrameMarked\) \{\s*startupFirstFrameMarked = true;?\s*logStartupMark\('first-frame'\);?\s*\}\s*\}\);?$/m,
     'hidden-created window marks ready-to-show then first-frame once per process (rebuilds do not re-log boot mark)')
-  assert.match(main, /if \(startupFirstLoadMarked\) return;\s*startupFirstLoadMarked = true;\s*logStartupMark\('did-finish-load'\);\s*logStartupMark\('pageReady'\);/, 'ready/first-load/pageReady marks are once per process')
-  assert.match(main, /const created = createMainWindow\(rendererOrigin, true\);\s*logStartupMark\('create-main-window'\);\s*if \(created === null\) return;/, 'create-main-window mark follows the call')
+  assert.match(main, /if \(startupFirstLoadMarked\) return;?\s*startupFirstLoadMarked = true;?\s*logStartupMark\('did-finish-load'\);?\s*logStartupMark\('pageReady'\);?$/m, 'ready/first-load/pageReady marks are once per process')
+  assert.match(main, /const created = createMainWindow\(rendererOrigin, true\);?\s*logStartupMark\('create-main-window'\);?\s*if \(created === null\) return;?$/m, 'create-main-window mark follows the call')
   assert.doesNotMatch(main, /win\.webContents\.on\('did-finish-load',[\s\S]{0,300}?win\.show\(\)/,
     'reloads must not re-show a window the user hid to tray')
   // Control-plane readiness still precedes createMainWindow/loadURL (never load an unready window).
-  const readyAt = main.indexOf('app.whenReady().then(async () => {')
-  const ready = balancedBlock(main, readyAt)
   const cpStart = ready.indexOf('await controlPlane.start()')
   const createAt = ready.indexOf('const created = createMainWindow(rendererOrigin, true)')
   assert.ok(cpStart > 0 && createAt > cpStart, 'main window creation stays after control-plane readiness')
@@ -301,9 +294,7 @@ test('P1-1/P2-2 perf alignment: ACL tightening only in host assembly; hidden-cre
 })
 
 test('F20: hidden main window is precreated before host assembly and adopted/loaded after readiness', () => {
-  const readyAt = main.indexOf('app.whenReady().then(async () => {')
-  const ready = balancedBlock(main, readyAt)
-  const precreateAt = ready.indexOf('createHiddenMainWindowShell();')
+  const precreateAt = ready.indexOf('createHiddenMainWindowShell()')
   const assemblyAt = ready.indexOf('const assembly = await createHostAssembly({')
   const cpStart = ready.indexOf('await controlPlane.start()')
   const healthAt = ready.indexOf('await probeControlPlaneHealth(rendererOrigin)')
@@ -312,27 +303,27 @@ test('F20: hidden main window is precreated before host assembly and adopted/loa
   assert.ok(precreateAt < assemblyAt, 'hidden main window is created before the backend host-assembly await')
   assert.ok(precreateAt < cpStart && cpStart < healthAt && healthAt < createAt,
     'precreate precedes control-plane/health; health preflight still precedes attach/loadURL')
-  assert.match(main, /function createHiddenMainWindowShell\(\): BrowserWindow \| null \{[\s\S]*?const preloadPath = path\.join\(pkgDir, 'dist', 'preload\.cjs'\);\s*if \(!existsSync\(preloadPath\)\) return null;[\s\S]*?const win = createMainWindowInstance\(preloadPath\);\s*precreatedMainWindow\.hold\(win\);[\s\S]*?attachMainWindowSessionEndExemption\(win\);\s*logStartupMark\('precreate-main-window'\);\s*return win;/,
+  assert.match(main, /function createHiddenMainWindowShell\(\): BrowserWindow \| null \{[\s\S]*?const preloadPath = path\.join\(pkgDir, 'dist', 'preload\.cjs'\);?\s*if \(!existsSync\(preloadPath\)\) return null;?[\s\S]*?const win = createMainWindowInstance\(preloadPath\);?\s*precreatedMainWindow\.hold\(win\);?[\s\S]*?attachMainWindowSessionEndExemption\(win\);?\s*logStartupMark\('precreate-main-window'\);?\s*return win;?$/m,
     'precreate constructs only the hidden shell, skips on missing preload and marks its timing')
   assert.match(main, /function createMainWindowInstance\(preloadPath: string\): BrowserWindow \{[\s\S]*?const win = new BrowserWindow\(\{[\s\S]*?show: false,/, 'shared hidden BrowserWindow constructor')
-  assert.match(main, /const precreated = precreatedMainWindow\.take\(\);\s*const win = precreated \?\? createMainWindowInstance\(preloadPath\);\s*mainWindow = win;/,
+  assert.match(main, /const precreated = precreatedMainWindow\.take\(\);?\s*const win = precreated \?\? createMainWindowInstance\(preloadPath\);?\s*mainWindow = win;?$/m,
     'createMainWindow adopts the precreated shell or constructs a fresh window for rebuilds')
-  assert.match(main, /browserGuests\?\.attachWindow\(win\);\s*sharedTextureRuntime\?\.attachWindow\(win\);/, 'guest/sharedTexture attach lifecycle stays on the adopted window')
-  assert.match(main, /if \(!existsSync\(preloadPath\)\) \{[\s\S]*?destroyPrecreatedMainWindow\(\);[\s\S]*?'renderer-preload-failure',/,
+  assert.match(main, /browserGuests\?\.attachWindow\(win\);?\s*sharedTextureRuntime\?\.attachWindow\(win\);?$/m, 'guest/sharedTexture attach lifecycle stays on the adopted window')
+  assert.match(main, /if \(!existsSync\(preloadPath\)\) \{[\s\S]*?destroyPrecreatedMainWindow\(\);?[\s\S]*?'renderer-preload-failure',/,
     'preload missing still fails loudly and destroys any precreated shell')
-  assert.match(main, /installRendererRecovery\(win, fatalOnLoadFailure\);/, 'recovery wiring remains on the adopted window')
-  assert.match(main, /createHiddenMainWindowShell\(\);[\s\S]*?controlPlane\.start\(\)[\s\S]*?probeControlPlaneHealth\(rendererOrigin\)[\s\S]*?createMainWindow\(rendererOrigin, true\);/, 'startup order: precreate -> controlPlane -> health -> attach/load')
+  assert.match(main, /installRendererRecovery\(win, fatalOnLoadFailure\);?$/m, 'recovery wiring remains on the adopted window')
+  assert.match(main, /createHiddenMainWindowShell\(\);?[\s\S]*?controlPlane\.start\(\)[\s\S]*?probeControlPlaneHealth\(rendererOrigin\)[\s\S]*?createMainWindow\(rendererOrigin, true\);?$/m, 'startup order: precreate -> controlPlane -> health -> attach/load')
 
   // P2-1: the pre-adoption hidden shell is destroyed on every startup failure path;
   // reportFatalStartupFailure is the central gate and never touches an adopted mainWindow.
-  assert.match(main, /function destroyPrecreatedMainWindow\(\): void \{\s*precreatedMainWindow\.destroy\(\);\s*\}/)
-  assert.match(main, /if \(mainWindow === null\) destroyPrecreatedMainWindow\(\);\s*console\.error\(`\[dsh-chamber\] \$\{input\.title\}/,
+  assert.match(main, /function destroyPrecreatedMainWindow\(\): void \{\s*precreatedMainWindow\.destroy\(\);?\s*\}/)
+  assert.match(main, /if \(mainWindow === null\) destroyPrecreatedMainWindow\(\);?\s*console\.error\(`\[dsh-chamber\] \$\{input\.title\}/,
     'fatal startup gate destroys the hidden shell only when no main window is active')
-  assert.match(main, /const detail = describeUnknownError\(err\);\s*destroyPrecreatedMainWindow\(\);\s*reportFatalStartupFailure\(/,
+  assert.match(main, /const detail = describeUnknownError\(err\);?\s*destroyPrecreatedMainWindow\(\);?\s*reportFatalStartupFailure\(/,
     'controlPlane.start failure destroys the precreated shell before recovery')
-  assert.match(main, /if \(!healthProbe\.ok\) \{[\s\S]*?destroyPrecreatedMainWindow\(\);\s*reportFatalStartupFailure\(/,
+  assert.match(main, /if \(!healthProbe\.ok\) \{[\s\S]*?destroyPrecreatedMainWindow\(\);?\s*reportFatalStartupFailure\(/,
     '/health preflight failure destroys the precreated shell before recovery')
-  assert.match(main, /const detail = describeUnknownError\(error\);\s*console\.error\('\[dsh-chamber\] 启动装配失败：', detail\);\s*destroyPrecreatedMainWindow\(\);\s*reportFatalStartupFailure\(/,
+  assert.match(main, /const detail = describeUnknownError\(error\);?\s*console\.error\('\[dsh-chamber\] 启动装配失败：', detail\);?\s*destroyPrecreatedMainWindow\(\);?\s*reportFatalStartupFailure\(/,
     'host assembly / whenReady rejection destroys the precreated shell before recovery')
 })
 
@@ -398,40 +389,38 @@ test('task-68 sweep locks: locale cache, Downloads dir, frame-probe visibility g
     rmSync(dir, { recursive: true, force: true })
   }
   // Startup cache read precedes menu/tray/recovery copy; localeChanged writes the cache.
-  const whenReadyAt = main.indexOf('app.whenReady().then(async () => {')
-  const ready = balancedBlock(main, whenReadyAt)
   // G5: the locale cache is primed at module load (upstream main.ts:84), before ready
   // dialogs; whenReady only retries if that read failed and never overwrites a
   // runtime localeChanged value.
-  assert.match(main, /let shellLanguage: string \| null = null;\s*let shellLocaleCacheInitialized = false;\s*try \{\s*const cachedShellLanguage = readShellLocaleCache\(app\.getPath\('userData'\)\);/,
+  assert.match(main, /let shellLanguage: string \| null = null;?\s*let shellLocaleCacheInitialized = false;?\s*try \{\s*const cachedShellLanguage = readShellLocaleCache\(app\.getPath\('userData'\)\);?$/m,
     'locale cache is read at module load')
   assert.equal((main.match(/readShellLocaleCache\(app\.getPath\('userData'\)\)/g) ?? []).length, 2,
     'one early read plus one whenReady retry; no duplicate ready-time read')
-  assert.match(main, /if \(!shellLocaleCacheInitialized\) \{\s*shellLanguage = readShellLocaleCache\(app\.getPath\('userData'\)\) \?\? app\.getLocale\(\);\s*shellLocaleCacheInitialized = true;\s*\} else if \(shellLanguage === null\) \{\s*shellLanguage = app\.getLocale\(\);\s*\}/,
+  assert.match(main, /if \(!shellLocaleCacheInitialized\) \{\s*shellLanguage = readShellLocaleCache\(app\.getPath\('userData'\)\) \?\? app\.getLocale\(\);?\s*shellLocaleCacheInitialized = true;?\s*\} else if \(shellLanguage === null\) \{\s*shellLanguage = app\.getLocale\(\);?\s*\}/,
     'whenReady retries only after an early failure and otherwise fills the locale fallback')
   const cacheReadAt = ready.indexOf('readShellLocaleCache')
   assert.ok(cacheReadAt >= 0 && cacheReadAt < ready.indexOf('refreshApplicationMenu()'))
-  assert.match(main, /shellLanguage = readShellLocaleCache\(app\.getPath\('userData'\)\) \?\? app\.getLocale\(\);/)
-  assert.match(main, /writeShellLocaleCache\(app\.getPath\('userData'\), normalized\);/)
-  assert.match(main, /function currentShellCopy\(\): ShellStrings \{\s*return shellStrings\(shellLanguage \?\? app\.getLocale\(\)\);/)
+  assert.match(main, /shellLanguage = readShellLocaleCache\(app\.getPath\('userData'\)\) \?\? app\.getLocale\(\);?$/m)
+  assert.match(main, /writeShellLocaleCache\(app\.getPath\('userData'\), normalized\);?$/m)
+  assert.match(main, /function currentShellCopy\(\): ShellStrings \{\s*return shellStrings\(shellLanguage \?\? app\.getLocale\(\)\);?$/m)
   assert.doesNotMatch(main, /shellStrings\(app\.getLocale\(\)\)/, 'recovery/tray/startup dialogs use the cached language')
   // Downloads directory creation before reservation.
-  assert.match(main, /const downloadsDir = app\.getPath\('downloads'\);\s*ensureDownloadsDirectory\(downloadsDir\);/)
+  assert.match(transfers, /const downloadsDir = app\.getPath\('downloads'\);?\s*ensureDownloadsDirectory\(downloadsDir\);?$/m)
   // Frame probe is event-gated; the 1s interval exists only in startFrameProbe.
   assert.equal((main.match(/setInterval\(frameProbeTick, 1_000\)/g) ?? []).length, 1)
-  assert.match(main, /startFrameProbe = \(\): void => \{\s*if \(frameProbeTimer !== null \|\| !frameProbeAllowed\(\)\) return;\s*frameProbeTimer = setInterval\(frameProbeTick, 1_000\);\s*\};/)
-  assert.match(main, /win\.on\('show', \(\) => \{ startFrameProbe\(\); \}\);\s*win\.on\('restore', \(\) => \{ startFrameProbe\(\); \}\);\s*win\.on\('focus', \(\) => \{ startFrameProbe\(\); \}\);\s*win\.on\('hide', \(\) => \{ stopFrameProbe\(\); \}\);\s*win\.on\('minimize', \(\) => \{ stopFrameProbe\(\); \}\);\s*win\.on\('blur', \(\) => \{ stopFrameProbe\(\); \}\);/)
-  assert.match(main, /win\.webContents\.on\('did-stop-loading', \(\) => \{ startFrameProbe\(\); \}\);/)
-  assert.match(main, /win\.on\('closed', \(\) => \{[\s\S]*?stopFrameProbe\(\);/)
-  assert.match(main, /win\.webContents\.on\('did-start-loading', \(\) => \{[\s\S]*?stopFrameProbe\(\);/)
-  assert.match(main, /win\.webContents\.on\('did-finish-load', \(\) => \{[\s\S]*?startFrameProbe\(\);/)
+  assert.match(main, /startFrameProbe = \(\): void => \{\s*if \(frameProbeTimer !== null \|\| !frameProbeAllowed\(\)\) return;?\s*frameProbeTimer = setInterval\(frameProbeTick, 1_000\);?\s*\};?$/m)
+  assert.match(main, /win\.on\('show', \(\) => \{\s*startFrameProbe\(\);?\s*\}\);?\s*win\.on\('restore', \(\) => \{\s*startFrameProbe\(\);?\s*\}\);?\s*win\.on\('focus', \(\) => \{\s*startFrameProbe\(\);?\s*\}\);?\s*win\.on\('hide', \(\) => \{\s*stopFrameProbe\(\);?\s*\}\);?\s*win\.on\('minimize', \(\) => \{\s*stopFrameProbe\(\);?\s*\}\);?\s*win\.on\('blur', \(\) => \{\s*stopFrameProbe\(\);?\s*\}\);?$/m)
+  assert.match(main, /win\.webContents\.on\('did-stop-loading', \(\) => \{\s*startFrameProbe\(\);?\s*\}\);?$/m)
+  assert.match(main, /win\.on\('closed', \(\) => \{[\s\S]*?stopFrameProbe\(\);?$/m)
+  assert.match(main, /win\.webContents\.on\('did-start-loading', \(\) => \{[\s\S]*?stopFrameProbe\(\);?$/m)
+  assert.match(main, /win\.webContents\.on\('did-finish-load', \(\) => \{[\s\S]*?startFrameProbe\(\);?$/m)
   // Forced-exit paths release the idempotent host-root lease.
-  assert.match(main, /process\.on\('exit', \(\) => \{\s*releaseHostRootLease\('process-exit'\);\s*\}\);/)
-  assert.match(main, /releaseHostRootLease\('退出清理超时'\);\s*console\.error\('\[dsh-chamber\] 退出清理超时[\s\S]*?app\.exit\(1\);/)
-  assert.match(main, /releaseHostRootLease\('fatal-main-error'\);\s*try \{\s*app\.exit\(1\);/)
+  assert.match(main, /process\.on\('exit', \(\) => \{\s*releaseHostRootLease\('process-exit'\);?\s*\}\);?$/m)
+  assert.match(main, /releaseHostRootLease\('退出清理超时'\);?\s*console\.error\('\[dsh-chamber\] 退出清理超时[\s\S]*?app\.exit\(1\);?$/m)
+  assert.match(main, /releaseHostRootLease\('fatal-main-error'\);?\s*try \{\s*app\.exit\(1\);?$/m)
   // Inspection tokens are cancelled on explicit-confirm cancel and before-quit superseded paths.
-  assert.match(main, /if \(!confirmed\) \{\s*if \(inspection\.installToken !== undefined\) quitTaskProtection\.cancel\(inspection\.installToken\);/)
-  assert.match(main, /if \(superseded\(\)\) \{\s*if \(activity\.installToken !== undefined\) quitTaskProtection\.cancel\(activity\.installToken\);\s*resumeSupersededQuit\(\);/)
+  assert.match(main, /if \(!confirmed\) \{\s*if \(inspection\.installToken !== undefined\) quitTaskProtection\.cancel\(inspection\.installToken\);?$/m)
+  assert.match(main, /if \(superseded\(\)\) \{\s*if \(activity\.installToken !== undefined\) quitTaskProtection\.cancel\(activity\.installToken\);?\s*resumeSupersededQuit\(\);?$/m)
 })
 
 test('Windows caption UI: private desktop channels with sender guards, 1280x820 window, context menu, menu items', () => {
@@ -442,8 +431,8 @@ test('Windows caption UI: private desktop channels with sender guards, 1280x820 
     windowsMenu: 'dsh-desktop:windows-menu',
     localeChanged: 'dsh-desktop:locale-changed',
   }, 'private Windows UI channel literals mirror the upstream DESKTOP_IPC subset')
-  assert.match(main, /ipcMain\.handle\(WINDOWS_UI_CHANNELS\.windowsMenu, trustedIpc\(\(name: unknown, x: unknown, y: unknown\) => \{/)
-  assert.match(main, /ipcMain\.on\(WINDOWS_UI_CHANNELS\.windowsAppearance, \(event, _language: unknown, color: unknown, symbolColor: unknown\) => \{/)
+  assert.match(main, /ipcMain\.handle\(\s*WINDOWS_UI_CHANNELS\.windowsMenu,\s*trustedIpc\(\(name: unknown, x: unknown, y: unknown\) => \{/)
+  assert.match(main, /ipcMain\.on\(\s*WINDOWS_UI_CHANNELS\.windowsAppearance,\s*\(event, _language: unknown, color: unknown, symbolColor: unknown\) => \{/)
   assert.match(main, /ipcMain\.on\(WINDOWS_UI_CHANNELS\.localeChanged, \(event, next: unknown\) => \{/)
   assert.match(main, /const isTrustedWindowUiEvent = \(event: IpcMainEvent\): boolean => \{[\s\S]*?event\.sender !== win\.webContents[\s\S]*?frame === win\.webContents\.mainFrame && isTrustedRendererUrl\(frame\.url, rendererOrigin\)/,
     'Windows UI events accept only the main window main frame on the trusted shell origin')
@@ -460,14 +449,14 @@ test('Windows caption UI: private desktop channels with sender guards, 1280x820 
     'formatShellCopy(copy.menuQuit, APP_DISPLAY_NAME)',
   ]) assert.ok(appItems.includes(marker), 'application menu missing ' + marker)
   assert.match(appItems, /id: 'dsh-settings-open',\s*label: copy\.menuSettings,\s*enabled: settingsAction\?\.enabled === true/, 'Settings enabled via the shortcuts bridge')
-  assert.match(appItems, /const settingsAvailable = mainWindow !== null && !mainWindow\.isDestroyed\(\);\s*const settingsAction = shortcutsBridge\?\.settingsMenuAction\(\{\s*available: settingsAvailable,/, 'Settings available mirrors upstream enteredWorkspace (live main window; chamber has no Welcome/mandatory gate)')
-  assert.match(appItems, /click: \(\) => \{ settingsAction\?\.click\(\); \}/, 'Settings click uses the bridge safe action')
+  assert.match(appItems, /const settingsAvailable = mainWindow !== null && !mainWindow\.isDestroyed\(\);?\s*const settingsAction = shortcutsBridge\?\.settingsMenuAction\(\{\s*available: settingsAvailable,/, 'Settings available mirrors upstream enteredWorkspace (live main window; chamber has no Welcome/mandatory gate)')
+  assert.match(appItems, /click: \(\) => \{\s*settingsAction\?\.click\(\);?\s*\}/, 'Settings click uses the bridge safe action')
   assert.match(appItems, /\.\.\.\(settingsAction\?\.accelerator === undefined \? \{\} : \{ accelerator: settingsAction\.accelerator \}\),/, 'Settings item exposes the active shortcuts binding accelerator')
   assert.match(appItems, /role: 'toggleDevTools', label: copy\.menuToggleDevTools/, 'Toggle DevTools follows upstream')
-  assert.match(appItems, /\.\.\.\(development \? \[\s*\{ label: copy\.menuReloadPage, role: 'reload' as const \},/)
+  assert.match(appItems, /\.\.\.\(development\s+\? \[\s*\{ label: copy\.menuReloadPage, role: 'reload' as const \},/)
   assert.match(appItems, /label: copy\.menuRestartAppHost,/, 'dev restart item present under !app.isPackaged')
-  assert.match(appItems, /if \(quitRequested \|\| quitConfirmed\) return;\s*void relaunchForRecovery\(false\);/, 'dev restart reuses the cleanup+relaunch path')
-  assert.match(appItems, /const development = !app\.isPackaged;/, 'dev items follow upstream development = !app.isPackaged')
+  assert.match(appItems, /if \(quitRequested \|\| quitConfirmed\) return;?\s*void relaunchForRecovery\(false\);?$/m, 'dev restart reuses the cleanup+relaunch path')
+  assert.match(appItems, /const development = !app\.isPackaged;?$/m, 'dev items follow upstream development = !app.isPackaged')
   assert.doesNotMatch(appItems, /cliCommandMenu|command manager|commandManager/, 'CLI command menu is not faked without command management')
   assert.match(main, /updater\.checkNow\(\)\.then\(/, 'Check for Updates uses the existing update controller (no update dialog)')
   assert.match(main, /formatShellCopy\(copy\.aboutVersion, app\.getVersion\(\)\)/, 'About dialog shows the app version')
@@ -482,7 +471,7 @@ test('Windows caption UI: private desktop channels with sender guards, 1280x820 
   }
   assert.match(main, /function sendEditingKey\(keyCode: string, modifiers: Array<'control'>\): void \{[\s\S]*?sendInputEvent\(\{ type: 'keyDown', keyCode, modifiers \}\)[\s\S]*?sendInputEvent\(\{ type: 'keyUp', keyCode, modifiers \}\)/,
     'Edit menu sends real editor-owned key events (upstream sendEditingKey)')
-  assert.match(main, /if \(editingKeyTarget === win\.webContents\) \{\s*shortcuts\.resetInput\(\);\s*win\.webContents\.setIgnoreMenuShortcuts\(true\);\s*return;\s*\}/,
+  assert.match(main, /if \(editingKeyTarget === win\.webContents\) \{\s*shortcuts\.resetInput\(\);?\s*win\.webContents\.setIgnoreMenuShortcuts\(true\);?\s*return;?\s*\}/,
     'synthetic editing keys bypass the shortcut gate (upstream editingInput)')
   // Native context menu (upstream webContents context-menu): editable roles or selection copy.
   const ctxAt = main.indexOf("win.webContents.on('context-menu'")
@@ -506,8 +495,8 @@ test('debug mode + microphone + keep-awake visibility + focus nudge + overlay ba
     'startup replay feeds the measured read-back into the shell-core debugRuntime projection')
   assert.match(main, /if \(settingsLoad\.state === 'corrupt'\)/, 'corrupt settings skip debug replay')
   // Permissions follow upstream: non-media request/check allow Electron defaults; media delegates to the pure audio-only predicates.
-  assert.match(main, /setPermissionRequestHandler\(\(wc, permission, callback, details\) => \{\s*if \(permission !== 'media'\) \{\s*callback\(true\);\s*return;\s*\}[\s\S]*?allowsMicrophoneRequest\(\{/)
-  assert.match(main, /setPermissionCheckHandler\(\(wc, permission, requestingOrigin, details\) => \{\s*if \(permission !== 'media'\) return true;[\s\S]*?allowsMicrophoneCheck\(\{/)
+  assert.match(main, /setPermissionRequestHandler\(\(wc, permission, callback, details\) => \{\s*if \(permission !== 'media'\) \{\s*callback\(true\);?\s*return;?\s*\}[\s\S]*?allowsMicrophoneRequest\(\{/)
+  assert.match(main, /setPermissionCheckHandler\(\(wc, permission, requestingOrigin, details\) => \{\s*if \(permission !== 'media'\) return true;?[\s\S]*?allowsMicrophoneCheck\(\{/)
   assert.doesNotMatch(main, /isChamberPermissionGranted|CHAMBER_PERMISSION_ALLOWLIST/, 'chamber deny-by-default permission path is removed')
   const origin = 'http://127.0.0.1:17500'
   assert.equal(allowsMicrophoneRequest({ permission: 'media', isPrimaryContents: true, isMainFrame: true, requestingUrl: origin + '/', mediaTypes: ['audio'], controlPlaneOrigin: origin }), true)
@@ -531,10 +520,10 @@ test('debug mode + microphone + keep-awake visibility + focus nudge + overlay ba
   assert.equal(isPrimaryMicrophoneContents(primaryContents, null), false)
   // keep-awake visibility gate (Swift reconcileKeepAwake): setting intent != held blocker.
   assert.match(main, /applyKeepAwakeBlocker\(keepAwakeRequested && keepAwakeWindowVisible\(\)\)/)
-  assert.match(main, /win\.on\('show', \(\) => \{ reconcileKeepAwake\(\); \}\);/)
-  assert.match(main, /win\.on\('hide', \(\) => \{ reconcileKeepAwake\(\); \}\);/)
-  assert.match(main, /win\.on\('minimize', \(\) => \{ reconcileKeepAwake\(\); \}\);/)
-  assert.match(main, /win\.on\('restore', \(\) => \{ reconcileKeepAwake\(\); \}\);/)
+  assert.match(main, /win\.on\('show', \(\) => \{\s*reconcileKeepAwake\(\);?\s*\}\);?$/m)
+  assert.match(main, /win\.on\('hide', \(\) => \{\s*reconcileKeepAwake\(\);?\s*\}\);?$/m)
+  assert.match(main, /win\.on\('minimize', \(\) => \{\s*reconcileKeepAwake\(\);?\s*\}\);?$/m)
+  assert.match(main, /win\.on\('restore', \(\) => \{\s*reconcileKeepAwake\(\);?\s*\}\);?$/m)
   assert.match(main, /endTimedKeepAwake\(\)/, 'timed keep-awake uses an independent timer/blocker')
   // P2-4: updater owns the single focus source (app-level 'browser-window-focus');
   // main's window focus handler must not send a duplicate noteActivity('focus').
@@ -555,33 +544,33 @@ test('session-todo tray contract: validation, label projection, document binding
     'SESSION_TODO_MENU_PUBLISH referenced exactly once on the main side')
   assert.equal(main.split('IPC_CHANNELS.SESSION_TODO_MENU_OPEN').length - 1, 1,
     'SESSION_TODO_MENU_OPEN referenced exactly once on the main side')
-  assert.match(main, /ipcMain\.handle\(SESSION_TODO_DOCUMENT_CHANNEL, trustedIpc\(\(\) => sessionTodoDocumentId\)\)/,
+  assert.match(main, /ipcMain\.handle\(\s*SESSION_TODO_DOCUMENT_CHANNEL,\s*trustedIpc\(\(\) => sessionTodoDocumentId\),?\s*\)/,
     'preload fetches the current main-issued document id from a trusted private channel')
-  assert.match(main, /ipcMain\.handle\(IPC_CHANNELS\.SESSION_TODO_MENU_PUBLISH, trustedIpc\(\(payload: unknown\) => \{\s*const binding = parseSessionTodoPublish\(payload\);\s*if \(binding === null\) return false;\s*if \(!sessionTodoDocumentMatches\(binding, sessionTodoDocumentId\)\) return false;\s*sessionTodoSnapshot = binding;\s*refreshTrayMenu\(\);\s*return true;\s*\}\)\)/,
+  assert.match(main, /ipcMain\.handle\(\s*IPC_CHANNELS\.SESSION_TODO_MENU_PUBLISH,\s*trustedIpc\(\(payload: unknown\) => \{\s*const binding = parseSessionTodoPublish\(payload\);?\s*if \(binding === null\) return false;?\s*if \(!sessionTodoDocumentMatches\(binding, sessionTodoDocumentId\)\) return false;?\s*sessionTodoSnapshot = binding;?\s*refreshTrayMenu\(\);?\s*return true;?\s*\}\),?\s*\)/,
     'publish accepts only { documentId, snapshot } for the current document generation')
   assert.match(main, /win\.webContents\.send\(IPC_CHANNELS\.SESSION_TODO_MENU_OPEN, target\)/)
-  assert.match(main, /function openSessionTodoTarget\(target: SessionTodoOpenTarget\): void \{[\s\S]*?if \(!sessionTodoSelectionAllowed\(sessionTodoSnapshot, sessionTodoDocumentId, target\)\) return;/,
+  assert.match(main, /function openSessionTodoTarget\(target: SessionTodoOpenTarget\): void \{[\s\S]*?if \(!sessionTodoSelectionAllowed\(sessionTodoSnapshot, sessionTodoDocumentId, target\)\) return;?$/m,
     'tray clicks double-check current document generation + snapshot target')
   assert.match(main, /function refreshTrayMenu\(\): void \{[\s\S]*?sessionTodoDocumentMatches\(sessionTodoSnapshot, sessionTodoDocumentId\)/,
     'tray menu renders only a snapshot bound to the current document')
-  assert.match(main, /function rotateSessionTodoDocument\(\): void \{\s*sessionTodoDocumentId = randomUUID\(\);/,
+  assert.match(main, /function rotateSessionTodoDocument\(\): void \{\s*sessionTodoDocumentId = randomUUID\(\);?$/m,
     'each top-level navigation/reload rotates the document generation')
-  assert.match(main, /function invalidateSessionTodoDocument\(\): void \{\s*sessionTodoDocumentId = null;/)
-  assert.match(main, /win\.webContents\.on\('did-start-navigation', \(navigation\) => \{\s*if \(!navigation\.isMainFrame \|\| navigation\.isSameDocument\) return;\s*savedFileReceipts\.clear\(\);\s*rotateSessionTodoDocument\(\);\s*\}\);/,
+  assert.match(main, /function invalidateSessionTodoDocument\(\): void \{\s*sessionTodoDocumentId = null;?$/m)
+  assert.match(main, /win\.webContents\.on\('did-start-navigation', navigation => \{\s*if \(mainWindow !== win \|\| !navigation\.isMainFrame \|\| navigation\.isSameDocument\) return;?\s*fileTransfers\.retireDocument\(\);?\s*rotateSessionTodoDocument\(\);?\s*\}\);?$/m,
     'main-frame navigation/reload rotates and drops the old document snapshot')
-  assert.match(main, /win\.on\('closed', \(\) => \{[\s\S]*?invalidateSessionTodoDocument\(\);/,
+  assert.match(main, /win\.on\('closed', \(\) => \{[\s\S]*?invalidateSessionTodoDocument\(\);?$/m,
     'window close invalidates the document binding and rebuilds the tray')
-  assert.match(main, /win\.webContents\.on\('render-process-gone',[\s\S]*?invalidateSessionTodoDocument\(\);/,
+  assert.match(main, /win\.webContents\.on\('render-process-gone',[\s\S]*?invalidateSessionTodoDocument\(\);?$/m,
     'renderer gone clears the document-bound snapshot')
-  assert.match(preload, /const SESSION_TODO_DOCUMENT_CHANNEL = 'dsh-desktop:session-todo-document-id';/)
+  assert.match(preload, /const SESSION_TODO_DOCUMENT_CHANNEL = 'dsh-desktop:session-todo-document-id';?$/m)
   assert.equal(SESSION_TODO_DOCUMENT_CHANNEL, 'dsh-desktop:session-todo-document-id', 'main/preload private channel literal stays in lockstep')
-  assert.match(preload, /publish: async snapshot => \{\s*const documentId = await resolveSessionTodoDocumentId\(\);\s*if \(documentId === null\) return false;\s*return ipcRenderer\.invoke\('dsh-chamber:session-todo-menu-publish', \{ documentId, snapshot \}\);\s*\},/,
+  assert.match(preload, /publish: async snapshot => \{\s*const documentId = await resolveSessionTodoDocumentId\(\);?\s*if \(documentId === null\) return false;?\s*return ipcRenderer\.invoke\('dsh-chamber:session-todo-menu-publish', \{ documentId, snapshot \}\);?\s*\},/,
     'preload sends the private wrapper to main; the page A-bridge surface is unchanged')
   // P3-2: id is fetched eagerly at preload load, not only on the first publish.
-  const eagerIdAt = preload.indexOf('void resolveSessionTodoDocumentId();')
+  const eagerIdAt = preload.indexOf('void resolveSessionTodoDocumentId()')
   assert.ok(eagerIdAt > 0 && eagerIdAt < preload.indexOf('function sessionTodoMenuApi'),
     'preload requests the document id at document load to close the old-document first-publish race')
-  assert.equal((preload.match(/void resolveSessionTodoDocumentId\(\);/g) ?? []).length, 1,
+  assert.equal((preload.match(/void resolveSessionTodoDocumentId\(\);?$/gm) ?? []).length, 1,
     'exactly one eager id request; publish awaits the same promise')
 
   const base = {
@@ -632,68 +621,71 @@ test('session-todo tray contract: validation, label projection, document binding
 })
 
 test('native file actions/drag wiring + combined will-download gate + crash report hook', () => {
+  assert.match(main, /const fileTransfers = createFileTransfers\(\{[\s\S]*?getMainWindow: \(\) => mainWindow,[\s\S]*?getLocalHost: \(\) => controlPlane\?\.localHostIpc \?\? null,/)
+  assert.match(main, /fileTransfers\.install\(trustedIpc, rendererOrigin\)/)
+  assert.match(main, /fileTransfers\.installDownloadGate\(session\.defaultSession\)/)
   for (const key of ['fileSave', 'fileReveal', 'clipboardImageRead', 'fileDragPrepare', 'fileDragCancel', 'fileDragStart', 'fileDragRelease']) {
-    assert.equal(main.split('DESKTOP_FILE_CHANNELS.' + key).length - 1, 1,
+    assert.equal(transfers.split('DESKTOP_FILE_CHANNELS.' + key).length - 1, 1,
       key + ' must be referenced exactly once on the main side')
-    assert.ok(main.includes('ipcMain.handle(DESKTOP_FILE_CHANNELS.' + key + ', trustedIpc('),
+    assert.match(transfers, new RegExp(String.raw`ipcMain\.handle\(\s*DESKTOP_FILE_CHANNELS\.${key},\s*trustedIpc\(`),
       key + ' must be registered behind trustedIpc')
   }
-  const gateStart = main.indexOf('session.defaultSession.on(\'will-download\'')
+  const gateStart = transfers.indexOf('defaultSession.on(\'will-download\'')
   assert.notEqual(gateStart, -1, 'combined will-download gate is gone')
-  const gate = balancedBlock(main, gateStart)
-  assert.match(gate, /if \(handleFileSaveDownload\(\(\) => \{ event\.preventDefault\(\); \}, item, contents\)\) return;/,
+  const gate = balancedBlock(transfers, gateStart)
+  assert.match(gate, /if \(handleFileSaveDownload\(\(\) => event\.preventDefault\(\), item, contents\)\) return;?$/m,
     'file-save requests are matched before the browser download gate')
-  assert.match(gate, /if \(contents === mainWindow\?\.webContents\) \{\s*if \(!isAllowedMainPageDownloadUrl\(item\.getURL\(\)\)\) \{\s*event\.preventDefault\(\);\s*return;\s*\}/,
+  assert.match(gate, /if \(owner !== null && !owner\.isDestroyed\(\) && contents === owner\.webContents\) \{\s*if \(!isAllowedMainPageDownloadUrl\(item\.getURL\(\)\)\) \{\s*event\.preventDefault\(\);?\s*return;?\s*\}/,
     'main-page http(s)/blob downloads are allowed; browser-guest/other downloads stay cancelled')
-  assert.match(gate, /const name = resolveMainPageDownloadName\(item\.getFilename\(\)\);/,
+  assert.match(gate, /const name = resolveMainPageDownloadName\(item\.getFilename\(\)\);?$/m,
     'main-page ordinary downloads use the Swift-equivalent sanitized filename')
-  assert.match(gate, /const downloadsDir = app\.getPath\('downloads'\);\s*ensureDownloadsDirectory\(downloadsDir\);/, 'main-page ordinary downloads create the Downloads directory first')
-  assert.match(gate, /const destination = reserveUniqueDownloadPath\(downloadsDir, name\);/,
+  assert.match(gate, /const downloadsDir = app\.getPath\('downloads'\);?\s*ensureDownloadsDirectory\(downloadsDir\);?$/m, 'main-page ordinary downloads create the Downloads directory first')
+  assert.match(gate, /const destination = reserveUniqueDownloadPath\(downloadsDir, name\);?$/m,
     'main-page ordinary downloads silently reserve a unique Downloads path (no save dialog)')
-  assert.match(gate, /item\.setSavePath\(destination\);/)
-  assert.match(gate, /item\.once\('done', \(_event, state\) => \{\s*if \(state !== 'completed'\) cleanupReservedFile\(destination\);\s*\}\);/,
+  assert.match(gate, /item\.setSavePath\(destination\);?$/m)
+  assert.match(gate, /item\.once\('done', \(_event, state\) => \{\s*if \(state !== 'completed'\) cleanupReservedFile\(destination\);?\s*\}\);?$/m,
     'non-completed ordinary downloads clean up only after done')
-  assert.match(gate, /let reservedDestination: string \| null = null;[\s\S]*?const destination = reserveUniqueDownloadPath\(downloadsDir, name\);\s*reservedDestination = destination;\s*item\.setSavePath\(destination\);[\s\S]*?catch \(error\) \{[\s\S]*?if \(reservedDestination !== null\) cleanupReservedFile\(reservedDestination\);\s*console\.error\('\[dsh-chamber\] 主页面下载落盘路径准备失败：'/,
+  assert.match(gate, /let reservedDestination: string \| null = null;?[\s\S]*?const destination = reserveUniqueDownloadPath\(downloadsDir, name\);?\s*reservedDestination = destination;?\s*item\.setSavePath\(destination\);?[\s\S]*?catch \(error\) \{[\s\S]*?if \(reservedDestination !== null\) cleanupReservedFile\(reservedDestination\);?\s*console\.error\('\[dsh-chamber\] 主页面下载落盘路径准备失败：'/,
     'setSavePath/preparation throws clean up the reservation before preventDefault/cancel')
   assert.doesNotMatch(gate, /setSaveDialogOptions/,
     'ordinary main-page downloads never rely on Chromium default save dialog; explicit fileSave keeps it')
-  assert.doesNotMatch(main, /isAllowedBrowserDownloadUrl\(/, 'old same-origin-blob-only main gate is gone')
-  const mainPageAt = main.indexOf('function isAllowedMainPageDownloadUrl(')
+  assert.doesNotMatch(transfers, /isAllowedBrowserDownloadUrl\(/, 'old same-origin-blob-only main gate is gone')
+  const mainPageAt = transfers.indexOf('function isAllowedMainPageDownloadUrl(')
   assert.notEqual(mainPageAt, -1, 'main-page download scheme predicate is gone')
-  const mainPage = balancedBlock(main, mainPageAt)
+  const mainPage = balancedBlock(transfers, mainPageAt)
   assert.match(mainPage, /protocol === 'http:' \|\| protocol === 'https:' \|\| protocol === 'blob:'/, 'Swift WebDownloads http(s)/blob implicit policy')
   assert.doesNotMatch(mainPage, /data:|file:/, 'other schemes stay rejected')
-  const saveAt = main.indexOf('function handleFileSaveDownload(')
+  const saveAt = transfers.indexOf('function handleFileSaveDownload(')
   assert.notEqual(saveAt, -1)
-  const save = balancedBlock(main, saveAt)
+  const save = balancedBlock(transfers, saveAt)
   assert.match(save, /isFileDownloadRequestUrl\(url\)/)
-  assert.match(save, /contents !== entry\.owner\.webContents[\s\S]*?preventDefault\(\);[\s\S]*?item\.cancel\(\);/,
+  assert.match(save, /contents !== entry\.owner\.webContents[\s\S]*?preventDefault\(\);?[\s\S]*?item\.cancel\(\);?$/m,
     'foreign download owners are rejected')
   assert.match(save, /entry\.request\.mode === 'saveAs'[\s\S]*?setSaveDialogOptions\(\{[\s\S]*?showOverwriteConfirmation[\s\S]*?createDirectory/)
-  assert.match(save, /const downloadsDir = app\.getPath\('downloads'\);\s*ensureDownloadsDirectory\(downloadsDir\);[\s\S]*?reserveUniqueDownloadPath\(downloadsDir, name\)/)
+  assert.match(save, /const downloadsDir = app\.getPath\('downloads'\);?\s*ensureDownloadsDirectory\(downloadsDir\);?[\s\S]*?reserveUniqueDownloadPath\(downloadsDir, name\)/)
   assert.match(save, /item\.setSavePath\(destination\)/)
   assert.match(save, /item\.once\('done', \(_event, state\) => \{[\s\S]*?state === 'completed'[\s\S]*?cleanupReservedFile\(entry\.reserved\)[\s\S]*?File download interrupted/,
     'done states map to saved/cancelled/interrupted, cleaning reserved files only after done')
-  const settleAt = main.indexOf('function settlePendingFileSave(')
+  const settleAt = transfers.indexOf('function settlePendingFileSave(')
   assert.notEqual(settleAt, -1)
-  const settle = main.slice(settleAt, main.indexOf('function cancelPendingFileSave(', settleAt))
+  const settle = transfers.slice(settleAt, transfers.indexOf('function cancelPendingFileSave(', settleAt))
   assert.doesNotMatch(settle, /removeReservedDownloadFile\(/,
     'timeout/abort/cancel must not delete the reserved file while Chromium holds it open')
-  assert.match(settle, /entry\.item\?\.cancel\(\);/,
+  assert.match(settle, /entry\.item\?\.cancel\(\);?$/m,
     'settle cancels the active download item')
-  assert.match(settle, /if \(entry\.item === null\) cleanupReservedFile\(entry\.reserved\);/,
+  assert.match(settle, /if \(entry\.item === null\) cleanupReservedFile\(entry\.reserved\);?$/m,
     'settle only cleans immediately when no download item ever existed')
-  const cleanupAt = main.indexOf('function cleanupReservedFile(')
+  const cleanupAt = transfers.indexOf('function cleanupReservedFile(')
   assert.notEqual(cleanupAt, -1)
-  assert.match(balancedBlock(main, cleanupAt), /removeReservedDownloadFile\(reserved\)/)
-  assert.match(main, /win\.webContents\.downloadURL\(url\)/, 'file-save starts the native download')
-  assert.match(main, /win\.webContents\.startDrag\(\{ file, icon \}\)/, 'fileDragStart hands the verified temp file to OS drag')
-  assert.match(main, /app\.getFileIcon\(prepared, \{ size: 'normal' \}\)/)
-  assert.match(main, /fileDragFiles = new DragFiles\(app\.getPath\('temp'\)\)/)
-  assert.match(main, /async function disposeFileTransfers\(\): Promise<void> \{[\s\S]*?ipcMain\.removeHandler\(channel\)[\s\S]*?files\.dispose\(\)/,
+  assert.match(balancedBlock(transfers, cleanupAt), /removeReservedDownloadFile\(reserved\)/)
+  assert.match(transfers, /win\.webContents\.downloadURL\(url\)/, 'file-save starts the native download')
+  assert.match(transfers, /win\.webContents\.startDrag\(\{ file, icon \}\)/, 'fileDragStart hands the verified temp file to OS drag')
+  assert.match(transfers, /app\.getFileIcon\(prepared, \{ size: 'normal' \}\)/)
+  assert.match(transfers, /fileDragFiles = new DragFiles\(app\.getPath\('temp'\)\)/)
+  assert.match(transfers, /async function disposeFileTransfers\(\): Promise<void> \{[\s\S]*?ipcMain\.removeHandler\(channel\)[\s\S]*?files\.dispose\(\)/,
     'quit cleanup aborts preparations, removes handlers and disposes DragFiles')
   const cleanup = balancedBlock(main, main.indexOf('function runQuitCleanupChain()'))
-  assert.match(cleanup, /disposeFileTransfers\(\)/, 'quit cleanup chain disposes native file transfers')
+  assert.match(cleanup, /fileTransfers\.dispose\(\)/, 'quit cleanup chain disposes native file transfers')
   // Crash report A4 (keeps fatal-report.log): write + prune a crash-<ISO>-<source>.log per fatal.
   const fatalStart = main.indexOf('function noteFatalReport(')
   assert.notEqual(fatalStart, -1)
@@ -704,13 +696,13 @@ test('native file actions/drag wiring + combined will-download gate + crash repo
   assert.match(fatal, /electron: process\.versions\.electron \?\? ''/)
   assert.match(fatal, /recordFatalReport\(/, 'the existing fatal-report.log path stays intact')
   assert.match(fatal, /if \(input\.crashReport !== false\) \{/, 'crash-*.log write is gated per event')
-  assert.match(fatal, /latestCrashReportPath = crashReportPath;/,
+  assert.match(fatal, /latestCrashReportPath = crashReportPath;?$/m,
     'the written crash report path is recorded for recovery actions/Help')
   assert.match(main, /crashReport: shouldWriteRendererGoneCrashReport\(details\.reason, quitRequested\)/,
     'renderer-gone writes crash-*.log only for real abnormal exits (not clean-exit/quit)')
   assert.match(main, /event: 'child-process-gone',[\s\S]*?crashReport: false,/,
     'GPU/Utility child-process-gone keeps fatal-report.log but never pollutes crash-*.log')
-  assert.match(fatal, /return crashReportPath === undefined \? \{ line \} : \{ line, crashReportPath \};/,
+  assert.match(fatal, /return crashReportPath === undefined \? \{ line \} : \{ line, crashReportPath \};?$/m,
     'noteFatalReport returns the crash report path alongside the legacy fatal-report line')
 })
 
@@ -728,17 +720,17 @@ test('G-01 update install task protection: authorizeInstall hook, update-pending
     'explicit restart inspects active tasks with an install token (host returns scheduledTasks:false for inspect)')
   assert.doesNotMatch(authorize, /inspection\.scheduledTasks/,
     'explicit restart follows Swift authorize includingReminders=false: activeTasks only; reminders belong to quit/recovery inspections')
-  assert.match(authorize, /if \(inspection\.activeTasks\) \{\s*const confirmed = await confirmUpdateTasks\(copy\);[\s\S]*?if \(!confirmed\) \{\s*if \(inspection\.installToken !== undefined\) quitTaskProtection\.cancel\(inspection\.installToken\);[\s\S]*?if \(pendingSignalQuit\) resumeConcurrentQuit = true;\s*return \{ ok: false, error: 'update-tasks-cancelled' \};\s*\}/,
+  assert.match(authorize, /if \(inspection\.activeTasks\) \{\s*const confirmed = await confirmUpdateTasks\(copy\);?[\s\S]*?if \(!confirmed\) \{\s*if \(inspection\.installToken !== undefined\) quitTaskProtection\.cancel\(inspection\.installToken\);?[\s\S]*?if \(pendingSignalQuit\) resumeConcurrentQuit = true;?\s*return \{ ok: false, error: 'update-tasks-cancelled' \};?\s*\}/,
     'active/scheduled tasks prompt a confirmation; cancellation does not prepare and replays any paused quit in finally')
-  assert.match(authorize, /const token = inspection\.installToken;/)
+  assert.match(authorize, /const token = inspection\.installToken;?$/m)
   assert.match(authorize, /await quitTaskProtection\.prepare\(token\)/,
     'confirmation precedes prepare(token)')
-  assert.match(authorize, /quitTaskProtection\.cancel\(token\);[\s\S]*?const code = updateTaskErrorCode\(error\);/, 'prepare failure cancels the token')
-  assert.match(authorize, /return \{ ok: false, error: updateTaskRefusalDetail\(code, copy\) \};/,
+  assert.match(authorize, /quitTaskProtection\.cancel\(token\);?[\s\S]*?const code = updateTaskErrorCode\(error\);?$/m, 'prepare failure cancels the token')
+  assert.match(authorize, /return \{ ok: false, error: updateTaskRefusalDetail\(code, copy\) \};?$/m,
     'refusal returns the localized detail to updater')
-  assert.match(authorize, /updateInstallAuthorized = true;\s*updateTasksPrepared = true;/,
+  assert.match(authorize, /updateInstallAuthorized = true;?\s*updateTasksPrepared = true;?$/m,
     'success marks the module-level authorized/prepared state')
-  assert.match(authorize, /abort: \(\) => \{\s*updateInstallAuthorized = false;\s*updateTasksPrepared = false;\s*quitTaskProtection\.cancel\(token\);[\s\S]*?queueMicrotask/,
+  assert.match(authorize, /abort: \(\) => \{\s*updateInstallAuthorized = false;?\s*updateTasksPrepared = false;?\s*quitTaskProtection\.cancel\(token\);?[\s\S]*?queueMicrotask/,
     'abort releases the flags, cancels the task handoff, and replays a paused quit after arming failure')
   // Confirmation dialog: default safe button = Install Later (cancelId/defaultId 1).
   const confirmAt = main.indexOf('async function confirmUpdateTasks(copy: ShellStrings): Promise<boolean> {')
@@ -750,7 +742,7 @@ test('G-01 update install task protection: authorizeInstall hook, update-pending
   assert.match(confirm, /defaultId: 1,\s*cancelId: 1,/, 'default/cancel is the safe Install Later choice')
   // Refusal dialog + error-code mapping (Swift UpdateTaskProtection.Refusal): main imports
   // the shared pure leaf; no local second switch implementation remains.
-  assert.match(main, /import \{[^}]*\bupdateTaskErrorCode\b[^}]*\bupdateTaskRefusalDetail\b[^}]*\} from '\.\/recovery-task-protection\.ts';/u)
+  assert.match(main, /import \{[^}]*\bupdateTaskErrorCode\b[^}]*\bupdateTaskRefusalDetail\b[^}]*\} from '\.\/recovery-task-protection\.ts';?$/um)
   assert.equal(main.indexOf('function updateTaskErrorCode('), -1)
   assert.equal(main.indexOf('function updateTaskRefusalDetail('), -1)
   const refusalDialogAt = main.indexOf('async function showUpdateTasksMessage(')
@@ -760,32 +752,32 @@ test('G-01 update install task protection: authorizeInstall hook, update-pending
   assert.match(refusalDialog, /buttons: \[copy\.aboutOk\]/)
   assert.match(main, /canStartLocal: \(\) => quitTaskProtection\.canStartLocal\(\(\) => assembly\.localSpawnGates\.canStartLocal\(\)\)/)
   // before-quit: update pending no longer bypasses task protection (even with quitConfirmation off).
-  const beforeQuit = balancedBlock(main, main.indexOf("app.on('before-quit', async (event) => {"))
+  const beforeQuit = balancedBlock(main, main.indexOf("app.on('before-quit', async event => {"))
   assert.doesNotMatch(beforeQuit, /if \(!chamberSettings\.quitConfirmation \|\| \(quitFacts\?\.updateDownloadReady \?\? false\)\) \{/,
     'updateDownloadReady is not a direct exemption')
-  assert.match(beforeQuit, /const updatePending = quitFacts\?\.updateDownloadReady \?\? false;/)
-  assert.match(beforeQuit, /if \(!updatePending && !chamberSettings\.quitConfirmation\) \{\s*finalizeAllowQuit\(false\);\s*return;/)
-  assert.match(beforeQuit, /if \(updatePending && quitTaskProtection\.handoffClaimed && \(updateInstallAuthorized \|\| updateTasksPrepared \|\| updaterQuitArmed\)\) \{[\s\S]*?finalizeAllowQuit\(false\);\s*return;\s*\}/,
+  assert.match(beforeQuit, /const updatePending = quitFacts\?\.updateDownloadReady \?\? false;?$/m)
+  assert.match(beforeQuit, /if \(!updatePending && !chamberSettings\.quitConfirmation\) \{\s*finalizeAllowQuit\(false\);?\s*return;?$/m)
+  assert.match(beforeQuit, /if \(\s*updatePending &&\s+quitTaskProtection\.handoffClaimed &&\s+\(updateInstallAuthorized \|\| updateTasksPrepared \|\| updaterQuitArmed\),?\s*\) \{[\s\S]*?finalizeAllowQuit\(false\);?\s*return;?\s*\}/,
     'authorized/prepared/armed explicit restart or a completed quit-leg prepare skips re-inspection')
   // P2: final allow paths resample update state and re-enter protection once on a late download.
-  assert.match(beforeQuit, /const finalizeAllowQuit = \(reenter: boolean\): QuitFinalizationDecision => \{\s*const decision = finalizeQuitUpdateRace\(lateUpdateProtectionRetry, \{\s*currentUpdateDownloadReady: \(\) => hostAssembly\?\.quitFacts\(\)\.updateDownloadReady \?\? false,\s*currentUpdateInstallReady: \(\) => quitTaskProtection\.handoffClaimed && \(updateInstallAuthorized \|\| updateTasksPrepared\),/,
+  assert.match(beforeQuit, /const finalizeAllowQuit = \(reenter: boolean\): QuitFinalizationDecision => \{\s*const decision = finalizeQuitUpdateRace\(lateUpdateProtectionRetry,\s*\{\s*currentUpdateDownloadReady: \(\) => hostAssembly\?\.quitFacts\(\)\.updateDownloadReady \?\? false,\s*currentUpdateInstallReady: \(\) =>\s+quitTaskProtection\.handoffClaimed && \(updateInstallAuthorized \|\| updateTasksPrepared\),/,
     'quit finalization must resample both updateDownloadReady and install-prepared state')
-  assert.match(beforeQuit, /retryProtection: \(\) => \{[\s\S]*?event\.preventDefault\(\);[\s\S]*?lateUpdateProtectionRetry = true;[\s\S]*?confirmingQuit = false;[\s\S]*?app\.quit\(\);[\s\S]*?\}/,
+  assert.match(beforeQuit, /retryProtection: \(\) => \{[\s\S]*?event\.preventDefault\(\);?[\s\S]*?lateUpdateProtectionRetry = true;?[\s\S]*?confirmingQuit = false;?[\s\S]*?app\.quit\(\);?[\s\S]*?\}/,
     'a late download enters before-quit protection once (reset confirmingQuit + app.quit re-entry)')
-  assert.match(beforeQuit, /block: \(\) => \{[\s\S]*?event\.preventDefault\(\);[\s\S]*?lateUpdateProtectionRetry = false;[\s\S]*?confirmingQuit = false;[\s\S]*?if \(!quitRequested\) showMainWindow\(\);[\s\S]*?void showUpdateTaskRefusal\(new Error\('update-tasks-changed'\), copy\);/,
+  assert.match(beforeQuit, /block: \(\) => \{[\s\S]*?event\.preventDefault\(\);?[\s\S]*?lateUpdateProtectionRetry = false;?[\s\S]*?confirmingQuit = false;?[\s\S]*?if \(!quitRequested\) showMainWindow\(\);?[\s\S]*?void showUpdateTaskRefusal\(new Error\('update-tasks-changed'\), copy\);?$/m,
     'a repeated late race refuses without looping, keeps the window and shows the update refusal')
-  assert.match(beforeQuit, /if \(reasons\.length === 0\) \{[\s\S]*?confirmingQuit = false;\s*finalizeAllowQuit\(true\);/, 'no-reasons allow path resamples before quitting')
-  assert.match(beforeQuit, /if \(response === 0\) \{\s*finalizeAllowQuit\(true\);/, 'quit confirmation success path resamples before quitting')
-  assert.match(beforeQuit, /await quitTaskProtection\.prepare\(token\);\s*quitTaskProtection\.claimHandoff\(token\);[\s\S]*?updateTasksPrepared = true;[\s\S]*?confirmingQuit = false;[\s\S]*?finalizeAllowQuit\(true\);/, 'updatePending branch resamples/finalizes after prepare')
-  assert.match(beforeQuit, /if \(confirmingQuit \|\| updateInstallAuthorizeInFlight\) \{\s*pendingSignalQuit = true;\s*event\.preventDefault\(\);\s*return;\s*\}/,
+  assert.match(beforeQuit, /if \(reasons\.length === 0\) \{[\s\S]*?confirmingQuit = false;?\s*finalizeAllowQuit\(true\);?$/m, 'no-reasons allow path resamples before quitting')
+  assert.match(beforeQuit, /if \(response === 0\) \{\s*finalizeAllowQuit\(true\);?$/m, 'quit confirmation success path resamples before quitting')
+  assert.match(beforeQuit, /await quitTaskProtection\.prepare\(token\);?\s*quitTaskProtection\.claimHandoff\(token\);?[\s\S]*?updateTasksPrepared = true;?[\s\S]*?confirmingQuit = false;?[\s\S]*?finalizeAllowQuit\(true\);?$/m, 'updatePending branch resamples/finalizes after prepare')
+  assert.match(beforeQuit, /if \(confirmingQuit \|\| updateInstallAuthorizeInFlight\) \{\s*pendingSignalQuit = true;?\s*event\.preventDefault\(\);?\s*return;?\s*\}/,
     'quit confirmation and install authorization stay single-flight and record paused quit requests')
   assert.match(beforeQuit, /activity = await quitTaskProtection\.inspect\('quit', updatePending\)/,
     'update-pending quit requests an install token (scheduled reminders included)')
-  assert.match(beforeQuit, /if \(updatePending\) \{[\s\S]*?console\.warn\('\[dsh-chamber\] 更新待装，退出任务事实不可得：', describeUnknownError\(error\)\);\s*await showUpdateTaskRefusal\(error, copy\);[\s\S]*?confirmingQuit = false;\s*lateUpdateProtectionRetry = false;\s*if \(!quitRequested\) showMainWindow\(\);\s*return;/,
+  assert.match(beforeQuit, /if \(updatePending\) \{[\s\S]*?console\.warn\('\[dsh-chamber\] 更新待装，退出任务事实不可得：', describeUnknownError\(error\)\);?\s*await showUpdateTaskRefusal\(error, copy\);?[\s\S]*?confirmingQuit = false;?\s*lateUpdateProtectionRetry = false;?\s*if \(!quitRequested\) showMainWindow\(\);?\s*return;?$/m,
     'unavailable task facts block the install-on-quit leg (no silent allow)')
-  assert.match(beforeQuit, /if \(activity\.activeTasks \|\| activity\.scheduledTasks\) \{\s*const confirmed = await confirmUpdateTasks\(copy\);[\s\S]*?if \(!confirmed\) \{\s*if \(activity\.installToken !== undefined\) quitTaskProtection\.cancel\(activity\.installToken\);\s*confirmingQuit = false;\s*lateUpdateProtectionRetry = false;\s*if \(!quitRequested\) showMainWindow\(\);[\s\S]*?if \(resumeSignalQuit\(\)\) return;\s*return;\s*\}/,
+  assert.match(beforeQuit, /if \(activity\.activeTasks \|\| activity\.scheduledTasks\) \{\s*const confirmed = await confirmUpdateTasks\(copy\);?[\s\S]*?if \(!confirmed\) \{\s*if \(activity\.installToken !== undefined\) quitTaskProtection\.cancel\(activity\.installToken\);?\s*confirmingQuit = false;?\s*lateUpdateProtectionRetry = false;?\s*if \(!quitRequested\) showMainWindow\(\);?[\s\S]*?if \(resumeSignalQuit\(\)\) return;?\s*return;?\s*\}/,
     'update-pending quit confirms along with scheduled reminders; cancel keeps the window and replays a paused quit')
-  assert.match(beforeQuit, /quitTaskProtection\.cancel\(token\);[\s\S]*?const code = updateTaskErrorCode\(error\);[\s\S]*?await showUpdateTaskRefusal\(error, copy\);/,
+  assert.match(beforeQuit, /quitTaskProtection\.cancel\(token\);?[\s\S]*?const code = updateTaskErrorCode\(error\);?[\s\S]*?await showUpdateTaskRefusal\(error, copy\);?$/m,
     'prepare failure refuses the quit and keeps the window')
   // Non-update quit leg still keeps the unavailable wait/force and quit-confirmation flows.
   assert.match(beforeQuit, /copy\.quitWaitButton, copy\.quitForceButton/)
@@ -795,7 +787,7 @@ test('G-01 update install task protection: authorizeInstall hook, update-pending
   const forceAt = beforeQuit.indexOf('if (response === 1) {')
   assert.ok(forceAt > 0, 'Force branch must exist')
   const forceBranch = balancedBlock(beforeQuit, forceAt)
-  assert.match(forceBranch, /finalizeAllowQuit\(true\);/, 'Force routes through finalizeAllowQuit(true)')
+  assert.match(forceBranch, /finalizeAllowQuit\(true\);?$/m, 'Force routes through finalizeAllowQuit(true)')
   assert.doesNotMatch(forceBranch, /quitConfirmed\s*=\s*true/, 'Force must not set quitConfirmed directly')
   assert.doesNotMatch(forceBranch, /app\.quit\(\)/, 'Force must not call app.quit directly before the late-update resample')
   assert.ok(forceAt > beforeQuit.indexOf('const finalizeAllowQuit ='), 'finalizeAllowQuit is defined before the Force branch')
@@ -805,45 +797,45 @@ test('G-01 update install task protection: authorizeInstall hook, update-pending
 test('G-03/G-04/G-08/G-05: reveal receipt whitelist, main-page downloads, renderer-gone clear, Help menu', () => {
   // G-03 reveal handler: trusted sender + non-empty absolute string + receipt whitelist + existence;
   // reveal never reads file contents; success resolves undefined via shell.showItemInFolder.
-  const revealAt = main.indexOf('ipcMain.handle(DESKTOP_FILE_CHANNELS.fileReveal, trustedIpc((target: unknown) => {')
+  const revealAt = transfers.search(/DESKTOP_FILE_CHANNELS\.fileReveal,\s*trustedIpc\(\(target: unknown\) => \{/)
   assert.notEqual(revealAt, -1, 'fileReveal handler is gone')
-  const reveal = balancedBlock(main, revealAt)
-  assert.match(reveal, /typeof target !== 'string' \|\| target\.length === 0 \|\| !path\.isAbsolute\(target\)[\s\S]*?throw new Error\('Invalid reveal path'\);/,
+  const reveal = balancedBlock(transfers, revealAt)
+  assert.match(reveal, /typeof target !== 'string' \|\| target\.length === 0 \|\| !path\.isAbsolute\(target\)[\s\S]*?throw new Error\('Invalid reveal path'\);?$/m,
     'reveal requires a non-empty absolute string path')
-  assert.match(reveal, /if \(!savedFileReceipts\.has\(target\) && !savedFileReceipts\.has\(resolved\)\) \{\s*throw new Error\('File is not available'\);\s*\}/,
+  assert.match(reveal, /if \(!savedFileReceipts\.has\(target\) && !savedFileReceipts\.has\(resolved\)\) \{\s*throw new Error\('File is not available'\);?\s*\}/,
     'reveal only accepts paths from this document receipt whitelist')
-  assert.match(reveal, /if \(!existsSync\(resolved\)\) \{[\s\S]*?throw new Error\('File is not available'\);\s*\}/,
+  assert.match(reveal, /if \(!existsSync\(resolved\)\) \{[\s\S]*?throw new Error\('File is not available'\);?\s*\}/,
     'reveal verifies the path still exists')
-  assert.match(reveal, /shell\.showItemInFolder\(resolved\);/, 'reveal only shows the saved file in its folder')
+  assert.match(reveal, /shell\.showItemInFolder\(resolved\);?$/m, 'reveal only shows the saved file in its folder')
   assert.doesNotMatch(reveal, /readFileSync|readFile\(|createReadStream/, 'reveal never reads file contents')
   assert.doesNotMatch(reveal, /openPath|openExternal/, 'reveal never opens/executes the file')
-  const saveAt = main.indexOf('function handleFileSaveDownload(')
-  const save = balancedBlock(main, saveAt)
-  assert.match(save, /savedFileReceipts\.add\(savedPath\);\s*savedFileReceipts\.add\(path\.resolve\(savedPath\)\);|savedFileReceipts\.add\(savedPath\);/,
+  const saveAt = transfers.indexOf('function handleFileSaveDownload(')
+  const save = balancedBlock(transfers, saveAt)
+  assert.match(save, /savedFileReceipts\.add\(savedPath\);?\s*savedFileReceipts\.add\(path\.resolve\(savedPath\)\);?$/m,
     'completed saves record the reveal receipt')
-  const navAt = main.indexOf("win.webContents.on('did-start-navigation', (navigation) => {")
+  const navAt = main.indexOf("win.webContents.on('did-start-navigation', navigation => {")
   const nav = balancedBlock(main, navAt)
-  assert.match(nav, /savedFileReceipts\.clear\(\);/, 'navigation clears the document saved-file receipts')
+  assert.match(nav, /fileTransfers\.retireDocument\(\);?$/m, 'navigation clears the document saved-file receipts')
   const goneAt = main.indexOf("win.webContents.on('render-process-gone', (_event, details) => {")
   assert.notEqual(goneAt, -1, 'render-process-gone handler is gone')
   const gone = balancedBlock(main, goneAt)
-  assert.match(gone, /if \(mainWindow === win\) \{\s*savedFileReceipts\.clear\(\);\s*invalidateSessionTodoDocument\(\);\s*\}/,
+  assert.match(gone, /if \(mainWindow === win\) \{\s*fileTransfers\.retireDocument\(\);?\s*invalidateSessionTodoDocument\(\);?\s*\}/,
     'G-08/F22 renderer-gone clears document-scoped sessionTodo snapshot + receipts and invalidates the document generation')
-  assert.match(gone, /savedFileReceipts\.clear\(\);[\s\S]*?stopFrameProbe\(\);/, 'renderer-gone cleanup runs before recovery')
+  assert.match(gone, /fileTransfers\.retireDocument\(\);?[\s\S]*?stopFrameProbe\(\);?$/m, 'renderer-gone cleanup runs before recovery')
   // G-04 helper + gate behavior were locked in the file-actions test above; ensure helper precedes gate use.
-  assert.ok(main.indexOf('function isAllowedMainPageDownloadUrl(') < main.indexOf('isAllowedMainPageDownloadUrl(item.getURL())'),
+  assert.ok(transfers.indexOf('function isAllowedMainPageDownloadUrl(') < transfers.indexOf('isAllowedMainPageDownloadUrl(item.getURL())'),
     'main-page scheme predicate is defined before use')
   // G-05 Help submenu → project homepage through the existing external-open budget/allowlist.
-  assert.match(main, /const HELP_PAGE_URL = 'https:\/\/github\.com\/panzeyu2013\/dsh-chamber';/,
+  assert.match(main, /const HELP_PAGE_URL = 'https:\/\/github\.com\/panzeyu2013\/dsh-chamber';?$/m,
     'Help page URL matches Swift AppDelegate.helpPageURL')
   const appItemsAt = main.indexOf('const applicationMenuItems = (): MenuItemConstructorOptions[] => {')
   const appItems = balancedBlock(main, appItemsAt)
   assert.match(appItems, /label: copy\.menuHelp,\s*submenu: \[/, 'Application menu has a Help submenu')
-  assert.match(appItems, /formatShellCopy\(copy\.menuAppHelp, APP_DISPLAY_NAME\),\s*click: \(\) => \{ openExternally\(HELP_PAGE_URL\); \}/,
+  assert.match(appItems, /formatShellCopy\(copy\.menuAppHelp, APP_DISPLAY_NAME\),\s*click: \(\) => \{\s*openExternally\(HELP_PAGE_URL\);?\s*\}/,
     'Help item opens the project homepage via openExternally (budget/allowlist kept)')
-  assert.match(appItems, /label: copy\.menuShowLatestReport,\s*click: \(\) => \{ showLatestRecoveryReport\(\); \}/,
+  assert.match(appItems, /label: copy\.menuShowLatestReport,\s*click: \(\) => \{\s*showLatestRecoveryReport\(\);?\s*\}/,
     'Help adds locate-latest-diagnostic-report (Swift addRecoveryItems parity)')
-  assert.match(appItems, /label: copy\.menuOpenLogsFolder,\s*click: \(\) => \{ openRecoveryLogsFolder\(\); \}/,
+  assert.match(appItems, /label: copy\.menuOpenLogsFolder,\s*click: \(\) => \{\s*openRecoveryLogsFolder\(\);?\s*\}/,
     'Help adds open logs folder (controlled userData/logs path)')
   assert.match(appItems, /role: 'toggleDevTools', label: copy\.menuToggleDevTools/, 'Application menu follows upstream devtools entry')
   assert.match(appItems, /role: 'toggleDevTools', label: copy\.menuToggleDevTools[\s\S]*?label: copy\.menuHelp,/, 'Help stays after devtools separator')
@@ -855,56 +847,56 @@ test('task-102: SIGTERM/SIGINT use the full quit chain; child-frame did-start-lo
   const signal = balancedBlock(main, signalAt)
   assert.doesNotMatch(signal, /quitConfirmed\s*=\s*true/, 'SIGTERM/SIGINT must not pre-confirm quit and bypass before-quit protection')
   assert.doesNotMatch(signal, /quitRequested\s*=\s*true/, 'SIGTERM/SIGINT must not pre-set quitRequested')
-  assert.match(signal, /const pending = recoveryOperation;\s*if \(pending !== null\) \{[\s\S]*?void pending\.finally\(\(\) => \{ app\.quit\(\); \}\);\s*return;\s*\}\s*app\.quit\(\);/,
+  assert.match(signal, /const pending = recoveryOperation;?\s*if \(pending !== null\) \{[\s\S]*?void pending\.finally\(\(\) => \{\s*app\.quit\(\);?\s*\}\);?\s*return;?\s*\}\s*app\.quit\(\);?$/m,
     'pending local-plugin recovery still settles before normal app.quit()')
   const startLoading = [...main.matchAll(/win\.webContents\.on\('did-start-loading', \(\) => \{/g)]
   assert.equal(startLoading.length, 2, 'both did-start-loading listeners (renderer recovery + lifecycle) must be audited')
   for (const match of startLoading) {
     const handler = balancedBlock(main, match.index!)
-    assert.match(handler, /if \(!win\.webContents\.isLoadingMainFrame\(\)\) return;/,
+    assert.match(handler, /if \(!win\.webContents\.isLoadingMainFrame\(\)\) return;?$/m,
       'child-frame loads must not clear loadedOnce/probe state or reset the renderer lifecycle')
   }
 })
 
 test('task-124: paused signal/ordinary quit replays full chain; fatal report phase/origin and no planned operation append', () => {
-  const beforeQuit = balancedBlock(main, main.indexOf("app.on('before-quit', async (event) => {"))
+  const beforeQuit = balancedBlock(main, main.indexOf("app.on('before-quit', async event => {"))
   const authorizeAt = main.indexOf('async function authorizeUpdateInstall(): Promise<InstallAuthorizationResult> {')
   const authorize = balancedBlock(main, authorizeAt)
   const signalAt = main.indexOf("for (const signal of ['SIGTERM', 'SIGINT'] as const) {")
   const signal = balancedBlock(main, signalAt)
 
-  assert.match(main, /let pendingSignalQuit = false;/,
+  assert.match(main, /let pendingSignalQuit = false;?$/m,
     'one paused quit request slot covers signals and ordinary app.quit')
-  assert.match(signal, /if \(confirmingQuit \|\| updateInstallAuthorizeInFlight\) pendingSignalQuit = true;/,
+  assert.match(signal, /if \(confirmingQuit \|\| updateInstallAuthorizeInFlight\) pendingSignalQuit = true;?$/m,
     'signal arriving during confirmation/authorization is recorded')
-  assert.match(signal, /pendingSignalQuit = true;[\s\S]*?void pending\.finally\(\(\) => \{ app\.quit\(\); \}\);/,
+  assert.match(signal, /pendingSignalQuit = true;?[\s\S]*?void pending\.finally\(\(\) => \{\s*app\.quit\(\);?\s*\}\);?$/m,
     'signal during recovery is recorded and replayed after recovery settles')
-  assert.match(beforeQuit, /if \(confirmingQuit \|\| updateInstallAuthorizeInFlight\) \{\s*pendingSignalQuit = true;\s*event\.preventDefault\(\);\s*return;\s*\}/,
+  assert.match(beforeQuit, /if \(confirmingQuit \|\| updateInstallAuthorizeInFlight\) \{\s*pendingSignalQuit = true;?\s*event\.preventDefault\(\);?\s*return;?\s*\}/,
     'single-flight guard records ordinary app.quit and signal requests instead of swallowing them')
-  assert.match(beforeQuit, /pendingSignalQuit = false;\s*const copy = currentShellCopy\(\);/,
+  assert.match(beforeQuit, /pendingSignalQuit = false;?\s*const copy = currentShellCopy\(\);?$/m,
     'a fresh before-quit entry consumes the paused flag before re-deciding')
-  assert.match(beforeQuit, /const resumeSignalQuit = \(\): boolean => \{\s*if \(!pendingSignalQuit\) return false;\s*confirmingQuit = false;\s*lateUpdateProtectionRetry = false;\s*pendingSignalQuit = false;\s*app\.quit\(\);\s*return true;\s*\};/,
+  assert.match(beforeQuit, /const resumeSignalQuit = \(\): boolean => \{\s*if \(!pendingSignalQuit\) return false;?\s*confirmingQuit = false;?\s*lateUpdateProtectionRetry = false;?\s*pendingSignalQuit = false;?\s*app\.quit\(\);?\s*return true;?\s*\};?$/m,
     'resumeSignalQuit resets single-flight and replays full before-quit without quitConfirmed')
   const resumeFnAt = beforeQuit.indexOf('const resumeSignalQuit = ')
   const resumeFn = balancedBlock(beforeQuit, resumeFnAt)
   assert.doesNotMatch(resumeFn, /quitConfirmed\s*=|quitRequested\s*=/, 'signal replay must not bypass before-quit protection')
-  assert.match(beforeQuit, /confirmingQuit = false;\s*lateUpdateProtectionRetry = false;\s*pendingSignalQuit = false;\s*quitRequested = true;\s*quitConfirmed = true;\s*app\.quit\(\);/,
+  assert.match(beforeQuit, /confirmingQuit = false;?\s*lateUpdateProtectionRetry = false;?\s*pendingSignalQuit = false;?\s*quitRequested = true;?\s*quitConfirmed = true;?\s*app\.quit\(\);?$/m,
     'system-session-end/explicit-confirm superseded path still allows quit')
-  assert.match(beforeQuit, /if \(!quitRequested\) showMainWindow\(\);[\s\S]*?if \(resumeSignalQuit\(\)\) return;/,
+  assert.match(beforeQuit, /if \(!quitRequested\) showMainWindow\(\);?[\s\S]*?if \(resumeSignalQuit\(\)\) return;?$/m,
     'confirmation cancel/failure replays a paused signal/ordinary quit')
-  assert.match(beforeQuit, /await showVisibleMessageBox\(\{[\s\S]*?confirmingQuit = false;\s*if \(response === 0\) \{[\s\S]*?finalizeAllowQuit\(true\);\s*return;\s*\}[\s\S]*?if \(!quitRequested\) showMainWindow\(\);[\s\S]*?if \(resumeSignalQuit\(\)\) return;/,
+  assert.match(beforeQuit, /await showVisibleMessageBox\(\{[\s\S]*?confirmingQuit = false;?\s*if \(response === 0\) \{[\s\S]*?finalizeAllowQuit\(true\);?\s*return;?\s*\}[\s\S]*?if \(!quitRequested\) showMainWindow\(\);?[\s\S]*?if \(resumeSignalQuit\(\)\) return;?$/m,
     'quit-confirmation cancel specifically replays the paused quit through the full chain')
-  assert.match(beforeQuit, /block: \(\) => \{[\s\S]*?event\.preventDefault\(\);\s*lateUpdateProtectionRetry = false;\s*confirmingQuit = false;\s*if \(!quitRequested\) showMainWindow\(\);\s*if \(resumeSignalQuit\(\)\) return;\s*void showUpdateTaskRefusal\(new Error\('update-tasks-changed'\), copy\);/,
+  assert.match(beforeQuit, /block: \(\) => \{[\s\S]*?event\.preventDefault\(\);?\s*lateUpdateProtectionRetry = false;?\s*confirmingQuit = false;?\s*if \(!quitRequested\) showMainWindow\(\);?\s*if \(resumeSignalQuit\(\)\) return;?\s*void showUpdateTaskRefusal\(new Error\('update-tasks-changed'\), copy\);?$/m,
     'late-update block replays a paused quit through the full chain')
-  assert.match(beforeQuit, /if \(recoveryOperation !== null\) \{\s*pendingSignalQuit = true;\s*event\.preventDefault\(\);\s*return;\s*\}/,
+  assert.match(beforeQuit, /if \(recoveryOperation !== null\) \{\s*pendingSignalQuit = true;?\s*event\.preventDefault\(\);?\s*return;?\s*\}/,
     'ordinary app.quit during recovery is recorded as a paused request')
   const recoveryStart = main.indexOf('function startRecoveryOperation(')
   const recoveryFn = main.slice(recoveryStart, main.indexOf('/** 禁用插件恢复入口', recoveryStart))
-  assert.match(recoveryFn, /if \(outcome\.status === 'finished' \|\| quitRequested \|\| quitConfirmed\) \{\s*pendingSignalQuit = false;\s*recoverySignalQuitPending = false;\s*return;\s*\}/,
+  assert.match(recoveryFn, /if \(outcome\.status === 'finished' \|\| quitRequested \|\| quitConfirmed\) \{\s*pendingSignalQuit = false;?\s*recoverySignalQuitPending = false;?\s*return;?\s*\}/,
     'recovery relaunch/exit consumes pending without replay')
-  assert.match(recoveryFn, /presentFatalRecoveryDialog\([\s\S]*?if \(pendingSignalQuit && !recoverySignalQuitPending\) \{\s*pendingSignalQuit = false;\s*app\.quit\(\);\s*\}/,
+  assert.match(recoveryFn, /presentFatalRecoveryDialog\([\s\S]*?if \(pendingSignalQuit && !recoverySignalQuitPending\) \{\s*pendingSignalQuit = false;?\s*app\.quit\(\);?\s*\}/,
     'recovery cancel/failure replays an ordinary quit through full app.quit')
-  assert.match(signal, /pendingSignalQuit = true;\s*recoverySignalQuitPending = true;\s*console\.log\([^\n]*等待本地插件恢复操作结算后退出[^\n]*\);\s*void pending\.finally\(\(\) => \{ app\.quit\(\); \}\);/,
+  assert.match(signal, /pendingSignalQuit = true;?\s*recoverySignalQuitPending = true;?\s*console\.log\([^\n]*等待本地插件恢复操作结算后退出[^\n]*\);?\s*void pending\.finally\(\(\) => \{\s*app\.quit\(\);?\s*\}\);?$/m,
     'signal recovery path keeps its finally replay and marks itself to avoid double replay')
   const updaterSource = code(join(DESKTOP, 'updater.ts'))
   const armAt = updaterSource.indexOf('function armAuthorizedRestart(): RestartAndInstallResult {')
@@ -915,44 +907,44 @@ test('task-124: paused signal/ordinary quit replays full chain; fatal report pha
     'updater arm failures invoke the host abort callback before the synchronous state regression')
   assert.match(arm.slice(notArmed), /if \(state\.restartFailureText === carryBeforeCall\) \{\s*setState\(\{ phase: 'downloaded'/, 'not-armed regression follows abort synchronously')
   assert.match(arm.slice(throwAbort), /setState\(\{ phase: 'downloaded', restartFailureText: sanitizeErrorText\(message\) \}\)/, 'throw regression follows abort synchronously')
-  assert.ok((beforeQuit.match(/if \(resumeSignalQuit\(\)\) return;/g) ?? []).length >= 4,
+  assert.ok((beforeQuit.match(/if \(resumeSignalQuit\(\)\) return;?$/gm) ?? []).length >= 4,
     'inspect refusal / confirmation cancel / prepare failure cancel paths all replay paused quits')
 
-  assert.match(authorize, /let resumeConcurrentQuit = false;\s*let authorizationSucceeded = false;/)
-  assert.match(authorize, /const signalAbort = \(token\?: string\): boolean => \{\s*if \(!pendingSignalQuit\) return false;\s*if \(token !== undefined\) quitTaskProtection\.cancel\(token\);\s*resumeConcurrentQuit = true;\s*return true;\s*\};/,
+  assert.match(authorize, /let resumeConcurrentQuit = false;?\s*let authorizationSucceeded = false;?$/m)
+  assert.match(authorize, /const signalAbort = \(token\?: string\): boolean => \{\s*if \(!pendingSignalQuit\) return false;?\s*if \(token !== undefined\) quitTaskProtection\.cancel\(token\);?\s*resumeConcurrentQuit = true;?\s*return true;?\s*\};?$/m,
     'authorization failure paths report a paused quit for finally replay')
   assert.ok((authorize.match(/if \(signalAbort\(/g) ?? []).length >= 5,
     'inspect/refusal/prepare failure paths recognize paused quit requests')
-  assert.match(authorize, /const confirmed = await confirmUpdateTasks\(copy\);\s*if \(concurrentQuit\(\)\) \{/,
+  assert.match(authorize, /const confirmed = await confirmUpdateTasks\(copy\);?\s*if \(concurrentQuit\(\)\) \{/,
     'authorization continues after a successful task confirmation (no double protection)')
-  assert.match(authorize, /if \(!confirmed\) \{[\s\S]*?if \(pendingSignalQuit\) resumeConcurrentQuit = true;\s*return \{ ok: false, error: 'update-tasks-cancelled' \};/,
+  assert.match(authorize, /if \(!confirmed\) \{[\s\S]*?if \(pendingSignalQuit\) resumeConcurrentQuit = true;?\s*return \{ ok: false, error: 'update-tasks-cancelled' \};?$/m,
     'authorization cancellation replays a paused quit after finally')
-  assert.match(authorize, /try \{\s*inspection = await quitTaskProtection\.inspect\('inspect', true\);\s*\} catch \(error\) \{\s*if \(signalAbort\(\)\) \{/,
+  assert.match(authorize, /try \{\s*inspection = await quitTaskProtection\.inspect\('inspect', true\);?\s*\} catch \(error\) \{\s*if \(signalAbort\(\)\) \{/,
     'authorization inspect failure recognizes a paused quit')
-  assert.match(authorize, /try \{\s*await quitTaskProtection\.prepare\(token\);\s*quitTaskProtection\.claimHandoff\(token\);\s*\} catch \(error\) \{\s*quitTaskProtection\.cancel\(token\);\s*if \(signalAbort\(\)\) \{/,
+  assert.match(authorize, /try \{\s*await quitTaskProtection\.prepare\(token\);?\s*quitTaskProtection\.claimHandoff\(token\);?\s*\} catch \(error\) \{\s*quitTaskProtection\.cancel\(token\);?\s*if \(signalAbort\(\)\) \{/,
     'authorization prepare failure recognizes a paused quit')
-  assert.match(authorize, /authorizationSucceeded = true;\s*updateInstallAuthorized = true;\s*updateTasksPrepared = true;/,
+  assert.match(authorize, /authorizationSucceeded = true;?\s*updateInstallAuthorized = true;?\s*updateTasksPrepared = true;?$/m,
     'successful authorization hands off to quitAndInstall rather than replaying protection')
-  assert.match(authorize, /const signalRetry = resumeConcurrentQuit \|\| \(pendingSignalQuit && !authorizationSucceeded\);\s*if \(signalRetry\) pendingSignalQuit = false;[\s\S]*?if \(resumeConcurrentQuit\) app\.quit\(\);\s*if \(!resumeConcurrentQuit && signalRetry\) app\.quit\(\);/,
+  assert.match(authorize, /const signalRetry = resumeConcurrentQuit \|\| \(pendingSignalQuit && !authorizationSucceeded\);?\s*if \(signalRetry\) pendingSignalQuit = false;?[\s\S]*?if \(resumeConcurrentQuit\) app\.quit\(\);?\s*if \(!resumeConcurrentQuit && signalRetry\) app\.quit\(\);?$/m,
     'finally replays cancel/failure through full app.quit but retains a paused quit on authorization success')
-  assert.match(authorize, /abort: \(\) => \{\s*updateInstallAuthorized = false;\s*updateTasksPrepared = false;\s*quitTaskProtection\.cancel\(token\);\s*if \(pendingSignalQuit\) \{\s*queueMicrotask\(\(\) => \{\s*if \(!pendingSignalQuit\) return;\s*pendingSignalQuit = false;\s*if \(quitConfirmed \|\| systemSessionEnding\) return;\s*app\.quit\(\);\s*\}\);\s*\}\s*\},/,
+  assert.match(authorize, /abort: \(\) => \{\s*updateInstallAuthorized = false;?\s*updateTasksPrepared = false;?\s*quitTaskProtection\.cancel\(token\);?\s*if \(pendingSignalQuit\) \{\s*queueMicrotask\(\(\) => \{\s*if \(!pendingSignalQuit\) return;?\s*pendingSignalQuit = false;?\s*if \(quitConfirmed \|\| systemSessionEnding\) return;?\s*app\.quit\(\);?\s*\}\);?\s*\}\s*\},/,
     'arming failure abort replays a paused quit on a microtask after updater state settles')
   const failurePath = authorize.slice(authorize.indexOf('if (confirmingQuit || recoveryOperation !== null)'), authorize.indexOf('return {\n      ok: true'))
-  assert.match(failurePath, /authorizationSucceeded = true;/, 'success flag is set only at the handoff point')
-  assert.doesNotMatch(failurePath, /pendingSignalQuit = false;/, 'success does not clear the paused quit before quitAndInstall is confirmed')
+  assert.match(failurePath, /authorizationSucceeded = true;?$/m, 'success flag is set only at the handoff point')
+  assert.doesNotMatch(failurePath, /pendingSignalQuit = false;?/, 'success does not clear the paused quit before quitAndInstall is confirmed')
   assert.doesNotMatch(authorize, /quitConfirmed\s*=\s*true/, 'authorization replay never pre-confirms quit')
 
   const exemptStart = main.indexOf('updateQuitExempt:')
   const exempt = balancedBlock(main, exemptStart)
-  assert.match(exempt, /if \(state\.installBlockedReason !== null\) return false;/,
+  assert.match(exempt, /if \(state\.installBlockedReason !== null\) return false;?$/m,
     'updateQuitExempt keeps the installBlockedReason guard')
-  assert.match(exempt, /if \(state\.phase === 'downloaded'\) return true;[\s\S]*?return state\.phase === 'installing'\s*&& \(updateInstallAuthorized \|\| updateTasksPrepared \|\| updaterQuitArmed\);/,
+  assert.match(exempt, /if \(state\.phase === 'downloaded'\) return true;?[\s\S]*?return state\.phase === 'installing'\s*&& \(updateInstallAuthorized \|\| updateTasksPrepared \|\| updaterQuitArmed\);?$/m,
     'updateQuitExempt exempts downloaded or authorized/prepared/armed installing phases')
-  assert.match(beforeQuit, /if \(updatePending && quitTaskProtection\.handoffClaimed && \(updateInstallAuthorized \|\| updateTasksPrepared \|\| updaterQuitArmed\)\) \{[\s\S]*?finalizeAllowQuit\(false\);\s*return;\s*\}/,
+  assert.match(beforeQuit, /if \(\s*updatePending &&\s+quitTaskProtection\.handoffClaimed &&\s+\(updateInstallAuthorized \|\| updateTasksPrepared \|\| updaterQuitArmed\),?\s*\) \{[\s\S]*?finalizeAllowQuit\(false\);?\s*return;?\s*\}/,
     'explicit restart/armed quit skips re-running protection or confirmation')
 
-  assert.match(main, /let backendReady = false;/)
-  assert.match(main, /await controlPlane\.start\(\);\s*backendReady = true;\s*logStartupMark\('control-plane-started'\);/,
+  assert.match(main, /let backendReady = false;?$/m)
+  assert.match(main, /await controlPlane\.start\(\);?\s*backendReady = true;?\s*logStartupMark\('control-plane-started'\);?$/m,
     'backendReady flips only after the shared control plane starts')
   const fatalAt = main.indexOf('function fatalMainError(')
   const fatal = balancedBlock(main, fatalAt)
@@ -970,27 +962,27 @@ test('task-124: paused signal/ordinary quit replays full chain; fatal report pha
 })
 
 test('task-136: recovery-in-flight ordinary quit replay, arming-failure abort replay, late-update block replay', () => {
-  const beforeQuit = balancedBlock(main, main.indexOf("app.on('before-quit', async (event) => {"))
+  const beforeQuit = balancedBlock(main, main.indexOf("app.on('before-quit', async event => {"))
   const authorizeAt = main.indexOf('async function authorizeUpdateInstall(): Promise<InstallAuthorizationResult> {')
   const authorize = balancedBlock(main, authorizeAt)
   const signal = balancedBlock(main, main.indexOf("for (const signal of ['SIGTERM', 'SIGINT'] as const) {"))
   const recoveryStart = main.indexOf('function startRecoveryOperation(')
   const recoveryFn = main.slice(recoveryStart, main.indexOf('/** 禁用插件恢复入口', recoveryStart))
 
-  assert.match(beforeQuit, /if \(recoveryOperation !== null\) \{\s*pendingSignalQuit = true;\s*event\.preventDefault\(\);\s*return;\s*\}/,
+  assert.match(beforeQuit, /if \(recoveryOperation !== null\) \{\s*pendingSignalQuit = true;?\s*event\.preventDefault\(\);?\s*return;?\s*\}/,
     'P2-1: ordinary app.quit during recovery is recorded as pending')
-  assert.match(recoveryFn, /if \(outcome\.status === 'finished' \|\| quitRequested \|\| quitConfirmed\) \{\s*pendingSignalQuit = false;\s*recoverySignalQuitPending = false;\s*return;\s*\}/,
+  assert.match(recoveryFn, /if \(outcome\.status === 'finished' \|\| quitRequested \|\| quitConfirmed\) \{\s*pendingSignalQuit = false;?\s*recoverySignalQuitPending = false;?\s*return;?\s*\}/,
     'P2-1: relaunch/exit recovery clears pending without replay')
-  assert.match(recoveryFn, /presentFatalRecoveryDialog\([\s\S]*?if \(pendingSignalQuit && !recoverySignalQuitPending\) \{\s*pendingSignalQuit = false;\s*app\.quit\(\);\s*\}/,
+  assert.match(recoveryFn, /presentFatalRecoveryDialog\([\s\S]*?if \(pendingSignalQuit && !recoverySignalQuitPending\) \{\s*pendingSignalQuit = false;?\s*app\.quit\(\);?\s*\}/,
     'P2-1: cancel/failure recovery replays an ordinary quit; signal keeps its finally hook')
-  assert.match(signal, /pendingSignalQuit = true;\s*recoverySignalQuitPending = true;[\s\S]*?void pending\.finally\(\(\) => \{ app\.quit\(\); \}\);/,
+  assert.match(signal, /pendingSignalQuit = true;?\s*recoverySignalQuitPending = true;?[\s\S]*?void pending\.finally\(\(\) => \{\s*app\.quit\(\);?\s*\}\);?$/m,
     'P2-1: signal during recovery marks its own dedupe flag')
 
-  assert.match(authorize, /const signalRetry = resumeConcurrentQuit \|\| \(pendingSignalQuit && !authorizationSucceeded\);\s*if \(signalRetry\) pendingSignalQuit = false;/,
+  assert.match(authorize, /const signalRetry = resumeConcurrentQuit \|\| \(pendingSignalQuit && !authorizationSucceeded\);?\s*if \(signalRetry\) pendingSignalQuit = false;?$/m,
     'P3-1: authorization success retains pending until quitAndInstall/quitConfirmed consumes it')
-  assert.match(authorize, /abort: \(\) => \{[\s\S]*?if \(pendingSignalQuit\) \{\s*queueMicrotask\(\(\) => \{\s*if \(!pendingSignalQuit\) return;\s*pendingSignalQuit = false;\s*if \(quitConfirmed \|\| systemSessionEnding\) return;\s*app\.quit\(\);\s*\}\);\s*\}\s*\},/,
+  assert.match(authorize, /abort: \(\) => \{[\s\S]*?if \(pendingSignalQuit\) \{\s*queueMicrotask\(\(\) => \{\s*if \(!pendingSignalQuit\) return;?\s*pendingSignalQuit = false;?\s*if \(quitConfirmed \|\| systemSessionEnding\) return;?\s*app\.quit\(\);?\s*\}\);?\s*\}\s*\},/,
     'P3-1: arming failure abort replays a paused quit after updater state settles')
-  assert.match(beforeQuit, /block: \(\) => \{[\s\S]*?if \(!quitRequested\) showMainWindow\(\);\s*if \(resumeSignalQuit\(\)\) return;\s*void showUpdateTaskRefusal\(new Error\('update-tasks-changed'\), copy\);/,
+  assert.match(beforeQuit, /block: \(\) => \{[\s\S]*?if \(!quitRequested\) showMainWindow\(\);?\s*if \(resumeSignalQuit\(\)\) return;?\s*void showUpdateTaskRefusal\(new Error\('update-tasks-changed'\), copy\);?$/m,
     'P3-2: late-update block replays a paused quit through the full chain')
 })
 
@@ -1071,15 +1063,15 @@ test('F15 shell.log: rotation, 0600/0700 permissions, pending buffer and silent 
 })
 
 test('F15/F19/F23: process-start marks, bounded health preflight and injectable quit/deep-link decisions', () => {
-  assert.match(main, /function logStartupMark\(stage: string\): void \{\s*const elapsedMs = Math\.round\(process\.uptime\(\) \* 1000\);\s*console\.log\(`\[dsh-chamber\] startup \$\{stage\}: \$\{elapsedMs\}ms`\);\s*shellLog\.append\(`\[perf\] boot \$\{stage\} \+\$\{elapsedMs\}ms`\);\s*\}/,
+  assert.match(main, /function logStartupMark\(stage: string\): void \{\s*const elapsedMs = Math\.round\(process\.uptime\(\) \* 1000\);?\s*console\.log\(`\[dsh-chamber\] startup \$\{stage\}: \$\{elapsedMs\}ms`\);?\s*shellLog\.append\(`\[perf\] boot \$\{stage\} \+\$\{elapsedMs\}ms`\);?\s*\}/,
     'F19: marks measure from process start (module load included) and mirror to shell.log')
   for (const stage of ['controlPlaneReady', 'first-frame', 'pageReady']) {
     assert.ok(main.includes(`logStartupMark('${stage}')`), 'missing fine-grained startup mark ' + stage)
   }
-  assert.match(main, /shellLog\.configure\(runtimeBaseDir\);/)
+  assert.match(main, /shellLog\.configure\(runtimeBaseDir\);?$/m)
   assert.match(main, /shellLog\.append\(`\[shell\] 收到退出信号：\$\{signal\}`\)/)
   assert.match(main, /shellLog\.append\('\[shell\] 退出清理链开始'\)/)
-  assert.match(main, /updater\.subscribe\(\(state\) => \{[\s\S]*?shellLog\.append\(`\[shell\] 更新状态：\$\{summary\}`\);/)
+  assert.match(main, /updater\.subscribe\(state => \{[\s\S]*?shellLog\.append\(`\[shell\] 更新状态：\$\{summary\}`\);?$/m)
 
   const shellLogSource = read(join(DESKTOP, 'shell-log.ts'))
   assert.match(shellLogSource, /const CONTROL_PLANE_HEALTH_TIMEOUT_MS = 1_500/)
@@ -1089,8 +1081,8 @@ test('F15/F19/F23: process-start marks, bounded health preflight and injectable 
   assert.ok(probeAt > 0, 'F15 bounded /health preflight must run')
   assert.ok(probeAt < main.indexOf('const created = createMainWindow(rendererOrigin, true)'),
     '/health preflight precedes window creation/load')
-  const healthBlock = main.slice(probeAt, main.indexOf('assembly.ctx.hostFacts.controlPlaneUrl = rendererOrigin;', probeAt))
-  assert.match(healthBlock, /if \(!healthProbe\.ok\) \{[\s\S]*?reportFatalStartupFailure\([\s\S]*?'control-plane-start-failure',\s*'startup',\s*\);[\s\S]*?return;\s*\}/,
+  const healthBlock = main.slice(probeAt, main.indexOf('assembly.ctx.hostFacts.controlPlaneUrl = rendererOrigin', probeAt))
+  assert.match(healthBlock, /if \(!healthProbe\.ok\) \{[\s\S]*?reportFatalStartupFailure\([\s\S]*?'control-plane-start-failure',\s*'startup',\s*\);?[\s\S]*?return;?\s*\}/,
     'probe failure surfaces through the existing startup recovery dialog with context')
   assert.match(healthBlock, /logStartupMark\('controlPlaneReady'\)/)
 
@@ -1235,38 +1227,38 @@ test('F15 /health probe behavior: retries, non-2xx, timeout rejection and invali
 })
 
 test('F17: fileDragPrepare borrows only local-source Host resources; start revalidates; release/dispose forget without deleting Host files', () => {
-  assert.match(main, /import \{ cancellable, isValidFileDragRequestId, parseFileDragRequest, resolveLocalHostDragBorrow, verifyBorrowedDragFile \} from '\.\.\/file-drag\.ts';/)
-  assert.match(main, /import type \{ BorrowedDragResource \} from '\.\.\/file-drag\.ts';/)
-  assert.match(main, /const borrowedDragFiles = new Map<string, BorrowedDragResource>\(\);/)
+  assert.match(transfers, /import \{\s*cancellable,\s*isValidFileDragRequestId,\s*parseFileDragRequest,\s*resolveLocalHostDragBorrow,\s*verifyBorrowedDragFile,?\s*\} from '\.\.\/file-drag\.ts';?$/m)
+  assert.match(transfers, /import type \{ BorrowedDragResource, LocalFileDragHost \} from '\.\.\/file-drag\.ts';?$/m)
+  assert.match(transfers, /const borrowedDragFiles = new Map<string, BorrowedDragResource>\(\);?$/m)
   const fileDragSource = code(join(DESKTOP, 'file-drag.ts'))
   assert.match(fileDragSource, /export async function resolveLocalHostDragBorrow\([\s\S]*?if \(source\.sourceId === undefined \|\| source\.sourceId !== LOCAL_FILE_DRAG_RESOURCE_SOURCE_ID\) return undefined[\s\S]*?if \(localHost === null \|\| localHost === undefined\) return undefined[\s\S]*?requestLocalHostFileDragResource\(\s*localHost,\s*\{ address, sourceId \},/, 'pure helper enforces parsed.sourceId=local gate and local-only adapter')
   assert.match(fileDragSource, /export function verifyBorrowedDragFile\([\s\S]*?stat: \(path: string\) => Stats = lstatSync,[\s\S]*?!sameDragFileVersion\(borrowed\.version, current\)[\s\S]*?onInvalid\(\)[\s\S]*?return false/, 'pure start identity helper revalidates with lstat and invokes cleanup')
 
-  const prepareAt = main.indexOf('ipcMain.handle(DESKTOP_FILE_CHANNELS.fileDragPrepare')
+  const prepareAt = transfers.indexOf('DESKTOP_FILE_CHANNELS.fileDragPrepare')
   assert.notEqual(prepareAt, -1, 'fileDragPrepare handler is gone')
-  const prepare = main.slice(prepareAt, main.indexOf('ipcMain.handle(DESKTOP_FILE_CHANNELS.fileDragCancel', prepareAt))
-  assert.match(prepare, /if \(parsed\.kind === 'bytes'\) \{[\s\S]*?const handle = await files\.prepare\(parsed\.bytes, parsed\);/, 'bytes preparation path unchanged')
+  const prepare = transfers.slice(prepareAt, transfers.indexOf('DESKTOP_FILE_CHANNELS.fileDragCancel', prepareAt))
+  assert.match(prepare, /if \(parsed\.kind === 'bytes'\) \{[\s\S]*?const handle = await files\.prepare\(parsed\.bytes, parsed\);?$/m, 'bytes preparation path unchanged')
   assert.doesNotMatch(prepare, /sourceId: 'local'|LOCAL_FILE_DRAG_RESOURCE_SOURCE_ID/, 'main does not hardcode or duplicate the sourceId gate')
-  assert.match(prepare, /borrowed = await resolveLocalHostDragBorrow\(parsed, controlPlane\?\.localHostIpc \?\? null, controller\.signal\);/, 'resource branch passes parsed request + local Host IPC to pure orchestration')
-  assert.match(prepare, /if \(borrowed === undefined\) return undefined;/, 'Host/verification failure falls back to bytes')
-  assert.match(prepare, /borrowedHandle = files\.borrow\(borrowed\.resource\.path\);\s*\}\s*catch \{\s*return undefined;\s*\}\s*borrowedDragFiles\.set\(borrowedHandle, borrowed\);\s*return finishPrepared\(borrowedHandle\);/, 'borrow + borrowed map + shared icon finishing')
-  assert.match(prepare, /borrowedDragFiles\.delete\(handle\);/, 'prepare cancellation/failure forgets the borrowed mapping')
+  assert.match(prepare, /borrowed = await resolveLocalHostDragBorrow\(parsed, getLocalHost\(\), controller\.signal\);?$/m, 'resource branch passes parsed request + local Host IPC to pure orchestration')
+  assert.match(prepare, /if \(borrowed === undefined\) return undefined;?$/m, 'Host/verification failure falls back to bytes')
+  assert.match(prepare, /borrowedHandle = files\.borrow\(borrowed\.resource\.path\);?\s*\}\s*catch \{\s*return undefined;?\s*\}\s*borrowedDragFiles\.set\(borrowedHandle, borrowed\);?\s*return finishPrepared\(borrowedHandle\);?$/m, 'borrow + borrowed map + shared icon finishing')
+  assert.match(prepare, /borrowedDragFiles\.delete\(handle\);?$/m, 'prepare cancellation/failure forgets the borrowed mapping')
   assert.match(prepare, /if \(controller\.signal\.aborted\) throw controller\.signal\.reason/, 'cancellation propagates abort reason (adapter sends Host cancel)')
 
-  const startAt = main.indexOf('ipcMain.handle(DESKTOP_FILE_CHANNELS.fileDragStart')
-  const start = main.slice(startAt, main.indexOf('ipcMain.handle(DESKTOP_FILE_CHANNELS.fileDragRelease', startAt))
-  assert.match(start, /const borrowed = borrowedDragFiles\.get\(handle\);/, 'start re-reads the borrowed mapping')
-  assert.match(start, /if \(borrowed !== undefined && !verifyBorrowedDragFile\(borrowed, \(\) => \{\s*fileDragIcons\.delete\(handle\);\s*borrowedDragFiles\.delete\(handle\);\s*void files\.release\(handle\)\.catch\(\(\) => undefined\);\s*\}\)\) return false;/, 'changed/expired borrowed files refuse and clean icon/mapping/handle through the pure helper')
-  assert.match(start, /win\.webContents\.startDrag\(\{ file, icon \}\);\s*files\.take\(handle\);\s*fileDragIcons\.delete\(handle\);\s*borrowedDragFiles\.delete\(handle\);\s*return true;/, 'startDrag success clears icon/borrowed mapping')
-  assert.match(start, /catch \(error\) \{[\s\S]*?fileDragIcons\.delete\(handle\);\s*borrowedDragFiles\.delete\(handle\);\s*void files\.release\(handle\)\.catch\(\(\) => undefined\);\s*return false;/, 'startDrag failure cleans icon/borrowed mapping/handle')
+  const startAt = transfers.indexOf('DESKTOP_FILE_CHANNELS.fileDragStart')
+  const start = transfers.slice(startAt, transfers.indexOf('DESKTOP_FILE_CHANNELS.fileDragRelease', startAt))
+  assert.match(start, /const borrowed = borrowedDragFiles\.get\(handle\);?$/m, 'start re-reads the borrowed mapping')
+  assert.match(start, /if \(\s*borrowed !== undefined &&\s*!verifyBorrowedDragFile\(borrowed, \(\) => \{\s*fileDragIcons\.delete\(handle\);?\s*borrowedDragFiles\.delete\(handle\);?\s*void files\.release\(handle\)\.catch\(\(\) => undefined\);?\s*\}\)\s*\)\s*return false;?$/m, 'changed/expired borrowed files refuse and clean icon/mapping/handle through the pure helper')
+  assert.match(start, /win\.webContents\.startDrag\(\{ file, icon \}\);?\s*files\.take\(handle\);?\s*fileDragIcons\.delete\(handle\);?\s*borrowedDragFiles\.delete\(handle\);?\s*return true;?$/m, 'startDrag success clears icon/borrowed mapping')
+  assert.match(start, /catch \(error\) \{[\s\S]*?fileDragIcons\.delete\(handle\);?\s*borrowedDragFiles\.delete\(handle\);?\s*void files\.release\(handle\)\.catch\(\(\) => undefined\);?\s*return false;?$/m, 'startDrag failure cleans icon/borrowed mapping/handle')
 
-  const releaseAt = main.indexOf('ipcMain.handle(DESKTOP_FILE_CHANNELS.fileDragRelease')
-  const release = main.slice(releaseAt, main.indexOf('ipcMain.handle(DESKTOP_FILE_CHANNELS.fileReveal', releaseAt))
-  assert.match(release, /if \(typeof handle === 'string'\) \{\s*fileDragIcons\.delete\(handle\);\s*borrowedDragFiles\.delete\(handle\);\s*\}/, 'release forgets borrowed mapping')
+  const releaseAt = transfers.indexOf('DESKTOP_FILE_CHANNELS.fileDragRelease')
+  const release = transfers.slice(releaseAt, transfers.indexOf('DESKTOP_FILE_CHANNELS.fileReveal', releaseAt))
+  assert.match(release, /if \(typeof handle === 'string'\) \{\s*fileDragIcons\.delete\(handle\);?\s*borrowedDragFiles\.delete\(handle\);?\s*\}/, 'release forgets borrowed mapping')
 
-  const disposeAt = main.indexOf('async function disposeFileTransfers')
+  const disposeAt = transfers.indexOf('async function disposeFileTransfers')
   assert.notEqual(disposeAt, -1, 'disposeFileTransfers is gone')
-  const dispose = main.slice(disposeAt, main.indexOf('function isAllowedMainPageDownloadUrl(', disposeAt))
-  assert.match(dispose, /fileDragIcons\.clear\(\);\s*borrowedDragFiles\.clear\(\);\s*const files = fileDragFiles;/, 'quit dispose clears borrowed mapping before DragFiles.dispose')
+  const dispose = balancedBlock(transfers, disposeAt)
+  assert.match(dispose, /fileDragIcons\.clear\(\);?\s*borrowedDragFiles\.clear\(\);?\s*const files = fileDragFiles;?$/m, 'quit dispose clears borrowed mapping before DragFiles.dispose')
   assert.doesNotMatch(dispose, /rm\(|rmSync\(|unlink\(/, 'cleanup never deletes borrowed Host files')
 })

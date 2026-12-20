@@ -12,32 +12,32 @@ const forks = new Set(['dsh-api-gateway', 'dsh-client-connection', 'dsh-client-w
 const directories = 'dsh-api-session-controller/client/directories'
 
 /** Chamber plugin entries and renderer leaves bundled straight from workspace source. */
-export const CHAMBER_SOURCE_ALIASES = Object.freeze(Object.fromEntries([
-  ...['sidebar', 'git', 'open-in', 'browser', 'layout', 'settings-connections', 'settings-bridge'].flatMap(plugin => {
-    const name = `dsh-chamber-client-ui-${plugin}`
-    const source = join(repo, 'packages', name, 'src')
-    return [
-      ['@dsh-chamber/' + name, join(source, 'index.ts')],
-      ['@dsh-chamber/' + name + '/client', join(source, 'client/index.ts')],
-    ]
-  }),
-  ['@dsh-chamber/dsh-chamber-client-ui-settings-connections/section',
-    join(repo, 'packages/dsh-chamber-client-ui-settings-connections/src/client/ConnectionsSection.tsx')],
-  ['@dsh-chamber/dsh-chamber-client-ui-layout/vendor-wiring',
-    join(repo, 'packages/dsh-chamber-client-ui-layout/src/client/vendor-wiring.ts')],
-  ['@dsh-chamber/renderer/composer-control-layout',
-    join(repo, 'packages/renderer/src/composer-control-layout.ts')],
-  ['@dsh-chamber/renderer/settled-markdown',
-    join(repo, 'packages/renderer/src/settled-markdown.tsx')],
-  ['@dsh-chamber/renderer/overlay-dwell',
-    join(repo, 'packages/renderer/src/overlay-dwell.ts')],
-  ['@dsh-chamber/renderer/frame-coalescer',
-    join(repo, 'packages/renderer/src/frame-coalescer.ts')],
-  ['@dsh-chamber/renderer/transcript-window',
-    join(repo, 'packages/renderer/src/transcript-window.ts')],
-  ['@dsh-chamber/renderer/transcript-find',
-    join(repo, 'packages/renderer/src/transcript-find.tsx')],
-]))
+export const CHAMBER_SOURCE_ALIASES = Object.freeze(
+  Object.fromEntries([
+    ...['sidebar', 'git', 'open-in', 'browser', 'layout', 'settings-connections', 'settings-bridge'].flatMap(plugin => {
+      const name = `dsh-chamber-client-ui-${plugin}`
+      const source = join(repo, 'packages', name, 'src')
+      return [
+        ['@dsh-chamber/' + name, join(source, 'index.ts')],
+        ['@dsh-chamber/' + name + '/client', join(source, 'client/index.ts')],
+      ]
+    }),
+    [
+      '@dsh-chamber/dsh-chamber-client-ui-settings-connections/section',
+      join(repo, 'packages/dsh-chamber-client-ui-settings-connections/src/client/ConnectionsSection.tsx'),
+    ],
+    [
+      '@dsh-chamber/dsh-chamber-client-ui-layout/vendor-wiring',
+      join(repo, 'packages/dsh-chamber-client-ui-layout/src/client/vendor-wiring.ts'),
+    ],
+    ['@dsh-chamber/renderer/composer-control-layout', join(repo, 'packages/renderer/src/composer-control-layout.ts')],
+    ['@dsh-chamber/renderer/settled-markdown', join(repo, 'packages/renderer/src/settled-markdown.tsx')],
+    ['@dsh-chamber/renderer/overlay-dwell', join(repo, 'packages/renderer/src/overlay-dwell.ts')],
+    ['@dsh-chamber/renderer/frame-coalescer', join(repo, 'packages/renderer/src/frame-coalescer.ts')],
+    ['@dsh-chamber/renderer/transcript-window', join(repo, 'packages/renderer/src/transcript-window.ts')],
+    ['@dsh-chamber/renderer/transcript-find', join(repo, 'packages/renderer/src/transcript-find.tsx')],
+  ]),
+)
 
 function sourceCandidates(name, subpath, remoteArtifact, source = join(vendor, name, 'src')) {
   if (forks.has(name)) {
@@ -51,9 +51,13 @@ function sourceCandidates(name, subpath, remoteArtifact, source = join(vendor, n
   if (subpath.startsWith('src/')) return [join(source, subpath.slice(4))]
   // The vendor export map points at a lib file that is absent in a source checkout.
   const special = `${name}/${subpath}` === directories ? [join(source, 'client/sessions/directories.ts')] : []
-  return [...special,
-    join(source, subpath, 'index.ts'), join(source, subpath + '.ts'),
-    join(source, subpath, 'index.tsx'), join(source, subpath + '.tsx'), join(source, subpath),
+  return [
+    ...special,
+    join(source, subpath, 'index.ts'),
+    join(source, subpath + '.ts'),
+    join(source, subpath, 'index.tsx'),
+    join(source, subpath + '.tsx'),
+    join(source, subpath),
   ]
 }
 
@@ -61,7 +65,9 @@ export function resolveVendorSource(specifier) {
   if (typeof specifier !== 'string' || !specifier.startsWith(scope)) return undefined
   const [name, ...parts] = specifier.slice(scope.length).split('/')
   if (!name) return undefined
-  const file = sourceCandidates(name, parts.join('/'), REMOTE_CLIENT_ARTIFACTS.runtime).find(candidate => existsSync(candidate))
+  const file = sourceCandidates(name, parts.join('/'), REMOTE_CLIENT_ARTIFACTS.runtime).find(candidate =>
+    existsSync(candidate),
+  )
   return file === undefined ? undefined : realpathSync(file)
 }
 

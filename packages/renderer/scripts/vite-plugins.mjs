@@ -67,8 +67,13 @@ export function createNpmFallback({
       if (typeof specifier !== 'string') return undefined
       // Virtual modules are owned by their producers; never re-resolve them.
       if (specifier.startsWith('\0') || specifier.startsWith('virtual:')) return undefined
-      if (specifier.startsWith('.') || specifier.startsWith('node:')
-        || specifier.startsWith('@deepseek-ai/') || isAbsoluteSpecifier(specifier)) return undefined
+      if (
+        specifier.startsWith('.') ||
+        specifier.startsWith('node:') ||
+        specifier.startsWith('@deepseek-ai/') ||
+        isAbsoluteSpecifier(specifier)
+      )
+        return undefined
       if (specifier === 'simple-icons') return normalizeModuleId(resolveSimpleIconsEsmEntry(requireFromRenderer))
       try {
         return normalizeModuleId(requireFromRenderer.resolve(specifier))

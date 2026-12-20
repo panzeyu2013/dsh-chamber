@@ -336,7 +336,7 @@ final class CrossLanguageLockstepTests: XCTestCase {
     /// 而是启动次序契约：若改回「先 pre-spawn 再 ready」，全新 profile 的
     /// runtime 探针/安装会把 ready 帧推迟数秒到数分钟，Swift 壳的呈现门（S-42）
     /// 整段停在无窗状态，且页面与 spawn 不再重叠。Windows Electron 同序
-    /// （main.ts controlPlane.start → 建窗 → runStartupTail，:1521-1523 注释自证）；
+    /// （main.ts controlPlane.start → 建窗 → runStartupTail）。
     /// 本锁步针对 Windows Electron main.ts；macOS 仅 Swift 壳。
     func testSidecarReadyPrecedesRuntimeStartupTailLikeWindowsElectron() throws {
         let entry = try source("packages/desktop/sidecar-entry.ts")
@@ -360,18 +360,20 @@ final class CrossLanguageLockstepTests: XCTestCase {
             ready.lowerBound, spawn.lowerBound,
             "pre-spawn 不得先于 ready 帧（会把 ready 推迟到 runtime 事务之后）")
 
-        let mainText = try source("packages/desktop/electron/main.ts")
-        guard let mStart = mainText.range(of: "await controlPlane.start();"),
-            let mWindow = mainText.range(of: "const created = createMainWindow(rendererOrigin, true);"),
-            let mTail = mainText.range(of: "void assembly.runStartupTail();")
+        let statements = try source("packages/desktop/electron/main.ts")
+            .split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: " \t;")) }
+        guard let mStart = statements.firstIndex(of: "await controlPlane.start()"),
+            let mWindow = statements.firstIndex(of: "const created = createMainWindow(rendererOrigin, true)"),
+            let mTail = statements.firstIndex(of: "void assembly.runStartupTail()")
         else {
             return XCTFail("main.ts 必须保留 controlPlane.start → createMainWindow → runStartupTail 三锚点")
         }
         XCTAssertLessThan(
-            mStart.lowerBound, mWindow.lowerBound,
+            mStart, mWindow,
             "Windows Electron：窗口创建必须晚于控制面 start（白窗防护）")
         XCTAssertLessThan(
-            mWindow.lowerBound, mTail.lowerBound,
+            mWindow, mTail,
             "Windows Electron：runtime 启动尾部必须晚于窗口创建（spawn 与页面加载重叠）")
     }
 

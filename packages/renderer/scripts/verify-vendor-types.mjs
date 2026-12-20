@@ -26,9 +26,9 @@ function message({ code, text, messageChain }) {
 
 async function compilerPaths(api, configPath, remoteDir) {
   const { paths, pathsBasePath } = (await api.parseConfigFile(configPath)).options
-  const inherited = Object.fromEntries(Object.entries(paths).map(([name, targets]) =>
-    [name, targets.map(target => resolve(pathsBasePath, target))],
-  ))
+  const inherited = Object.fromEntries(
+    Object.entries(paths).map(([name, targets]) => [name, targets.map(target => resolve(pathsBasePath, target))]),
+  )
 
   return {
     ...vendorTypePaths(inherited, remoteDir),
@@ -49,9 +49,9 @@ export async function collectVendorDiagnostics(snapshot, configPath, files) {
   if (omitted.length > 0) throw new Error('TypeScript omitted: ' + omitted.join(', '))
 
   const configuration = errors([
-    ...await program.getConfigFileParsingDiagnostics(),
-    ...await program.getGlobalDiagnostics(),
-    ...await program.getProgramDiagnostics(),
+    ...(await program.getConfigFileParsingDiagnostics()),
+    ...(await program.getGlobalDiagnostics()),
+    ...(await program.getProgramDiagnostics()),
   ])
   if (configuration.length > 0) throw new Error(configuration.map(message).join('\n'))
 
@@ -61,8 +61,8 @@ export async function collectVendorDiagnostics(snapshot, configPath, files) {
   // Windows paths (`\node_modules\`) as well as POSIX ones (`/node_modules/`).
   const checkedSources = new Set([...checked].filter(file => !file.split(/[\\/]/u).includes('node_modules')))
   const diagnostics = errors([
-    ...await program.getSyntacticDiagnostics(),
-    ...await program.getSemanticDiagnostics(),
+    ...(await program.getSyntacticDiagnostics()),
+    ...(await program.getSemanticDiagnostics()),
   ]).filter(item => checkedSources.has(item.fileName))
   return { sourceCount: checkedSources.size, diagnostics }
 }
@@ -88,7 +88,12 @@ async function main() {
   const project = {
     extends: join(checkout, 'tsconfig.base.client.json'),
     compilerOptions: {
-      composite: false, incremental: false, declaration: false, declarationMap: false, noEmit: true, sourceMap: false,
+      composite: false,
+      incremental: false,
+      declaration: false,
+      declarationMap: false,
+      noEmit: true,
+      sourceMap: false,
     },
     files: [
       // The page and composite entries used by index.html and vite.config.mjs.
@@ -140,10 +145,12 @@ async function main() {
     }
     const open = { openProjects: [configPath] }
     const baselineCheck = check('baseline', baselineCompiler, open)
-    const transformedCheck = parallel ? check('transformed', patchedCompiler, open) : baselineCheck.then(() => {
-      apply = true
-      return check('transformed', patchedCompiler, { fileChanges: { changed: files } })
-    })
+    const transformedCheck = parallel
+      ? check('transformed', patchedCompiler, open)
+      : baselineCheck.then(() => {
+          apply = true
+          return check('transformed', patchedCompiler, { fileChanges: { changed: files } })
+        })
     // Both compilers must finish before the shared declaration tree is removed.
     const [before, after] = await Promise.allSettled([baselineCheck, transformedCheck])
     if (before.status === 'rejected') throw before.reason
@@ -168,9 +175,15 @@ async function main() {
       console.error(relative(checkout, item.fileName) + ' @ ' + item.pos + '\n  ' + message(item))
     }
     if (unexpected.length > 0) return false
-    console.log('vendor types: ' + files.length + ' transformed modules in '
-      + transformed.sourceCount + ' source files, '
-      + transformed.diagnostics.length + ' matched baseline diagnostics, no new errors')
+    console.log(
+      'vendor types: ' +
+        files.length +
+        ' transformed modules in ' +
+        transformed.sourceCount +
+        ' source files, ' +
+        transformed.diagnostics.length +
+        ' matched baseline diagnostics, no new errors',
+    )
     return true
   } catch (error) {
     checkFailed = true
@@ -198,7 +211,7 @@ async function cleanUpCompilers(compilers, work, checkFailed) {
 
 if (import.meta.main) {
   try {
-    if (!await main()) process.exitCode = 1
+    if (!(await main())) process.exitCode = 1
   } catch (error) {
     console.error('vendor types: ' + error.message)
     process.exitCode = 1

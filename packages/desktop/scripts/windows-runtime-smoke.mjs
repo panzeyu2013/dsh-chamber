@@ -17,24 +17,26 @@ import { isCliEntry } from '../../../scripts/lib/cli.mjs'
 
 /** Distribution -> import module for the locked primary-runtime set. */
 export const DISTRIBUTION_IMPORT_MODULES = Object.freeze({
-  'numpy': 'numpy',
-  'pandas': 'pandas',
+  numpy: 'numpy',
+  pandas: 'pandas',
   'python-dateutil': 'dateutil',
-  'six': 'six',
-  'tzdata': 'tzdata',
+  six: 'six',
+  tzdata: 'tzdata',
   'python-docx': 'docx',
   'python-pptx': 'pptx',
-  'openpyxl': 'openpyxl',
-  'pillow': 'PIL',
-  'lxml': 'lxml',
-  'xlsxwriter': 'xlsxwriter',
-  'pypdf': 'pypdf',
+  openpyxl: 'openpyxl',
+  pillow: 'PIL',
+  lxml: 'lxml',
+  xlsxwriter: 'xlsxwriter',
+  pypdf: 'pypdf',
   'typing-extensions': 'typing_extensions',
   'et-xmlfile': 'et_xmlfile',
 })
 
 export function normalizeDistributionName(name) {
-  return String(name).toLowerCase().replace(/[-_.]+/gu, '-')
+  return String(name)
+    .toLowerCase()
+    .replace(/[-_.]+/gu, '-')
 }
 
 export function importModuleForDistribution(name) {
@@ -68,12 +70,19 @@ export function planWindowsRuntimeSmoke({ appDir }) {
   const manifestPath = join(runtimeDir, 'runtime.json')
   if (!existsSync(manifestPath)) throw new Error(`missing packaged primary-runtime manifest: ${manifestPath}`)
   const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
-  if (manifest?.platform !== 'win32') throw new Error(`primary-runtime platform must be win32, got ${JSON.stringify(manifest?.platform)}`)
-  if (manifest?.arch !== 'x64') throw new Error(`primary-runtime arch must be x64, got ${JSON.stringify(manifest?.arch)}`)
+  if (manifest?.platform !== 'win32')
+    throw new Error(`primary-runtime platform must be win32, got ${JSON.stringify(manifest?.platform)}`)
+  if (manifest?.arch !== 'x64')
+    throw new Error(`primary-runtime arch must be x64, got ${JSON.stringify(manifest?.arch)}`)
   const pythonExe = join(runtimeDir, 'dependencies', 'python', 'python.exe')
   if (!existsSync(pythonExe)) throw new Error(`missing packaged Windows Python interpreter: ${pythonExe}`)
   const pythonPackages = manifest.pythonPackages
-  if (pythonPackages === null || typeof pythonPackages !== 'object' || Array.isArray(pythonPackages) || Object.keys(pythonPackages).length === 0) {
+  if (
+    pythonPackages === null ||
+    typeof pythonPackages !== 'object' ||
+    Array.isArray(pythonPackages) ||
+    Object.keys(pythonPackages).length === 0
+  ) {
     throw new Error('primary-runtime runtime.json has no pythonPackages to import')
   }
   const packages = {}
@@ -105,7 +114,12 @@ export function planWindowsRuntimeSmoke({ appDir }) {
  * Execute the planned smoke commands. `spawn` is injectable for platform-neutral tests.
  * @returns {{ plan: ReturnType<typeof planWindowsRuntimeSmoke>, results: { name: string, status: number | null }[] }}
  */
-export function runWindowsRuntimeSmoke({ appDir, platform = process.platform, spawn = spawnSync, log = () => {} } = {}) {
+export function runWindowsRuntimeSmoke({
+  appDir,
+  platform = process.platform,
+  spawn = spawnSync,
+  log = () => {},
+} = {}) {
   if (platform !== 'win32') throw new Error('windows-runtime-smoke is Windows-only; pure plan tests run on any host')
   const plan = planWindowsRuntimeSmoke({ appDir })
   const results = []
@@ -131,7 +145,17 @@ function main() {
   }
   if (planOnly) {
     const plan = planWindowsRuntimeSmoke({ appDir })
-    console.log(JSON.stringify({ pythonExe: plan.pythonExe, packages: Object.keys(plan.packages), commands: plan.commands.map(step => step.name) }, null, 2))
+    console.log(
+      JSON.stringify(
+        {
+          pythonExe: plan.pythonExe,
+          packages: Object.keys(plan.packages),
+          commands: plan.commands.map(step => step.name),
+        },
+        null,
+        2,
+      ),
+    )
     return 0
   }
   runWindowsRuntimeSmoke({ appDir, platform: process.platform, log: line => console.log(line) })

@@ -35,7 +35,8 @@ const DEFAULT_ROOT = fileURLToPath(new URL('../../../', import.meta.url))
 export const DSH_RUNTIME_LOCKFILE_RELATIVE = 'packages/desktop/vendor/dsh/pnpm-lock.yaml'
 
 /** 精确 semver（与 bundle-dsh 的 EXACT_SEMVER 同一形状，那个常量用于 env 校验；不接受 range/latest/URL）。 */
-const EXACT_SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/u
+const EXACT_SEMVER =
+  /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/u
 
 /** 一行的前导空格数（YAML 缩进即层级）。 */
 function indentOf(line) {
@@ -86,7 +87,9 @@ function readLockfileImporterVersion(text, path) {
     if (line.trim() !== '' && indentOf(line) <= rootIndent) break
     rootBlock.push(line)
   }
-  const dependencyAt = rootBlock.findIndex(line => /^\s+(?:'@deepseek-ai\/dsh'|"@deepseek-ai\/dsh"|@deepseek-ai\/dsh):\s*$/u.test(line))
+  const dependencyAt = rootBlock.findIndex(line =>
+    /^\s+(?:'@deepseek-ai\/dsh'|"@deepseek-ai\/dsh"|@deepseek-ai\/dsh):\s*$/u.test(line),
+  )
   if (dependencyAt < 0) {
     throw new Error(`dsh client version: ${path} 的根 importer 没有 '@deepseek-ai/dsh' 依赖条目`)
   }
@@ -97,7 +100,7 @@ function readLockfileImporterVersion(text, path) {
     if (line.trim() !== '' && indentOf(line) <= dependencyIndent) break
     entry.push(line)
   }
-  const field = (name) => {
+  const field = name => {
     const matches = entry
       .map(line => new RegExp(`^\\s+${name}:\\s*(.*)$`, 'u').exec(line))
       .filter(match => match !== null)
@@ -107,14 +110,19 @@ function readLockfileImporterVersion(text, path) {
   const installed = field('version')
   // workspace/link/registry-range 之类的 specifier 不是精确版本：退回安装解析值
   // （peer 后缀 `(...)` 不是版本的一部分）。
-  const candidate = specifier !== undefined && EXACT_SEMVER.test(specifier)
-    ? specifier
-    : (installed === undefined ? undefined : installed.replace(/\(.*\)$/u, ''))
+  const candidate =
+    specifier !== undefined && EXACT_SEMVER.test(specifier)
+      ? specifier
+      : installed === undefined
+        ? undefined
+        : installed.replace(/\(.*\)$/u, '')
   if (candidate === undefined || candidate === '') {
     throw new Error(`dsh client version: ${path} 的 '@deepseek-ai/dsh' 条目缺 specifier/version`)
   }
   if (!EXACT_SEMVER.test(candidate)) {
-    throw new Error(`dsh client version: ${path} 的 '@deepseek-ai/dsh' 版本不是精确 semver（实际 ${JSON.stringify(candidate)}）`)
+    throw new Error(
+      `dsh client version: ${path} 的 '@deepseek-ai/dsh' 版本不是精确 semver（实际 ${JSON.stringify(candidate)}）`,
+    )
   }
   return candidate
 }
@@ -131,10 +139,9 @@ export function resolveDshClientVersion(root = DEFAULT_ROOT) {
   try {
     text = readFileSync(lockfilePath, 'utf8')
   } catch (error) {
-    throw new Error(
-      `dsh client version: 读不到已提交的随包 dsh 运行时锁文件 ${lockfilePath}（${String(error)}）`,
-      { cause: error },
-    )
+    throw new Error(`dsh client version: 读不到已提交的随包 dsh 运行时锁文件 ${lockfilePath}（${String(error)}）`, {
+      cause: error,
+    })
   }
   return readLockfileImporterVersion(text, lockfilePath)
 }

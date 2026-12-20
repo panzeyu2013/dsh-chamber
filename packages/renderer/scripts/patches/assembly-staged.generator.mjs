@@ -32,26 +32,29 @@ export function injectRegion(id) {
 
 /** The pinned upstream seam anchors, in the same positional order as the regions. */
 const ANCHORS = [
-  "    private readonly retained: ObservableSnapshot<boolean>,",
-  "      this.retainedConversation(owner),",
-  "class BoundConversation implements ConversationBinding {",
-  "    if (changed) this.snapshot.set(this.currentSnapshot())\n    this.openTurn.set(this.assembler.openTurn())",
-  "      activeTargets: this.assembler.activityTargets(),\n      inheritedHistoryFolded: this.inheritedHidden,\n    }",
-  "  private folded = false",
-  "    this.disposeFeed = this.feed.subscribe(() => {\n      if (this.following) this.accept(this.feed.getSnapshot())\n    })\n    this.foldWindow()",
-  "  private foldWindow(): void {",
-  "  private accept(window: SessionEventWindow): void {\n    if (!this.folded) {\n      this.foldWindow()",
-  "      this.replace(window)",
-  "    const window = this.cut(this.feed.getSnapshot())\n    this.folded = false\n    this.cancelFrame()\n    this.publishing(() => {\n      this.assembler.rebuildRegistry(window.entries, window.hasMore)\n      this.revision = window.revision\n      this.folded = true\n      return this.assembler.flush()\n    })\n  }",
-  "  private replace(window: SessionEventWindow): void {\n    const visible = this.cut(window)\n    this.revision = window.revision\n    this.publish(this.assembler.replaceWindow(visible.entries, visible.hasMore))\n  }",
-  "      this.disposeFeed()\n      this.disposeFeed = () => {}\n      this.folded = false",
-  "  dispose(): void {\n    this.following = false",
+  '    private readonly retained: ObservableSnapshot<boolean>,',
+  '      this.retainedConversation(owner),',
+  'class BoundConversation implements ConversationBinding {',
+  '    if (changed) this.snapshot.set(this.currentSnapshot())\n    this.openTurn.set(this.assembler.openTurn())',
+  '      activeTargets: this.assembler.activityTargets(),\n      inheritedHistoryFolded: this.inheritedHidden,\n    }',
+  '  private folded = false',
+  '    this.disposeFeed = this.feed.subscribe(() => {\n      if (this.following) this.accept(this.feed.getSnapshot())\n    })\n    this.foldWindow()',
+  '  private foldWindow(): void {',
+  '  private accept(window: SessionEventWindow): void {\n    if (!this.folded) {\n      this.foldWindow()',
+  '      this.replace(window)',
+  '    const window = this.cut(this.feed.getSnapshot())\n    this.folded = false\n    this.cancelFrame()\n    this.publishing(() => {\n      this.assembler.rebuildRegistry(window.entries, window.hasMore)\n      this.revision = window.revision\n      this.folded = true\n      return this.assembler.flush()\n    })\n  }',
+  '  private replace(window: SessionEventWindow): void {\n    const visible = this.cut(window)\n    this.revision = window.revision\n    this.publish(this.assembler.replaceWindow(visible.entries, visible.hasMore))\n  }',
+  '      this.disposeFeed()\n      this.disposeFeed = () => {}\n      this.folded = false',
+  '  dispose(): void {\n    this.following = false',
   "      case 'settle-assistant':\n        this.publish(this.assembler.settleAssistant(\n          window.change.attemptId,\n          window.change.entry,\n        ))\n        return",
   "      case 'prepend':\n        this.publish(this.assembler.prepend(window.change.entries, window.hasMore))\n        return",
 ]
 
-
-export const STAGED_HISTORY_EDITS = Object.freeze(ANCHORS.map((expect, index) => Object.freeze({
-  expect,
-  replace: injectRegion('edit-' + String(index)),
-})))
+export const STAGED_HISTORY_EDITS = Object.freeze(
+  ANCHORS.map((expect, index) =>
+    Object.freeze({
+      expect,
+      replace: injectRegion('edit-' + String(index)),
+    }),
+  ),
+)

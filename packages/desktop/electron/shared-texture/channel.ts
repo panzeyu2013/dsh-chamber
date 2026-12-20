@@ -32,8 +32,7 @@ export function parseSharedTextureHostRequest(value: unknown): SharedTextureHost
   if (value.op === 'capabilities') return { op: 'capabilities' }
   if (value.op === 'adapter-luid') {
     const timeoutMs = value.timeoutMs
-    if (typeof timeoutMs !== 'number' || !Number.isInteger(timeoutMs)
-      || timeoutMs < 1 || timeoutMs > MAX_TIMEOUT_MS) {
+    if (typeof timeoutMs !== 'number' || !Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > MAX_TIMEOUT_MS) {
       throw new Error('Invalid shared-texture host request')
     }
     return { op: 'adapter-luid', timeoutMs: Math.min(timeoutMs, CLAMPED_TIMEOUT_MS) }
@@ -75,8 +74,13 @@ export function createSharedTextureChannel(
       const link: SharedTextureHostLink = { pid: child.pid ?? 0 }
       const listener = (message: unknown): void => {
         if (!isRecord(message) || message.type !== SHARED_TEXTURE_MESSAGE) return
-        if (!('requestId' in message) || typeof message.requestId !== 'number' || !Number.isSafeInteger(message.requestId) || message.requestId < 1
-          || !('request' in message)) {
+        if (
+          !('requestId' in message) ||
+          typeof message.requestId !== 'number' ||
+          !Number.isSafeInteger(message.requestId) ||
+          message.requestId < 1 ||
+          !('request' in message)
+        ) {
           host.fail(new Error('dsh desktop host sent invalid shared-texture control'))
           child.kill('SIGTERM')
           return
@@ -90,13 +94,24 @@ export function createSharedTextureChannel(
             const value = await handle(parseSharedTextureHostRequest(request), link)
             reply = { type: SHARED_TEXTURE_MESSAGE, requestId, value }
           } catch (error) {
-            reply = { type: SHARED_TEXTURE_MESSAGE, requestId, error: error instanceof Error ? error.message : String(error) }
+            reply = {
+              type: SHARED_TEXTURE_MESSAGE,
+              requestId,
+              error: error instanceof Error ? error.message : String(error),
+            }
           }
-          if (child.connected) child.send(reply, (error) => { if (error !== null) host.fail(error) })
-        })().catch((error: unknown) => { host.fail(error instanceof Error ? error : new Error(String(error))) })
+          if (child.connected)
+            child.send(reply, error => {
+              if (error !== null) host.fail(error)
+            })
+        })().catch((error: unknown) => {
+          host.fail(error instanceof Error ? error : new Error(String(error)))
+        })
       }
       child.on('message', listener)
-      return () => { child.off('message', listener) }
+      return () => {
+        child.off('message', listener)
+      }
     },
   }
 }

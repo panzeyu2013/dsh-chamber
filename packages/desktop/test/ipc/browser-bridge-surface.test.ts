@@ -180,7 +180,7 @@ test('main.ts wires 6 browser invokes + 4 pushes exactly once through IPC_CHANNE
     'BROWSER_ACQUIRE', 'BROWSER_RELEASE', 'BROWSER_NAVIGATE',
     'BROWSER_COMMAND', 'BROWSER_FRAME', 'BROWSER_KEYMAP',
   ]) {
-    const handles = main.match(new RegExp(`ipcMain\\.handle\\(IPC_CHANNELS\\.${key}, trustedIpc\\(`, 'gu')) ?? []
+    const handles = main.match(new RegExp(`ipcMain\\.handle\\(\\s*IPC_CHANNELS\\.${key},\\s*trustedIpc\\(`, 'gu')) ?? []
     assert.equal(handles.length, 1, `${key} must have exactly one trusted handle`)
     assert.equal((main.match(new RegExp(`IPC_CHANNELS\\.${key}\\b`, 'gu')) ?? []).length, 1, `${key} referenced once`)
   }
@@ -189,7 +189,7 @@ test('main.ts wires 6 browser invokes + 4 pushes exactly once through IPC_CHANNE
     assert.equal(sends.length, 1, `${key} must have exactly one push sink`)
     assert.equal((main.match(new RegExp(`IPC_CHANNELS\\.${key}\\b`, 'gu')) ?? []).length, 1, `${key} referenced once`)
   }
-  assert.ok(main.includes("import { ElectronBrowserGuests } from './browser-guests.ts';"))
+  assert.ok(main.includes("import { ElectronBrowserGuests } from './browser-guests.ts'"))
   assert.match(main, /const guests = new ElectronBrowserGuests\(\{/u)
   assert.match(main, /browserGuests\?\.attachWindow\(win\)/u)
   assert.match(main, /guests\?\.dispose\(\)/u)
@@ -591,7 +591,7 @@ test('browser guest source retirement parses the existing roster push and main w
   assert.deepEqual(parseBrowserSourceRetirement({ retiredSources: 'bad', removedIds: ['x'] }), {
     hasRetiredSources: true, retiredSources: [], sourceIds: ['dsh-x', 'gateway-x'], reconcileSources: false,
   })
-  assert.match(main, /if \(channel === IPC_CHANNELS\['SSH_INSTANCES_CHANGED'\]\) browserGuests\?\.applySourceRetirement\(payload\);/)
+  assert.match(main, /if \(channel === IPC_CHANNELS\['SSH_INSTANCES_CHANGED'\]\) browserGuests\?\.applySourceRetirement\(payload\);?$/m)
   assert.match(browserGuests, /applySourceRetirement\(payload: unknown\): void/)
   assert.match(browserGuests, /if \(delta\.reconcileSources\) this\.sweepStaleSources\(\)/)
   assert.match(browserGuests, /if \(delta\.hasRetiredSources\) \{/)
@@ -655,7 +655,7 @@ test('browser guest navigation/reclaim, focus handoff and editing-key target are
   assert.match(browserGuests, /private returnFocusIfOwned\(controller: GuestController\): void/)
   assert.match(browserGuests, /window\.webContents\.focus\(\)/)
   assert.match(browserGuests, /focusedGuestContents\(\): WebContents \| null/)
-  assert.match(main, /const focusedGuest = browserGuests\?\.focusedGuestContents\(\) \?\? null;/)
+  assert.match(main, /const focusedGuest = browserGuests\?\.focusedGuestContents\(\) \?\? null;?$/m)
   assert.equal(main.includes('webContents.getFocusedWebContents()'), false,
     'editing-key injection must not target arbitrary focused webContents (DevTools)')
 })

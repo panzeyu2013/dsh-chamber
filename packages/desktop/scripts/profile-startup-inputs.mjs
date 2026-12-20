@@ -34,8 +34,13 @@ export function loadedProfile(rows, manifest) {
 }
 
 export function observeLayers(context, profile) {
-  if (!stockProfiles.has(profile?.patches) || context.name !== 'web' || profile.skippedBundles.length ||
-    !isDeepStrictEqual(context.startedBundles, bundles)) return rows => rows ?? []
+  if (
+    !stockProfiles.has(profile?.patches) ||
+    context.name !== 'web' ||
+    profile.skippedBundles.length ||
+    !isDeepStrictEqual(context.startedBundles, bundles)
+  )
+    return rows => rows ?? []
   const inputs = []
   snapshots.set(context, inputs)
   return rows => {
@@ -52,7 +57,7 @@ export function takeInitialInputs(profile, files) {
   const inputs = snapshots.get(profile)
   snapshots.delete(profile)
   if (!inputs || inputs.length !== files.length) return
-  if (inputs.some((layer, i) => layer === null ? i !== 1 : layer?.file !== files[i])) return
+  if (inputs.some((layer, i) => (layer === null ? i !== 1 : layer?.file !== files[i]))) return
   const expected = JSON.stringify([JSON.stringify(bundles), ...inputs.map(layer => layer?.content ?? null)])
   return (manifest, observed) => {
     if (observed !== expected || !isDeepStrictEqual(manifest, stockManifest)) return false

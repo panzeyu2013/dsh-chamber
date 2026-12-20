@@ -171,9 +171,7 @@ function stripCommentsRobust(text) {
 export function parseIpcChannels(source) {
   const matches = [...source.matchAll(new RegExp(IPC_CHANNELS_BLOCK.source, 'g'))]
   if (matches.length !== 1) {
-    throw new Error(
-      `ipc-events.ts 中应恰好出现一个 IPC_CHANNELS = { … } 块，实测 ${matches.length} 个`
-    )
+    throw new Error(`ipc-events.ts 中应恰好出现一个 IPC_CHANNELS = { … } 块，实测 ${matches.length} 个`)
   }
   const body = matches[0][1]
   const entries = []
@@ -190,8 +188,8 @@ export function parseIpcChannels(source) {
   }
   if (unparsed.length > 0) {
     throw new Error(
-      `IPC_CHANNELS 块内有无法按 “KEY: 'channel'” 解析的行（块正则或键值形状变化）：\n`
-      + unparsed.map(line => `  ${line}`).join('\n')
+      `IPC_CHANNELS 块内有无法按 “KEY: 'channel'” 解析的行（块正则或键值形状变化）：\n` +
+        unparsed.map(line => `  ${line}`).join('\n'),
     )
   }
   if (entries.length === 0) {
@@ -222,7 +220,9 @@ export function loadSwiftOnlyAdditions(path = COMMITTED_SWIFT_ONLY) {
   try {
     parsed = JSON.parse(readFileSync(path, 'utf8'))
   } catch (error) {
-    throw new Error(`Swift-only 白名单不可读或不是合法 JSON：${path}（${error instanceof Error ? error.message : String(error)}）`)
+    throw new Error(
+      `Swift-only 白名单不可读或不是合法 JSON：${path}（${error instanceof Error ? error.message : String(error)}）`,
+    )
   }
   if (parsed === null || typeof parsed !== 'object' || parsed.version !== 1 || !Array.isArray(parsed.entries)) {
     throw new Error('Swift-only 白名单必须是 { version: 1, entries: [...] } 形状（Swift-only A 桥白名单政策）')
@@ -242,7 +242,9 @@ const DESKTOP_SHORTCUTS_CHANNELS_BLOCK = /export const DESKTOP_SHORTCUTS_CHANNEL
 export function parseDshDesktopCarrierDomains(source) {
   const block = String(source ?? '').match(DESKTOP_SHORTCUTS_CHANNELS_BLOCK)
   if (block === null) {
-    throw new Error('shortcuts-bridge.ts 缺少 DESKTOP_SHORTCUTS_CHANNELS 表（Swift-only 白名单的 dshDesktop 域护栏无法判定，拒绝带病放行）')
+    throw new Error(
+      'shortcuts-bridge.ts 缺少 DESKTOP_SHORTCUTS_CHANNELS 表（Swift-only 白名单的 dshDesktop 域护栏无法判定，拒绝带病放行）',
+    )
   }
   const keys = []
   const channels = []
@@ -259,7 +261,13 @@ export function parseDshDesktopCarrierDomains(source) {
     throw new Error('shortcuts-bridge.ts 的 DESKTOP_SHORTCUTS_CHANNELS 解析出 0 条通道（白名单域护栏不得静默失效）')
   }
   if (channels.length !== candidateRows) {
-    throw new Error('shortcuts-bridge.ts 的 DESKTOP_SHORTCUTS_CHANNELS 解析不完整（候选 ' + String(candidateRows) + ' 行，解析 ' + String(channels.length) + ' 条；白名单域护栏不得静默失效）')
+    throw new Error(
+      'shortcuts-bridge.ts 的 DESKTOP_SHORTCUTS_CHANNELS 解析不完整（候选 ' +
+        String(candidateRows) +
+        ' 行，解析 ' +
+        String(channels.length) +
+        ' 条；白名单域护栏不得静默失效）',
+    )
   }
   return { keys, channels, namespaces: ['dshDesktop'] }
 }
@@ -284,10 +292,13 @@ export function assertSwiftOnlyDshDesktopDisjoint(additions, reserved) {
   for (const [index, entry] of additions.entries()) {
     const at = `entries[${index}]`
     if (channels.has(entry.channel)) {
-      throw new Error(`Swift-only 白名单 ${at}.channel 落入 dshDesktop 通道域：${entry.channel}（A 桥与官方 desktop carrier 通道域必须不相交）`)
+      throw new Error(
+        `Swift-only 白名单 ${at}.channel 落入 dshDesktop 通道域：${entry.channel}（A 桥与官方 desktop carrier 通道域必须不相交）`,
+      )
     }
     if (keys.has(entry.key)) throw new Error(`Swift-only 白名单 ${at}.key 与 dshDesktop 通道常量同名：${entry.key}`)
-    if (namespaces.has(entry.namespace)) throw new Error(`Swift-only 白名单 ${at}.namespace 与 dshDesktop 域同名：${entry.namespace}`)
+    if (namespaces.has(entry.namespace))
+      throw new Error(`Swift-only 白名单 ${at}.namespace 与 dshDesktop 域同名：${entry.namespace}`)
   }
   return additions
 }
@@ -313,10 +324,14 @@ export function validateSwiftOnlyAdditions(additions, ipcEntries, dshDesktopDoma
     if (!/^[A-Z][A-Z0-9_]*$/.test(entry.key)) throw new Error(`Swift-only 白名单 ${at}.key 形状非法：${entry.key}`)
     const tableChannel = byKey.get(entry.key)
     if (tableChannel === undefined) {
-      throw new Error(`Swift-only 白名单 ${at}.key 不在 ipc-events.ts 的 IPC_CHANNELS 表：${entry.key}（通道名单一来源）`)
+      throw new Error(
+        `Swift-only 白名单 ${at}.key 不在 ipc-events.ts 的 IPC_CHANNELS 表：${entry.key}（通道名单一来源）`,
+      )
     }
     if (entry.channel !== tableChannel) {
-      throw new Error(`Swift-only 白名单 ${at}.channel 与 IPC_CHANNELS.${entry.key} 不一致：${entry.channel} != ${tableChannel}`)
+      throw new Error(
+        `Swift-only 白名单 ${at}.channel 与 IPC_CHANNELS.${entry.key} 不一致：${entry.channel} != ${tableChannel}`,
+      )
     }
     if (seenKeys.has(entry.key) || seenChannels.has(entry.channel)) {
       throw new Error(`Swift-only 白名单重复登记：${entry.key} / ${entry.channel}`)
@@ -348,7 +363,8 @@ export function validateSwiftOnlyAdditions(additions, ipcEntries, dshDesktopDoma
  *  两数组按 IPC_CHANNELS 定义序。 */
 export function computeManifest(sourceIpc, sourceFiles, additions) {
   const ipcText = sourceIpc ?? readFileSync(join(desktopDir, 'ipc-events.ts'), 'utf8')
-  const files = sourceFiles ?? MAIN_SIDE_FILES.map(file => ({ file, text: readFileSync(join(desktopDir, file), 'utf8') }))
+  const files =
+    sourceFiles ?? MAIN_SIDE_FILES.map(file => ({ file, text: readFileSync(join(desktopDir, file), 'utf8') }))
   const entries = parseIpcChannels(ipcText)
   const knownKeys = new Set(entries.map(entry => entry.key))
   // Swift-only 白名单：schema/key↔channel 对齐/重复登记 + dshDesktop 域不相交在这里一次校验完（空表 = []）。
@@ -397,7 +413,9 @@ export function computeManifest(sourceIpc, sourceFiles, additions) {
     throw new Error(`IPC_CHANNELS 死键（main 侧代码零引用，manifest 无法定方向）：${dead.join(', ')}`)
   }
   if (duplicated.length > 0) {
-    throw new Error(`IPC_CHANNELS 键在 main 侧被引用多次，或 Swift-only 白名单键同时被 main 侧注册（一次注册/发送纪律被破坏）：${duplicated.join(', ')}`)
+    throw new Error(
+      `IPC_CHANNELS 键在 main 侧被引用多次，或 Swift-only 白名单键同时被 main 侧注册（一次注册/发送纪律被破坏）：${duplicated.join(', ')}`,
+    )
   }
 
   // ③ 裸字面量注册/发送（绕开常量表）→ loud。
@@ -416,7 +434,8 @@ export function computeManifest(sourceIpc, sourceFiles, additions) {
     if (entry.direction === 'invoke') invokeKeys.add(entry.key)
     else pushKeys.add(entry.key)
   }
-  const classify = /(?:ipcMain|deps\.ipc)\.handle\(\s*IPC_CHANNELS\.([A-Z][A-Z0-9_]*)|(?:webContents\.send|rendererPush)\(\s*IPC_CHANNELS\.([A-Z][A-Z0-9_]*)/g
+  const classify =
+    /(?:ipcMain|deps\.ipc)\.handle\(\s*IPC_CHANNELS\.([A-Z][A-Z0-9_]*)|(?:webContents\.send|rendererPush)\(\s*IPC_CHANNELS\.([A-Z][A-Z0-9_]*)/g
   let hit = null
   while ((hit = classify.exec(code)) !== null) {
     if (hit[1] !== undefined) invokeKeys.add(hit[1])
@@ -432,12 +451,8 @@ export function computeManifest(sourceIpc, sourceFiles, additions) {
   }
 
   // 按定义序筛出两向条目（上面已保证并集 == 全键集，死键不可能到达这里）。
-  const invoke = entries
-    .filter(entry => invokeKeys.has(entry.key))
-    .map(({ key, channel }) => ({ channel, key }))
-  const push = entries
-    .filter(entry => pushKeys.has(entry.key))
-    .map(({ key, channel }) => ({ channel, key }))
+  const invoke = entries.filter(entry => invokeKeys.has(entry.key)).map(({ key, channel }) => ({ channel, key }))
+  const push = entries.filter(entry => pushKeys.has(entry.key)).map(({ key, channel }) => ({ channel, key }))
 
   const manifest = {
     invoke,
@@ -521,8 +536,7 @@ export function renderSwiftManifest(manifest) {
   return `${lines.join('\n')}\n`
 }
 
-const jsStringLiteral = (value) =>
-  JSON.stringify(value)
+const jsStringLiteral = value => JSON.stringify(value)
 
 /** shim 存根文本：manifest 驱动的通道常量单源桥。与手写
  *  bridge-shim.js（POC 运行时方法面）并存；全量 shim 演进以本存根为准。 */
@@ -531,7 +545,7 @@ export function renderShimStub(manifest) {
   const invoke = manifest.invoke.map(({ channel }) => channel)
   const push = manifest.push.map(({ channel }) => channel)
   /** 4+4 空格缩进的 JS 数组字面量（首元素行 8 空格与 invoke: 键对齐）。 */
-  const fmt = (arr) => '[\n' + arr.map((ch) => `        ${jsStringLiteral(ch)},`).join('\n') + '\n    ]'
+  const fmt = arr => '[\n' + arr.map(ch => `        ${jsStringLiteral(ch)},`).join('\n') + '\n    ]'
   const lines = [
     '// chamber-bridge.stub.js — GENERATED, do not edit.',
     '//',
@@ -539,7 +553,7 @@ export function renderShimStub(manifest) {
     `// （${counts.total} 通道 = ${counts.invoke} invoke + ${counts.push} push）。`,
     '// 与手写 bridge-shim.js（POC 运行时面）并存——全量 shim 生成以此为准。',
     '// 重新生成（工作目录 packages/desktop）：node scripts/emit-bridge-manifest.mjs',
-    "// 用法：在 WebKit 页面上下文执行本文件后，window.__DSH_CHAMBER_MANIFEST__",
+    '// 用法：在 WebKit 页面上下文执行本文件后，window.__DSH_CHAMBER_MANIFEST__',
     '// 与 __dshChamberAssertMethod/__dshChamberAssertEvent 可用。',
     "'use strict';",
     '(function (global) {',
@@ -648,10 +662,11 @@ export function checkCommittedOutputs(options = {}) {
   return { ok: results.every(result => result.ok), manifest, results }
 }
 
-const USAGE = '[emit-bridge-manifest] 用法：node scripts/emit-bridge-manifest.mjs'
-  + ' [--check [jsonPath swiftPath stubPath]]'
-  + ' | [jsonOut swiftOut] | [jsonOut swiftOut stubOut]'
-  + '（不带参数写提交物默认位；--check 只读校验）'
+const USAGE =
+  '[emit-bridge-manifest] 用法：node scripts/emit-bridge-manifest.mjs' +
+  ' [--check [jsonPath swiftPath stubPath]]' +
+  ' | [jsonOut swiftOut] | [jsonOut swiftOut stubOut]' +
+  '（不带参数写提交物默认位；--check 只读校验）'
 
 /**
  * CLI argv 解析（先于任何生成/写入）：未知 flag 一律 loud —— `--check` 被 filter 静默丢掉会退化成写模式并重写三件生成物。
@@ -662,7 +677,10 @@ function parseCli(argv) {
   let check = false
   const positional = []
   for (const arg of argv) {
-    if (arg === '--check') { check = true; continue }
+    if (arg === '--check') {
+      check = true
+      continue
+    }
     if (arg.startsWith('-')) return { error: `未知参数：${arg}（只支持 --check；不带 flag 为写模式）` }
     positional.push(arg)
   }
@@ -680,13 +698,14 @@ function parseCli(argv) {
 
 /** --check 输出：逐件 ok/漂移 + 首个差异行摘要；返回进程退出码。 */
 function runCheck(positional) {
-  const options = positional.length === 3
-    ? {
-        jsonOut: resolve(positional[0]),
-        swiftOut: resolve(positional[1]),
-        stubOut: resolve(positional[2]),
-      }
-    : {}
+  const options =
+    positional.length === 3
+      ? {
+          jsonOut: resolve(positional[0]),
+          swiftOut: resolve(positional[1]),
+          stubOut: resolve(positional[2]),
+        }
+      : {}
   const verdict = checkCommittedOutputs(options)
   for (const result of verdict.results) {
     if (result.ok) {
@@ -699,7 +718,9 @@ function runCheck(positional) {
     }
     const diff = result.diff
     console.error(`  ✗ ${result.label}  ${result.path}`)
-    console.error(`      首个差异行 ${diff.firstLine}（生成 ${diff.generatedLines} 行 / 磁盘 ${diff.diskLines} 行；最多列 ${CHECK_DIFF_LIMIT} 处）`)
+    console.error(
+      `      首个差异行 ${diff.firstLine}（生成 ${diff.generatedLines} 行 / 磁盘 ${diff.diskLines} 行；最多列 ${CHECK_DIFF_LIMIT} 处）`,
+    )
     for (const row of diff.rows) {
       console.error(`      第 ${row.line} 行`)
       console.error(`        - 生成: ${clipLine(row.generated)}`)
@@ -708,10 +729,14 @@ function runCheck(positional) {
   }
   if (verdict.ok) {
     const { counts } = verdict.manifest
-    console.log(`[emit-bridge-manifest] --check ok：三件生成物与单源一致（${counts.total} 通道 = ${counts.invoke} invoke + ${counts.push} push）`)
+    console.log(
+      `[emit-bridge-manifest] --check ok：三件生成物与单源一致（${counts.total} 通道 = ${counts.invoke} invoke + ${counts.push} push）`,
+    )
     return 0
   }
-  console.error('[emit-bridge-manifest] --check FAILED：生成物与单源漂移；运行 node scripts/emit-bridge-manifest.mjs 重新生成并提交三件')
+  console.error(
+    '[emit-bridge-manifest] --check FAILED：生成物与单源漂移；运行 node scripts/emit-bridge-manifest.mjs 重新生成并提交三件',
+  )
   return 1
 }
 
@@ -750,9 +775,10 @@ function main(argv) {
     writeFileSync(jsonOut, jsonText)
     writeFileSync(swiftOut, swiftText)
     const { counts } = manifest
-    let log = `[emit-bridge-manifest] ${counts.total} 通道 = ${counts.invoke} invoke + ${counts.push} push`
-      + `\n  json  → ${jsonOut}`
-      + `\n  swift → ${swiftOut}`
+    let log =
+      `[emit-bridge-manifest] ${counts.total} 通道 = ${counts.invoke} invoke + ${counts.push} push` +
+      `\n  json  → ${jsonOut}` +
+      `\n  swift → ${swiftOut}`
     if (stubOut !== null) {
       mkdirSync(dirname(stubOut), { recursive: true })
       writeFileSync(stubOut, stubText)
@@ -767,6 +793,5 @@ function main(argv) {
 
 // Import guard：被测试 import 纯函数时不得触发 CLI（仓库既有惯例，
 // 同 build-host-graph-package.mjs）。
-const isMain = process.argv[1] !== undefined
-  && import.meta.url === pathToFileURL(resolve(process.argv[1])).href
+const isMain = process.argv[1] !== undefined && import.meta.url === pathToFileURL(resolve(process.argv[1])).href
 if (isMain) main(process.argv.slice(2))

@@ -43,8 +43,8 @@ export function resolveSimpleIconsEsmEntry(requireFromConsumer = requireFromRend
   const esmRelative = rootExport?.import ?? rootExport?.module
   if (typeof esmRelative !== 'string') {
     throw new Error(
-      `simple-icons ${String(manifest.version)}: exports["."] 没有 import/module 入口（只有：`
-      + `${Object.keys(rootExport ?? {}).join(', ')}）—— E1 的 ESM 路由需要重新评估`,
+      `simple-icons ${String(manifest.version)}: exports["."] 没有 import/module 入口（只有：` +
+        `${Object.keys(rootExport ?? {}).join(', ')}）—— E1 的 ESM 路由需要重新评估`,
     )
   }
   const entry = join(packageDir, esmRelative)
@@ -68,8 +68,8 @@ function resolveSimpleIconsCjs(requireFromConsumer) {
       return requireFromConsumer.resolve('simple-icons')
     } catch (callerError) {
       throw new Error(
-        'simple-icons 不可解析（vendor 消费方与调用方两条路径都失败）：'
-        + `vendor=${String(vendorError)}; caller=${String(callerError)}`,
+        'simple-icons 不可解析（vendor 消费方与调用方两条路径都失败）：' +
+          `vendor=${String(vendorError)}; caller=${String(callerError)}`,
         { cause: vendorError },
       )
     }

@@ -10,7 +10,17 @@
  * verify-windows-pack re-checks both before release.
  */
 import { createHash } from 'node:crypto'
-import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, writeFileSync } from 'node:fs'
+import {
+  closeSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  readSync,
+  writeFileSync,
+} from 'node:fs'
 import { createRequire } from 'node:module'
 import { basename, dirname, join } from 'node:path'
 
@@ -59,14 +69,17 @@ function sortedEntries(dir) {
  */
 export function inventoryRuntimeTree(root) {
   const files = []
-  const visit = (relative) => {
+  const visit = relative => {
     const absolute = relative === '' ? root : join(root, relative)
     for (const entry of sortedEntries(absolute)) {
       const path = relative === '' ? entry.name : `${relative}/${entry.name}`
       const full = join(root, path)
       const stat = lstatSync(full)
       if (stat.isSymbolicLink()) throw new Error(`runtime tree must not contain symlinks: ${path}`)
-      if (stat.isDirectory()) { visit(path); continue }
+      if (stat.isDirectory()) {
+        visit(path)
+        continue
+      }
       if (!stat.isFile()) throw new Error(`runtime tree contains non-regular file: ${path}`)
       files.push({
         path,
@@ -117,17 +130,23 @@ export function runtimeTreeRootsForResources(resourcesDir) {
  * Compare a tree descriptor to physical trees. Returns human-readable problems;
  * an empty array means exact membership, size, sha256 and (on POSIX) executable parity.
  */
-export function verifyRuntimeTreeDescriptor(descriptor, { roots, checkExecutable = process.platform !== 'win32' } = {}) {
+export function verifyRuntimeTreeDescriptor(
+  descriptor,
+  { roots, checkExecutable = process.platform !== 'win32' } = {},
+) {
   const problems = []
   if (descriptor === null || typeof descriptor !== 'object' || descriptor.version !== RUNTIME_TREE_DESCRIPTOR_VERSION) {
     return [`runtime descriptor has unsupported shape/version: ${JSON.stringify(descriptor?.version)}`]
   }
-  const treeNames = descriptor.trees !== null && typeof descriptor.trees === 'object' && !Array.isArray(descriptor.trees)
-    ? Object.keys(descriptor.trees)
-    : []
+  const treeNames =
+    descriptor.trees !== null && typeof descriptor.trees === 'object' && !Array.isArray(descriptor.trees)
+      ? Object.keys(descriptor.trees)
+      : []
   const expectedNames = Object.keys(roots)
   if (treeNames.length !== expectedNames.length || !expectedNames.every(name => treeNames.includes(name))) {
-    problems.push(`runtime descriptor trees must be exactly [${expectedNames.join(', ')}], got [${treeNames.join(', ')}]`)
+    problems.push(
+      `runtime descriptor trees must be exactly [${expectedNames.join(', ')}], got [${treeNames.join(', ')}]`,
+    )
   }
   for (const name of expectedNames) {
     const expected = descriptor.trees?.[name]
@@ -160,9 +179,13 @@ export function verifyRuntimeTreeDescriptor(descriptor, { roots, checkExecutable
         problems.push(`runtime tree ${name} is missing ${path}`)
         continue
       }
-      if (entry.bytes !== physical.bytes) problems.push(`runtime tree ${name} ${path} bytes changed (expected ${String(entry.bytes)}, got ${String(physical.bytes)})`)
+      if (entry.bytes !== physical.bytes)
+        problems.push(
+          `runtime tree ${name} ${path} bytes changed (expected ${String(entry.bytes)}, got ${String(physical.bytes)})`,
+        )
       if (entry.sha256 !== physical.sha256) problems.push(`runtime tree ${name} ${path} sha256 changed`)
-      if (checkExecutable && entry.executable !== physical.executable) problems.push(`runtime tree ${name} ${path} executable bit changed`)
+      if (checkExecutable && entry.executable !== physical.executable)
+        problems.push(`runtime tree ${name} ${path} executable bit changed`)
     }
     for (const path of actualByPath.keys()) {
       if (!expectedByPath.has(path)) problems.push(`runtime tree ${name} has unexpected file ${path}`)
@@ -234,7 +257,11 @@ export function buildTraceability(environment = process.env) {
  * signed) and refreshed from afterSign after electron-builder signs
  * app.asar.unpacked PE files.
  */
-export function createPackagedRuntimeDescriptor({ resourcesDir, asarPath = join(resourcesDir, 'app.asar'), env = process.env } = {}) {
+export function createPackagedRuntimeDescriptor({
+  resourcesDir,
+  asarPath = join(resourcesDir, 'app.asar'),
+  env = process.env,
+} = {}) {
   const treeDescriptor = createRuntimeTreeDescriptor({
     desktopDir: resourcesDir,
     roots: runtimeTreeRootsForResources(resourcesDir),
@@ -337,20 +364,41 @@ export function electronBuilderMainPackageJson(sourceText, config = {}) {
   const data = JSON.parse(sourceText)
   const extraMetadata = config?.extraMetadata
   if (extraMetadata !== null && extraMetadata !== undefined) deepAssignJson(data, extraMetadata)
-  const ignored = new Set(['dist', 'gitHead', 'build', 'jspm', 'ava', 'xo', 'nyc', 'eslintConfig', 'contributors', 'bundleDependencies', 'tags'])
+  const ignored = new Set([
+    'dist',
+    'gitHead',
+    'build',
+    'jspm',
+    'ava',
+    'xo',
+    'nyc',
+    'eslintConfig',
+    'contributors',
+    'bundleDependencies',
+    'tags',
+  ])
   const removeScripts = config?.removePackageScripts !== false
   const removeKeywords = config?.removePackageKeywords !== false
   const deps = data.dependencies
-  const removeBabel = deps !== null && typeof deps === 'object' && !Object.getOwnPropertyNames(deps).some(name => name.startsWith('babel'))
+  const removeBabel =
+    deps !== null &&
+    typeof deps === 'object' &&
+    !Object.getOwnPropertyNames(deps).some(name => name.startsWith('babel'))
   let changed = false
   for (const prop of Object.getOwnPropertyNames(data)) {
-    if (prop.startsWith('_') || ignored.has(prop) || (removeScripts && prop === 'scripts') || (removeKeywords && prop === 'keywords')
-      || prop === 'devDependencies' || (removeBabel && prop === 'babel')) {
+    if (
+      prop.startsWith('_') ||
+      ignored.has(prop) ||
+      (removeScripts && prop === 'scripts') ||
+      (removeKeywords && prop === 'keywords') ||
+      prop === 'devDependencies' ||
+      (removeBabel && prop === 'babel')
+    ) {
       delete data[prop]
       changed = true
     }
   }
-  if (changed || extraMetadata !== null && extraMetadata !== undefined) return JSON.stringify(data, null, 2)
+  if (changed || (extraMetadata !== null && extraMetadata !== undefined)) return JSON.stringify(data, null, 2)
   return sourceText
 }
 
@@ -365,20 +413,29 @@ export function electronBuilderMainPackageJson(sourceText, config = {}) {
  */
 export function createPreparedSourceDescriptor({ desktopDir, extraResources, config, asarRoot = desktopDir } = {}) {
   if (config === null || typeof config !== 'object' || Array.isArray(config)) {
-    throw new Error('createPreparedSourceDescriptor requires the resolved electron-builder config (extraResources + extraMetadata); raw package.json fallback is unsafe for dynamic pnpm filters and beta metadata')
+    throw new Error(
+      'createPreparedSourceDescriptor requires the resolved electron-builder config (extraResources + extraMetadata); raw package.json fallback is unsafe for dynamic pnpm filters and beta metadata',
+    )
   }
   const entries = Array.isArray(extraResources) ? extraResources : config.extraResources
   if (!Array.isArray(entries)) {
-    throw new Error('createPreparedSourceDescriptor requires resolved config.extraResources (beforePack must pass options.packager.config)')
+    throw new Error(
+      'createPreparedSourceDescriptor requires resolved config.extraResources (beforePack must pass options.packager.config)',
+    )
   }
   const treeMaps = new Map()
   for (const entry of entries) {
-    if (entry === null || typeof entry !== 'object' || typeof entry.from !== 'string' || typeof entry.to !== 'string') continue
+    if (entry === null || typeof entry !== 'object' || typeof entry.from !== 'string' || typeof entry.to !== 'string')
+      continue
     const destination = normalizeTreePath(entry.to)
     let treeName = null
     let destinationPrefix = ''
     for (const candidate of RUNTIME_TREE_NAMES) {
-      if (destination === candidate) { treeName = candidate; destinationPrefix = ''; break }
+      if (destination === candidate) {
+        treeName = candidate
+        destinationPrefix = ''
+        break
+      }
       if (destination.startsWith(`${candidate}/`)) {
         treeName = candidate
         destinationPrefix = destination.slice(candidate.length + 1)
@@ -432,7 +489,8 @@ export function createPreparedSourceDescriptor({ desktopDir, extraResources, con
     const stat = lstatSync(full)
     if (stat.isSymbolicLink() || !stat.isFile()) throw new Error(`app.asar member must be a regular file: ${relative}`)
     let bytes = readFileSync(full)
-    if (relative === 'package.json') bytes = Buffer.from(electronBuilderMainPackageJson(bytes.toString('utf8'), packageJsonConfig))
+    if (relative === 'package.json')
+      bytes = Buffer.from(electronBuilderMainPackageJson(bytes.toString('utf8'), packageJsonConfig))
     asar[relative] = { bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') }
   }
   return { version: RUNTIME_TREE_DESCRIPTOR_VERSION, trees, asar }
@@ -460,14 +518,25 @@ export function writeSourceRuntimeDescriptor({ desktopDir, outFile, extraResourc
  * afterPack/afterSign descriptor because electron-builder signs extraResources
  * during copy (before afterPack runs).
  */
-export function verifyPreparedSourceDescriptor(sourceDescriptor, packagedDescriptor, { checkExecutable = process.platform !== 'win32', comparePeBytes = false } = {}) {
+export function verifyPreparedSourceDescriptor(
+  sourceDescriptor,
+  packagedDescriptor,
+  { checkExecutable = process.platform !== 'win32', comparePeBytes = false } = {},
+) {
   const problems = []
-  if (sourceDescriptor === null || typeof sourceDescriptor !== 'object' || sourceDescriptor.version !== RUNTIME_TREE_DESCRIPTOR_VERSION) {
-    return [`prepared source runtime descriptor has unsupported shape/version: ${JSON.stringify(sourceDescriptor?.version)}`]
+  if (
+    sourceDescriptor === null ||
+    typeof sourceDescriptor !== 'object' ||
+    sourceDescriptor.version !== RUNTIME_TREE_DESCRIPTOR_VERSION
+  ) {
+    return [
+      `prepared source runtime descriptor has unsupported shape/version: ${JSON.stringify(sourceDescriptor?.version)}`,
+    ]
   }
-  const treeNames = packagedDescriptor?.trees !== null && typeof packagedDescriptor?.trees === 'object'
-    ? Object.keys(packagedDescriptor.trees)
-    : []
+  const treeNames =
+    packagedDescriptor?.trees !== null && typeof packagedDescriptor?.trees === 'object'
+      ? Object.keys(packagedDescriptor.trees)
+      : []
   for (const name of treeNames) {
     const source = sourceDescriptor.trees?.[name]
     const packaged = packagedDescriptor.trees?.[name]
@@ -488,7 +557,8 @@ export function verifyPreparedSourceDescriptor(sourceDescriptor, packagedDescrip
       }
       const bytesOrShaChanged = expected.bytes !== actual.bytes || expected.sha256 !== actual.sha256
       if (isPePath(path)) {
-        if (comparePeBytes && bytesOrShaChanged) problems.push(`prepared source PE bytes changed while packaging: ${name}/${path}`)
+        if (comparePeBytes && bytesOrShaChanged)
+          problems.push(`prepared source PE bytes changed while packaging: ${name}/${path}`)
       } else if (bytesOrShaChanged) {
         problems.push(`prepared source file bytes changed while packaging: ${name}/${path}`)
       }
@@ -501,7 +571,11 @@ export function verifyPreparedSourceDescriptor(sourceDescriptor, packagedDescrip
 }
 
 /** Write the full packaged descriptor next to app.asar; returns it. */
-export function writePackagedRuntimeDescriptor({ resourcesDir, asarPath = join(resourcesDir, 'app.asar'), env = process.env } = {}) {
+export function writePackagedRuntimeDescriptor({
+  resourcesDir,
+  asarPath = join(resourcesDir, 'app.asar'),
+  env = process.env,
+} = {}) {
   const descriptor = createPackagedRuntimeDescriptor({ resourcesDir, asarPath, env })
   const target = runtimeDescriptorPath(resourcesDir)
   mkdirSync(dirname(target), { recursive: true })
@@ -514,8 +588,16 @@ function verifyUnpackedEntries(descriptorEntries, { asarPath, unpackedDir }) {
   if (!Array.isArray(descriptorEntries)) return ['runtime descriptor is missing the unpacked file inventory']
   const expected = new Map()
   for (const entry of descriptorEntries) {
-    if (entry === null || typeof entry !== 'object' || typeof entry.path !== 'string' || entry.path === ''
-      || !Number.isInteger(entry.bytes) || entry.bytes < 0 || typeof entry.sha256 !== 'string' || !/^[0-9a-f]{64}$/u.test(entry.sha256)) {
+    if (
+      entry === null ||
+      typeof entry !== 'object' ||
+      typeof entry.path !== 'string' ||
+      entry.path === '' ||
+      !Number.isInteger(entry.bytes) ||
+      entry.bytes < 0 ||
+      typeof entry.sha256 !== 'string' ||
+      !/^[0-9a-f]{64}$/u.test(entry.sha256)
+    ) {
       problems.push('runtime descriptor unpacked file inventory contains an invalid entry')
       continue
     }
@@ -525,13 +607,25 @@ function verifyUnpackedEntries(descriptorEntries, { asarPath, unpackedDir }) {
   const entries = readAsarEntries(asarPath)
   const unpackedEntries = new Map([...entries].filter(([, entry]) => entry?.unpacked === true))
   for (const [path, entry] of unpackedEntries) {
-    if (entry.link !== undefined) { problems.push(`unpacked ASAR entry is a link: ${path}`); continue }
+    if (entry.link !== undefined) {
+      problems.push(`unpacked ASAR entry is a link: ${path}`)
+      continue
+    }
     const recorded = expected.get(path)
-    if (recorded === undefined) { problems.push(`runtime descriptor is missing unpacked file ${path}`); continue }
+    if (recorded === undefined) {
+      problems.push(`runtime descriptor is missing unpacked file ${path}`)
+      continue
+    }
     const physical = physicalPath(unpackedDir, path)
-    if (!existsSync(physical)) { problems.push(`unpacked ASAR entry is missing on disk: ${path}`); continue }
+    if (!existsSync(physical)) {
+      problems.push(`unpacked ASAR entry is missing on disk: ${path}`)
+      continue
+    }
     const stat = lstatSync(physical)
-    if (!stat.isFile() || stat.isSymbolicLink()) { problems.push(`unpacked ASAR entry is not a regular file: ${path}`); continue }
+    if (!stat.isFile() || stat.isSymbolicLink()) {
+      problems.push(`unpacked ASAR entry is not a regular file: ${path}`)
+      continue
+    }
     if (recorded.bytes !== stat.size || recorded.sha256 !== sha256File(physical)) {
       problems.push(`unpacked ASAR entry bytes changed: ${path}`)
       continue
@@ -549,18 +643,27 @@ function verifyUnpackedEntries(descriptorEntries, { asarPath, unpackedDir }) {
     }
   }
   for (const path of expected.keys()) {
-    if (!unpackedEntries.has(path)) problems.push(`unpacked descriptor file is not marked unpacked in app.asar: ${path}`)
+    if (!unpackedEntries.has(path))
+      problems.push(`unpacked descriptor file is not marked unpacked in app.asar: ${path}`)
   }
   if (existsSync(unpackedDir)) {
-    const visit = (relative) => {
+    const visit = relative => {
       for (const entry of sortedEntries(relative === '' ? unpackedDir : join(unpackedDir, relative))) {
         const path = relative === '' ? entry.name : `${relative}/${entry.name}`
         const full = join(unpackedDir, path)
         const stat = lstatSync(full)
-        if (stat.isSymbolicLink()) { problems.push(`app.asar.unpacked must not contain symlink: ${path}`); continue }
-        if (stat.isDirectory()) { visit(path); continue }
+        if (stat.isSymbolicLink()) {
+          problems.push(`app.asar.unpacked must not contain symlink: ${path}`)
+          continue
+        }
+        if (stat.isDirectory()) {
+          visit(path)
+          continue
+        }
         if (!unpackedEntries.has(path)) {
-          problems.push(`${isPePath(path) ? 'unpacked PE' : 'app.asar.unpacked file'} is not marked unpacked in app.asar: ${path}`)
+          problems.push(
+            `${isPePath(path) ? 'unpacked PE' : 'app.asar.unpacked file'} is not marked unpacked in app.asar: ${path}`,
+          )
         }
       }
     }
@@ -590,8 +693,14 @@ export function verifyPackagedAsarMembers({ asarPath, sourceDescriptor } = {}) {
   }
   for (const relative of PACKAGED_ASAR_REQUIRED) {
     const entry = expected[relative]
-    if (entry === null || typeof entry !== 'object' || !Number.isInteger(entry.bytes) || entry.bytes < 0
-      || typeof entry.sha256 !== 'string' || !/^[0-9a-f]{64}$/u.test(entry.sha256)) {
+    if (
+      entry === null ||
+      typeof entry !== 'object' ||
+      !Number.isInteger(entry.bytes) ||
+      entry.bytes < 0 ||
+      typeof entry.sha256 !== 'string' ||
+      !/^[0-9a-f]{64}$/u.test(entry.sha256)
+    ) {
       problems.push(`prepared source runtime descriptor is missing app.asar member digest: ${relative}`)
       continue
     }
@@ -629,13 +738,24 @@ export function isWindowsSigningConfigured({ env: environment = process.env, pac
   // (config.win); accept config.win/top-level fallbacks when a caller supplies a
   // partial packager stub, but an explicit platform option wins.
   const signExecutable = options.signExecutable ?? winOptions.signExecutable ?? config.signExecutable
-  const signAndEditExecutable = options.signAndEditExecutable ?? winOptions.signAndEditExecutable ?? config.signAndEditExecutable
+  const signAndEditExecutable =
+    options.signAndEditExecutable ?? winOptions.signAndEditExecutable ?? config.signAndEditExecutable
   if (signExecutable === false || signAndEditExecutable === false) return false
   return Boolean(
-    environment.CSC_LINK || environment.CSC_KEY_PASSWORD || environment.WIN_CSC_LINK || environment.WIN_CSC_KEY_PASSWORD
-    || options.cscLink || options.cscKeyPassword || config.cscLink || config.cscKeyPassword
-    || signtool.certificateFile || signtool.certificateSubjectName || signtool.certificateSha1 || signtool.sign
-    || options.azureSignOptions || config.azureSignOptions,
+    environment.CSC_LINK ||
+    environment.CSC_KEY_PASSWORD ||
+    environment.WIN_CSC_LINK ||
+    environment.WIN_CSC_KEY_PASSWORD ||
+    options.cscLink ||
+    options.cscKeyPassword ||
+    config.cscLink ||
+    config.cscKeyPassword ||
+    signtool.certificateFile ||
+    signtool.certificateSubjectName ||
+    signtool.certificateSha1 ||
+    signtool.sign ||
+    options.azureSignOptions ||
+    config.azureSignOptions,
   )
 }
 
@@ -645,21 +765,39 @@ export function isWindowsSigningConfigured({ env: environment = process.env, pac
  * extraResources trees, the prepared source descriptor and the ASAR member /
  * unpacked inventories.
  */
-export function verifyPackagedRuntimeIntegrity({ resourcesDir, asarPath = join(resourcesDir, 'app.asar'), expectedCommit = null, comparePreparedPeBytes = false } = {}) {
+export function verifyPackagedRuntimeIntegrity({
+  resourcesDir,
+  asarPath = join(resourcesDir, 'app.asar'),
+  expectedCommit = null,
+  comparePreparedPeBytes = false,
+} = {}) {
   let descriptor = null
   try {
     descriptor = JSON.parse(readFileSync(runtimeDescriptorPath(resourcesDir), 'utf8'))
   } catch (error) {
-    return { problems: [`missing or unreadable runtime descriptor ${RUNTIME_TREE_DESCRIPTOR_RELATIVE}: ${error instanceof Error ? error.message : String(error)}`], descriptor: null }
+    return {
+      problems: [
+        `missing or unreadable runtime descriptor ${RUNTIME_TREE_DESCRIPTOR_RELATIVE}: ${error instanceof Error ? error.message : String(error)}`,
+      ],
+      descriptor: null,
+    }
   }
   const problems = verifyRuntimeTreeDescriptor(descriptor, { roots: runtimeTreeRootsForResources(resourcesDir) })
   try {
     const asar = require('@electron/asar')
-    const sourceDescriptor = JSON.parse(asar.extractFile(asarPath, join(...SOURCE_RUNTIME_DESCRIPTOR_RELATIVE.split('/'))).toString('utf8'))
-    problems.push(...verifyPreparedSourceDescriptor(sourceDescriptor, descriptor, { comparePeBytes: comparePreparedPeBytes === true }))
+    const sourceDescriptor = JSON.parse(
+      asar.extractFile(asarPath, join(...SOURCE_RUNTIME_DESCRIPTOR_RELATIVE.split('/'))).toString('utf8'),
+    )
+    problems.push(
+      ...verifyPreparedSourceDescriptor(sourceDescriptor, descriptor, {
+        comparePeBytes: comparePreparedPeBytes === true,
+      }),
+    )
     problems.push(...verifyPackagedAsarMembers({ asarPath, sourceDescriptor }))
   } catch (error) {
-    problems.push(`missing or unreadable prepared source runtime descriptor ${SOURCE_RUNTIME_DESCRIPTOR_RELATIVE}: ${error instanceof Error ? error.message : String(error)}`)
+    problems.push(
+      `missing or unreadable prepared source runtime descriptor ${SOURCE_RUNTIME_DESCRIPTOR_RELATIVE}: ${error instanceof Error ? error.message : String(error)}`,
+    )
   }
   const build = descriptor?.build
   if (build !== undefined) {
@@ -675,7 +813,10 @@ export function verifyPackagedRuntimeIntegrity({ resourcesDir, asarPath = join(r
       if (expectedCommit !== null && expectedCommit !== undefined && String(expectedCommit).trim() !== '') {
         const expected = String(expectedCommit).trim().toLowerCase()
         if (!/^[0-9a-f]{40}$/u.test(expected)) problems.push('expected build commit must be a 40-hex SHA')
-        else if (build.commit !== expected) problems.push(`runtime descriptor build commit ${JSON.stringify(build.commit)} does not match expected ${expected}`)
+        else if (build.commit !== expected)
+          problems.push(
+            `runtime descriptor build commit ${JSON.stringify(build.commit)} does not match expected ${expected}`,
+          )
         if (build.dirty !== false) problems.push('runtime descriptor build dirty must be false for a release build')
       }
     }
@@ -683,9 +824,13 @@ export function verifyPackagedRuntimeIntegrity({ resourcesDir, asarPath = join(r
     problems.push('runtime descriptor is missing build commit/dirty traceability')
   }
   try {
-    problems.push(...verifyUnpackedEntries(descriptor.unpacked, { asarPath, unpackedDir: join(resourcesDir, 'app.asar.unpacked') }))
+    problems.push(
+      ...verifyUnpackedEntries(descriptor.unpacked, { asarPath, unpackedDir: join(resourcesDir, 'app.asar.unpacked') }),
+    )
   } catch (error) {
-    problems.push(`unreadable app.asar for unpacked identity check: ${error instanceof Error ? error.message : String(error)}`)
+    problems.push(
+      `unreadable app.asar for unpacked identity check: ${error instanceof Error ? error.message : String(error)}`,
+    )
   }
   return { problems, descriptor }
 }

@@ -2,8 +2,8 @@
  * Shared file-actions core tests (upstream apps/desktop/src/file-actions.ts):
  * request validation, per-request download identity, safe destination naming,
  * unique reservation/cleanup, env limits, clipboard image origin checks and
- * bounded redirect-following fetch. Runs on every platform; Electron IPC glue
- * is asserted by the main-shell wiring tests.
+ * bounded redirect-following fetch. The IPC and download lifecycle tests live
+ * in test/ipc/file-transfers.test.ts and run with fake Electron endpoints.
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'

@@ -51,7 +51,8 @@ export const WEB_DIST_RELATIVE = 'packages/desktop/dist/web'
 /** Rebuild commands named by every failure message (single source). */
 export const WEB_DIST_REBUILD_COMMAND = 'pnpm run build:renderer'
 export const CONTROL_PLANE_REBUILD_COMMAND = 'pnpm --filter @dsh-chamber/desktop run build:control-plane'
-export const HOST_PACKAGE_REBUILD_COMMAND = 'pnpm --filter @dsh-chamber/desktop run build:host-graph-package（前置：pnpm run build:host-packages）'
+export const HOST_PACKAGE_REBUILD_COMMAND =
+  'pnpm --filter @dsh-chamber/desktop run build:host-graph-package（前置：pnpm run build:host-packages）'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
 
@@ -102,13 +103,25 @@ export const WEB_DIST_EXTRA_INPUT_FILES = Object.freeze([
 ])
 
 const WEB_DIST_OPTIONAL_INPUT_FILES = [
-  '.npmrc', 'tsconfig.json', 'node_modules/.modules.yaml',
-  '.env', '.env.local', '.env.production', '.env.production.local',
-].map(path => path.startsWith('.env') ? 'packages/renderer/' + path : path)
+  '.npmrc',
+  'tsconfig.json',
+  'node_modules/.modules.yaml',
+  '.env',
+  '.env.local',
+  '.env.production',
+  '.env.production.local',
+].map(path => (path.startsWith('.env') ? 'packages/renderer/' + path : path))
 
 /** Directory names never walked on the input side (build outputs / tests / tooling). */
 const SKIP_INPUT_DIRS = new Set([
-  'node_modules', 'dist', 'test', 'tests', 'test-fixtures', 'coverage', 'release', 'swift',
+  'node_modules',
+  'dist',
+  'test',
+  'tests',
+  'test-fixtures',
+  'coverage',
+  'release',
+  'swift',
 ])
 
 /**
@@ -132,7 +145,7 @@ export function sha256File(absPath) {
  */
 export function digestEntries(entries) {
   const lines = [...entries]
-    .map((entry) => entry.path + '\0' + entry.sha256)
+    .map(entry => entry.path + '\0' + entry.sha256)
     .sort()
     .join('\n')
   return 'sha256:' + createHash('sha256').update(lines, 'utf8').digest('hex')
@@ -177,8 +190,13 @@ function packageInputEntries(absDir, root, { primary = false } = {}) {
   const manifest = join(absDir, 'package.json')
   if (existsSync(manifest)) files.push(manifest)
   return files
-    .filter((file) => !SKIP_INPUT_FILE.test('/' + repoRelative(file, root)))
-    .map((file) => ({ path: repoRelative(file, root), bytes: statSync(file).size, sha256: sha256File(file), mtimeMs: statSync(file).mtimeMs }))
+    .filter(file => !SKIP_INPUT_FILE.test('/' + repoRelative(file, root)))
+    .map(file => ({
+      path: repoRelative(file, root),
+      bytes: statSync(file).size,
+      sha256: sha256File(file),
+      mtimeMs: statSync(file).mtimeMs,
+    }))
 }
 
 /**
@@ -193,15 +211,28 @@ export function webDistInputFiles({ root = REPO_ROOT } = {}) {
     const primary = packageDir === 'packages/renderer'
     entries.push(...packageInputEntries(join(root, packageDir), root, { primary }))
   }
-  const extra = [...WEB_DIST_EXTRA_INPUT_FILES, ...WEB_DIST_OPTIONAL_INPUT_FILES.filter(file => existsSync(join(root, file)))]
+  const extra = [
+    ...WEB_DIST_EXTRA_INPUT_FILES,
+    ...WEB_DIST_OPTIONAL_INPUT_FILES.filter(file => existsSync(join(root, file))),
+  ]
   const publicDir = join(root, 'packages', 'renderer', 'public')
   if (existsSync(publicDir)) extra.push(...walkRegularFiles(publicDir, [], true).map(file => repoRelative(file, root)))
   const patchesDir = join(root, 'patches')
-  if (existsSync(patchesDir)) extra.push(...walkRegularFiles(patchesDir).filter(file => file.endsWith('.patch')).map(file => repoRelative(file, root)))
+  if (existsSync(patchesDir))
+    extra.push(
+      ...walkRegularFiles(patchesDir)
+        .filter(file => file.endsWith('.patch'))
+        .map(file => repoRelative(file, root)),
+    )
   for (const relativePath of extra) {
     const full = join(root, relativePath)
     if (!existsSync(full)) throw new Error('build-manifest: dist/web 的声明输入缺失：' + relativePath)
-    entries.push({ path: relativePath, bytes: statSync(full).size, sha256: sha256File(full), mtimeMs: statSync(full).mtimeMs })
+    entries.push({
+      path: relativePath,
+      bytes: statSync(full).size,
+      sha256: sha256File(full),
+      mtimeMs: statSync(full).mtimeMs,
+    })
   }
   return dedupeSorted(entries)
 }
@@ -210,7 +241,10 @@ export function webDistInputFiles({ root = REPO_ROOT } = {}) {
 export function controlPlaneInputFiles({ root = REPO_ROOT } = {}) {
   const packageDirs = ['packages/control-plane', 'packages/dsh-chamber-wire']
   const files = [
-    'package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'tsconfig.json',
+    'package.json',
+    'pnpm-lock.yaml',
+    'pnpm-workspace.yaml',
+    'tsconfig.json',
     'scripts/lib/esbuild.mjs',
     'packages/desktop/scripts/build-control-plane.mjs',
     'packages/desktop/scripts/build-manifest.mjs',
@@ -224,9 +258,13 @@ export function controlPlaneInputFiles({ root = REPO_ROOT } = {}) {
   const fromControlPlane = createRequire(join(root, 'packages/control-plane/package.json'))
   files.push(...walkRegularFiles(dirname(fromControlPlane.resolve('ws/package.json'))))
   const entries = packageDirs.flatMap(dir => packageInputEntries(join(root, dir), root))
-  entries.push(...files.map(file => ({
-    path: repoRelative(file, root), sha256: sha256File(file), mtimeMs: statSync(file).mtimeMs,
-  })))
+  entries.push(
+    ...files.map(file => ({
+      path: repoRelative(file, root),
+      sha256: sha256File(file),
+      mtimeMs: statSync(file).mtimeMs,
+    })),
+  )
   return dedupeSorted(entries)
 }
 
@@ -247,7 +285,10 @@ export function controlPlaneToolVersion({ root = REPO_ROOT, env = process.env } 
       esbuildBinary = createRequire(entry).resolve(`${esbuildPlatform}/${esbuildSubpath}`)
     } catch {
       // esbuild's install fallback may put the platform binary beside main.js.
-      esbuildBinary = join(dirname(entry), `downloaded-${esbuildPlatform.replace('/', '-')}-${basename(esbuildSubpath)}`)
+      esbuildBinary = join(
+        dirname(entry),
+        `downloaded-${esbuildPlatform.replace('/', '-')}-${basename(esbuildSubpath)}`,
+      )
     }
   }
 
@@ -255,9 +296,15 @@ export function controlPlaneToolVersion({ root = REPO_ROOT, env = process.env } 
   const tscDir = dirname(tscManifest)
   const tscPlatform = createRequire(tscManifest).resolve(`@typescript/typescript-${platform}/package.json`)
   const files = [
-    entry, join(dirname(entry), '..', 'package.json'), esbuildBinary,
-    tscManifest, join(tscDir, 'bin/tsc'), join(tscDir, 'lib/tsc.js'),
-    join(tscDir, 'lib/getExePath.js'), tscPlatform, join(dirname(tscPlatform), 'lib', 'tsc' + executable),
+    entry,
+    join(dirname(entry), '..', 'package.json'),
+    esbuildBinary,
+    tscManifest,
+    join(tscDir, 'bin/tsc'),
+    join(tscDir, 'lib/tsc.js'),
+    join(tscDir, 'lib/getExePath.js'),
+    tscPlatform,
+    join(dirname(tscPlatform), 'lib', 'tsc' + executable),
   ]
   const identity = createHash('sha256')
     .update(JSON.stringify([env.NODE_OPTIONS ?? '', override ?? '', files.map(sha256File)]))
@@ -285,7 +332,14 @@ export function hostPackageInputFiles(sourceDir, { root = REPO_ROOT, builderFile
     if (!existsSync(full)) throw new Error('build-manifest: host 包构建器缺失：' + builder)
     files.push(full)
   }
-  return dedupeSorted(files.map((file) => ({ path: repoRelative(file, root), bytes: statSync(file).size, sha256: sha256File(file), mtimeMs: statSync(file).mtimeMs })))
+  return dedupeSorted(
+    files.map(file => ({
+      path: repoRelative(file, root),
+      bytes: statSync(file).size,
+      sha256: sha256File(file),
+      mtimeMs: statSync(file).mtimeMs,
+    })),
+  )
 }
 
 /** Build scripts whose behaviour is part of every host-package artifact. */
@@ -340,8 +394,12 @@ export function webDistToolVersion({ root = REPO_ROOT, env = process.env } = {})
       viteVersion = 'unknown'
     }
   }
-  const keys = Object.keys(env).filter(key => /^(?:NODE_ENV$|NODE_OPTIONS$|VITE_|BROWSERSLIST|ESBUILD_BINARY_PATH$)/u.test(key)).sort()
-  const envHash = createHash('sha256').update(JSON.stringify(keys.map(key => [key, env[key]]))).digest('hex')
+  const keys = Object.keys(env)
+    .filter(key => /^(?:NODE_ENV$|NODE_OPTIONS$|VITE_|BROWSERSLIST|ESBUILD_BINARY_PATH$)/u.test(key))
+    .sort()
+  const envHash = createHash('sha256')
+    .update(JSON.stringify(keys.map(key => [key, env[key]])))
+    .digest('hex')
   return `web-build/2 ${process.platform}/${process.arch} ${process.version} vite@${viteVersion} env@${envHash}`
 }
 
@@ -411,7 +469,10 @@ export function readBuildManifest(dir) {
   try {
     parsed = JSON.parse(readFileSync(file, 'utf8'))
   } catch (error) {
-    return { manifest: null, problem: BUILD_MANIFEST_FILE + ' 不是合法 JSON：' + (error instanceof Error ? error.message : String(error)) }
+    return {
+      manifest: null,
+      problem: BUILD_MANIFEST_FILE + ' 不是合法 JSON：' + (error instanceof Error ? error.message : String(error)),
+    }
   }
   if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
     return { manifest: null, problem: BUILD_MANIFEST_FILE + ' 不是对象' }
@@ -433,16 +494,27 @@ export function verifyBuildManifest(dir, { artifactId, inputs, toolVersion, rebu
   if (manifest === null) return { status: 'stale', problems: [problem], manifest }
   const problems = []
   if (manifest.schemaVersion !== BUILD_MANIFEST_SCHEMA_VERSION) {
-    problems.push('manifest schemaVersion=' + String(manifest.schemaVersion) + '，当前规则要求 ' + BUILD_MANIFEST_SCHEMA_VERSION)
+    problems.push(
+      'manifest schemaVersion=' + String(manifest.schemaVersion) + '，当前规则要求 ' + BUILD_MANIFEST_SCHEMA_VERSION,
+    )
   }
   if (manifest.artifactId !== artifactId) {
     problems.push('manifest artifactId=' + JSON.stringify(manifest.artifactId) + '，期望 ' + JSON.stringify(artifactId))
   }
   if (typeof manifest.toolVersion !== 'string' || manifest.toolVersion !== toolVersion) {
-    problems.push('构建工具链不一致：manifest=' + JSON.stringify(manifest.toolVersion) + '，当前=' + JSON.stringify(toolVersion))
+    problems.push(
+      '构建工具链不一致：manifest=' + JSON.stringify(manifest.toolVersion) + '，当前=' + JSON.stringify(toolVersion),
+    )
   }
   if (typeof manifest.inputsHash !== 'string' || manifest.inputsHash !== digestEntries(inputs)) {
-    problems.push('输入摘要不一致（构建时 ' + String(manifest.inputsCount) + ' 个输入，当前 ' + String(inputs.length) + ' 个）' + diagnosticInputsNewer(manifest, inputs))
+    problems.push(
+      '输入摘要不一致（构建时 ' +
+        String(manifest.inputsCount) +
+        ' 个输入，当前 ' +
+        String(inputs.length) +
+        ' 个）' +
+        diagnosticInputsNewer(manifest, inputs),
+    )
   }
   problems.push(...compareOutputs(dir, manifest))
   return { status: problems.length > 0 ? 'stale' : 'ok', problems, manifest }
@@ -457,19 +529,19 @@ function diagnosticInputsNewer(manifest, inputs) {
   const builtAt = typeof manifest.builtAt === 'string' ? Date.parse(manifest.builtAt) : Number.NaN
   if (!Number.isFinite(builtAt)) return ''
   const newer = inputs
-    .filter((entry) => typeof entry.mtimeMs === 'number' && entry.mtimeMs > builtAt)
+    .filter(entry => typeof entry.mtimeMs === 'number' && entry.mtimeMs > builtAt)
     // The freshness gate's own typert class re-runs gen-typert-remotes and
     // restores the tree, so those files' mtimes are newer on every gate run
     // while their content is unchanged. Naming them would misdirect the
     // operator; the content digest still reports the drift.
-    .filter((entry) => !entry.path.startsWith('packages/renderer/src/generated/'))
+    .filter(entry => !entry.path.startsWith('packages/renderer/src/generated/'))
     // Newest first: when several inputs changed, naming the most recently
     // modified ones is both more useful to the operator and stable against the
     // millisecond-truncated `builtAt` (a file created in the same millisecond as
     // the manifest write also counts as "newer" and must not crowd the drift
     // out of the first-5 window).
     .sort((left, right) => right.mtimeMs - left.mtimeMs)
-    .map((entry) => entry.path)
+    .map(entry => entry.path)
     .slice(0, 5)
   if (newer.length === 0) return ''
   return '；构建后改动过的输入（前 5）：' + newer.join(', ')
@@ -483,14 +555,20 @@ function compareOutputs(dir, manifest) {
     return problems
   }
   const current = collectOutputFiles(dir)
-  const currentByPath = new Map(current.map((entry) => [entry.path, entry]))
-  const recordedByPath = new Map(manifest.outputs.filter((entry) => entry !== null && typeof entry === 'object' && typeof entry.path === 'string').map((entry) => [entry.path, entry]))
+  const currentByPath = new Map(current.map(entry => [entry.path, entry]))
+  const recordedByPath = new Map(
+    manifest.outputs
+      .filter(entry => entry !== null && typeof entry === 'object' && typeof entry.path === 'string')
+      .map(entry => [entry.path, entry]),
+  )
   if (recordedByPath.size !== manifest.outputs.length) {
-    problems.push('manifest outputs[] 含非法条目（' + manifest.outputs.length + ' 项中仅 ' + recordedByPath.size + ' 项可解析）')
+    problems.push(
+      'manifest outputs[] 含非法条目（' + manifest.outputs.length + ' 项中仅 ' + recordedByPath.size + ' 项可解析）',
+    )
   }
-  const missing = [...recordedByPath.keys()].filter((path) => !currentByPath.has(path))
-  const extra = [...currentByPath.keys()].filter((path) => !recordedByPath.has(path))
-  const changed = [...recordedByPath.keys()].filter((path) => {
+  const missing = [...recordedByPath.keys()].filter(path => !currentByPath.has(path))
+  const extra = [...currentByPath.keys()].filter(path => !recordedByPath.has(path))
+  const changed = [...recordedByPath.keys()].filter(path => {
     const next = currentByPath.get(path)
     return next !== undefined && next.sha256 !== recordedByPath.get(path).sha256
   })

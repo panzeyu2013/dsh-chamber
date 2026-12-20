@@ -15,11 +15,12 @@ import type { SharedTextureIngress, SharedTextureIngressBindings, SharedTextureI
 import { SharedTextureImportCache, type SharedTextureImportLease } from './import-cache.ts'
 import type { SharedTextureProbeTexture } from './probe.ts'
 import {
-  sendSharedTexture, type SentSharedTexture, type SentSharedTextureSettlement, type SharedTextureRendererImport,
+  sendSharedTexture,
+  type SentSharedTexture,
+  type SentSharedTextureSettlement,
+  type SharedTextureRendererImport,
 } from './transfer.ts'
-import type {
-  SharedTextureHostLink, SharedTextureHostRequest, SharedTextureMainCapabilities,
-} from './types.ts'
+import type { SharedTextureHostLink, SharedTextureHostRequest, SharedTextureMainCapabilities } from './types.ts'
 
 /** Electron operations the presenter needs from its host shell (injectable for tests). */
 export interface SharedTexturePresenterEnvironment {
@@ -203,7 +204,9 @@ export class DesktopSharedTexturePresenter {
       let record: OpenIngress | undefined = undefined
       let ingress: SharedTextureIngress
       try {
-        ingress = support.bindings.open(host.pid, (event) => { if (record !== undefined) this.receive(record, event) })
+        ingress = support.bindings.open(host.pid, event => {
+          if (record !== undefined) this.receive(record, event)
+        })
       } catch (error) {
         return { supported: false, reason: `ingress-unavailable: ${errorOf(error).message}`, pid }
       }
@@ -241,7 +244,10 @@ export class DesktopSharedTexturePresenter {
 
   /** Export one compositor texture, read its adapter, and release the texture and its window at once. */
   private async readAdapter(
-    gpu: number, timeoutMs: number, signal: AbortSignal, bindings: SharedTextureIngressBindings,
+    gpu: number,
+    timeoutMs: number,
+    signal: AbortSignal,
+    bindings: SharedTextureIngressBindings,
   ): Promise<string | null> {
     const texture = await this.environment.probeSharedTexture(timeoutMs, signal)
     if (texture === null) return null
@@ -260,7 +266,11 @@ export class DesktopSharedTexturePresenter {
   /** A packaged build verifies the addon; a development build without a C++ toolchain reports the ingress unavailable. */
   private loaded(): { native: SharedTextureIngressBindings } | { error: Error } {
     if (this.bindings === undefined) {
-      try { this.bindings = { native: this.loadIngress() } } catch (error) { this.bindings = { error: errorOf(error) } }
+      try {
+        this.bindings = { native: this.loadIngress() }
+      } catch (error) {
+        this.bindings = { error: errorOf(error) }
+      }
     }
     return this.bindings
   }
@@ -278,7 +288,8 @@ export class DesktopSharedTexturePresenter {
         })
         return
       }
-      default: return assertNever(event)
+      default:
+        return assertNever(event)
     }
   }
 
@@ -298,11 +309,23 @@ export class DesktopSharedTexturePresenter {
       if (releaseHandle) record.bindings.release(handle)
       this.reply(record, requestId, { kind: 'failed', error, referenceKept: false })
     }
-    if (record !== this.ingress) { refuse('Shared-texture ingress closed'); return }
-    if (this.resetting !== undefined) { refuse('Shared textures are closing'); return }
-    if (this.presenting >= MAX_PRESENTATIONS) { refuse('Shared-texture presentation limit reached'); return }
+    if (record !== this.ingress) {
+      refuse('Shared-texture ingress closed')
+      return
+    }
+    if (this.resetting !== undefined) {
+      refuse('Shared textures are closing')
+      return
+    }
+    if (this.presenting >= MAX_PRESENTATIONS) {
+      refuse('Shared-texture presentation limit reached')
+      return
+    }
     const window = this.window()
-    if (window === undefined || window.isDestroyed() || window.webContents.isDestroyed()) { refuse('Shared-texture window is unavailable'); return }
+    if (window === undefined || window.isDestroyed() || window.webContents.isDestroyed()) {
+      refuse('Shared-texture window is unavailable')
+      return
+    }
     let lease: SharedTextureImportLease
     try {
       lease = record.imports.acquire(handle, { width, height, pixelFormat })
@@ -317,17 +340,28 @@ export class DesktopSharedTexturePresenter {
     const settle = (settlement: SentSharedTextureSettlement): void => {
       this.presenting--
       lease.release()
-      if (delivery === undefined) { early = settlement; return }
+      if (delivery === undefined) {
+        early = settlement
+        return
+      }
       // A transfer settles its delivery no later than the texture, so the settlement reply follows the delivery reply.
-      void delivery.then(() => { this.reply(record, requestId, { kind: settlement }) })
+      void delivery.then(() => {
+        this.reply(record, requestId, { kind: settlement })
+      })
     }
     delivery = this.deliver(window, metadata, lease, settle).then(
-      () => { this.reply(record, requestId, { kind: 'delivered' }) },
-      (error: unknown) => { this.reply(record, requestId, { kind: 'failed', error: errorOf(error).message, referenceKept: true }) },
+      () => {
+        this.reply(record, requestId, { kind: 'delivered' })
+      },
+      (error: unknown) => {
+        this.reply(record, requestId, { kind: 'failed', error: errorOf(error).message, referenceKept: true })
+      },
     )
     if (early !== undefined) {
       const settlement = early
-      void delivery.then(() => { this.reply(record, requestId, { kind: settlement }) })
+      void delivery.then(() => {
+        this.reply(record, requestId, { kind: settlement })
+      })
     }
   }
 
@@ -341,12 +375,14 @@ export class DesktopSharedTexturePresenter {
    *   than settle is called.
    */
   private deliver(
-    window: PresentationWindow, metadata: string, lease: SharedTextureImportLease,
+    window: PresentationWindow,
+    metadata: string,
+    lease: SharedTextureImportLease,
     settle: (settlement: SentSharedTextureSettlement) => void,
   ): Promise<void> {
     const receipt = ++this.nextReceipt
     const state = { settled: false }
-    const sent = sendSharedTexture(window.webContents.mainFrame, receipt, lease.imported, metadata, (settlement) => {
+    const sent = sendSharedTexture(window.webContents.mainFrame, receipt, lease.imported, metadata, settlement => {
       state.settled = true
       this.sent.delete(receipt)
       settle(settlement)
@@ -401,7 +437,7 @@ export class DesktopSharedTexturePresenter {
 
   private closeRecord(record: OpenIngress): Promise<void> {
     record.imports.clear()
-    return record.closing ??= record.ingress.close()
+    return (record.closing ??= record.ingress.close())
   }
 
   private async closeIngress(): Promise<void> {
@@ -420,9 +456,10 @@ export class DesktopSharedTexturePresenter {
       this.adapter = undefined
     }
     const run = (async () => {
-      if (previous !== undefined) await previous.catch((_error: unknown) => {
-        // The previous caller receives its failure; this cleanup must still release its resources.
-      })
+      if (previous !== undefined)
+        await previous.catch((_error: unknown) => {
+          // The previous caller receives its failure; this cleanup must still release its resources.
+        })
       this.adapterProbe?.controller.abort()
       for (const { sent } of [...this.sent.values()]) sent.abandon()
       this.ingress?.imports.clear()
@@ -430,6 +467,8 @@ export class DesktopSharedTexturePresenter {
       await Promise.allSettled([...this.operations])
     })()
     this.resetting = run
-    return run.finally(() => { if (this.resetting === run) this.resetting = undefined })
+    return run.finally(() => {
+      if (this.resetting === run) this.resetting = undefined
+    })
   }
 }

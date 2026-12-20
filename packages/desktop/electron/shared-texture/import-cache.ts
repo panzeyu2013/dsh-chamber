@@ -58,8 +58,11 @@ function nativeHandle(handle: Buffer): SharedTextureNativeHandle {
 }
 
 function sameTexture(entry: Entry, texture: CachedTextureInfo): boolean {
-  return entry.texture.width === texture.width && entry.texture.height === texture.height
-    && entry.texture.pixelFormat === texture.pixelFormat
+  return (
+    entry.texture.width === texture.width &&
+    entry.texture.height === texture.height &&
+    entry.texture.pixelFormat === texture.pixelFormat
+  )
 }
 
 /**
@@ -75,7 +78,9 @@ export class SharedTextureImportCache {
   private readonly entries: Entry[] = []
   private sweep: ReturnType<typeof setTimeout> | undefined
   private readonly bindings: Pick<SharedTextureIngressBindings, 'sameTexture' | 'release'>
-  private readonly importTexture: (info: Electron.SharedTextureImportTextureInfo) => Electron.SharedTextureImportedSubtle
+  private readonly importTexture: (
+    info: Electron.SharedTextureImportTextureInfo,
+  ) => Electron.SharedTextureImportedSubtle
 
   /**
    * @param bindings - The ingress addon that compares and releases Main-local handles.
@@ -90,7 +95,9 @@ export class SharedTextureImportCache {
   }
 
   /** Imports frames may reuse now, idle or in use. */
-  get size(): number { return this.entries.length }
+  get size(): number {
+    return this.entries.length
+  }
 
   /**
    * Lend the import of the texture handle names, importing it first when it is unknown.
@@ -99,7 +106,9 @@ export class SharedTextureImportCache {
    * @returns The lease; throws Electron's import error after releasing handle.
    */
   acquire(handle: Buffer, texture: CachedTextureInfo): SharedTextureImportLease {
-    let entry = this.entries.find(candidate => sameTexture(candidate, texture) && this.bindings.sameTexture(candidate.handle, handle))
+    let entry = this.entries.find(
+      candidate => sameTexture(candidate, texture) && this.bindings.sameTexture(candidate.handle, handle),
+    )
     if (entry !== undefined) {
       this.bindings.release(handle)
     } else {
@@ -125,7 +134,9 @@ export class SharedTextureImportCache {
     let released = false
     return {
       imported: held.imported,
-      delivered(token) { held.token = token },
+      delivered(token) {
+        held.token = token
+      },
       release: () => {
         if (released) return
         released = true

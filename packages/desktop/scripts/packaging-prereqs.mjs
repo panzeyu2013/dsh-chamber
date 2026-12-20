@@ -92,7 +92,7 @@ export function missingPackagingPrerequisites({
     missing.push({ label: '随包 dsh 运行时（启动适配回归）', fix: 'pnpm --filter @dsh-chamber/desktop run bundle:dsh' })
   }
   const harnessPaths = ['vendor/harness-checkout', 'vendor/harness-packages']
-  const harnessMissing = harnessPaths.filter((relative) => !exists(path.join(repoRoot, relative)))
+  const harnessMissing = harnessPaths.filter(relative => !exists(path.join(repoRoot, relative)))
   if (harnessMissing.length > 0) {
     for (const relative of harnessMissing) {
       missing.push({

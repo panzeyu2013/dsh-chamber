@@ -34,7 +34,7 @@ export function isTransientPnpmEagain(output) {
  * @returns {string} 合并后的输出（分类与转发的单一来源）
  */
 export function mergePnpmInstallOutput(stdout, stderr) {
-  return [stdout, stderr].filter((chunk) => typeof chunk === 'string' && chunk !== '').join('\n')
+  return [stdout, stderr].filter(chunk => typeof chunk === 'string' && chunk !== '').join('\n')
 }
 
 /**

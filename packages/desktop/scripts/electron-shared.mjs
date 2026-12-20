@@ -180,7 +180,10 @@ function readNpmrcElectronMirror() {
  * on the override/legacy/cached paths. Optional platform/arch inject the
  * Windows target for hermetic tests on non-Windows hosts.
  */
-export async function ensureSharedElectronDist(env = process.env, { platform = process.platform, arch = effectiveDownloadArch() } = {}) {
+export async function ensureSharedElectronDist(
+  env = process.env,
+  { platform = process.platform, arch = effectiveDownloadArch() } = {},
+) {
   const override = env[ELECTRON_DIST_ENV]
   if (override !== undefined && override !== '') {
     const executable = path.join(override, platformExecutableName(platform))
@@ -214,9 +217,9 @@ export async function ensureSharedElectronDist(env = process.env, { platform = p
   const legacyDist = path.join(pkgDir, 'dist')
   const legacyVersionFile = path.join(legacyDist, 'version')
   if (
-    existsSync(legacyVersionFile)
-    && readFileSync(legacyVersionFile, 'utf8').trim().replace(/^v/, '') === version
-    && existsSync(path.join(legacyDist, platformExecutableName(platform)))
+    existsSync(legacyVersionFile) &&
+    readFileSync(legacyVersionFile, 'utf8').trim().replace(/^v/, '') === version &&
+    existsSync(path.join(legacyDist, platformExecutableName(platform)))
   ) {
     return { distDir: legacyDist, status: 'legacy' }
   }

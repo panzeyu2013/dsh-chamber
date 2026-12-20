@@ -84,11 +84,16 @@ export function parseSessionTodoSnapshot(payload: unknown): SessionTodoSnapshot 
     const kind = raw.kind
     const stale = raw.stale
     if (
-      sourceId === null || sourceFingerprint === null || sessionId === null
-      || title === null || sourceLabel === null
-      || typeof kind !== 'string' || !(SESSION_TODO_KINDS as readonly string[]).includes(kind)
-      || typeof stale !== 'boolean'
-    ) return null
+      sourceId === null ||
+      sourceFingerprint === null ||
+      sessionId === null ||
+      title === null ||
+      sourceLabel === null ||
+      typeof kind !== 'string' ||
+      !(SESSION_TODO_KINDS as readonly string[]).includes(kind) ||
+      typeof stale !== 'boolean'
+    )
+      return null
     items.push({
       sourceId,
       sourceFingerprint,
@@ -126,9 +131,11 @@ export function sessionTodoSelectionAllowed(
   documentId: string | null,
   target: SessionTodoOpenTarget,
 ): boolean {
-  return sessionTodoDocumentMatches(binding, documentId)
-    && binding !== null
-    && sessionTodoSnapshotContains(binding.snapshot, target)
+  return (
+    sessionTodoDocumentMatches(binding, documentId) &&
+    binding !== null &&
+    sessionTodoSnapshotContains(binding.snapshot, target)
+  )
 }
 
 /** Collapse whitespace and cut to `limit` code points (Swift SessionTodoMenuItem.label). */
@@ -147,11 +154,7 @@ const KIND_LABEL_KEYS = {
 
 /** Tray label for one entry: title · kind text · source label [· stale]. */
 export function sessionTodoMenuLabel(item: SessionTodoMenuItem, copy: ShellStrings): string {
-  const parts = [
-    labelText(item.title, 56),
-    copy[KIND_LABEL_KEYS[item.kind]],
-    labelText(item.sourceLabel, 24),
-  ]
+  const parts = [labelText(item.title, 56), copy[KIND_LABEL_KEYS[item.kind]], labelText(item.sourceLabel, 24)]
   if (item.stale) parts.push(copy.trayTodoStale)
   return parts.join(' · ')
 }
@@ -171,8 +174,10 @@ export function sessionTodoSnapshotContains(
   target: SessionTodoOpenTarget,
 ): boolean {
   if (snapshot === null) return false
-  return snapshot.items.some(item =>
-    item.sourceId === target.sourceId
-    && item.sourceFingerprint === target.sourceFingerprint
-    && item.sessionId === target.sessionId)
+  return snapshot.items.some(
+    item =>
+      item.sourceId === target.sourceId &&
+      item.sourceFingerprint === target.sourceFingerprint &&
+      item.sessionId === target.sessionId,
+  )
 }

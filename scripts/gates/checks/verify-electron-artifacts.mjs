@@ -104,7 +104,13 @@ export function resolveDesktopDist(env = process.env, cwd = process.cwd()) {
  * @param {{ controlPlaneEntry: string, controlPlaneExists: boolean, preloadEntry: string, preloadExists: boolean, required?: boolean }} input - observed artifacts.
  * @returns {{ action: 'run' } | { action: 'skip', reason: string } | { action: 'fail', reason: string }} decision.
  */
-export function artifactDecision({ controlPlaneEntry, controlPlaneExists, preloadEntry, preloadExists, required = false }) {
+export function artifactDecision({
+  controlPlaneEntry,
+  controlPlaneExists,
+  preloadEntry,
+  preloadExists,
+  required = false,
+}) {
   if (!controlPlaneExists && !preloadExists) {
     return {
       action: required ? 'fail' : 'skip',
@@ -178,25 +184,33 @@ export async function bootCompiledControlPlane({ nodeBinary, entry, stateDir, ti
   let stderr = ''
   child.stdout.setEncoding('utf8')
   child.stderr.setEncoding('utf8')
-  child.stdout.on('data', (chunk) => { stdout += chunk })
-  child.stderr.on('data', (chunk) => { stderr += chunk })
-  const exited = new Promise((resolveExit) => child.on('exit', (code, signal) => resolveExit({ code, signal })))
+  child.stdout.on('data', chunk => {
+    stdout += chunk
+  })
+  child.stderr.on('data', chunk => {
+    stderr += chunk
+  })
+  const exited = new Promise(resolveExit => child.on('exit', (code, signal) => resolveExit({ code, signal })))
   const deadline = Date.now() + timeoutMs
   let ready = null
   try {
     while (ready === null && Date.now() < deadline) {
-      const line = stdout.split('\n').find((candidate) => candidate.includes('"ready":true'))
+      const line = stdout.split('\n').find(candidate => candidate.includes('"ready":true'))
       if (line !== undefined) {
         ready = JSON.parse(line)
         break
       }
       if (child.exitCode !== null || child.signalCode !== null) {
-        throw new Error(`compiled control-plane exited before ready (code=${String(child.exitCode)} signal=${String(child.signalCode)})\n---- stderr tail ----\n${stderr.slice(-800)}`)
+        throw new Error(
+          `compiled control-plane exited before ready (code=${String(child.exitCode)} signal=${String(child.signalCode)})\n---- stderr tail ----\n${stderr.slice(-800)}`,
+        )
       }
-      await new Promise((resolveWait) => setTimeout(resolveWait, 100))
+      await new Promise(resolveWait => setTimeout(resolveWait, 100))
     }
     if (ready === null) {
-      throw new Error(`compiled control-plane did not reach a listening state within ${timeoutMs}ms\n---- stderr tail ----\n${stderr.slice(-800)}`)
+      throw new Error(
+        `compiled control-plane did not reach a listening state within ${timeoutMs}ms\n---- stderr tail ----\n${stderr.slice(-800)}`,
+      )
     }
     if (typeof ready.port !== 'number' || ready.port <= 0) {
       throw new Error(`compiled control-plane ready frame carried no port: ${JSON.stringify(ready)}`)
@@ -222,12 +236,16 @@ export async function bootCompiledControlPlane({ nodeBinary, entry, stateDir, ti
     let graceTimer
     const outcome = await Promise.race([
       exited,
-      new Promise((resolveTimeout) => {
+      new Promise(resolveTimeout => {
         graceTimer = setTimeout(() => resolveTimeout({ code: 'timeout', signal: null }), 10_000)
       }),
-    ]).finally(() => { clearTimeout(graceTimer) })
+    ]).finally(() => {
+      clearTimeout(graceTimer)
+    })
     if (outcome.code !== 0) {
-      throw new Error(`compiled control-plane shutdown exit was ${String(outcome.code)} signal ${String(outcome.signal)}, expected 0 (graceful shutdown)\n---- stderr tail ----\n${stderr.slice(-800)}`)
+      throw new Error(
+        `compiled control-plane shutdown exit was ${String(outcome.code)} signal ${String(outcome.signal)}, expected 0 (graceful shutdown)\n---- stderr tail ----\n${stderr.slice(-800)}`,
+      )
     }
     return { port: ready.port, health }
   } finally {
@@ -251,7 +269,9 @@ export function loadPreloadInVm(preloadSource, { info = {}, onInvoke, documentSt
       if (onInvoke !== undefined) return Promise.resolve(onInvoke(channel, payload))
       return Promise.resolve(info)
     },
-    on(channel, listener) { listeners.set(channel, listener) },
+    on(channel, listener) {
+      listeners.set(channel, listener)
+    },
     removeListener(channel, listener) {
       if (listeners.get(channel) === listener) listeners.delete(channel)
     },
@@ -294,11 +314,15 @@ export function loadPreloadInVm(preloadSource, { info = {}, onInvoke, documentSt
     require(specifier) {
       if (specifier === 'electron') {
         return {
-          contextBridge: { exposeInMainWorld: (name, value) => { exposed[name] = value } },
+          contextBridge: {
+            exposeInMainWorld: (name, value) => {
+              exposed[name] = value
+            },
+          },
           ipcRenderer,
           // The compiled carrier must resolve a host path when webUtils exists; a missing
           // stub would silently exercise the browser branch instead.
-          webUtils: { getPathForFile: (file) => `/probe/${String(file?.name ?? '')}` },
+          webUtils: { getPathForFile: file => `/probe/${String(file?.name ?? '')}` },
         }
       }
       throw new Error(`preload vm stub received unexpected require: ${String(specifier)}`)
@@ -321,7 +345,7 @@ export function loadPreloadInVm(preloadSource, { info = {}, onInvoke, documentSt
  */
 export async function inspectPreloadSurface(preloadSource, options = {}) {
   const harness = loadPreloadInVm(preloadSource, options)
-  await new Promise((resolveTick) => setImmediate(resolveTick))
+  await new Promise(resolveTick => setImmediate(resolveTick))
   return harness
 }
 
@@ -339,11 +363,15 @@ export function assertFrozenPreloadSurface(bridge, { expectedScalars } = {}) {
   const actualKeys = Object.keys(bridge).sort()
   const expectedKeys = [...BRIDGE_SCALAR_KEYS, ...BRIDGE_NAMESPACE_KEYS].sort()
   if (JSON.stringify(actualKeys) !== JSON.stringify(expectedKeys)) {
-    throw new Error(`preload surface drifted: exposed [${actualKeys.join(', ')}] != frozen [${expectedKeys.join(', ')}]`)
+    throw new Error(
+      `preload surface drifted: exposed [${actualKeys.join(', ')}] != frozen [${expectedKeys.join(', ')}]`,
+    )
   }
   for (const key of BRIDGE_SCALAR_KEYS) {
     if (expectedScalars !== undefined && bridge[key] !== expectedScalars[key]) {
-      throw new Error(`preload scalar ${key} = ${JSON.stringify(bridge[key])}, expected ${JSON.stringify(expectedScalars[key])}`)
+      throw new Error(
+        `preload scalar ${key} = ${JSON.stringify(bridge[key])}, expected ${JSON.stringify(expectedScalars[key])}`,
+      )
     }
   }
   let members = 0
@@ -361,7 +389,9 @@ export function assertFrozenPreloadSurface(bridge, { expectedScalars } = {}) {
         }
         for (const [eventName, eventMember] of Object.entries(member)) {
           if (typeof eventMember !== 'function') {
-            throw new Error(`preload namespace ${namespace}.events.${eventName} is not a function (got ${typeof eventMember})`)
+            throw new Error(
+              `preload namespace ${namespace}.events.${eventName} is not a function (got ${typeof eventMember})`,
+            )
           }
         }
         continue
@@ -399,7 +429,9 @@ export function assertFrozenDesktopCarrier(carrier, { protocolVersion = DESKTOP_
     throw new Error('dshDesktop carrier exposes no protocolVersion key: [' + actualKeys.join(', ') + ']')
   }
   if (carrier.protocolVersion !== protocolVersion) {
-    throw new Error(`dshDesktop.protocolVersion = ${JSON.stringify(carrier.protocolVersion)}, expected ${protocolVersion}`)
+    throw new Error(
+      `dshDesktop.protocolVersion = ${JSON.stringify(carrier.protocolVersion)}, expected ${protocolVersion}`,
+    )
   }
   let members = 0
   let namespaces = 0
@@ -450,8 +482,12 @@ export async function runElectronArtifactSmoke({
   for (const check of checks) log('electron-artifacts: ' + check.id + ' ' + check.status + ' — ' + check.detail)
   const failed = checks.filter(check => check.status !== 'fresh')
   if (failed.length > 0) {
-    return { action: 'fail', reason: failed.map(check =>
-      [check.id, check.status, check.detail, check.rebuild].filter(Boolean).join(' ')).join('\n') }
+    return {
+      action: 'fail',
+      reason: failed
+        .map(check => [check.id, check.status, check.detail, check.rebuild].filter(Boolean).join(' '))
+        .join('\n'),
+    }
   }
 
   const stateDir = mkdtempSync(join(tmpdir(), 'dsh-electron-artifacts-'))
@@ -489,12 +525,20 @@ export async function runElectronArtifactSmoke({
     // set is owned by the desktop carrier surface test and the artifact bytes
     // by verify-artifact-freshness (no third source-text lock).
     const carrier = assertFrozenDesktopCarrier(harness.exposed.dshDesktop)
-    const infoChannel = harness.invokes.find((call) => call.channel === 'dsh-chamber:info')
+    const infoChannel = harness.invokes.find(call => call.channel === 'dsh-chamber:info')
     if (infoChannel === undefined) {
       throw new Error('compiled preload never invoked dsh-chamber:info — the exposure branch was not exercised')
     }
-    log(`electron-artifacts: control-plane booted on port ${boot.port} and answered /health; preload exposed ${surface.namespaces} namespaces / ${surface.members} members and the dshDesktop carrier (${carrier.namespaces} namespaces / ${carrier.members} members)`)
-    return { action: 'run', port: boot.port, members: surface.members, carrierMembers: carrier.members, health: boot.health }
+    log(
+      `electron-artifacts: control-plane booted on port ${boot.port} and answered /health; preload exposed ${surface.namespaces} namespaces / ${surface.members} members and the dshDesktop carrier (${carrier.namespaces} namespaces / ${carrier.members} members)`,
+    )
+    return {
+      action: 'run',
+      port: boot.port,
+      members: surface.members,
+      carrierMembers: carrier.members,
+      health: boot.health,
+    }
   } finally {
     rmSync(stateDir, { recursive: true, force: true })
   }
@@ -504,9 +548,14 @@ async function main() {
   const desktopDist = resolveDesktopDist()
   let verdict
   try {
-    verdict = await runElectronArtifactSmoke({ desktopDist, required: Boolean(process.env.CI) && process.env.CI !== 'false' })
+    verdict = await runElectronArtifactSmoke({
+      desktopDist,
+      required: Boolean(process.env.CI) && process.env.CI !== 'false',
+    })
   } catch (error) {
-    console.error('electron compiled-artifact smoke: FAILED — ' + (error instanceof Error ? error.message : String(error)))
+    console.error(
+      'electron compiled-artifact smoke: FAILED — ' + (error instanceof Error ? error.message : String(error)),
+    )
     return 1
   }
   if (verdict.action === 'skip') {
@@ -519,7 +568,9 @@ async function main() {
     console.error('electron compiled-artifact smoke: FAILED — ' + verdict.reason)
     return 1
   }
-  console.log(`ELECTRON ARTIFACTS SMOKE PASS: ${desktopDist} (control-plane boot + preload surface + dshDesktop carrier)`)
+  console.log(
+    `ELECTRON ARTIFACTS SMOKE PASS: ${desktopDist} (control-plane boot + preload surface + dshDesktop carrier)`,
+  )
   return 0
 }
 

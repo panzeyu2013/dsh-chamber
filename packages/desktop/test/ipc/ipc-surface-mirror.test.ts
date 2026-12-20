@@ -352,16 +352,11 @@ function blockAfter(source: string, marker: string): string {
   throw new Error(`unbalanced block after marker: ${marker}`)
 }
 
-/** Normalized body text of a single-line `type X = …` alias (union literals
- *  such as UpdatePhase), for exact cross-file comparisons. */
+// A union may wrap before its first member. Keep order and every literal in the comparison.
 function typeAliasBody(source: string, typeName: string): string {
-  const start = source.search(new RegExp(`\\btype ${typeName}\\b`))
-  assert.notEqual(start, -1, `type ${typeName} not found`)
-  const lineEnd = source.indexOf('\n', start)
-  const line = source.slice(start, lineEnd === -1 ? source.length : lineEnd)
-  const eq = line.indexOf('=')
-  assert.notEqual(eq, -1, `type ${typeName} has no '=' on its line`)
-  return line.slice(eq + 1).replace(/\s+/g, ' ').trim()
+  const declaration = new RegExp(`\\btype ${typeName}\\s*=\\s*\\|?\\s*([^\\n]+(?:\\n[ \\t]*\\|[^\\n]+)*)`).exec(source)
+  assert.ok(declaration?.[1], `type ${typeName} not found`)
+  return declaration[1].replace(/;$/, '').split('|').map(member => member.trim()).join(' |')
 }
 
 const preload = readFileSync(join(ROOT, 'packages/desktop/electron/preload.cts'), 'utf8')
@@ -1228,6 +1223,6 @@ test('badge wiring is pinned: handler registration + toggle-gated reconcile + qu
   assert.match(mainSource, /validated\.patch\.notifications\?\.badgeEnabled !== undefined/, 'reconcile must stay gated on badgeEnabled flips only')
   assert.match(mainSource, /reconcileBadgeCount\(\)/, 'toggle reconcile call must stay wired')
   assert.match(mainSource, /if \(badgeTarget !== null\)/, 'quit-time clear guard must stay')
-  assert.match(mainSource, /clearBadgeIntentForQuit\(\(\) => \{\s*applyTaskbarOverlayBadge\(0\);\s*\}\)/, 'quit-time clear must stay a real Windows overlay-clear call')
+  assert.match(mainSource, /clearBadgeIntentForQuit\(\(\) => \{\s*applyTaskbarOverlayBadge\(0\);?\s*\}\)/, 'quit-time clear must stay a real Windows overlay-clear call')
   assert.doesNotMatch(mainSource, /app\.setBadgeCount\(0\)/, 'Linux/macOS setBadgeCount quit clear is removed (Electron is Windows-only)')
 })

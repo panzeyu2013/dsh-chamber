@@ -9,7 +9,8 @@ export const SHORTCUT_DOM_EDITS = Object.freeze([
     replace: "Pick<ShortcutRegistry, 'dispatch' | 'invoke' | 'runtime' | 'platform'>",
   }),
   Object.freeze({
-    expect: "    const context: ShortcutContext = { region, modal: top === undefined ? null : top.dataset.shortcutModal ?? 'other', target: element }",
+    expect:
+      "    const context: ShortcutContext = { region, modal: top === undefined ? null : top.dataset.shortcutModal ?? 'other', target: element }",
     replace: `    const context: ShortcutContext = { region, modal: top === undefined ? null : top.dataset.shortcutModal ?? 'other', target: element }
     const guestReplay = event.isTrusted === false && element?.matches('[data-chamber-browser-tab]') === true
     if (guestReplay && element?.closest('[hidden], [inert]')) return
@@ -20,8 +21,8 @@ export const SHORTCUT_DOM_EDITS = Object.freeze([
     }`,
   }),
   Object.freeze({
-    expect: "    if (native) return\n    shortcuts.dispatch",
-    replace: "    if (native && !guestReplay) return\n    shortcuts.dispatch",
+    expect: '    if (native) return\n    shortcuts.dispatch',
+    replace: '    if (native && !guestReplay) return\n    shortcuts.dispatch',
   }),
   Object.freeze({
     expect: `  const changedModals = (records: MutationRecord[]): void => {
@@ -43,7 +44,10 @@ export const SHORTCUT_DOM_EDITS = Object.freeze([
   }`,
   }),
   Object.freeze({
-    expect: "/**\n * Install document composition tracking, modal-cache invalidation, and dispatch after local handlers.",
-    replace: "/** chamber patch marker (verify-vendor-patch-applied.mjs): the modal cache is invalidated\n * only by records that can change the modal set (upstream cleared it on every mutation). */\n;(globalThis as { __dshChamberShortcutModalCache?: number }).__dshChamberShortcutModalCache = 1\n" + "/**\n * Install document composition tracking, modal-cache invalidation, and dispatch after local handlers.",
+    expect:
+      '/**\n * Install document composition tracking, modal-cache invalidation, and dispatch after local handlers.',
+    replace:
+      '/** chamber patch marker (verify-vendor-patch-applied.mjs): the modal cache is invalidated\n * only by records that can change the modal set (upstream cleared it on every mutation). */\n;(globalThis as { __dshChamberShortcutModalCache?: number }).__dshChamberShortcutModalCache = 1\n' +
+      '/**\n * Install document composition tracking, modal-cache invalidation, and dispatch after local handlers.',
   }),
 ])

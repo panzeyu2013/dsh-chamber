@@ -32,9 +32,7 @@
  * 退出码：0 成功；1 失败（源缺失/缺件、落位自检失败、verify 缺件或 sha256 不符）。
  */
 import { createHash } from 'node:crypto'
-import {
-  copyFileSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync,
-} from 'node:fs'
+import { copyFileSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
@@ -59,13 +57,11 @@ export const COMMITTED_README = 'README.md'
  * office/references/sidecar.md 更早已删除）。上游新增/改名技能时改这一处 +
  * 重新 prepare，并同批同步 control-plane 启动行的 OFFICE_SKILL_NAMES 门控。
  */
-export const OFFICE_SKILL_FILES = Object.freeze([
-  'office/SKILL.md',
-])
+export const OFFICE_SKILL_FILES = Object.freeze(['office/SKILL.md'])
 /** 落点顶层允许出现的期望项（1 个技能目录 + committed README）。 */
-export const OFFICE_SKILL_TOP_LEVEL = Object.freeze(
-  [...new Set(OFFICE_SKILL_FILES.map((relative) => relative.split('/')[0]))],
-)
+export const OFFICE_SKILL_TOP_LEVEL = Object.freeze([
+  ...new Set(OFFICE_SKILL_FILES.map(relative => relative.split('/')[0])),
+])
 
 /** 跟随符号链接的常规文件判定（目录/悬空链接都算 false）。 */
 export function isRegularFile(target) {
@@ -104,9 +100,13 @@ export function resolveOfficeAssetsSource(explicit = null, options = {}) {
   for (const candidate of candidates) {
     if (isDirectory(candidate)) return { source: candidate, explicit: false }
   }
-  throw new Error('找不到 office 技能资产源（依次尝试：' + candidates.join(' / ') + '）'
-    + '——vendor 指向 pin 的子模块，请先初始化 vendor/harness-checkout（含 harness-packages 链接树），'
-    + '或用 --source <dir> 显式注入')
+  throw new Error(
+    '找不到 office 技能资产源（依次尝试：' +
+      candidates.join(' / ') +
+      '）' +
+      '——vendor 指向 pin 的子模块，请先初始化 vendor/harness-checkout（含 harness-packages 链接树），' +
+      '或用 --source <dir> 显式注入',
+  )
 }
 
 /** 源树里缺失（或不是常规文件）的资产清单（相对路径）。 */
@@ -124,7 +124,7 @@ export function officeAssetPlan(source, outDir = DEFAULT_OUT_DIR) {
   return {
     source: sourceDir,
     outDir: path.resolve(outDir),
-    files: OFFICE_SKILL_FILES.map((relative) => ({
+    files: OFFICE_SKILL_FILES.map(relative => ({
       relative,
       source: path.join(sourceDir, relative),
       destination: path.join(path.resolve(outDir), relative),
@@ -143,8 +143,12 @@ export function officeAssetPlan(source, outDir = DEFAULT_OUT_DIR) {
 export function verifyOfficeAssets(outDir, options = {}) {
   const destination = path.resolve(outDir)
   const sourceOption = options.source ?? null
-  const sourceDir = sourceOption === null ? null
-    : (typeof sourceOption === 'string' ? path.resolve(sourceOption) : path.resolve(sourceOption.source))
+  const sourceDir =
+    sourceOption === null
+      ? null
+      : typeof sourceOption === 'string'
+        ? path.resolve(sourceOption)
+        : path.resolve(sourceOption.source)
   const problems = []
   const files = {}
   for (const relative of OFFICE_SKILL_FILES) {
@@ -219,7 +223,7 @@ function removeUnexpectedAssets(outDir) {
       const rel = relative === '' ? entry.name : relative + '/' + entry.name
       const full = path.join(dir, entry.name)
       if (entry.isDirectory()) {
-        const holdsExpected = OFFICE_SKILL_FILES.some((file) => file.startsWith(rel + '/'))
+        const holdsExpected = OFFICE_SKILL_FILES.some(file => file.startsWith(rel + '/'))
         if (!holdsExpected) {
           rmSync(full, { recursive: true, force: true })
           removed.push(rel)
@@ -248,8 +252,17 @@ export function materializeOfficeAssets(options = {}) {
   const outDir = path.resolve(options.outDir ?? DEFAULT_OUT_DIR)
   const missing = missingOfficeAssetFiles(source.source)
   if (missing.length > 0) {
-    throw new Error('office 资产源缺件（' + missing.length + '/' + OFFICE_SKILL_FILES.length + '）：'
-      + missing.join(' / ') + '（源：' + source.source + '）——升级 pin 后先核对清单与上游 assets 树')
+    throw new Error(
+      'office 资产源缺件（' +
+        missing.length +
+        '/' +
+        OFFICE_SKILL_FILES.length +
+        '）：' +
+        missing.join(' / ') +
+        '（源：' +
+        source.source +
+        '）——升级 pin 后先核对清单与上游 assets 树',
+    )
   }
   mkdirSync(outDir, { recursive: true })
   const tempSuffix = '.tmp-' + String(process.pid)
@@ -273,9 +286,18 @@ export function materializeOfficeAssets(options = {}) {
   if (!verify.ok) {
     throw new Error('office 资产落位自检失败（' + verify.problems.join('；') + '）——落点未达契约，请重跑 prepare')
   }
-  log('[office-assets] 落位完成：' + outDir + '（files=' + String(written) + '，sha256 核对 '
-    + String(verify.compared) + '/' + String(OFFICE_SKILL_FILES.length)
-    + (removed.length === 0 ? '' : '，清理残留：' + removed.join(',')) + '）')
+  log(
+    '[office-assets] 落位完成：' +
+      outDir +
+      '（files=' +
+      String(written) +
+      '，sha256 核对 ' +
+      String(verify.compared) +
+      '/' +
+      String(OFFICE_SKILL_FILES.length) +
+      (removed.length === 0 ? '' : '，清理残留：' + removed.join(',')) +
+      '）',
+  )
   return { written, removed, temps, verify }
 }
 
@@ -343,8 +365,17 @@ async function main() {
     }
     const result = verifyOfficeAssets(options.verifyDir, { source })
     if (result.ok) {
-      console.log('[office-assets] 资产完整：' + options.verifyDir + '（files=' + String(result.checked)
-        + '，sha256 核对 ' + String(result.compared) + '/' + String(OFFICE_SKILL_FILES.length) + '）')
+      console.log(
+        '[office-assets] 资产完整：' +
+          options.verifyDir +
+          '（files=' +
+          String(result.checked) +
+          '，sha256 核对 ' +
+          String(result.compared) +
+          '/' +
+          String(OFFICE_SKILL_FILES.length) +
+          '）',
+      )
       return 0
     }
     console.error('[office-assets] 资产不完整（' + options.verifyDir + '）：\n  - ' + result.problems.join('\n  - '))
@@ -355,21 +386,40 @@ async function main() {
   const plan = officeAssetPlan(source.source, outDir)
   const missing = missingOfficeAssetFiles(source.source)
   if (missing.length > 0) {
-    throw new Error('office 资产源缺件（' + missing.length + '/' + OFFICE_SKILL_FILES.length + '）：'
-      + missing.join(' / ') + '（源：' + source.source + '）')
+    throw new Error(
+      'office 资产源缺件（' +
+        missing.length +
+        '/' +
+        OFFICE_SKILL_FILES.length +
+        '）：' +
+        missing.join(' / ') +
+        '（源：' +
+        source.source +
+        '）',
+    )
   }
   for (const line of formatPlan(plan)) console.log(line)
   if (options.dryRun) {
     console.log('[office-assets] dry-run：源/清单校验通过；未写盘')
     return 0
   }
-  materializeOfficeAssets({ source: source.source, outDir, log: (line) => { console.log(line) } })
+  materializeOfficeAssets({
+    source: source.source,
+    outDir,
+    log: line => {
+      console.log(line)
+    },
+  })
   return 0
 }
 
 if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  main().then((code) => { process.exitCode = code }).catch((error) => {
-    console.error('[office-assets] 失败：' + (error instanceof Error ? error.message : String(error)))
-    process.exitCode = 1
-  })
+  main()
+    .then(code => {
+      process.exitCode = code
+    })
+    .catch(error => {
+      console.error('[office-assets] 失败：' + (error instanceof Error ? error.message : String(error)))
+      process.exitCode = 1
+    })
 }

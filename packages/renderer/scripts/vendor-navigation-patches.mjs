@@ -4,8 +4,10 @@ const navigationScopePatch = Object.freeze({
     'packages/client/ui-renderer/src/client/scoped-slots.tsx',
   ]),
   vendorFile: 'dsh-client-ui-renderer/src/client/scoped-slots.tsx',
-  noRetireForm: 'Remove once the renderer exposes a supported source-bound provider for a subtree outside its application root.',
-  reason: 'The shared Chamber sidebar needs real source-bound child and factory slots. Their implementation reads the renderer host and standard bindings from React context, and the public root rendering API always mounts the application. A portal per row or slot installs native event delegation on every outlet. Expose a provider wrapper only to the entry declaring the Chamber workspace Git seat. The existing root, slot authorization, and conversation rendering paths remain intact.',
+  noRetireForm:
+    'Remove once the renderer exposes a supported source-bound provider for a subtree outside its application root.',
+  reason:
+    'The shared Chamber sidebar needs real source-bound child and factory slots. Their implementation reads the renderer host and standard bindings from React context, and the public root rendering API always mounts the application. A portal per row or slot installs native event delegation on every outlet. Expose a provider wrapper only to the entry declaring the Chamber workspace Git seat. The existing root, slot authorization, and conversation rendering paths remain intact.',
   edits: Object.freeze([
     Object.freeze({
       expect: "type SlotAnchorTag = 'div' | 'span'\n\n",
@@ -46,7 +48,8 @@ const menuTriggerPatch = Object.freeze({
     'packages/client/ui-primitives/src/client/Menu.tsx',
   ]),
   vendorFile: 'dsh-client-ui-primitives/src/client/Menu.tsx',
-  reason: 'When the sidebar keeps a trigger across a source switch, the outgoing context menu completes its exit after the new menu has attached. Restoring a saved aria-controls value removes the new menu ID. Each contextual Menu owns only its own IDREF; cleanup leaves other controls and other open menus linked.',
+  reason:
+    'When the sidebar keeps a trigger across a source switch, the outgoing context menu completes its exit after the new menu has attached. Restoring a saved aria-controls value removes the new menu ID. Each contextual Menu owns only its own IDREF; cleanup leaves other controls and other open menus linked.',
   noRetireForm: 'Remove once upstream removes only its own menu ID from a shared trigger during cleanup.',
   edits: Object.freeze([
     Object.freeze({
@@ -80,13 +83,17 @@ const tooltipAnchorPatch = Object.freeze({
     'packages/client/ui-primitives/src/client/Tooltip.tsx',
   ]),
   vendorFile: 'dsh-client-ui-primitives/src/client/Tooltip.tsx',
-  reason: 'WKWebView can omit React’s hover exit. Delayed tooltips then use a hidden button’s zero rect at (12, 12), or stay over the next source when their anchor still has a layout box. Handle native leave and check the live anchor at show and fit time. Close visible bubbles when the owner becomes inert, including body portals.',
-  noRetireForm: 'Remove once upstream cancels stale hover and suppresses both pending and visible bubbles when their anchor loses layout or stops being presented.',
+  reason:
+    'WKWebView can omit React’s hover exit. Delayed tooltips then use a hidden button’s zero rect at (12, 12), or stay over the next source when their anchor still has a layout box. Handle native leave and check the live anchor at show and fit time. Close visible bubbles when the owner becomes inert, including body portals.',
+  noRetireForm:
+    'Remove once upstream cancels stale hover and suppresses both pending and visible bubbles when their anchor loses layout or stops being presented.',
   edits: Object.freeze([
     Object.freeze({
-      expect: "import { cloneElement, createContext, useCallback, useContext, useEffect, useId, useRef, useState, version } from 'react'",
-      replace: "import { cloneElement, createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, version } from 'react'\n"
-        + "import { watchOverlayDwell } from '@dsh-chamber/renderer/overlay-dwell'",
+      expect:
+        "import { cloneElement, createContext, useCallback, useContext, useEffect, useId, useRef, useState, version } from 'react'",
+      replace:
+        "import { cloneElement, createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, version } from 'react'\n" +
+        "import { watchOverlayDwell } from '@dsh-chamber/renderer/overlay-dwell'",
     }),
     Object.freeze({
       expect: 'function clipped(anchor: HTMLElement): boolean {',
@@ -160,8 +167,9 @@ function clipped(anchor: HTMLElement): boolean {`,
     }),
     Object.freeze({
       expect: '  const showTimer = useRef<ReturnType<typeof setTimeout> | null>(null)',
-      replace: '  const showTimer = useRef<ReturnType<typeof setTimeout> | null>(null)\n'
-        + '  const unwatchDwell = useRef<(() => void) | null>(null)',
+      replace:
+        '  const showTimer = useRef<ReturnType<typeof setTimeout> | null>(null)\n' +
+        '  const unwatchDwell = useRef<(() => void) | null>(null)',
     }),
     Object.freeze({
       expect: '  const cancelShow = useCallback(() => {\n    if (showTimer.current === null) return',
@@ -265,17 +273,21 @@ const hoverCardDwellPatch = Object.freeze({
     'packages/client/ui-primitives/src/client/HoverCard.tsx',
   ]),
   vendorFile: 'dsh-client-ui-primitives/src/client/HoverCard.tsx',
-  reason: 'In WKWebView, a pending file preview opened after its source was hidden and brought back before the dwell expired. The built-in inert check runs at placement. Cancel the earlier dwell on source visibility loss, window blur or native leave, and recheck hover at expiry.',
-  noRetireForm: 'Remove once upstream retires pending preview intent when the owning shell loses interaction and checks live hover before opening.',
+  reason:
+    'In WKWebView, a pending file preview opened after its source was hidden and brought back before the dwell expired. The built-in inert check runs at placement. Cancel the earlier dwell on source visibility loss, window blur or native leave, and recheck hover at expiry.',
+  noRetireForm:
+    'Remove once upstream retires pending preview intent when the owning shell loses interaction and checks live hover before opening.',
   edits: Object.freeze([
     Object.freeze({
       expect: "import css from './HoverCard.module.css'",
-      replace: "import css from './HoverCard.module.css'\nimport { watchOverlayDwell } from '@dsh-chamber/renderer/overlay-dwell'",
+      replace:
+        "import css from './HoverCard.module.css'\nimport { watchOverlayDwell } from '@dsh-chamber/renderer/overlay-dwell'",
     }),
     Object.freeze({
       expect: '  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)',
-      replace: '  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)\n'
-        + '  const unwatchDwell = useRef<(() => void) | null>(null)',
+      replace:
+        '  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)\n' +
+        '  const unwatchDwell = useRef<(() => void) | null>(null)',
     }),
     Object.freeze({
       expect: '  const clearTimer = useCallback(() => {\n    if (timerRef.current !== null) {',
@@ -299,4 +311,9 @@ const hoverCardDwellPatch = Object.freeze({
   ]),
 })
 
-export const navigationPatches = Object.freeze([navigationScopePatch, menuTriggerPatch, tooltipAnchorPatch, hoverCardDwellPatch])
+export const navigationPatches = Object.freeze([
+  navigationScopePatch,
+  menuTriggerPatch,
+  tooltipAnchorPatch,
+  hoverCardDwellPatch,
+])

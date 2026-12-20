@@ -5,7 +5,7 @@
  * untrusted request parsing, preparation identity validation, cancellation
  * racing, and the pure Host-resource authorization half of the borrow path
  * (upstream apps/desktop/src/file-drag.ts + apps/desktop-host/src/file-drag.ts).
- * Electron IPC/startDrag stays in main.ts; the local-Host resolver endpoint is wired
+ * electron/file-transfers.ts owns IPC and startDrag. The local Host resolver is wired
  * through the parent-IPC adapter below and this leaf keeps the wire-free runtime mirror
  * (the Electron main closure cannot import the TS-only wire package; lockstep-tested).
  */

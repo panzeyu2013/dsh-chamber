@@ -84,14 +84,22 @@ export type ProfileRecoveryFailureCopyKey =
 /** 恢复失败原因 → 文案键；未知/写失败落通用 profileFailed（Swift default 同款）。 */
 export function profileRecoveryFailureCopyKey(reason: string): ProfileRecoveryFailureCopyKey {
   switch (reason) {
-    case 'profile-busy': return 'recoveryProfileBusy'
-    case 'writers-unproven': return 'recoveryWritersUnproven'
-    case 'profile-unsafe': return 'recoveryProfileUnsafe'
-    case 'runtime-unavailable': return 'recoveryRuntimeUnavailable'
-    case 'restart-failed': return 'recoveryRestartFailed'
-    case 'resume-failed': return 'recoveryResumeFailed'
-    case 'update-pending': return 'recoveryWaitForUpdate'
-    default: return 'recoveryProfileFailed'
+    case 'profile-busy':
+      return 'recoveryProfileBusy'
+    case 'writers-unproven':
+      return 'recoveryWritersUnproven'
+    case 'profile-unsafe':
+      return 'recoveryProfileUnsafe'
+    case 'runtime-unavailable':
+      return 'recoveryRuntimeUnavailable'
+    case 'restart-failed':
+      return 'recoveryRestartFailed'
+    case 'resume-failed':
+      return 'recoveryResumeFailed'
+    case 'update-pending':
+      return 'recoveryWaitForUpdate'
+    default:
+      return 'recoveryProfileFailed'
   }
 }
 

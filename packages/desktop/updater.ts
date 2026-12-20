@@ -21,9 +21,24 @@
  */
 import { describeError } from './describe-error.ts'
 import { existsSync } from 'node:fs'
-import { readFile, rm } from 'node:fs/promises'
-import { homedir } from 'node:os'
-import { join, win32 as win32Path } from 'node:path'
+import { join } from 'node:path'
+import {
+  cleanupStaleUpdateCache,
+  compareChamberVersions,
+  resolveUpdaterCacheDir,
+  type UpdateCleanupFailure,
+} from './update-cache.ts'
+export {
+  cachedUpdateVersion,
+  cleanupStaleUpdateCache,
+  compareChamberVersions,
+  resolveUpdaterCacheDir,
+  updaterCacheDirNameFromYaml,
+  updaterCacheRoot,
+  type CleanupStaleUpdateCacheDeps,
+  type ResolveUpdaterCacheDirDeps,
+  type UpdateCleanupFailure,
+} from './update-cache.ts'
 import { createRequire } from 'node:module'
 import type { UpdateInfo } from 'electron-updater'
 import { sanitizeErrorText } from './sanitize-error.ts'
@@ -96,8 +111,11 @@ function getRealNativeAutoUpdater(): NativeAutoUpdaterLike | null {
   if (process.versions.electron === undefined) return null
   try {
     const candidate = (require('electron') as { autoUpdater?: unknown }).autoUpdater
-    if (candidate !== null && typeof candidate === 'object'
-      && typeof (candidate as NativeAutoUpdaterLike).on === 'function') {
+    if (
+      candidate !== null &&
+      typeof candidate === 'object' &&
+      typeof (candidate as NativeAutoUpdaterLike).on === 'function'
+    ) {
       realNativeAutoUpdater = candidate as NativeAutoUpdaterLike
     }
   } catch {
@@ -109,12 +127,21 @@ function getRealNativeAutoUpdater(): NativeAutoUpdaterLike | null {
 /** Update lifecycle phase. `up-to-date` = a check ran and found nothing newer (distinct
  *  from `idle` = not checked yet). Both flavors emit `installing`: Windows Electron projects
  *  it while install authorization/task protection runs, and Swift/Sparkle replaces the bundle. */
-export type UpdatePhase = 'idle' | 'checking' | 'up-to-date' | 'available' | 'downloading' | 'downloaded' | 'installing' | 'error'
+export type UpdatePhase =
+  | 'idle'
+  | 'checking'
+  | 'up-to-date'
+  | 'available'
+  | 'downloading'
+  | 'downloaded'
+  | 'installing'
+  | 'error'
 
 /** Refusal text for a confirmation carrying an outdated state revision (the shell
  *  echoed a revision that is no longer current). The renderer re-renders from the
  *  resynced state; the refusal itself is logged loudly by the controller and the shell. */
-export const STALE_CONFIRMATION_ERROR = 'stale confirmation: the update state changed (reload the update section and retry)'
+export const STALE_CONFIRMATION_ERROR =
+  'stale confirmation: the update state changed (reload the update section and retry)'
 
 /**
  * True when a confirmation carries an outdated state revision. `null`/`undefined` =
@@ -122,10 +149,7 @@ export const STALE_CONFIRMATION_ERROR = 'stale confirmation: the update state ch
  * its IPC layer fails closed on a malformed payload, so the guard is never skipped on
  * the user-facing path.
  */
-export function isStaleConfirmation(
-  currentRevision: number,
-  expectedRevision: number | null | undefined,
-): boolean {
+export function isStaleConfirmation(currentRevision: number, expectedRevision: number | null | undefined): boolean {
   return typeof expectedRevision === 'number' && expectedRevision !== currentRevision
 }
 
@@ -185,210 +209,6 @@ const UNSUPPORTED_PLATFORM_REASON = 'auto-update is not supported on this platfo
 /** Upstream `enabled()` failure copy: a packaged app without resources/app-update.yml has
  *  no update source and must not let electron-updater fail with a generic config error. */
 const UPDATE_SOURCE_MISSING_ERROR = 'desktop update: this application has no packaged update source'
-
-/**
- * --- Startup stale-download-cache cleanup ---
- * electron-updater never deletes downloaded update files after a successful install,
- * leaving zip + pending/ (~150-300MB/cycle); the controller cleans that at startup only
- * when the cached pending version is NOT newer than the running one, fail-conservative
- * (unresolvable dir/meta/version → cache untouched).
- * WHY whole-dir deletion is safe: chamber Electron feeds never publish blockmaps
- * (Windows nsis.differentialPackage=false; design 11 §5), so the pending package is
- * never a differential base. LATENT COUPLING: if a future release ever publishes
- * blockmaps, the stale-cache removal must preserve that base. Cache dir = join(<Windows
- * LocalAppData cache root>, updaterCacheDirName from packaged app-update.yml).
- */
-
-/** Real fs seams (flavor/test injection points). */
-function realReadFileUtf8(path: string): Promise<string> {
-  return readFile(path, 'utf8')
-}
-function realRemoveTree(path: string): Promise<void> {
-  return rm(path, { recursive: true, force: true })
-}
-
-/** Parse `updaterCacheDirName` from the baked app-update.yml (flat YAML scalar scan).
- *  Null when absent/unreadable; the value must be a bare directory NAME — separators
- *  or dot-names would escape the cache root and are refused. */
-export function updaterCacheDirNameFromYaml(content: string): string | null {
-  const match = /^updaterCacheDirName:[ \t]*("[^"]*"|'[^']*'|[^#\r\n]*)/m.exec(content)
-  if (match === null) return null
-  let value = match[1].trim()
-  if (value.length >= 2
-    && ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'")))) {
-    value = value.slice(1, -1)
-  }
-  value = value.trim()
-  if (value === '' || value === '.' || value === '..'
-    || value.includes('/') || value.includes('\\')) {
-    return null
-  }
-  return value
-}
-
-/** The Windows cache root electron-updater derives its cacheDir from (getAppCacheDir);
- *  the Electron shell is Windows-only; pure. */
-export function updaterCacheRoot(
-  env: Record<string, string | undefined> = process.env,
-  home: string = homedir(),
-): string {
-  return env.LOCALAPPDATA ?? win32Path.join(home, 'AppData', 'Local')
-}
-
-export interface ResolveUpdaterCacheDirDeps {
-  platform?: NodeJS.Platform
-  env?: Record<string, string | undefined>
-  home?: string
-  /** Packaged apps carry the baked yml in resources; dev has none. */
-  isPackaged?: boolean
-  /** Default: process.resourcesPath (undefined under plain node / dev). */
-  resourcesPath?: string
-  readFile?: (path: string) => Promise<string>
-}
-
-/** Resolve the Windows electron-updater cache dir for the CURRENT app, or null when it
- *  cannot be derived safely (non-Windows host, dev/unpacked, missing yml, refused name,
- *  or a path that is not ABSOLUTE under Windows path rules). Never throws. */
-export async function resolveUpdaterCacheDir(deps: ResolveUpdaterCacheDirDeps = {}): Promise<string | null> {
-  const isPackaged = deps.isPackaged ?? true
-  const platform = deps.platform ?? process.platform
-  const resourcesPath = deps.resourcesPath ?? (typeof process !== 'undefined' ? process.resourcesPath : undefined)
-  if (!isPackaged || typeof resourcesPath !== 'string' || resourcesPath === '') return null
-  // The Electron shell is Windows-only: no other platform resolves (or cleans) a cache dir.
-  if (platform !== 'win32') return null
-  const readFileUtf8 = deps.readFile ?? realReadFileUtf8
-  try {
-    const yml = await readFileUtf8(win32Path.join(resourcesPath, 'app-update.yml'))
-    const dirName = updaterCacheDirNameFromYaml(yml)
-    if (dirName === null) return null
-    const cacheDir = win32Path.join(updaterCacheRoot(deps.env, deps.home), dirName)
-    if (!win32Path.isAbsolute(cacheDir)) return null
-    return cacheDir
-  } catch {
-    return null
-  }
-}
-
-/** First canonical chamber version (X.Y.Z / X.Y.Z-beta.N) inside an electron-updater
- *  cache file name (`dsh-chamber-electron Setup 0.2.2.exe` → `0.2.2`); null when
- *  none. The greedy digit-adjacency parse is safe only under the artifact naming
- *  contract (no fourth segment, no other prerelease spellings): ANY future naming
- *  change must revisit this parser and compareChamberVersions together. */
-export function cachedUpdateVersion(fileName: unknown): string | null {
-  if (typeof fileName !== 'string') return null
-  const match = /(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-beta\.(0|[1-9]\d*))?/.exec(fileName)
-  if (match === null) return null
-  const [fragment] = match
-  const before = match.index > 0 ? fileName[match.index - 1] : ''
-  const after = fileName[match.index + fragment.length] ?? ''
-  if (/[0-9]/.test(before) || /[0-9]/.test(after)) return null
-  return fragment
-}
-
-const CANONICAL_VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-beta\.(0|[1-9]\d*))?$/
-
-/** Compare two canonical chamber versions: negative/zero/positive, or null when either
- *  side is not canonical (callers must treat null as "do not act"). stable > same-base beta. */
-export function compareChamberVersions(left: string, right: string): number | null {
-  const a = CANONICAL_VERSION.exec(left)
-  const b = CANONICAL_VERSION.exec(right)
-  if (a === null || b === null) return null
-  for (let part = 1; part <= 3; part += 1) {
-    const diff = Number(a[part]) - Number(b[part])
-    if (diff !== 0) return diff
-  }
-  const aBeta = a[4]
-  const bBeta = b[4]
-  if (aBeta === undefined && bBeta === undefined) return 0
-  if (aBeta === undefined) return 1 // stable > beta of the same base
-  if (bBeta === undefined) return -1
-  return Number(aBeta) - Number(bBeta)
-}
-
-export interface CleanupStaleUpdateCacheDeps {
-  readFile?: (path: string) => Promise<string>
-  removeTree?: (path: string) => Promise<void>
-  /** Structured observability for conservative cleanup failures (never throws through). */
-  onFailure?: (failure: UpdateCleanupFailure) => void
-}
-
-/** One failed operation in the conservative stale-cache cleanup; path/code/error are safe
- *  for main-process logs (upstream update-cleanup-log fields). */
-export interface UpdateCleanupFailure {
-  operation: 'read' | 'parse' | 'remove'
-  path: string
-  code: string | null
-  error: string
-}
-
-function cleanupFailureDetails(error: unknown): { code: string | null; error: string } {
-  const record = typeof error === 'object' && error !== null
-    ? error as { code?: unknown; message?: unknown }
-    : undefined
-  const code = typeof record?.code === 'string' ? record.code : null
-  const message = typeof record?.message === 'string'
-    ? record.message
-    : error instanceof Error ? error.message : String(error)
-  return { code, error: message }
-}
-
-function reportCleanupFailure(deps: CleanupStaleUpdateCacheDeps, failure: UpdateCleanupFailure): void {
-  try {
-    deps.onFailure?.(failure)
-  } catch {
-    // Observability must never turn a conservative keep into a throw.
-  }
-}
-
-/** Remove electron-updater's whole download cache dir when the cached pending update is
- *  NOT newer than `currentVersion` (installed/obsolete); true only when something was
- *  removed. Conservatively keeps the cache when dir/meta is absent or unreadable, the
- *  file name carries no canonical version, the comparison is null, or the pending update
- *  is still newer (a legit installable download must never be deleted). Never throws. */
-export async function cleanupStaleUpdateCache(
-  cacheDir: string,
-  currentVersion: string,
-  deps: CleanupStaleUpdateCacheDeps = {},
-): Promise<boolean> {
-  const readFileUtf8 = deps.readFile ?? realReadFileUtf8
-  const removeTree = deps.removeTree ?? realRemoveTree
-  const infoPath = join(cacheDir, 'pending', 'update-info.json')
-  let raw: string
-  try {
-    raw = await readFileUtf8(infoPath)
-  } catch (error) {
-    const details = cleanupFailureDetails(error)
-    // ENOENT is the normal "no pending cache" case, not a cleanup failure.
-    if (details.code !== 'ENOENT') {
-      reportCleanupFailure(deps, { operation: 'read', path: infoPath, ...details })
-    }
-    return false // absent/unreadable → nothing provably stale
-  }
-  // Shape-guard the parsed content: `null` / arrays / scalars are all valid JSON —
-  // anything that is not an object with a string fileName keeps the cache untouched.
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(raw)
-  } catch (error) {
-    const details = cleanupFailureDetails(error)
-    reportCleanupFailure(deps, { operation: 'parse', path: infoPath, ...details })
-    return false
-  }
-  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return false
-  const info = parsed as { fileName?: unknown }
-  const version = cachedUpdateVersion(info.fileName)
-  if (version === null) return false
-  const comparison = compareChamberVersions(version, currentVersion)
-  if (comparison === null || comparison > 0) return false // newer → keep
-  try {
-    await removeTree(cacheDir)
-    return true
-  } catch (error) {
-    const details = cleanupFailureDetails(error)
-    reportCleanupFailure(deps, { operation: 'remove', path: cacheDir, ...details })
-    return false
-  }
-}
 
 /**
  * Open-external allowlist for the settings「前往下载页」link: only this repo's GitHub
@@ -461,9 +281,7 @@ export type RestartAndInstallResult = { ok: true } | { ok: false; error: string 
  * called exactly once when arming later fails/stalls/errors so the host can release its
  * task lock (guard/prepare state) and restore the local host.
  */
-export type InstallAuthorizationResult =
-  | { ok: true; abort?: () => void | Promise<void> }
-  | { ok: false; error: string }
+export type InstallAuthorizationResult = { ok: true; abort?: () => void | Promise<void> } | { ok: false; error: string }
 
 export interface UpdateControllerDeps {
   /** Electron `app` (`isPackaged` + the optional focus subscription); default:
@@ -563,7 +381,6 @@ export function flashUpdateAttentionWindow(
   window.flashFrame(on)
 }
 
-
 /** The silent re-check cadence (first delay / interval / jitter / failure
  *  backoff) is owned by update-schedule.ts (upstream DSH_DESKTOP_UPDATE_CHECK_*
  *  envs) so the Electron and Swift flavors cannot drift apart. */
@@ -571,20 +388,24 @@ export function flashUpdateAttentionWindow(
  *  normally imminent; after this window the single-flight must not stay armed. */
 const RESTART_WATCHDOG_DEFAULT_MS = 60_000
 /** Honest text for the watchdog stall / a silent falsy arming refusal. Constant, sanitized. */
-const RESTART_NOT_ARMED_TEXT = 'the app restart did not proceed (quitAndInstall returned without arming); the restart button is re-enabled — try again'
+const RESTART_NOT_ARMED_TEXT =
+  'the app restart did not proceed (quitAndInstall returned without arming); the restart button is re-enabled — try again'
 /** Watchdog-stall text: armed restart produced no quit AND no error within the grace window. */
-const RESTART_STALL_TEXT = 'the app restart stalled (no quit and no error within the grace period); the restart button is re-enabled — try again'
+const RESTART_STALL_TEXT =
+  'the app restart stalled (no quit and no error within the grace period); the restart button is re-enabled — try again'
 /** Post-stall refusal text: the previous armed attempt's quit never completed, so
  *  re-entering quitAndInstall cannot arm anything (BaseUpdater's internal quit latch is
  *  still set) and could re-spawn a duplicate installer; the per-boot latch keeps the refusal. */
-const RESTART_STALLED_REFUSAL_TEXT = 'the app quit from the previous restart did not complete; close the app to finish the install, then retry'
+const RESTART_STALLED_REFUSAL_TEXT =
+  'the app quit from the previous restart did not complete; close the app to finish the install, then retry'
 /** Host-confirmed user cancellation of the install-task prompt (main-shell contract):
  *  silent like Swift's nil return — releases the flight without writing restartFailureText. */
 const INSTALL_AUTHORIZATION_CANCELLED = 'update-tasks-cancelled'
 
 /** Upstream update-presentation.ts:5 network failure classes. Only the existing
  *  UpdateState.failureKind union is populated (no wire expansion). */
-const NETWORK_FAILURE = /\b(?:ERR_CONNECTION_CLOSED|ERR_CONNECTION_RESET|ERR_INTERNET_DISCONNECTED|ERR_NAME_NOT_RESOLVED|ETIMEDOUT)\b/u
+const NETWORK_FAILURE =
+  /\b(?:ERR_CONNECTION_CLOSED|ERR_CONNECTION_RESET|ERR_INTERNET_DISCONNECTED|ERR_NAME_NOT_RESOLVED|ETIMEDOUT)\b/u
 
 function classifyNetworkFailure(
   message: string,
@@ -617,7 +438,11 @@ export function normalizeSealedChannel(value: unknown): 'stable' | 'beta' | null
  * intrinsically a beta install; requiring an env override would make a real beta silently
  * query stable). `sealed` must already be normalized by the caller; `env` is the explicit env seam.
  */
-export function resolveChannel(version: string, sealed: 'stable' | 'beta' | null, env: Record<string, string | undefined> = process.env): 'stable' | 'beta' {
+export function resolveChannel(
+  version: string,
+  sealed: 'stable' | 'beta' | null,
+  env: Record<string, string | undefined> = process.env,
+): 'stable' | 'beta' {
   if (env.DSH_CHAMBER_UPDATE_CHANNEL === 'beta') return 'beta'
   if (sealed !== null) return sealed
   return isBetaVersion(version) ? 'beta' : 'stable'
@@ -654,17 +479,22 @@ function resolveRuntimeBetaFeed(): Promise<string> {
   // Electron runtime can spawn a ~100MB binary download, so fail loudly here.
   if (process.versions.electron === undefined) throw realElectronUnavailable('electron net.fetch')
   const electron = require('electron') as typeof import('electron')
-  const request = typeof electron === 'object' && typeof electron.net?.fetch === 'function'
-    ? electron.net.fetch.bind(electron.net) as typeof fetch
-    : globalThis.fetch
+  const request =
+    typeof electron === 'object' && typeof electron.net?.fetch === 'function'
+      ? (electron.net.fetch.bind(electron.net) as typeof fetch)
+      : globalThis.fetch
   return resolveGithubBetaFeed(request)
 }
 
 /** Build the release-page projection from the FEED's version — untrusted, so a
  *  non-semver-shaped version yields null (no fabricated URL); opening is gated by isAllowedReleaseUrl. */
 export function releaseUrlFor(version: string): string | null {
-  if (typeof version !== 'string' || version === '' || version.length > 128
-    || !/^[0-9A-Za-z][0-9A-Za-z.+-]*$/.test(version)) {
+  if (
+    typeof version !== 'string' ||
+    version === '' ||
+    version.length > 128 ||
+    !/^[0-9A-Za-z][0-9A-Za-z.+-]*$/.test(version)
+  ) {
     return null
   }
   return `https://github.com/${GITHUB_OWNER}/${GITHUB_REPO}/releases/tag/v${version}`
@@ -722,7 +552,10 @@ export interface UpdateControllerOptions {
   authorizeInstall?: () => Promise<InstallAuthorizationResult>
 }
 
-export function createUpdateController(options: UpdateControllerOptions, deps?: UpdateControllerDeps): UpdateController {
+export function createUpdateController(
+  options: UpdateControllerOptions,
+  deps?: UpdateControllerDeps,
+): UpdateController {
   const { version, logger, sealedChannel = null } = options
   // Real values resolve LAZILY only when the dep is absent: injected tests never touch electron.
   const app = deps?.app ?? getRealApp()
@@ -734,8 +567,13 @@ export function createUpdateController(options: UpdateControllerOptions, deps?: 
   // The seal and the version suffix disagree only for a mis-built artifact (the release
   // workflow forbids it). The seal wins — say so loudly instead of deriving silently.
   if (sealedChannel !== null && (sealedChannel === 'beta') !== isBetaVersion(version)) {
-    logger.warn('[updater] 通道封签与版本后缀不一致（封签=' + sealedChannel + '，版本=' + version
-      + '）：生效通道以封签为基础，另可被 DSH_CHAMBER_UPDATE_CHANNEL 显式覆盖')
+    logger.warn(
+      '[updater] 通道封签与版本后缀不一致（封签=' +
+        sealedChannel +
+        '，版本=' +
+        version +
+        '）：生效通道以封签为基础，另可被 DSH_CHAMBER_UPDATE_CHANNEL 显式覆盖',
+    )
   }
   const scheduleResolution = resolveUpdateScheduleConfig(scheduleEnv)
   for (const problem of scheduleResolution.problems) {
@@ -755,9 +593,7 @@ export function createUpdateController(options: UpdateControllerOptions, deps?: 
     // feed below); packaged runs must carry the baked app-update.yml like upstream.
     if (!app.isPackaged) return { ok: true }
     if (deps?.packagedUpdateSource !== undefined) {
-      return deps.packagedUpdateSource
-        ? { ok: true }
-        : { ok: false, error: UPDATE_SOURCE_MISSING_ERROR }
+      return deps.packagedUpdateSource ? { ok: true } : { ok: false, error: UPDATE_SOURCE_MISSING_ERROR }
     }
     const resolvedResources = resourcesPath ?? (typeof process !== 'undefined' ? process.resourcesPath : undefined)
     if (typeof resolvedResources !== 'string' || resolvedResources === '') {
@@ -820,7 +656,8 @@ export function createUpdateController(options: UpdateControllerOptions, deps?: 
     }
     return false
   }
-  const checkScoped = <A extends unknown[]>(handler: (...args: A) => void): ((...args: A) => void) =>
+  const checkScoped =
+    <A extends unknown[]>(handler: (...args: A) => void): ((...args: A) => void) =>
     (...args: A) => {
       if (ignoreAbandonedCheckEvents) {
         logger.warn('[updater] 忽略被放弃检查的迟到事件')
@@ -831,9 +668,12 @@ export function createUpdateController(options: UpdateControllerOptions, deps?: 
   const resolveBetaFeed = deps?.resolveBetaFeed ?? resolveRuntimeBetaFeed
   // Resolved ONLY when the host asked for the native quit bridge: a controller without
   // that callback must not touch electron at all (the specifier's load can download a binary).
-  const nativeAutoUpdater = options.onNativeUpdaterQuitting === undefined
-    ? null
-    : deps?.nativeAutoUpdater !== undefined ? deps.nativeAutoUpdater : getRealNativeAutoUpdater()
+  const nativeAutoUpdater =
+    options.onNativeUpdaterQuitting === undefined
+      ? null
+      : deps?.nativeAutoUpdater !== undefined
+        ? deps.nativeAutoUpdater
+        : getRealNativeAutoUpdater()
 
   // Native quit-order bridge: the Windows native updater emits `before-quit-for-update`
   // INSIDE quitAndInstall — before app.quit() closes windows and long before `before-quit`;
@@ -935,9 +775,10 @@ export function createUpdateController(options: UpdateControllerOptions, deps?: 
   // process is still alive after the grace; unref'd, cleared on every release/re-arm so a
   // stale deadline can never kill a LATER attempt (the fire re-checks the flag).
   let restartWatchdog: ReturnType<typeof setTimeout> | null = null
-  const restartWatchdogMs = deps?.restartWatchdogMs !== undefined && deps.restartWatchdogMs > 0
-    ? deps.restartWatchdogMs
-    : RESTART_WATCHDOG_DEFAULT_MS
+  const restartWatchdogMs =
+    deps?.restartWatchdogMs !== undefined && deps.restartWatchdogMs > 0
+      ? deps.restartWatchdogMs
+      : RESTART_WATCHDOG_DEFAULT_MS
   function clearRestartWatchdog(): void {
     if (restartWatchdog !== null) {
       clearTimeout(restartWatchdog)
@@ -949,14 +790,11 @@ export function createUpdateController(options: UpdateControllerOptions, deps?: 
     restartAttempt += 1
     clearRestartWatchdog()
   }
-  function releaseInstallCallback(
-    abort: (() => void | Promise<void>) | undefined,
-    reason: string,
-  ): void {
+  function releaseInstallCallback(abort: (() => void | Promise<void>) | undefined, reason: string): void {
     if (abort === undefined) return
     try {
       const outcome = abort()
-      void Promise.resolve(outcome).catch((error) => {
+      void Promise.resolve(outcome).catch(error => {
         logger.warn('[updater] 安装授权回收失败（' + reason + '，忽略）：', describeError(error))
       })
     } catch (error) {
@@ -1059,47 +897,56 @@ export function createUpdateController(options: UpdateControllerOptions, deps?: 
   // Read through a function so control-flow narrowing of the local `state` variable from
   // restartAndInstall's preconditions cannot hide later setState phase transitions.
   const currentUpdatePhase = (): UpdateState['phase'] => state.phase
-  autoUpdater.on('checking-for-update', checkScoped(() => setState({ phase: 'checking', error: null })))
-  autoUpdater.on('update-available', checkScoped((info: UpdateInfo) => {
-    if (downloadPhaseIsFinal()) {
-      logger.warn('[updater] 忽略迟到的检查结果：下载相位 ' + state.phase + ' 已是终局')
-      return
-    }
-    const candidate = typeof info?.version === 'string' ? info.version : ''
-    const verdict = feedVersionVerdict(candidate)
-    if (verdict === 'invalid') {
-      logger.warn('[updater] 拒绝非法 feed 版本：' + candidate)
+  autoUpdater.on(
+    'checking-for-update',
+    checkScoped(() => setState({ phase: 'checking', error: null })),
+  )
+  autoUpdater.on(
+    'update-available',
+    checkScoped((info: UpdateInfo) => {
+      if (downloadPhaseIsFinal()) {
+        logger.warn('[updater] 忽略迟到的检查结果：下载相位 ' + state.phase + ' 已是终局')
+        return
+      }
+      const candidate = typeof info?.version === 'string' ? info.version : ''
+      const verdict = feedVersionVerdict(candidate)
+      if (verdict === 'invalid') {
+        logger.warn('[updater] 拒绝非法 feed 版本：' + candidate)
+        setState({
+          phase: 'error',
+          latestVersion: null,
+          downloadPercent: null,
+          releaseUrl: null,
+          error: INVALID_FEED_VERSION_ERROR,
+          failedOperation: 'check',
+        })
+        return
+      }
+      if (verdict === 'not-newer') {
+        logger.warn('[updater] feed 版本不高于当前版本，按已是最新处理：' + candidate)
+        setState({ phase: 'up-to-date', latestVersion: null, downloadPercent: null, releaseUrl: null, error: null })
+        return
+      }
       setState({
-        phase: 'error',
-        latestVersion: null,
+        phase: 'available',
+        latestVersion: info.version,
         downloadPercent: null,
-        releaseUrl: null,
-        error: INVALID_FEED_VERSION_ERROR,
-        failedOperation: 'check',
+        releaseUrl: releaseUrlFor(info.version),
+        error: null,
       })
-      return
-    }
-    if (verdict === 'not-newer') {
-      logger.warn('[updater] feed 版本不高于当前版本，按已是最新处理：' + candidate)
+    }),
+  )
+  autoUpdater.on(
+    'update-not-available',
+    checkScoped(() => {
+      if (downloadPhaseIsFinal()) {
+        logger.warn('[updater] 忽略迟到的检查结果：下载相位 ' + state.phase + ' 已是终局')
+        return
+      }
       setState({ phase: 'up-to-date', latestVersion: null, downloadPercent: null, releaseUrl: null, error: null })
-      return
-    }
-    setState({
-      phase: 'available',
-      latestVersion: info.version,
-      downloadPercent: null,
-      releaseUrl: releaseUrlFor(info.version),
-      error: null,
-    })
-  }))
-  autoUpdater.on('update-not-available', checkScoped(() => {
-    if (downloadPhaseIsFinal()) {
-      logger.warn('[updater] 忽略迟到的检查结果：下载相位 ' + state.phase + ' 已是终局')
-      return
-    }
-    setState({ phase: 'up-to-date', latestVersion: null, downloadPercent: null, releaseUrl: null, error: null })
-  }))
-  autoUpdater.on('download-progress', (progress) => {
+    }),
+  )
+  autoUpdater.on('download-progress', progress => {
     // G-02: a newer download generation must not consume the old generation's progress.
     if (staleDownloadProgressPending()) {
       logger.warn('[updater] 忽略旧下载代际的进度事件')
@@ -1154,7 +1001,7 @@ export function createUpdateController(options: UpdateControllerOptions, deps?: 
   // install context is ignored (it cannot overwrite a newer attempt's phase). A stale
   // error while an abandoned check/download promise is still pending is likewise ignored
   // so it can never trigger the host install-abort callback.
-  autoUpdater.on('error', (error) => {
+  autoUpdater.on('error', error => {
     const message = describeError(error)
     logger.warn('[updater]', message)
     if (!(restartInFlight || restartStalled || state.phase === 'downloaded' || state.phase === 'installing')) {
@@ -1173,24 +1020,29 @@ export function createUpdateController(options: UpdateControllerOptions, deps?: 
   // Startup hygiene: fire-and-forget best-effort cleanup — deletes only when the cached
   // pending version is NOT newer than this run's, resolves nothing in dev, never blocks boot.
   const reportUpdateCleanupFailure = (failure: UpdateCleanupFailure): void => {
-    logger.warn('[updater] 更新缓存清理失败：' + JSON.stringify({
-      operation: failure.operation,
-      path: failure.path,
-      code: failure.code,
-      error: failure.error,
-    }))
+    logger.warn(
+      '[updater] 更新缓存清理失败：' +
+        JSON.stringify({
+          operation: failure.operation,
+          path: failure.path,
+          code: failure.code,
+          error: failure.error,
+        }),
+    )
   }
   if (deps?.staleCache !== undefined) {
     const cacheDir = deps.staleCache.cacheDir
     if (cacheDir !== null) {
-      void cleanupStaleUpdateCache(cacheDir, version, { onFailure: reportUpdateCleanupFailure }).then((removed) => {
-        if (removed) logger.log('[updater] 已清理已安装版本的更新缓存：', cacheDir)
-        // Guarded catch mirroring the real-branch hygiene: cleanup never throws by
-        // contract, but a seam/logger must not turn it into an unhandled rejection.
-      }).catch((error) => {
-        const message = describeError(error)
-        logger.warn('[updater] 更新缓存清理失败（已忽略）：', message)
-      })
+      void cleanupStaleUpdateCache(cacheDir, version, { onFailure: reportUpdateCleanupFailure })
+        .then(removed => {
+          if (removed) logger.log('[updater] 已清理已安装版本的更新缓存：', cacheDir)
+          // Guarded catch mirroring the real-branch hygiene: cleanup never throws by
+          // contract, but a seam/logger must not turn it into an unhandled rejection.
+        })
+        .catch(error => {
+          const message = describeError(error)
+          logger.warn('[updater] 更新缓存清理失败（已忽略）：', message)
+        })
     }
   } else {
     void (async () => {
@@ -1292,8 +1144,10 @@ export function createUpdateController(options: UpdateControllerOptions, deps?: 
       setState({
         phase: 'error',
         downloadPercent: null,
-        error: 'the update download stalled for ' + Math.round(idleTimeoutMs / 1000)
-          + 's with no progress from the update feed',
+        error:
+          'the update download stalled for ' +
+          Math.round(idleTimeoutMs / 1000) +
+          's with no progress from the update feed',
         failureKind: 'download-network',
         failedOperation: 'download',
       })
@@ -1319,7 +1173,9 @@ export function createUpdateController(options: UpdateControllerOptions, deps?: 
   const clearUpdateAttention = (): void => {
     try {
       flashFrame?.(false)
-    } catch { /* 同上 */ }
+    } catch {
+      /* 同上 */
+    }
   }
 
   const arm = (delayMs: number): void => {
@@ -1357,8 +1213,15 @@ export function createUpdateController(options: UpdateControllerOptions, deps?: 
    *  upstream schedule's nextCheck deadline) and nothing is final/in flight. */
   const noteActivity = (reason: 'focus' | 'resume'): void => {
     if (!started) return
-    if (state.phase === 'downloaded' || state.phase === 'downloading' || state.phase === 'installing'
-      || checking || downloadInFlight || downloadStallPending()) return
+    if (
+      state.phase === 'downloaded' ||
+      state.phase === 'downloading' ||
+      state.phase === 'installing' ||
+      checking ||
+      downloadInFlight ||
+      downloadStallPending()
+    )
+      return
     // First check is still armed with the 15s startup delay (design 11): a
     // foreground/resume nudge must not shortcut it. Only after a completed
     // check does focus/resume use the completion-based nextCheck deadline.
@@ -1424,7 +1287,9 @@ export function createUpdateController(options: UpdateControllerOptions, deps?: 
     // catch so its late rejection can never surface as unhandled.
     let pendingCheck: Promise<unknown> | null = null
     let settleWatchdog: (() => void) | null = null
-    const watchdogFired = new Promise<void>((resolve) => { settleWatchdog = resolve })
+    const watchdogFired = new Promise<void>(resolve => {
+      settleWatchdog = resolve
+    })
     const checkWatchdog = setTimeout(() => {
       settleWatchdog?.()
       if (!checking || generation !== checkGeneration) return
@@ -1437,8 +1302,10 @@ export function createUpdateController(options: UpdateControllerOptions, deps?: 
         latestVersion: null,
         downloadPercent: null,
         releaseUrl: null,
-        error: 'the update check timed out after ' + Math.round(idleTimeoutMs / 1000)
-          + 's with no response from the update feed',
+        error:
+          'the update check timed out after ' +
+          Math.round(idleTimeoutMs / 1000) +
+          's with no response from the update feed',
         failureKind: 'check-network',
         failedOperation: 'check',
       })
@@ -1460,7 +1327,9 @@ export function createUpdateController(options: UpdateControllerOptions, deps?: 
       pendingCheck = pending
       // A2: 被放弃的 promise 的迟到 reject 必须被消费（绝不产生未处理拒绝）；
       // 它的迟到事件由 checkScoped 抑制。
-      void pending.catch(() => { /* abandoned by the idle watchdog */ })
+      void pending.catch(() => {
+        /* abandoned by the idle watchdog */
+      })
       const result = await Promise.race([pending, watchdogFired])
       if (generation !== checkGeneration) {
         logger.warn('[updater] 忽略旧检查尝试的迟到结果')
@@ -1471,12 +1340,14 @@ export function createUpdateController(options: UpdateControllerOptions, deps?: 
       if (result === null) throw new Error('the updater did not return a check result')
       // G-07 upstream doCheck validation: explicit valid/gt of the feed version and, when
       // events were suppressed by attempt ownership, project from the real result shape.
-      const resultRecord = result !== null && typeof result === 'object'
-        ? result as { updateInfo?: { version?: unknown }; isUpdateAvailable?: unknown }
-        : null
-      const resultVersion = resultRecord?.updateInfo !== null && typeof resultRecord?.updateInfo === 'object'
-        ? resultRecord.updateInfo.version
-        : undefined
+      const resultRecord =
+        result !== null && typeof result === 'object'
+          ? (result as { updateInfo?: { version?: unknown }; isUpdateAvailable?: unknown })
+          : null
+      const resultVersion =
+        resultRecord?.updateInfo !== null && typeof resultRecord?.updateInfo === 'object'
+          ? resultRecord.updateInfo.version
+          : undefined
       if (resultVersion !== undefined) {
         const verdict = feedVersionVerdict(resultVersion)
         if (verdict === 'invalid') throw new Error(INVALID_FEED_VERSION_ERROR)
@@ -1534,17 +1405,24 @@ export function createUpdateController(options: UpdateControllerOptions, deps?: 
       // The Electron shell is Windows-only: non-Windows hosts schedule no checks/timers
       // and report the honest workspace-unsupported state.
       if (platform !== 'win32') {
-        logger.log('[updater] 跳过更新检查：自动更新仅支持 Windows');
+        logger.log('[updater] 跳过更新检查：自动更新仅支持 Windows')
         return
       }
       started = true
       attachFocusListener()
       arm(UPDATE_FIRST_CHECK_DELAY_MS)
       logger.log(
-        '[updater] 更新检查已启动（channel=' + channel + '，' + UPDATE_FIRST_CHECK_DELAY_MS / 1000
-        + 's 后首次检查，之后每 ' + Math.round(schedule.intervalMs / 60_000) + 'min ±'
-        + Math.round(schedule.jitter * 100) + '%，失败退避封顶 '
-        + Math.round(schedule.maxBackoffMs / 60_000) + 'min）',
+        '[updater] 更新检查已启动（channel=' +
+          channel +
+          '，' +
+          UPDATE_FIRST_CHECK_DELAY_MS / 1000 +
+          's 后首次检查，之后每 ' +
+          Math.round(schedule.intervalMs / 60_000) +
+          'min ±' +
+          Math.round(schedule.jitter * 100) +
+          '%，失败退避封顶 ' +
+          Math.round(schedule.maxBackoffMs / 60_000) +
+          'min）',
       )
     },
     noteActivity,
@@ -1569,8 +1447,11 @@ export function createUpdateController(options: UpdateControllerOptions, deps?: 
       // target). Refuse loudly — never download a version the user did not confirm.
       if (isStaleConfirmation(state.revision, expectedRevision)) {
         logger.warn(
-          '[updater] 拒绝过期的下载确认（回答 revision=' + String(expectedRevision)
-          + '，当前 revision=' + String(state.revision) + '）',
+          '[updater] 拒绝过期的下载确认（回答 revision=' +
+            String(expectedRevision) +
+            '，当前 revision=' +
+            String(state.revision) +
+            '）',
         )
         return { ok: false, error: STALE_CONFIRMATION_ERROR }
       }
@@ -1647,8 +1528,11 @@ export function createUpdateController(options: UpdateControllerOptions, deps?: 
       // outdated snapshot must not arm quitAndInstall against a newer state.
       if (isStaleConfirmation(state.revision, expectedRevision)) {
         logger.warn(
-          '[updater] 拒绝过期的重启确认（回答 revision=' + String(expectedRevision)
-          + '，当前 revision=' + String(state.revision) + '）',
+          '[updater] 拒绝过期的重启确认（回答 revision=' +
+            String(expectedRevision) +
+            '，当前 revision=' +
+            String(state.revision) +
+            '）',
         )
         return { ok: false, error: STALE_CONFIRMATION_ERROR }
       }

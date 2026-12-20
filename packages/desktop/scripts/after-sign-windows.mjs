@@ -8,7 +8,12 @@
  */
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import { NATIVE_TEXTURE_NAMES, nativeTextureRecord, nativeTextureRecordPath, sha256File } from './native-texture-records.mjs'
+import {
+  NATIVE_TEXTURE_NAMES,
+  nativeTextureRecord,
+  nativeTextureRecordPath,
+  sha256File,
+} from './native-texture-records.mjs'
 import { verifyPackagedRuntimeIntegrity, writePackagedRuntimeDescriptor } from './runtime-tree-descriptor.mjs'
 
 /** Rewrite addon JSON records only when signing changed the .node bytes. */
@@ -37,17 +42,23 @@ export function refreshSharedTextureRecords(resourcesDir) {
 
 export async function afterSignWindows(context) {
   if (context?.electronPlatformName !== 'win32') return
-  const resourcesDir = typeof context.packager?.getResourcesDir === 'function'
-    ? context.packager.getResourcesDir(context.appOutDir)
-    : path.join(context.appOutDir, 'resources')
+  const resourcesDir =
+    typeof context.packager?.getResourcesDir === 'function'
+      ? context.packager.getResourcesDir(context.appOutDir)
+      : path.join(context.appOutDir, 'resources')
   const refreshed = refreshSharedTextureRecords(resourcesDir)
   const descriptor = writePackagedRuntimeDescriptor({ resourcesDir })
   const integrity = verifyPackagedRuntimeIntegrity({ resourcesDir })
   if (integrity.problems.length > 0) {
     throw new Error('packaged runtime integrity failed after signing:\n  - ' + integrity.problems.join('\n  - '))
   }
-  console.log('[after-sign] runtime descriptor refreshed (' + String(descriptor.unpacked.length) + ' unpacked files'
-    + (refreshed.length > 0 ? ', texture records refreshed: ' + refreshed.join(', ') : '') + ') and verified')
+  console.log(
+    '[after-sign] runtime descriptor refreshed (' +
+      String(descriptor.unpacked.length) +
+      ' unpacked files' +
+      (refreshed.length > 0 ? ', texture records refreshed: ' + refreshed.join(', ') : '') +
+      ') and verified',
+  )
 }
 
 export default afterSignWindows

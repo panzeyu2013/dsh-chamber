@@ -75,14 +75,18 @@ function parseColor(value: unknown): { r: number; g: number; b: number; a: numbe
   const hex = /^#([0-9a-f]{3}|[0-9a-f]{6})$/.exec(text)
   if (hex !== null) {
     const digits = hex[1]
-    const parts = digits.length === 3
-      ? [digits[0] + digits[0], digits[1] + digits[1], digits[2] + digits[2]]
-      : [digits.slice(0, 2), digits.slice(2, 4), digits.slice(4, 6)]
+    const parts =
+      digits.length === 3
+        ? [digits[0] + digits[0], digits[1] + digits[1], digits[2] + digits[2]]
+        : [digits.slice(0, 2), digits.slice(2, 4), digits.slice(4, 6)]
     return { r: parseInt(parts[0], 16), g: parseInt(parts[1], 16), b: parseInt(parts[2], 16), a: 1 }
   }
   const fn = /^rgba?\(([^)]+)\)$/.exec(text)
   if (fn === null) return null
-  const parts = fn[1].split(/[,\/]/).map(part => part.trim()).filter(part => part !== '')
+  const parts = fn[1]
+    .split(/[,\/]/)
+    .map(part => part.trim())
+    .filter(part => part !== '')
   if (parts.length < 3) return null
   const channel = (part: string): number => {
     if (part.endsWith('%')) return Math.round((Number(part.slice(0, -1)) / 100) * 255)
@@ -91,7 +95,7 @@ function parseColor(value: unknown): { r: number; g: number; b: number; a: numbe
   const r = channel(parts[0])
   const g = channel(parts[1])
   const b = channel(parts[2])
-  const a = parts[3] === undefined ? 1 : (parts[3].endsWith('%') ? Number(parts[3].slice(0, -1)) / 100 : Number(parts[3]))
+  const a = parts[3] === undefined ? 1 : parts[3].endsWith('%') ? Number(parts[3].slice(0, -1)) / 100 : Number(parts[3])
   if (![r, g, b, a].every(Number.isFinite)) return null
   return { r, g, b, a }
 }
@@ -141,18 +145,28 @@ export function switchFrameVerdict(input: SwitchFrameVerdictInput = {}): SwitchF
   if (input.switchExercised !== true) {
     return info('本次运行未演练来源切换（<2 个来源 / 未点中行？）：白帧判定不适用')
   }
-  const samples = Array.isArray(input.samples) ? input.samples.filter(sample => sample !== null && typeof sample === 'object') : []
+  const samples = Array.isArray(input.samples)
+    ? input.samples.filter(sample => sample !== null && typeof sample === 'object')
+    : []
   if (samples.length === 0) {
     return info('切换已演练但一帧都没有采到（探针未装/读回丢失）：白帧判定不适用')
   }
   const declaredLight = new Set(input.declaredLightViewIds ?? [])
   const expectedVeilBg = input.expectedVeilBg ?? {}
   const counts: SwitchFrameCounts = { ...EMPTY_COUNTS, frames: samples.length }
-  const firstAt = { noVisible: null as number | null, white: null as number | null, mismatch: null as number | null, settledVeil: null as number | null }
+  const firstAt = {
+    noVisible: null as number | null,
+    white: null as number | null,
+    mismatch: null as number | null,
+    settledVeil: null as number | null,
+  }
   for (const sample of samples) {
-    const target = typeof sample.selectedView === 'string'
-      ? sample.selectedView
-      : (typeof sample.visibleView === 'string' ? sample.visibleView : null)
+    const target =
+      typeof sample.selectedView === 'string'
+        ? sample.selectedView
+        : typeof sample.visibleView === 'string'
+          ? sample.visibleView
+          : null
     const lightSource = target !== null && declaredLight.has(target)
     if (sample.visibleView === null) {
       counts.noVisibleViewFrames += 1
@@ -188,13 +202,17 @@ export function switchFrameVerdict(input: SwitchFrameVerdictInput = {}): SwitchF
   }
   const failures: string[] = []
   if (counts.noVisibleViewFrames > 0) {
-    failures.push(`形态(a) 无可见视图 ${counts.noVisibleViewFrames} 帧（首帧 t=${Math.round(firstAt.noVisible ?? 0)}ms）`)
+    failures.push(
+      `形态(a) 无可见视图 ${counts.noVisibleViewFrames} 帧（首帧 t=${Math.round(firstAt.noVisible ?? 0)}ms）`,
+    )
   }
   if (counts.flatWhiteFrames > 0) {
     failures.push(`形态(b) 平坦 #fff ${counts.flatWhiteFrames} 帧（首帧 t=${Math.round(firstAt.white ?? 0)}ms）`)
   }
   if (counts.themeMismatchedFrames > 0) {
-    failures.push(`形态(c) 主题失配进度面 ${counts.themeMismatchedFrames} 帧（首帧 t=${Math.round(firstAt.mismatch ?? 0)}ms）`)
+    failures.push(
+      `形态(c) 主题失配进度面 ${counts.themeMismatchedFrames} 帧（首帧 t=${Math.round(firstAt.mismatch ?? 0)}ms）`,
+    )
   }
   if (counts.settledVeilFrames > 0) {
     failures.push(`温壳仍出现进度面 ${counts.settledVeilFrames} 帧（首帧 t=${Math.round(firstAt.settledVeil ?? 0)}ms）`)

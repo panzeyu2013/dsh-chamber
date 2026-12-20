@@ -17,20 +17,13 @@ import { join } from 'node:path'
 export const WINDOWS_NATIVE_TEXTURE_DIR = 'lib/native/win32-x64'
 
 /** The three addons built by build-textures.mjs for Windows. */
-export const NATIVE_TEXTURE_NAMES = Object.freeze([
-  'shared-texture-hop',
-  'shared-texture-ingress',
-  'frame-forwarding',
-])
+export const NATIVE_TEXTURE_NAMES = Object.freeze(['shared-texture-hop', 'shared-texture-ingress', 'frame-forwarding'])
 
 /** Addon names that carry a protocolVersion/capabilities record field. */
 export const FRAME_FORWARDING_ADDON = 'frame-forwarding'
 
 /** Required license files for the Windows addon set. */
-export const WINDOWS_NATIVE_TEXTURE_LICENSES = Object.freeze([
-  'frame-forwarding.LICENSE',
-  'win-delay-load.LICENSE',
-])
+export const WINDOWS_NATIVE_TEXTURE_LICENSES = Object.freeze(['frame-forwarding.LICENSE', 'win-delay-load.LICENSE'])
 
 /** Required files in lib/native/win32-x64 (addons + records + licenses). */
 export const WINDOWS_NATIVE_TEXTURE_FILES = Object.freeze([
@@ -63,13 +56,20 @@ function parsePeHeader(bytes, fileSize) {
   if (bytes[0] !== 0x4d || bytes[1] !== 0x5a) return null
   const peOffset = bytes.readUInt32LE(0x3c)
   if (peOffset < 64 || peOffset > 0x7fffffff || peOffset + 24 > fileSize || peOffset + 24 > bytes.length) return null
-  if (bytes[peOffset] !== 0x50 || bytes[peOffset + 1] !== 0x45 || bytes[peOffset + 2] !== 0 || bytes[peOffset + 3] !== 0) return null
+  if (
+    bytes[peOffset] !== 0x50 ||
+    bytes[peOffset + 1] !== 0x45 ||
+    bytes[peOffset + 2] !== 0 ||
+    bytes[peOffset + 3] !== 0
+  )
+    return null
   const machine = bytes.readUInt16LE(peOffset + 4)
   const sections = bytes.readUInt16LE(peOffset + 6)
   const optionalSize = bytes.readUInt16LE(peOffset + 20)
   if (sections < 1 || sections > 96) return null
   const optionalStart = peOffset + 24
-  if (optionalSize < 2 || optionalStart + optionalSize > fileSize || optionalStart + optionalSize > bytes.length) return null
+  if (optionalSize < 2 || optionalStart + optionalSize > fileSize || optionalStart + optionalSize > bytes.length)
+    return null
   const magic = bytes.readUInt16LE(optionalStart)
   if (magic !== 0x10b && magic !== 0x20b) return null
   const pe32Plus = magic === 0x20b
@@ -240,7 +240,9 @@ export function inspectNativeTextureDirectory(dir, options = {}) {
     const machine = peMachine(bytes)
     if (machine !== expectedMachine) {
       const rendered = machine === null ? 'not a PE image' : '0x' + machine.toString(16)
-      problems.push(`${name}.node must be a ${arch} PE image (machine 0x${expectedMachine.toString(16)}), got ${rendered}`)
+      problems.push(
+        `${name}.node must be a ${arch} PE image (machine 0x${expectedMachine.toString(16)}), got ${rendered}`,
+      )
     }
     if (!existsSync(recordPath)) {
       problems.push(`missing build record: ${name}.json`)
@@ -258,7 +260,8 @@ export function inspectNativeTextureDirectory(dir, options = {}) {
       continue
     }
     records[name] = record
-    if (record.platform !== platform) problems.push(`${name}.json platform must be ${platform}, got ${JSON.stringify(record.platform)}`)
+    if (record.platform !== platform)
+      problems.push(`${name}.json platform must be ${platform}, got ${JSON.stringify(record.platform)}`)
     if (typeof record.sha256 !== 'string' || !/^[0-9a-f]{64}$/u.test(record.sha256)) {
       problems.push(`${name}.json must carry a lowercase 64-hex sha256`)
     } else if (record.sha256 !== actualSha256) {

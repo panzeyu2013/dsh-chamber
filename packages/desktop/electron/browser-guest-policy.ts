@@ -31,9 +31,7 @@ export const BROWSER_GUEST_FAILURES = {
 export type BrowserGuestFailure = (typeof BROWSER_GUEST_FAILURES)[keyof typeof BROWSER_GUEST_FAILURES]
 
 /** One invoke result; main answers a closed code on refusal. */
-export type BrowserGuestAck =
-  | { readonly ok: true }
-  | { readonly ok: false; readonly code: BrowserGuestFailure }
+export type BrowserGuestAck = { readonly ok: true } | { readonly ok: false; readonly code: BrowserGuestFailure }
 
 /** Acquire result: the opaque lease on success. */
 export type BrowserGuestAcquireAck =
@@ -237,7 +235,7 @@ export function canonicalBrowserHost(host: string | null | undefined): string | 
     return `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`
   }
   const dottedMapped = /^::ffff:((?:\d{1,3}\.){3}\d{1,3})$/u.exec(value)
-  if (dottedMapped !== null && dottedMapped[1].split('.').every((part) => Number(part) <= 255)) {
+  if (dottedMapped !== null && dottedMapped[1].split('.').every(part => Number(part) <= 255)) {
     return dottedMapped[1]
   }
   return value
@@ -454,7 +452,9 @@ export function composeForwardUrl(record: BrowserGuestForwardRecord, rawPath: un
   if (!isValidPercentEncodedComponent(pathText, false)) return null
   if (queryText !== null && !isValidPercentEncodedComponent(queryText, true)) return null
   try {
-    const url = new URL(`${scheme}://${record.aliasHost}:${record.localPort}${pathText}${queryText === null ? '' : '?' + queryText}`)
+    const url = new URL(
+      `${scheme}://${record.aliasHost}:${record.localPort}${pathText}${queryText === null ? '' : '?' + queryText}`,
+    )
     if (url.username !== '' || url.password !== '' || url.hash !== '') return null
     return url.href
   } catch {
@@ -513,9 +513,7 @@ export function parseBrowserAcquirePayload(value: unknown): BrowserGuestAcquireR
 }
 
 /** Parse one release payload ({tabId, lease}); null = invalid payload. */
-export function parseBrowserReleasePayload(
-  value: unknown,
-): { readonly tabId: string; readonly lease: string } | null {
+export function parseBrowserReleasePayload(value: unknown): { readonly tabId: string; readonly lease: string } | null {
   if (!isRecord(value)) return null
   if (typeof value.tabId !== 'string' || typeof value.lease !== 'string') return null
   return { tabId: value.tabId, lease: value.lease }
@@ -627,17 +625,20 @@ export function withBrowserProofTimeout<T>(promise: Promise<T>, timeoutMs: numbe
       resolve(null)
     }, timeoutMs) as ReturnType<typeof setTimeout> & { unref?: () => void }
     timer.unref?.()
-    promise.then(value => {
-      if (settled) return
-      settled = true
-      clearTimeout(timer)
-      resolve(value)
-    }, (error: unknown) => {
-      if (settled) return
-      settled = true
-      clearTimeout(timer)
-      reject(error)
-    })
+    promise.then(
+      value => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        resolve(value)
+      },
+      (error: unknown) => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        reject(error)
+      },
+    )
   })
 }
 
@@ -813,7 +814,9 @@ export class BrowserGuestLeaseBook {
     lease: string,
     tabId: string,
     documentId: string,
-  ): { readonly ok: true; readonly entry: BrowserGuestLease } | { readonly ok: false; readonly code: BrowserGuestFailure } {
+  ):
+    | { readonly ok: true; readonly entry: BrowserGuestLease }
+    | { readonly ok: false; readonly code: BrowserGuestFailure } {
     const entry = this.entries.get(lease)
     if (entry === undefined) return { ok: false, code: BROWSER_GUEST_FAILURES.unknownLease }
     if (entry.documentId !== documentId) return { ok: false, code: BROWSER_GUEST_FAILURES.ownerMismatch }
@@ -826,7 +829,9 @@ export class BrowserGuestLeaseBook {
     lease: string,
     tabId: string,
     documentId: string,
-  ): { readonly ok: true; readonly entry: BrowserGuestLease } | { readonly ok: false; readonly code: BrowserGuestFailure } {
+  ):
+    | { readonly ok: true; readonly entry: BrowserGuestLease }
+    | { readonly ok: false; readonly code: BrowserGuestFailure } {
     const result = this.authorized(lease, tabId, documentId)
     if (!result.ok) return result
     this.entries.delete(lease)
@@ -915,7 +920,8 @@ export class BrowserGuestKeyboard {
   }
 
   consume(
-    activeTabId: string | null, focused: boolean,
+    activeTabId: string | null,
+    focused: boolean,
     input: Parameters<typeof browserKeyStrokeFromInput>[0] & Parameters<BrowserGuestKeyboard['accepts']>[0],
     combos: readonly BrowserKeyCombo[],
   ) {
@@ -923,7 +929,12 @@ export class BrowserGuestKeyboard {
     const stroke = browserKeyStrokeFromInput(input)
     const combo = matchBrowserKeyCombo(stroke, combos)
     if (combo === undefined) return undefined
-    return { tabId: activeTabId, code: combo.code, modifiers: browserInputModifiers(stroke), repeat: input.isAutoRepeat }
+    return {
+      tabId: activeTabId,
+      code: combo.code,
+      modifiers: browserInputModifiers(stroke),
+      repeat: input.isAutoRepeat,
+    }
   }
 
   accepts(input: { type: string; key: string; isComposing: boolean; modifiers?: readonly string[] }): boolean {
@@ -935,10 +946,13 @@ export class BrowserGuestKeyboard {
 }
 
 /** Exact combinational match of one stroke against the tab keymap table. */
-export function matchBrowserKeyCombo(stroke: BrowserKeyStroke, combos: readonly BrowserKeyCombo[]): BrowserKeyCombo | undefined {
+export function matchBrowserKeyCombo(
+  stroke: BrowserKeyStroke,
+  combos: readonly BrowserKeyCombo[],
+): BrowserKeyCombo | undefined {
   if (stroke.meta) return undefined
   return combos.find(
-    (combo) =>
+    combo =>
       combo.code === stroke.code &&
       combo.primary === stroke.primary &&
       combo.alt === stroke.alt &&

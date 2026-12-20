@@ -153,10 +153,10 @@ test('bundle-dsh 在交换产物前与幂等 skip 退出前都调用运行期插
   const source = readFileSync(new URL('./bundle-dsh.mjs', import.meta.url), 'utf8')
   // Call ORDER is the contract here (a skipped gate must not be made green by a rerun); the
   // gate arguments themselves are locked as data in the next test, not as source layout.
-  const commit = source.indexOf('commitBundleSwap(work, dest, backup);')
-  const skipExit = source.indexOf('process.exit(0);')
-  const skipAt = source.indexOf('await verifyRuntimePluginPatches(dest);')
-  const workAt = source.indexOf('await verifyRuntimePluginPatches(work);')
+  const commit = source.indexOf('commitBundleSwap(work, dest, backup)')
+  const skipExit = source.indexOf('process.exit(0)')
+  const skipAt = source.indexOf('await verifyRuntimePluginPatches(dest)')
+  const workAt = source.indexOf('await verifyRuntimePluginPatches(work)')
   assert.ok(commit >= 0, 'bundle-dsh 仍以交换产物结束物化')
   assert.ok(skipExit >= 0, 'bundle-dsh 仍保留幂等 skip 分支')
   assert.ok(skipAt >= 0 && skipAt < skipExit, '幂等 skip 的 exit(0) 之前必须先跑门：gate 红不可通过重跑绕过')

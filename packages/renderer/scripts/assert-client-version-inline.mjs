@@ -44,7 +44,11 @@ export const REBUILD_COMMAND = 'pnpm --filter @dsh-chamber/renderer build'
 /** 未替换的 define 源码引用 / 空对象折叠残留（命中任一即失败）。 */
 export const RESIDUAL_PATTERNS = Object.freeze([
   { kind: 'process-env', label: 'process.env.DSH_CLIENT_VERSION', pattern: /\bprocess\.env\.DSH_CLIENT_VERSION\b/u },
-  { kind: 'folded-member', label: '.DSH_CLIENT_VERSION 折叠（如 he.DSH_CLIENT_VERSION）', pattern: /\.DSH_CLIENT_VERSION\b/u },
+  {
+    kind: 'folded-member',
+    label: '.DSH_CLIENT_VERSION 折叠（如 he.DSH_CLIENT_VERSION）',
+    pattern: /\.DSH_CLIENT_VERSION\b/u,
+  },
 ])
 
 /**
@@ -124,8 +128,15 @@ export function run(argv = process.argv.slice(2)) {
   }
   const verdict = inspectClientVersionInline({ assetsDir, expectedVersion })
   if (verdict.ok) {
-    console.log('✓ client version inline: ' + expectedVersion
-      + '（' + verdict.literalFiles.length + '/' + verdict.files.length + ' 个 js 产物命中）')
+    console.log(
+      '✓ client version inline: ' +
+        expectedVersion +
+        '（' +
+        verdict.literalFiles.length +
+        '/' +
+        verdict.files.length +
+        ' 个 js 产物命中）',
+    )
     return 0
   }
   console.error('[assert-client-version-inline] G02 构建产物断言失败（' + assetsDir + '）：')
@@ -134,6 +145,5 @@ export function run(argv = process.argv.slice(2)) {
   return 1
 }
 
-const isMain = process.argv[1] !== undefined
-  && fileURLToPath(import.meta.url) === resolve(process.argv[1])
+const isMain = process.argv[1] !== undefined && fileURLToPath(import.meta.url) === resolve(process.argv[1])
 if (isMain) process.exit(run())

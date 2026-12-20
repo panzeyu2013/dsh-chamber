@@ -33,9 +33,7 @@ export function moduleIdPathPart(value) {
 /** Split a module id into its path portion and its query/hash suffix. */
 function splitSuffix(value) {
   const index = suffixIndex(value)
-  return index === -1
-    ? { path: value, suffix: '' }
-    : { path: value.slice(0, index), suffix: value.slice(index) }
+  return index === -1 ? { path: value, suffix: '' } : { path: value.slice(0, index), suffix: value.slice(index) }
 }
 
 /**
@@ -64,9 +62,9 @@ export function isAbsoluteSpecifier(specifier) {
   if (typeof specifier !== 'string' || specifier === '') return false
   if (specifier.startsWith('/')) return true
   return (
-    WINDOWS_DRIVE_ABSOLUTE.test(specifier)
-    || WINDOWS_DEVICE_ABSOLUTE.test(specifier)
-    || WINDOWS_UNC_ABSOLUTE.test(specifier)
+    WINDOWS_DRIVE_ABSOLUTE.test(specifier) ||
+    WINDOWS_DEVICE_ABSOLUTE.test(specifier) ||
+    WINDOWS_UNC_ABSOLUTE.test(specifier)
   )
 }
 

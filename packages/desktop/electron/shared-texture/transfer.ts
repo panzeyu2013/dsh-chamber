@@ -21,7 +21,9 @@ export interface SharedTextureTransferMessage {
 }
 
 /** The renderer's import result on SHARED_TEXTURE_CHANNELS.sharedTextureImported: its reference's creation sync token, or why it has none. */
-export type SharedTextureRendererImport = Electron.SharedTextureSyncToken | { readonly error: string; readonly invalidated?: true }
+export type SharedTextureRendererImport =
+  | Electron.SharedTextureSyncToken
+  | { readonly error: string; readonly invalidated?: true }
 
 /** How one sent texture ended: the renderer's reference observed released, or its document gone first. */
 export type SentSharedTextureSettlement = 'released' | 'invalidated'
@@ -83,7 +85,13 @@ export function sendSharedTexture(
         resolveDelivery()
         return
       }
-      rejectDelivery(new Error(result.invalidated ? result.error : `The product renderer could not import the shared texture: ${result.error}`))
+      rejectDelivery(
+        new Error(
+          result.invalidated
+            ? result.error
+            : `The product renderer could not import the shared texture: ${result.error}`,
+        ),
+      )
       finish(result.invalidated ? 'invalidated' : 'released')
     },
     released() {

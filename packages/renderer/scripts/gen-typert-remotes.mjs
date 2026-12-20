@@ -35,7 +35,10 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 import { factorRemoteSchemas } from './typert-schema-factories.mjs'
 import {
-  assertRemotePackageContract, EXPECTED_SELF_MOUNTED_REMOTES, REMOTE_CLIENT_ARTIFACTS, remotePackagesFromAssembly,
+  assertRemotePackageContract,
+  EXPECTED_SELF_MOUNTED_REMOTES,
+  REMOTE_CLIENT_ARTIFACTS,
+  remotePackagesFromAssembly,
 } from './typert-remote-contract.mjs'
 
 const requireFromRenderer = createRequire(fileURLToPath(new URL('../package.json', import.meta.url)))
@@ -53,7 +56,8 @@ const { values } = parseArgs({ options: { scratch: { type: 'string' } } })
 const scratch = values.scratch === undefined ? undefined : resolve(values.scratch)
 const CACHE = scratch === undefined ? fileURLToPath(new URL('../.cache/', import.meta.url)) : join(scratch, 'generator')
 const VENDOR = fileURLToPath(new URL('../../../vendor/harness-packages/@deepseek-ai/', import.meta.url))
-const OUT_ROOT = scratch === undefined ? fileURLToPath(new URL('../src/generated/typert/', import.meta.url)) : join(scratch, 'typert')
+const OUT_ROOT =
+  scratch === undefined ? fileURLToPath(new URL('../src/generated/typert/', import.meta.url)) : join(scratch, 'typert')
 const BUNDLE = join(CACHE, 'typescript/lib/typert-generator.cjs')
 const HOST_CONFIG = join(CACHE, 'host-tsconfig.json')
 
@@ -98,7 +102,9 @@ function isFile(path) {
 function findHarnessRoot() {
   const probe = join(VENDOR, 'dsh-agent')
   if (!isFile(join(probe, 'package.json'))) {
-    throw new Error('gen-typert-remotes: vendor tree missing — run `pnpm install` (preinstall populates vendor/harness-packages)')
+    throw new Error(
+      'gen-typert-remotes: vendor tree missing — run `pnpm install` (preinstall populates vendor/harness-packages)',
+    )
   }
   let dir = realpathSync(probe)
   for (;;) {
@@ -123,7 +129,14 @@ function sourceEntry(pkgDir, sub) {
     }
     return join(src, 'client.ts')
   }
-  if (sub === 'remote' || sub === 'api' || sub === 'types' || sub === 'brand' || sub === 'presentation' || sub === 'typert') {
+  if (
+    sub === 'remote' ||
+    sub === 'api' ||
+    sub === 'types' ||
+    sub === 'brand' ||
+    sub === 'presentation' ||
+    sub === 'typert'
+  ) {
     for (const cand of [join(src, `${sub}/index.ts`), join(src, `${sub}.ts`)]) {
       if (isFile(cand)) return cand
     }
@@ -165,7 +178,13 @@ function walkImports(file, onSpec, seen) {
         if (entry !== null && isWithinVendor(entry) && isFile(entry)) queue.push(entry)
       } else if (spec.startsWith('.')) {
         const resolved = join(dirname(current), spec)
-        for (const cand of [resolved, `${resolved}.ts`, `${resolved}.tsx`, join(resolved, 'index.ts'), join(resolved, 'index.tsx')]) {
+        for (const cand of [
+          resolved,
+          `${resolved}.ts`,
+          `${resolved}.tsx`,
+          join(resolved, 'index.ts'),
+          join(resolved, 'index.tsx'),
+        ]) {
           if (isFile(cand)) {
             queue.push(cand)
             break
@@ -189,11 +208,17 @@ function stripJsonComments(text) {
     const next = text[i + 1]
     if (inString) {
       out += char
-      if (char === '\\') { out += next; i += 1 }
-      else if (char === '"') inString = false
+      if (char === '\\') {
+        out += next
+        i += 1
+      } else if (char === '"') inString = false
       continue
     }
-    if (char === '"') { inString = true; out += char; continue }
+    if (char === '"') {
+      inString = true
+      out += char
+      continue
+    }
     if (char === '/' && next === '/') {
       while (i < text.length && text[i] !== '\n') i += 1
       continue
@@ -237,9 +262,9 @@ async function main() {
   //    root pins 7.x which has a different module shape.
   const pnpmStore = fileURLToPath(new URL('../../../node_modules/.pnpm/', import.meta.url))
   const typescriptSix = readdirSync(pnpmStore)
-    .filter((entry) => entry.startsWith('typescript@6'))
-    .map((entry) => `${pnpmStore}${entry}/node_modules/typescript`)
-    .find((candidate) => isFile(join(candidate, 'lib/typescript.js')))
+    .filter(entry => entry.startsWith('typescript@6'))
+    .map(entry => `${pnpmStore}${entry}/node_modules/typescript`)
+    .find(candidate => isFile(join(candidate, 'lib/typescript.js')))
   if (typescriptSix === undefined) throw new Error('gen-typert-remotes: no typescript@6 in the pnpm store')
   // Default-lib discovery of the bundled typescript resolves against the
   // bundle directory (sys.getExecutingFilePath), and the analyzer's
@@ -251,7 +276,7 @@ async function main() {
   // (e.g. `Record has no declaration`).
   cpSync(join(typescriptSix, 'lib'), join(CACHE, 'typescript/lib'), {
     recursive: true,
-    filter: (source) => {
+    filter: source => {
       const norm = source.replaceAll('\\', '/')
       return !/\.[^/.]+$/.test(norm) || /\/lib\.(?:es|dom|webworker|decorators|scripthost)[^/]*\.d\.ts$/.test(norm)
     },
@@ -261,11 +286,13 @@ async function main() {
   const analyzerPath = join(VENDOR, 'dsh-typert-generator/src/analyzer.ts')
   const emitterPath = join(VENDOR, 'dsh-typert-generator/src/emitter.ts')
   const entryPath = join(CACHE, 'typert-entry.ts')
-  writeFileSync(entryPath,
-    `import { WorkspaceAnalyzer } from ${JSON.stringify(analyzerPath)}\n`
-    + `import { FaceModelEmitter } from ${JSON.stringify(emitterPath)}\n`
-    + `export { WorkspaceAnalyzer, FaceModelEmitter }\n`)
-  const resolveDep = (spec) => {
+  writeFileSync(
+    entryPath,
+    `import { WorkspaceAnalyzer } from ${JSON.stringify(analyzerPath)}\n` +
+      `import { FaceModelEmitter } from ${JSON.stringify(emitterPath)}\n` +
+      `export { WorkspaceAnalyzer, FaceModelEmitter }\n`,
+  )
+  const resolveDep = spec => {
     try {
       return requireFromRenderer.resolve(spec)
     } catch {
@@ -280,19 +307,24 @@ async function main() {
     target: 'node22',
     outfile: BUNDLE,
     logLevel: 'silent',
-    plugins: [{
-      name: 'chamber-vendor-dep-resolution',
-      setup(builder) {
-        builder.onResolve({ filter: /^typescript$/ }, () => ({ path: join(typescriptSix, 'lib/typescript.js') }))
-        builder.onResolve({ filter: /^@jridgewell\/gen-mapping$/ }, () => ({ path: resolveDep('@jridgewell/gen-mapping') }))
+    plugins: [
+      {
+        name: 'chamber-vendor-dep-resolution',
+        setup(builder) {
+          builder.onResolve({ filter: /^typescript$/ }, () => ({ path: join(typescriptSix, 'lib/typescript.js') }))
+          builder.onResolve({ filter: /^@jridgewell\/gen-mapping$/ }, () => ({
+            path: resolveDep('@jridgewell/gen-mapping'),
+          }))
+        },
       },
-    }],
+    ],
   })
 
   // 3. Chamber-owned host aggregate: ambient libs + @deepseek-ai source paths
   //    + the whole external package tree as project references.
   const packageDirs = hostFacePackageDirs()
-  if (packageDirs.length < 100) throw new Error(`gen-typert-remotes: suspiciously few external packages (${packageDirs.length})`)
+  if (packageDirs.length < 100)
+    throw new Error(`gen-typert-remotes: suspiciously few external packages (${packageDirs.length})`)
   const entryRoots = []
   const specs = new Set()
   const npmSpecs = new Set()
@@ -309,10 +341,14 @@ async function main() {
   }
   const seenImports = new Set()
   for (const entry of entryRoots) {
-    walkImports(entry, (spec) => {
-      if (spec.startsWith('@deepseek-ai/')) specs.add(spec)
-      else if (!spec.startsWith('.') && !spec.startsWith('node:')) npmSpecs.add(spec)
-    }, seenImports)
+    walkImports(
+      entry,
+      spec => {
+        if (spec.startsWith('@deepseek-ai/')) specs.add(spec)
+        else if (!spec.startsWith('.') && !spec.startsWith('node:')) npmSpecs.add(spec)
+      },
+      seenImports,
+    )
   }
   const allSpecs = new Set(specs)
   const pathMap = {}
@@ -329,13 +365,13 @@ async function main() {
   // pin, present in the pnpm store); @types/react 19 defaults type parameters
   // to the intrinsic `unknown`, which the typert model cannot name.
   const reactTypesDirs = readdirSync(pnpmStore)
-    .filter((entry) => entry.startsWith('@types+react@18'))
-    .map((entry) => `${pnpmStore}${entry}/node_modules/@types/react`)
-    .filter((candidate) => isFile(join(candidate, 'index.d.ts')))
+    .filter(entry => entry.startsWith('@types+react@18'))
+    .map(entry => `${pnpmStore}${entry}/node_modules/@types/react`)
+    .filter(candidate => isFile(join(candidate, 'index.d.ts')))
   const reactDomTypesDirs = readdirSync(pnpmStore)
-    .filter((entry) => entry.startsWith('@types+react-dom@18'))
-    .map((entry) => `${pnpmStore}${entry}/node_modules/@types/react-dom`)
-    .filter((candidate) => isFile(join(candidate, 'index.d.ts')))
+    .filter(entry => entry.startsWith('@types+react-dom@18'))
+    .map(entry => `${pnpmStore}${entry}/node_modules/@types/react-dom`)
+    .filter(candidate => isFile(join(candidate, 'index.d.ts')))
   for (const spec of npmSpecs) {
     try {
       if (spec === 'react' && reactTypesDirs.length > 0) {
@@ -359,10 +395,14 @@ async function main() {
       const pkgJson = requireFromRenderer.resolve(`${spec}/package.json`)
       const manifest = JSON.parse(readFileSync(pkgJson, 'utf8'))
       const exportsField = manifest.exports
-      const entry = exportsField !== null && typeof exportsField === 'object' && !Array.isArray(exportsField)
-        && typeof exportsField['.'] === 'object' && exportsField['.'] !== null
-        ? exportsField['.'].types ?? exportsField['.'].default
-        : manifest.types ?? manifest.typings ?? manifest.main
+      const entry =
+        exportsField !== null &&
+        typeof exportsField === 'object' &&
+        !Array.isArray(exportsField) &&
+        typeof exportsField['.'] === 'object' &&
+        exportsField['.'] !== null
+          ? (exportsField['.'].types ?? exportsField['.'].default)
+          : (manifest.types ?? manifest.typings ?? manifest.main)
       const base = dirname(pkgJson)
       const target = typeof entry === 'string' ? join(base, entry) : base
       const dts = realpathSync(target)
@@ -386,7 +426,7 @@ async function main() {
       types: [],
       paths: pathMap,
     },
-    references: packageDirs.map((dir) => ({
+    references: packageDirs.map(dir => ({
       // Dual-face packages use solution-style root tsconfigs (empty files +
       // references); the upstream aggregate points at their tsconfig.host.json.
       path: isFile(join(dir, 'tsconfig.host.json')) ? join(dir, 'tsconfig.host.json') : dir,
@@ -446,7 +486,7 @@ async function main() {
   }
 }
 
-main().catch((error) => {
+main().catch(error => {
   console.error('gen-typert-remotes:', error)
   process.exit(1)
 })

@@ -54,9 +54,9 @@ test('G21 permission posture follows upstream: non-media defaults allowed; media
   const main = readSource(new URL('../../electron/main.ts', import.meta.url))
   const requestHandler = main.slice(main.indexOf('setPermissionRequestHandler('), main.indexOf('setPermissionCheckHandler('))
   const checkHandler = main.slice(main.indexOf('setPermissionCheckHandler('), main.indexOf('setPermissionCheckHandler(') + 1600)
-  assert.match(requestHandler, /if \(permission !== 'media'\) \{\s*callback\(true\);\s*return;\s*\}/)
-  assert.match(requestHandler, /callback\(allowsMicrophoneRequest\(\{/)
-  assert.match(checkHandler, /if \(permission !== 'media'\) return true;/)
+  assert.match(requestHandler, /if \(permission !== 'media'\) \{\s*callback\(true\);?\s*return;?\s*\}/)
+  assert.match(requestHandler, /callback\(\s*allowsMicrophoneRequest\(\{/)
+  assert.match(checkHandler, /if \(permission !== 'media'\) return true;?$/m)
   assert.match(checkHandler, /return allowsMicrophoneCheck\(\{/)
   assert.doesNotMatch(main, /isChamberPermissionGranted|CHAMBER_PERMISSION_ALLOWLIST/)
   assert.doesNotMatch(main, /permission === 'clipboard-sanitized-write'/)
@@ -150,15 +150,15 @@ test('fatal main-process boundary claims ownership before every hostile host cal
   const end = source.indexOf("process.on('uncaughtException'", start)
   assert.ok(start >= 0 && end > start, 'fatal boundary remains explicit and locally reviewable')
   const body = source.slice(start, end)
-  const claim = body.indexOf('fatalExceptionInProgress = true;')
+  const claim = body.indexOf('fatalExceptionInProgress = true')
   assert.ok(claim >= 0, 'fatal ownership is claimed')
   // 描述器升级为有界致命描述 describeFatalError（含 code/syscall/path/cause，
   // §22.3.1）；**顺序纪律不变**：任何 hostile host 调用都必须在 ownership 之后。
   for (const boundary of ['describeFatalError(reason)', 'noteFatalReport(', 'console.error(', 'app.exit(1)']) {
     assert.ok(body.indexOf(boundary) > claim, `${boundary} runs only after terminal ownership is claimed`)
   }
-  assert.match(body, /if \(fatalExceptionInProgress\) \{[\s\S]*?try \{ process\.abort\(\); \} catch/)
-  assert.match(source, /process\.on\('unhandledRejection', \(reason\) => \{\s+fatalMainError\(reason\);\s+\}\);/)
+  assert.match(body, /if \(fatalExceptionInProgress\) \{[\s\S]*?try \{\s*process\.abort\(\);?\s*\} catch/)
+  assert.match(source, /process\.on\('unhandledRejection', reason => \{\s+fatalMainError\(reason\);?\s+\}\);?$/m)
   assert.doesNotMatch(source, /process\.emit\('uncaughtException'/)
 })
 
@@ -187,7 +187,7 @@ test('committed settings, registry and held-resume pushes use the non-throwing s
   const pushEnd = core.indexOf('\n  }\n', pushStart)
   assert.ok(pushEnd > pushStart, 'pushState must keep a closed body')
   const pushBody = core.slice(pushStart, pushEnd)
-  assert.match(pushBody, /if \(!deps\.edges\.mainWindowAlive\(\)\) return;?/)
+  assert.match(pushBody, /if \(!deps\.edges\.mainWindowAlive\(\)\) return;?$/m)
   assert.match(pushBody, /attemptCommittedRegistryPush\(\(\) => \{/)
   assert.equal((pushBody.match(/IPC_CHANNELS\.UPDATE_STATE_CHANGED/g) ?? []).length, 1)
   assert.match(core, /updater\.subscribe\(\(?updateState\)? => \{[\s\S]*?pushState\(updateState\)/)
@@ -205,9 +205,9 @@ test('renderer ACK deliveries project and preload-validates the captured lifecyc
 
 test('window-open and navigation fences share the external-link allowlist', () => {
   const main = readSource(new URL('../../electron/main.ts', import.meta.url))
-  assert.match(main, /setWindowOpenHandler\(\(\{ url \}\) => \{[\s\S]*?isExternalLinkUrl\(url, rendererOrigin\)[\s\S]*?return \{ action: 'deny' \};/)
+  assert.match(main, /setWindowOpenHandler\(\(\{ url \}\) => \{[\s\S]*?isExternalLinkUrl\(url, rendererOrigin\)[\s\S]*?return \{ action: 'deny' \};?$/m)
   assert.match(main, /will-navigate', \(event, url\) => \{[\s\S]*?handleUntrustedNavigation\(event, url, rendererOrigin\)/)
-  assert.match(main, /will-redirect', \(details\) => \{[\s\S]*?if \(!details\.isMainFrame\) \{[\s\S]*?isAllowedBrowserFrameUrl\(details\.url, previewUrl\)[\s\S]*?details\.preventDefault\(\);[\s\S]*?handleUntrustedNavigation\(details, details\.url, rendererOrigin\)/)
+  assert.match(main, /will-redirect', details => \{[\s\S]*?if \(!details\.isMainFrame\) \{[\s\S]*?isAllowedBrowserFrameUrl\(details\.url, previewUrl\)[\s\S]*?details\.preventDefault\(\);?[\s\S]*?handleUntrustedNavigation\(details, details\.url, rendererOrigin\)/)
 })
 
 test('shell child frames can only load document previews, including redirects', () => {
@@ -227,22 +227,21 @@ test('shell child frames can only load document previews, including redirects', 
 
 test('main.ts enforces child-frame and download rules while retaining main-document recovery', () => {
   const main = readSource(new URL('../../electron/main.ts', import.meta.url))
-  assert.match(main, /will-frame-navigate', \(details\) => \{\s*if \(!details\.isMainFrame && !isAllowedBrowserFrameUrl\(details\.url, previewUrl\)\) details\.preventDefault\(\);/)
+  assert.match(main, /will-frame-navigate', details => \{\s*if \(!details\.isMainFrame && !isAllowedBrowserFrameUrl\(details\.url, previewUrl\)\) details\.preventDefault\(\);?$/m)
   assert.doesNotMatch(main, /noteLocalFrameError|noteForwardFrameError/)
   // P2: a main-frame did-fail-load / preload-error enters the bounded renderer recovery
   // reload budget (ERR_ABORTED and quit/destroyed windows ignored); a failed preload
   // must never leave a permanently dead document.
-  assert.match(main, /did-fail-load', \(_event, errorCode, description, validatedURL, isMainFrame\) => \{\s*if \(!isMainFrame\) return;\s*if \(!shouldRecoverMainFrameLoadFailure\(errorCode, quitRequested, win\.isDestroyed\(\)\)\) return;\s*rendererFailure = \{[\s\S]*?loadFailure: createMainFrameLoadFailure\(errorCode, description, validatedURL, isMainFrame\),[\s\S]*?if \(startupLoadPending\) return;[\s\S]*?reload\(\);/)
-  assert.match(main, /preload-error', \(_event, preloadPath, error\) => \{[\s\S]*?preloadFailure: createPreloadFailure\(preloadPath, errorText\),[\s\S]*?reload\(\);/)
+  assert.match(main, /did-fail-load', \(_event, errorCode, description, validatedURL, isMainFrame\) => \{\s*if \(!isMainFrame\) return;?\s*if \(!shouldRecoverMainFrameLoadFailure\(errorCode, quitRequested, win\.isDestroyed\(\)\)\) return;?\s*rendererFailure = \{[\s\S]*?loadFailure: createMainFrameLoadFailure\(errorCode, description, validatedURL, isMainFrame\),[\s\S]*?if \(startupLoadPending\) return;?[\s\S]*?reload\(\);?$/m)
+  assert.match(main, /preload-error', \(_event, preloadPath, error\) => \{[\s\S]*?preloadFailure: createPreloadFailure\(preloadPath, errorText\),[\s\S]*?reload\(\);?$/m)
   // Combined download gate (G-04): a pending native file-save request (#dsh-download= id)
-  // is matched first; the main window's own page downloads ordinary http(s)/blob links
-  // silently to Downloads (Swift WebDownloads implicit policy: no save dialog, unique
-  // path dedupe, incomplete reservation cleanup); browser-guest/other downloads are
-  // cancelled (design 28 §16.7).
-  assert.match(
-    main,
-    /will-download', \(event, item, contents\) => \{[\s\S]*?if \(handleFileSaveDownload\(\(\) => \{ event\.preventDefault\(\); \}, item, contents\)\) return;[\s\S]*?if \(contents === mainWindow\?\.webContents\) \{\s*if \(!isAllowedMainPageDownloadUrl\(item\.getURL\(\)\)\) \{[\s\S]*?const name = resolveMainPageDownloadName\(item\.getFilename\(\)\);[\s\S]*?const downloadsDir = app\.getPath\('downloads'\);[\s\S]*?ensureDownloadsDirectory\(downloadsDir\);[\s\S]*?const destination = reserveUniqueDownloadPath\(downloadsDir, name\);[\s\S]*?item\.setSavePath\(destination\);[\s\S]*?item\.once\('done', \(_event, state\) => \{[\s\S]*?if \(state !== 'completed'\) cleanupReservedFile\(destination\);[\s\S]*?return;\s*\}[\s\S]*?event\.preventDefault\(\);/,
-  )
+  // is matched first. Exercise the actual listener and its rejection paths in file-transfers.test.ts.
+  assert.match(main, /fileTransfers\.installDownloadGate\(session\.defaultSession\)/)
+  const transfers = readSource(new URL('../../electron/file-transfers.ts', import.meta.url))
+  const gate = transfers.slice(transfers.indexOf("defaultSession.on('will-download'"))
+  const save = gate.indexOf('handleFileSaveDownload(')
+  const regular = gate.indexOf('isAllowedMainPageDownloadUrl(item.getURL())')
+  assert.ok(save >= 0 && regular > save, 'file requests must pass the ownership check before the page download path')
 })
 
 test('both native desktop shells enable fixed HTML previews without widening frame sources', async () => {
@@ -280,6 +279,6 @@ test('v2 forward revoke runs only for a top-level document load, never an iframe
   const main = readSource(new URL('../../electron/main.ts', import.meta.url))
   assert.match(
     main,
-    /did-start-loading', \(\) => \{\s*if \(mainWindow !== win\) return;\s*if \(!win\.webContents\.isLoadingMainFrame\(\)\) return;\s*onRendererLifecycle\('did-start-loading'\);/,
+    /did-start-loading', \(\) => \{\s*if \(mainWindow !== win\) return;?\s*if \(!win\.webContents\.isLoadingMainFrame\(\)\) return;?\s*onRendererLifecycle\('did-start-loading'\);?$/m,
   )
 })

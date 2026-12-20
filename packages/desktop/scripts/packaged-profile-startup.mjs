@@ -9,16 +9,22 @@ const bootDigest = '97f6fdd5beb6eaa9765ed113c090ce3385f23e0891748ea167237cd9799e
 const hmrDigest = 'f021dd78f59b9eac4e69636a4efacd8007caecd06dee8e21ebf3cecba391aa66'
 
 function adaptBoot(source) {
-  let code = replaceOnce(source,
+  let code = replaceOnce(
+    source,
     'return anchorInsertedPluginNames(parsed, file);',
-    'return parsedLayer(anchorInsertedPluginNames(parsed, file), file, content);')
+    'return parsedLayer(anchorInsertedPluginNames(parsed, file), file, content);',
+  )
   // Keep the host's migration in the load path exactly once. HMR must see the
   // same post-migration manifest that determined the initial bundle layers.
-  const manifest = 'dropRetiredBundles(dir, migrateCuaBundle(dir, readProfileManifest(binName, dir), () => resolveBundleDir(binName, "@deepseek-ai/dsh-web-app", installAnchor, dir)))'
-  code = replaceOnce(code,
+  const manifest =
+    'dropRetiredBundles(dir, migrateCuaBundle(dir, readProfileManifest(binName, dir), () => resolveBundleDir(binName, "@deepseek-ai/dsh-web-app", installAnchor, dir)))'
+  code = replaceOnce(
+    code,
     `const bundles = ${manifest}.dsh?.profile?.bundles ?? [];`,
-    `const manifest = ${manifest}; const bundles = manifest.dsh?.profile?.bundles ?? [];`)
-  const userLayer = 'const patches = options.userLayer !== false && existsSync(patchPath) ? loadOverlayPatches(binName, patchPath) : [];'
+    `const manifest = ${manifest}; const bundles = manifest.dsh?.profile?.bundles ?? [];`,
+  )
+  const userLayer =
+    'const patches = options.userLayer !== false && existsSync(patchPath) ? loadOverlayPatches(binName, patchPath) : [];'
   code = replaceOnce(code, userLayer, userLayer + ' loadedProfile(patches, manifest);')
   const signature = 'function readProfilePatches(binName, context, initialProfile) {'
   code = replaceOnce(code, signature, signature + ' const capture = observeLayers(context, initialProfile);')
@@ -28,43 +34,76 @@ function adaptBoot(source) {
   ]) {
     code = replaceOnce(code, '...' + layer + ' ?? []', '...capture(' + layer + ')')
   }
-  code = replaceOnce(code,
+  code = replaceOnce(
+    code,
     'context.overlayPaths.flatMap((path) => loadOverlayPatches(binName, path))',
-    'context.overlayPaths.flatMap((path) => capture(loadOverlayPatches(binName, path)))')
-  return adaptCompatibility(code) + '\nimport { parsedLayer, loadedProfile, observeLayers, passReader } from "../../../../' + helper + '";\n'
+    'context.overlayPaths.flatMap((path) => capture(loadOverlayPatches(binName, path)))',
+  )
+  return (
+    adaptCompatibility(code) +
+    '\nimport { parsedLayer, loadedProfile, observeLayers, passReader } from "../../../../' +
+    helper +
+    '";\n'
+  )
 }
 
 // A cold packageOf() lookup and the compatibility check read the same file.
 // Share that read within one synchronous pass. On a warm lookup the long-lived
 // package metadata can predate an edit, so still check the file once per pass.
 function adaptCompatibility(source) {
-  let code = replaceOnce(source, 'function readPackage(dir, fallbackName) {',
-    'function readPackage(dir, fallbackName, read) {')
-  code = replaceOnce(code, 'const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));',
-    'const manifest = read(manifestPath);')
-  code = replaceOnce(code, 'packageOf(specifier, parentURL) {',
-    'packageOf(specifier, parentURL, read = readManifest) {')
+  let code = replaceOnce(
+    source,
+    'function readPackage(dir, fallbackName) {',
+    'function readPackage(dir, fallbackName, read) {',
+  )
+  code = replaceOnce(
+    code,
+    'const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));',
+    'const manifest = read(manifestPath);',
+  )
+  code = replaceOnce(
+    code,
+    'packageOf(specifier, parentURL) {',
+    'packageOf(specifier, parentURL, read = readManifest) {',
+  )
   code = replaceOnce(code, 'readPackage(dir, name)', 'readPackage(dir, name, read)')
-  code = replaceOnce(code, 'function manifestOf(ctx, name, parentURL) {',
-    'function manifestOf(ctx, name, parentURL, readManifest) {')
-  code = replaceOnce(code, 'packages?.packageOf(specifier, parentURL);',
-    'packages?.packageOf(specifier, parentURL, readManifest);')
+  code = replaceOnce(
+    code,
+    'function manifestOf(ctx, name, parentURL) {',
+    'function manifestOf(ctx, name, parentURL, readManifest) {',
+  )
+  code = replaceOnce(
+    code,
+    'packages?.packageOf(specifier, parentURL);',
+    'packages?.packageOf(specifier, parentURL, readManifest);',
+  )
   const check = 'function preflight(ctx, entries, parentURL, report) {'
   code = replaceOnce(code, check, check + ' const readOnce = passReader(readManifest); let runtimeVersion;')
   code = replaceOnce(code, 'manifestOf(ctx, row.name, base)', 'manifestOf(ctx, row.name, base, readOnce)')
-  code = replaceOnce(code, 'evaluatePluginCompatibility(manifest, exemptions);',
-    'evaluatePluginCompatibility(manifest, exemptions, runtimeVersion ??= getDshRuntimeVersion());')
+  code = replaceOnce(
+    code,
+    'evaluatePluginCompatibility(manifest, exemptions);',
+    'evaluatePluginCompatibility(manifest, exemptions, runtimeVersion ??= getDshRuntimeVersion());',
+  )
   return code
 }
 
 function adaptHmr(source) {
-  let code = replaceOnce(source, 'let lastInputs;',
-    'let lastInputs; let initial = takeInitialInputs(profile, patchFiles);')
-  code = replaceOnce(code,
+  let code = replaceOnce(
+    source,
+    'let lastInputs;',
+    'let lastInputs; let initial = takeInitialInputs(profile, patchFiles);',
+  )
+  code = replaceOnce(
+    code,
     'const bundles = JSON.stringify(readProfileManifest("dsh", profile.dir).dsh?.profile?.bundles ?? []);',
-    'const manifest = readProfileManifest("dsh", profile.dir); const bundles = JSON.stringify(manifest.dsh?.profile?.bundles ?? []);')
-  code = replaceOnce(code, 'if (inputs === lastInputs) return;',
-    'if (initial?.(manifest, inputs)) lastInputs = inputs; initial = undefined; if (inputs === lastInputs) return;')
+    'const manifest = readProfileManifest("dsh", profile.dir); const bundles = JSON.stringify(manifest.dsh?.profile?.bundles ?? []);',
+  )
+  code = replaceOnce(
+    code,
+    'if (inputs === lastInputs) return;',
+    'if (initial?.(manifest, inputs)) lastInputs = inputs; initial = undefined; if (inputs === lastInputs) return;',
+  )
   return code + '\nimport { takeInitialInputs } from "../../../../' + helper + '";\n'
 }
 

@@ -144,12 +144,12 @@ test('desktop main：single-instance + host-root 租约 → plane，quit 释放 
   // C4 启动与修复：租约冲突走统一的（非单键 showErrorBox）
   // 恢复框（reportFatalStartupFailure）；state_root_locked（活属主占用）走受限的
   // already-running 动作集 + alreadyRunningTitle 文案，其余租约错误仍 startup。
-  assert.match(main, /const conflict = isHostRootLeaseConflict\(error\);/u,
+  assert.match(main, /const conflict = isHostRootLeaseConflict\(error\);? const copy = currentShellCopy\(\);? reportFatalStartupFailure\(/u,
     'host-root 租约失败按 state_root_locked 分类')
   assert.match(main, /reportFatalStartupFailure\(\s*\{ title: conflict \? copy\.alreadyRunningTitle : copy\.startupFailedTitle, detail \},\s*conflict \? 'already-running' : 'startup',/u,
     '活属主租约冲突必须 loud 到受限 already-running 恢复框（标题经 shell-locale，不写死语言）')
   assert.ok(main.includes('app.exit(1)'), '租约冲突必须 exit 1（fail-closed，不继续装配）')
-  assert.match(main, /app\.on\('quit', \(\) => \{[\s\S]{0,400}?hostRootLease\?\.release\(\);/u,
+  assert.match(main, /app\.on\('quit', \(\) => \{ try \{ hostRootLease\?\.release\(\);? \} catch/u,
     'quit 必须释放 host-root 租约（清理链 settle 之后）')
 })
 

@@ -559,7 +559,9 @@ test('updaterCacheRoot uses the Windows electron-updater cache root only', () =>
 })
 
 test('macOS/Linux Electron update support stays removed from updater.ts (no mac/Linux probes, AppImage, or XDG cache)', async () => {
-  const source = await readFile(new URL('../../updater.ts', import.meta.url), 'utf8')
+  const source = (await Promise.all(['updater.ts', 'update-cache.ts'].map(file =>
+    readFile(new URL('../../' + file, import.meta.url), 'utf8'),
+  ))).join('\n')
   for (const forbidden of [
     'probeMacSignature',
     'probeMacDeveloperIdSignature',
@@ -576,7 +578,7 @@ test('macOS/Linux Electron update support stays removed from updater.ts (no mac/
     'XDG_CACHE_HOME',
     "platform === 'linux'",
   ]) {
-    assert.equal(source.includes(forbidden), false, 'removed macOS Electron update support must not return: ' + forbidden)
+    assert.equal(source.includes(forbidden), false, 'removed Electron update support must not return: ' + forbidden)
   }
 })
 

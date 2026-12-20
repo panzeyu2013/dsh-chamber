@@ -48,7 +48,16 @@ const REPO_ROOT = resolve(desktopDir, '..', '..')
 const DEFAULT_SOURCE_DIR = resolve(desktopDir, '..', 'dsh-runtime')
 const DEFAULT_TARGET_DIR = join(desktopDir, 'node_modules', '@dsh-chamber', 'dsh-runtime')
 const NODE_API_HEADERS_CANDIDATES = [
-  join(REPO_ROOT, 'vendor', 'harness-checkout', 'packages', 'shared-texture', 'frame-forwarding', 'node_modules', 'node-api-headers'),
+  join(
+    REPO_ROOT,
+    'vendor',
+    'harness-checkout',
+    'packages',
+    'shared-texture',
+    'frame-forwarding',
+    'node_modules',
+    'node-api-headers',
+  ),
   join(REPO_ROOT, 'vendor', 'harness-checkout', 'apps', 'desktop', 'node_modules', 'node-api-headers'),
 ]
 
@@ -64,7 +73,8 @@ export function resolveNodeApiHeaders(env = process.env, candidates = NODE_API_H
   const configured = env.DSH_NODE_API_HEADERS
   if (typeof configured === 'string' && configured.trim() !== '') return configured.trim()
   for (const candidate of candidates) {
-    if (existsSync(join(candidate, 'include', 'node_api.h')) && existsSync(join(candidate, 'def', 'node_api.def'))) return candidate
+    if (existsSync(join(candidate, 'include', 'node_api.h')) && existsSync(join(candidate, 'def', 'node_api.def')))
+      return candidate
   }
   return null
 }
@@ -86,14 +96,21 @@ export function prepareWindowsPackInputs({
 } = {}) {
   const headers = resolveNodeApiHeaders(env, candidates)
   if (headers === null) {
-    throw new Error('before-pack: node-api-headers not found (include/node_api.h + def/node_api.def) — set DSH_NODE_API_HEADERS')
+    throw new Error(
+      'before-pack: node-api-headers not found (include/node_api.h + def/node_api.def) — set DSH_NODE_API_HEADERS',
+    )
   }
   const childEnv = { ...env, DSH_NODE_API_HEADERS: headers }
   const outDir = join(desktop, 'lib', 'native', 'win32-x64')
   log('[before-pack] building Windows shared-texture addons -> ' + outDir)
-  const textures = spawn(process.execPath, [join(desktop, 'scripts', 'build-textures.mjs'), '--out', outDir, '--arch', arch], { cwd: desktop, stdio: 'inherit', env: childEnv })
+  const textures = spawn(
+    process.execPath,
+    [join(desktop, 'scripts', 'build-textures.mjs'), '--out', outDir, '--arch', arch],
+    { cwd: desktop, stdio: 'inherit', env: childEnv },
+  )
   if (textures.error) throw textures.error
-  if (textures.status !== 0) throw new Error('before-pack: Windows shared-texture build failed (exit ' + (textures.status ?? 'null') + ')')
+  if (textures.status !== 0)
+    throw new Error('before-pack: Windows shared-texture build failed (exit ' + (textures.status ?? 'null') + ')')
   buildHostLauncher({ desktop, env: childEnv, spawn, log })
   prepareOfficeSkillAssets({ desktop, env: childEnv, spawn, log })
   return { outDir, headers }
@@ -101,9 +118,14 @@ export function prepareWindowsPackInputs({
 
 function buildHostLauncher({ desktop, env, spawn, log }) {
   log('[before-pack] building dist/local-host-launcher.js')
-  const launcher = spawn(process.execPath, [join(desktop, 'scripts', 'build-host-launcher.mjs')], { cwd: desktop, stdio: 'inherit', env })
+  const launcher = spawn(process.execPath, [join(desktop, 'scripts', 'build-host-launcher.mjs')], {
+    cwd: desktop,
+    stdio: 'inherit',
+    env,
+  })
   if (launcher.error) throw launcher.error
-  if (launcher.status !== 0) throw new Error('before-pack: local-host-launcher build failed (exit ' + (launcher.status ?? 'null') + ')')
+  if (launcher.status !== 0)
+    throw new Error('before-pack: local-host-launcher build failed (exit ' + (launcher.status ?? 'null') + ')')
 }
 
 /** Materialize the generated Office skill assets into resources/office-skills so
@@ -116,7 +138,8 @@ function prepareOfficeSkillAssets({ desktop, env, spawn, log }) {
     env,
   })
   if (assets.error) throw assets.error
-  if (assets.status !== 0) throw new Error('before-pack: Office skill assets build failed (exit ' + (assets.status ?? 'null') + ')')
+  if (assets.status !== 0)
+    throw new Error('before-pack: Office skill assets build failed (exit ' + (assets.status ?? 'null') + ')')
 }
 
 /** `lstat` that tolerates a missing path (and does NOT follow links, so a
@@ -155,7 +178,9 @@ export function materializeRuntimeCore({
   cpSync(join(sourceDir, 'package.json'), join(targetDir, 'package.json'))
   mkdirSync(join(targetDir, 'dist'), { recursive: true })
   cpSync(join(sourceDir, 'dist'), join(targetDir, 'dist'), { recursive: true })
-  log(`[before-pack] materialized @dsh-chamber/dsh-runtime (${linkTarget === null ? 'refreshed' : 'link replaced'}) -> ${targetDir}`)
+  log(
+    `[before-pack] materialized @dsh-chamber/dsh-runtime (${linkTarget === null ? 'refreshed' : 'link replaced'}) -> ${targetDir}`,
+  )
   return { replacedLink: linkTarget !== null, linkTarget }
 }
 
@@ -206,9 +231,12 @@ function restoreLink(log = console.log, errorLog = console.error) {
   try {
     const result = restoreRuntimeCoreLink(restorePlan())
     if (result.restored) log(`[before-pack] restored the workspace link -> ${restorePlan().targetDir}`)
-    else if (result.reason !== 'already a workspace link') errorLog(`[before-pack] workspace link not restored: ${result.reason}`)
+    else if (result.reason !== 'already a workspace link')
+      errorLog(`[before-pack] workspace link not restored: ${result.reason}`)
   } catch (error) {
-    errorLog(`[before-pack] failed to restore the workspace link: ${error instanceof Error ? error.message : String(error)}`)
+    errorLog(
+      `[before-pack] failed to restore the workspace link: ${error instanceof Error ? error.message : String(error)}`,
+    )
   }
 }
 
@@ -222,14 +250,22 @@ function restoreLink(log = console.log, errorLog = console.error) {
  * @param root0.log - sink for the restore note.
  * @returns whether a handler was registered by this call.
  */
-export function registerExitRestore({ sourceDir = DEFAULT_SOURCE_DIR, targetDir = DEFAULT_TARGET_DIR, log = console.log } = {}) {
+export function registerExitRestore({
+  sourceDir = DEFAULT_SOURCE_DIR,
+  targetDir = DEFAULT_TARGET_DIR,
+  log = console.log,
+} = {}) {
   restoreState = { sourceDir, targetDir, linkTarget: restoreState?.linkTarget ?? null }
   if (restoreRegistered) return { registered: false }
   restoreRegistered = true
   // electron-builder keeps running in THIS process, so one exit hook covers the
   // failed/interrupted pack.
   process.once('exit', () => restoreLink(log))
-  for (const [signal, code] of [['SIGINT', 130], ['SIGTERM', 143], ['SIGHUP', 129]]) {
+  for (const [signal, code] of [
+    ['SIGINT', 130],
+    ['SIGTERM', 143],
+    ['SIGHUP', 129],
+  ]) {
     process.once(signal, () => {
       restoreLink(log)
       // Re-raise after dropping our own listener: the default action (and any
@@ -268,7 +304,10 @@ export function collectForeignPnpmNativeFilters(pnpmDir, machine = PE_MACHINE.x6
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       if (entry.isSymbolicLink()) continue
       const full = join(dir, entry.name)
-      if (entry.isDirectory()) { visit(full); continue }
+      if (entry.isDirectory()) {
+        visit(full)
+        continue
+      }
       if (!entry.isFile() || !isNativeBinaryName(entry.name)) continue
       const binary = inspectPeFile(full)
       if (isAllowedWindowsRuntimePe(entry.name, binary, machine)) continue
@@ -321,7 +360,10 @@ export function assertPackNativeAddons({ desktopDir, machine = PE_MACHINE.x64 })
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       if (entry.isSymbolicLink()) continue
       const full = join(dir, entry.name)
-      if (entry.isDirectory()) { visit(full); continue }
+      if (entry.isDirectory()) {
+        visit(full)
+        continue
+      }
       if (!entry.isFile() || !isNativeBinaryName(entry.name)) continue
       const binary = inspectPeFile(full)
       if (!isAllowedWindowsRuntimePe(entry.name, binary, machine)) bad.push(full)
@@ -330,9 +372,9 @@ export function assertPackNativeAddons({ desktopDir, machine = PE_MACHINE.x64 })
   for (const root of roots) if (existsSync(root)) visit(root)
   if (bad.length > 0) {
     throw new Error(
-      'before-pack: non-Windows-x64 native binaries remain in extraResources'
-      + ' (run `pnpm --filter @dsh-chamber/desktop run bundle:dsh --force` to re-prune): '
-      + bad.slice(0, 10).join(', '),
+      'before-pack: non-Windows-x64 native binaries remain in extraResources' +
+        ' (run `pnpm --filter @dsh-chamber/desktop run bundle:dsh --force` to re-prune): ' +
+        bad.slice(0, 10).join(', '),
     )
   }
 }
@@ -361,14 +403,14 @@ export default async function beforePack(options = {}) {
     const pnpmDir = join(desktopDir, 'node_modules', 'pnpm')
     if (existsSync(pnpmDir) && options.packager?.config !== undefined) {
       const excluded = applyPnpmNativeFilters(options.packager.config, pnpmDir)
-      if (excluded.length > 0) log('[before-pack] pnpm extraResources excludes ' + String(excluded.length) + ' foreign native prebuild(s)')
+      if (excluded.length > 0)
+        log('[before-pack] pnpm extraResources excludes ' + String(excluded.length) + ' foreign native prebuild(s)')
     }
     // Fail before electron-builder's extraResources transformer/signtool sees a
     // non-PE addon (e.g. a stale vendor/dsh tree without the new prune revision).
     assertPackNativeAddons({ desktopDir })
   }
-  const verifyInputs = options.verifyInputs
-    ?? (builderCall ? assertPackArtifactsFresh : null)
+  const verifyInputs = options.verifyInputs ?? (builderCall ? assertPackArtifactsFresh : null)
   if (verifyInputs !== null) {
     // Fail closed before touching the workspace link: a stale or missing
     // payload is reported with its rebuild command and the pack stops.

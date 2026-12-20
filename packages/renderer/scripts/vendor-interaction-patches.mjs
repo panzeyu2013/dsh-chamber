@@ -84,12 +84,15 @@ function NoConversationWidthControls() {`,
 
 export const TRAJECTORY_LIFETIME_EDITS = Object.freeze([
   Object.freeze({
-    expect: "  private readonly targetSources = new Map<string, ObservableSnapshot<unknown>>()",
-    replace: "  private readonly targetSources = new Map<string, ObservableSnapshot<unknown>>()\n  private trajectorySubscribers = 0",
+    expect: '  private readonly targetSources = new Map<string, ObservableSnapshot<unknown>>()',
+    replace:
+      '  private readonly targetSources = new Map<string, ObservableSnapshot<unknown>>()\n  private trajectorySubscribers = 0',
   }),
   Object.freeze({
-    expect: "          const unsubscribe = this.snapshot.subscribe(listener)\n          this.activate(target)\n          return unsubscribe",
-    replace: "          const unsubscribe = this.snapshot.subscribe(listener)\n          try {\n            this.activate(target)\n          } catch (error) {\n            unsubscribe()\n            throw error\n          }\n          if (target !== 'trajectory') return unsubscribe\n          this.trajectorySubscribers += 1\n          let released = false\n          return () => {\n            if (released) return\n            released = true\n            unsubscribe()\n            this.trajectorySubscribers -= 1\n            // chamber patch: a closed trajectory seat no longer builds full history on each flush.\n            if (this.trajectorySubscribers === 0) this.assembler.releaseTrajectoryView()\n          }",
+    expect:
+      '          const unsubscribe = this.snapshot.subscribe(listener)\n          this.activate(target)\n          return unsubscribe',
+    replace:
+      "          const unsubscribe = this.snapshot.subscribe(listener)\n          try {\n            this.activate(target)\n          } catch (error) {\n            unsubscribe()\n            throw error\n          }\n          if (target !== 'trajectory') return unsubscribe\n          this.trajectorySubscribers += 1\n          let released = false\n          return () => {\n            if (released) return\n            released = true\n            unsubscribe()\n            this.trajectorySubscribers -= 1\n            // chamber patch: a closed trajectory seat no longer builds full history on each flush.\n            if (this.trajectorySubscribers === 0) this.assembler.releaseTrajectoryView()\n          }",
   }),
 ])
 
@@ -142,7 +145,8 @@ export const STREAM_PUBLICATION_EDITS = Object.freeze([
       return`,
   }),
   Object.freeze({
-    expect: '  /** Publish an assembler result, including a complete rebuild that the assembler finished before it reported a failure. */',
+    expect:
+      '  /** Publish an assembler result, including a complete rebuild that the assembler finished before it reported a failure. */',
     replace: `  private scheduleLivePublication(liveAttempt: string | undefined): void {
     // Only actual live deltas teach the scheduler their arrival cadence.
     if (liveAttempt === undefined) {
@@ -234,7 +238,6 @@ export const STREAM_PUBLICATION_EDITS = Object.freeze([
   }),
 ])
 
-
 export const BOTTOM_LANDING_EDITS = Object.freeze([
   Object.freeze({
     expect: `  scrollToBottom(follow: ScrollFollow, behavior: 'instant' | 'smooth' = 'instant'): ViewportLanding | null {
@@ -243,19 +246,24 @@ export const BOTTOM_LANDING_EDITS = Object.freeze([
     const metrics = measured ?? this.metrics()`,
   }),
   Object.freeze({
-    expect: "  reclaimBelow(): void {\n    const elements = this.elements\n    if (elements === null || elements.spacer === null) return\n    const current = this.spacerHeight()\n    if (current === 0 || this.motion.foldActive()) return\n    const scroll = this.readScroll()\n    // Trimming the range before sampling could misclassify a reader's move as a layout clamp.\n    if (scroll === null || scroll.movedByReader) return\n    const floorWithoutSpacer = scroll.metrics.floor - current\n    this.setSpacer(Math.min(current, Math.max(0, scroll.metrics.top - floorWithoutSpacer)))\n  }",
-    replace: "  reclaimBelow(measured?: ViewportMetrics): boolean {\n    const elements = this.elements\n    if (elements === null || elements.spacer === null) return false\n    const current = this.spacerHeight()\n    if (current === 0 || this.motion.foldActive()) return false\n    const scroll = measured === undefined ? this.readScroll() : {\n      metrics: measured,\n      movedByReader: Math.abs(measured.top - Math.min(this.observation.top, measured.floor)) > 0.5,\n    }\n    // Trimming the range before sampling could misclassify a reader's move as a layout clamp.\n    if (scroll === null || scroll.movedByReader) return false\n    const floorWithoutSpacer = scroll.metrics.floor - current\n    const next = Math.min(current, Math.max(0, scroll.metrics.top - floorWithoutSpacer))\n    if (Math.ceil(next) === current) return false\n    this.setSpacer(next)\n    return true\n  }",
+    expect:
+      "  reclaimBelow(): void {\n    const elements = this.elements\n    if (elements === null || elements.spacer === null) return\n    const current = this.spacerHeight()\n    if (current === 0 || this.motion.foldActive()) return\n    const scroll = this.readScroll()\n    // Trimming the range before sampling could misclassify a reader's move as a layout clamp.\n    if (scroll === null || scroll.movedByReader) return\n    const floorWithoutSpacer = scroll.metrics.floor - current\n    this.setSpacer(Math.min(current, Math.max(0, scroll.metrics.top - floorWithoutSpacer)))\n  }",
+    replace:
+      "  reclaimBelow(measured?: ViewportMetrics): boolean {\n    const elements = this.elements\n    if (elements === null || elements.spacer === null) return false\n    const current = this.spacerHeight()\n    if (current === 0 || this.motion.foldActive()) return false\n    const scroll = measured === undefined ? this.readScroll() : {\n      metrics: measured,\n      movedByReader: Math.abs(measured.top - Math.min(this.observation.top, measured.floor)) > 0.5,\n    }\n    // Trimming the range before sampling could misclassify a reader's move as a layout clamp.\n    if (scroll === null || scroll.movedByReader) return false\n    const floorWithoutSpacer = scroll.metrics.floor - current\n    const next = Math.min(current, Math.max(0, scroll.metrics.top - floorWithoutSpacer))\n    if (Math.ceil(next) === current) return false\n    this.setSpacer(next)\n    return true\n  }",
   }),
   Object.freeze({
-    expect: "    this.observation = { top: metrics.top, landing: null }\n    this.reclaimBelow()\n    const landing: ViewportLanding = {\n      metrics: follow.toBottom(this.elements.scroller, scrollMetrics(this.elements.scroller), behavior),",
-    replace: "    this.observation = { top: metrics.top, landing: null }\n    // chamber patch: only a spacer write invalidates the just-read scroll metrics.\n    const landingMetrics = this.reclaimBelow(metrics) ? scrollMetrics(this.elements.scroller) : metrics\n    const landing: ViewportLanding = {\n      metrics: follow.toBottom(this.elements.scroller, landingMetrics, behavior),",
+    expect:
+      '    this.observation = { top: metrics.top, landing: null }\n    this.reclaimBelow()\n    const landing: ViewportLanding = {\n      metrics: follow.toBottom(this.elements.scroller, scrollMetrics(this.elements.scroller), behavior),',
+    replace:
+      '    this.observation = { top: metrics.top, landing: null }\n    // chamber patch: only a spacer write invalidates the just-read scroll metrics.\n    const landingMetrics = this.reclaimBelow(metrics) ? scrollMetrics(this.elements.scroller) : metrics\n    const landing: ViewportLanding = {\n      metrics: follow.toBottom(this.elements.scroller, landingMetrics, behavior),',
   }),
 ])
 
 export const READER_SCROLL_EDITS = Object.freeze([
   Object.freeze({
     expect: "import type { ChatViewport, ViewportLanding, ViewportScroll } from './use-chat-viewport.ts'",
-    replace: "import type { ChatViewport, ViewportLanding, ViewportReaderIntent, ViewportScroll } from './use-chat-viewport.ts'",
+    replace:
+      "import type { ChatViewport, ViewportLanding, ViewportReaderIntent, ViewportScroll } from './use-chat-viewport.ts'",
   }),
   Object.freeze({
     expect: 'const SCROLL_SAMPLE_INTERVAL_MS = 500',
@@ -316,7 +324,7 @@ export const READER_SCROLL_EDITS = Object.freeze([
     return true`,
   }),
   Object.freeze({
-    expect: "export class ChatReading {\n  private sampleTimer: number | null = null",
+    expect: 'export class ChatReading {\n  private sampleTimer: number | null = null',
     replace: `type SettleReaderIntent = (moved: boolean, direction?: -1 | 1) => void
 
 export class ChatReading {
@@ -456,7 +464,7 @@ export class ChatReading {
   /** Restore the Session's semantic position`,
   }),
   Object.freeze({
-    expect: "    if (this.follow.animating) return\n    if ((!scroll.movedByReader",
+    expect: '    if (this.follow.animating) return\n    if ((!scroll.movedByReader',
     replace: `    if (this.readerIntent !== null) {
       if (this.confirmReaderIntent(scroll) && Math.abs(scroll.metrics.top - scroll.metrics.floor) < 1) {
         this.flushSample(false, scroll)
@@ -469,15 +477,17 @@ export class ChatReading {
     if ((!scroll.movedByReader`,
   }),
   Object.freeze({
-    expect: "    this.flushSample()\n  }\n\n  /** Reconcile a layout change",
-    replace: "    if (outer || this.readerIntent === null) this.flushSample(true)\n  }\n\n  /** Reconcile a layout change",
+    expect: '    this.flushSample()\n  }\n\n  /** Reconcile a layout change',
+    replace:
+      '    if (outer || this.readerIntent === null) this.flushSample(true)\n  }\n\n  /** Reconcile a layout change',
   }),
   Object.freeze({
-    expect: "    this.sampleTimer = null\n    this.probeFrame = null",
-    replace: "    this.sampleTimer = null\n    this.probeFrame = null\n    this.readerIntent = null",
+    expect: '    this.sampleTimer = null\n    this.probeFrame = null',
+    replace: '    this.sampleTimer = null\n    this.probeFrame = null\n    this.readerIntent = null',
   }),
   Object.freeze({
-    expect: "  private readonly flushSample = (): void => {\n    if (!this.pending) return\n    this.cancelPending()\n    const scroll = this.viewport.readScroll()\n    if (scroll === null) return\n    const followingTail = this.follow.sample(scroll.metrics, scroll.movedByReader)",
+    expect:
+      '  private readonly flushSample = (): void => {\n    if (!this.pending) return\n    this.cancelPending()\n    const scroll = this.viewport.readScroll()\n    if (scroll === null) return\n    const followingTail = this.follow.sample(scroll.metrics, scroll.movedByReader)',
     replace: `  private readonly flushSample = (fromScrollEnd = false, measured?: ViewportScroll): void => {
     if (!this.pending) return
     const scroll = measured ?? this.viewport.readScroll()
@@ -502,8 +512,8 @@ export class ChatReading {
       : sampledFollow`,
   }),
   Object.freeze({
-    expect: "    this.sampled?.({ position, movedByReader: scroll.movedByReader, followingTail })",
-    replace: "    this.sampled?.({ position, movedByReader, followingTail })",
+    expect: '    this.sampled?.({ position, movedByReader: scroll.movedByReader, followingTail })',
+    replace: '    this.sampled?.({ position, movedByReader, followingTail })',
   }),
 ])
 
@@ -605,7 +615,8 @@ export const SCROLL_DELIVERY_EDITS = Object.freeze([
   }),
   Object.freeze({
     expect: "import { scrollMetrics, ScrollFollow, type ViewportMetrics } from './use-scroll-follow.ts'",
-    replace: "import { scrollMetrics, ScrollFollow, type ViewportMetrics } from './use-scroll-follow.ts'\nimport { setMarkdownOpening, setMarkdownTurn, type MarkdownOpening } from '@dsh-chamber/renderer/settled-markdown'",
+    replace:
+      "import { scrollMetrics, ScrollFollow, type ViewportMetrics } from './use-scroll-follow.ts'\nimport { setMarkdownOpening, setMarkdownTurn, type MarkdownOpening } from '@dsh-chamber/renderer/settled-markdown'",
   }),
   Object.freeze({
     expect: '  /**\n   * Restore a semantic anchor with a raw-position fallback.',
@@ -666,87 +677,91 @@ export const SCROLL_DELIVERY_EDITS = Object.freeze([
     replace: '  detach(): void {\n    this.setOpeningMarkdown(null)\n    this.historyPrepend = null',
   }),
   Object.freeze({
-    expect: '  /** Discards a closing measurement that no size observation consumed by the end of its frame. */\n'
-      + '  private closingFrame: number | null = null',
-    replace: '  /** Discards a closing measurement that no size observation consumed by the end of its frame. */\n'
-      + '  private closingFrame: number | null = null\n'
-      + '  /** Coalesced scroll delivery waiting for the next frame (chamber patch; see onScroll). */\n'
-      + '  private scrollFrame: number | null = null',
+    expect:
+      '  /** Discards a closing measurement that no size observation consumed by the end of its frame. */\n' +
+      '  private closingFrame: number | null = null',
+    replace:
+      '  /** Discards a closing measurement that no size observation consumed by the end of its frame. */\n' +
+      '  private closingFrame: number | null = null\n' +
+      '  /** Coalesced scroll delivery waiting for the next frame (chamber patch; see onScroll). */\n' +
+      '  private scrollFrame: number | null = null',
   }),
   Object.freeze({
-    expect: '    this.observer?.disconnect()\n'
-      + '    this.observer = null\n'
-      + '    this.elements = null',
-    replace: '    this.observer?.disconnect()\n'
-      + '    this.observer = null\n'
-      + '    // chamber patch: a coalesced scroll delivery must not run after detach.\n'
-      + '    if (this.scrollFrame !== null && typeof cancelAnimationFrame === \'function\') cancelAnimationFrame(this.scrollFrame)\n'
-      + '    this.scrollFrame = null\n'
-      + '    this.elements = null',
+    expect: '    this.observer?.disconnect()\n' + '    this.observer = null\n' + '    this.elements = null',
+    replace:
+      '    this.observer?.disconnect()\n' +
+      '    this.observer = null\n' +
+      '    // chamber patch: a coalesced scroll delivery must not run after detach.\n' +
+      "    if (this.scrollFrame !== null && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(this.scrollFrame)\n" +
+      '    this.scrollFrame = null\n' +
+      '    this.elements = null',
   }),
   Object.freeze({
-    expect: '  private readonly onScroll = (event: Event): void => {\n'
-      + '    if (this.elements === null || event.target !== this.elements.scroller) return\n'
-      + '    if (this.observation.landing !== null && this.elements.scroller.scrollTop === this.observation.top) return\n'
-      + '    this.invalidate()\n'
-      + '    if (this.paging !== null) {\n'
-      + '      this.events?.resize()\n'
-      + '      return\n'
-      + '    }\n'
-      + '    const scroll = this.readScroll()\n'
-      + '    if (scroll !== null) this.events?.scroll(scroll)\n'
-      + '  }',
-    replace: '  private readonly onScroll = (event: Event): void => {\n'
-      + '    if (this.elements === null || event.target !== this.elements.scroller) return\n'
-      + '    // chamber patch: a scroll event can arrive while the transcript layout is dirty\n'
-      + '    // (streaming content mutated in the same frame), so the synchronous geometry read\n'
-      + '    // below forces Document::updateLayout once PER EVENT. Coalesce delivery to one read\n'
-      + '    // per frame; follow policy is unchanged because the read then happens on the frame\n'
-      + '    // the paint already needs, and onScrollEnd flushes the pending delivery first.\n'
-      + '    if (typeof requestAnimationFrame !== \'function\' || typeof cancelAnimationFrame !== \'function\') {\n'
-      + '      this.flushScroll()\n'
-      + '      return\n'
-      + '    }\n'
-      + '    if (this.scrollFrame === null) {\n'
-      + '      this.scrollFrame = requestAnimationFrame(() => {\n'
-      + '        this.scrollFrame = null\n'
-      + '        this.flushScroll()\n'
-      + '      })\n'
-      + '    }\n'
-      + '  }\n'
-      + '\n'
-      + '  /** Deliver the frame\'s coalesced scroll from one geometry read (chamber patch). */\n'
-      + '  private flushScroll(): void {\n'
-      + '    if (this.elements === null) return\n'
-      + '    if (this.observation.landing !== null && this.elements.scroller.scrollTop === this.observation.top) return\n'
-      + '    this.invalidate()\n'
-      + '    if (this.paging !== null) {\n'
-      + '      this.events?.resize()\n'
-      + '      return\n'
-      + '    }\n'
-      + '    const scroll = this.readScroll()\n'
-      + '    if (scroll !== null) this.events?.scroll(scroll)\n'
-      + '  }',
+    expect:
+      '  private readonly onScroll = (event: Event): void => {\n' +
+      '    if (this.elements === null || event.target !== this.elements.scroller) return\n' +
+      '    if (this.observation.landing !== null && this.elements.scroller.scrollTop === this.observation.top) return\n' +
+      '    this.invalidate()\n' +
+      '    if (this.paging !== null) {\n' +
+      '      this.events?.resize()\n' +
+      '      return\n' +
+      '    }\n' +
+      '    const scroll = this.readScroll()\n' +
+      '    if (scroll !== null) this.events?.scroll(scroll)\n' +
+      '  }',
+    replace:
+      '  private readonly onScroll = (event: Event): void => {\n' +
+      '    if (this.elements === null || event.target !== this.elements.scroller) return\n' +
+      '    // chamber patch: a scroll event can arrive while the transcript layout is dirty\n' +
+      '    // (streaming content mutated in the same frame), so the synchronous geometry read\n' +
+      '    // below forces Document::updateLayout once PER EVENT. Coalesce delivery to one read\n' +
+      '    // per frame; follow policy is unchanged because the read then happens on the frame\n' +
+      '    // the paint already needs, and onScrollEnd flushes the pending delivery first.\n' +
+      "    if (typeof requestAnimationFrame !== 'function' || typeof cancelAnimationFrame !== 'function') {\n" +
+      '      this.flushScroll()\n' +
+      '      return\n' +
+      '    }\n' +
+      '    if (this.scrollFrame === null) {\n' +
+      '      this.scrollFrame = requestAnimationFrame(() => {\n' +
+      '        this.scrollFrame = null\n' +
+      '        this.flushScroll()\n' +
+      '      })\n' +
+      '    }\n' +
+      '  }\n' +
+      '\n' +
+      "  /** Deliver the frame's coalesced scroll from one geometry read (chamber patch). */\n" +
+      '  private flushScroll(): void {\n' +
+      '    if (this.elements === null) return\n' +
+      '    if (this.observation.landing !== null && this.elements.scroller.scrollTop === this.observation.top) return\n' +
+      '    this.invalidate()\n' +
+      '    if (this.paging !== null) {\n' +
+      '      this.events?.resize()\n' +
+      '      return\n' +
+      '    }\n' +
+      '    const scroll = this.readScroll()\n' +
+      '    if (scroll !== null) this.events?.scroll(scroll)\n' +
+      '  }',
   }),
   Object.freeze({
-    expect: '    if (event.target === this.elements?.scroller) {\n'
-      + '      this.events?.scrollEnd(true)',
-    replace: '    if (event.target === this.elements?.scroller) {\n'
-      + '      // chamber patch: deliver the frame\'s coalesced scroll before scrollend, so the\n'
-      + '      // settle sees the scroll-then-scrollend order the unbatched handler had.\n'
-      + '      if (this.scrollFrame !== null) {\n'
-      + '        if (typeof cancelAnimationFrame === \'function\') cancelAnimationFrame(this.scrollFrame)\n'
-      + '        this.scrollFrame = null\n'
-      + '        this.flushScroll()\n'
-      + '      }\n'
-      + '      this.events?.scrollEnd(true)',
+    expect: '    if (event.target === this.elements?.scroller) {\n' + '      this.events?.scrollEnd(true)',
+    replace:
+      '    if (event.target === this.elements?.scroller) {\n' +
+      "      // chamber patch: deliver the frame's coalesced scroll before scrollend, so the\n" +
+      '      // settle sees the scroll-then-scrollend order the unbatched handler had.\n' +
+      '      if (this.scrollFrame !== null) {\n' +
+      "        if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(this.scrollFrame)\n" +
+      '        this.scrollFrame = null\n' +
+      '        this.flushScroll()\n' +
+      '      }\n' +
+      '      this.events?.scrollEnd(true)',
   }),
 ])
 
 export const VIEWPORT_READING_EDITS = Object.freeze([
   Object.freeze({
     expect: "const READING_INTENTS = ['wheel', 'touchstart', 'pointerdown', 'keydown', 'beforematch'] as const",
-    replace: "const READING_INTENTS = ['wheel', 'touchstart', 'touchmove', 'pointerdown', 'keydown', 'focusin', 'beforematch'] as const",
+    replace:
+      "const READING_INTENTS = ['wheel', 'touchstart', 'touchmove', 'pointerdown', 'keydown', 'focusin', 'beforematch'] as const",
   }),
   Object.freeze({
     expect: '  /** Discard geometry-dependent landing knowledge while retaining scroll attribution. */',
@@ -763,7 +778,7 @@ export const VIEWPORT_READING_EDITS = Object.freeze([
   /** Discard geometry-dependent landing knowledge while retaining scroll attribution. */`,
   }),
   Object.freeze({
-    expect: "interface ViewportEvents {",
+    expect: 'interface ViewportEvents {',
     replace: `export interface ViewportReaderIntent {
   readonly direction: -1 | 0 | 1
   readonly previousTop?: number
@@ -773,8 +788,9 @@ export const VIEWPORT_READING_EDITS = Object.freeze([
 interface ViewportEvents {`,
   }),
   Object.freeze({
-    expect: "  /** Any reading gesture, before paging ownership is consulted. */\n  intent?: () => void",
-    replace: "  /** An input that can move the outer scrollport, subject to physical confirmation. */\n  intent?: (event: ViewportReaderIntent) => void",
+    expect: '  /** Any reading gesture, before paging ownership is consulted. */\n  intent?: () => void',
+    replace:
+      '  /** An input that can move the outer scrollport, subject to physical confirmation. */\n  intent?: (event: ViewportReaderIntent) => void',
   }),
   Object.freeze({
     expect: '  private readonly onHistoryTouch = (): void => {',
@@ -795,7 +811,8 @@ interface ViewportEvents {`,
   }),
   Object.freeze({
     expect: "      this.historyTouch = 'touches' in event && (event as TouchEvent).touches.length > 0",
-    replace: "      this.historyTouch = 'touches' in event && (event as TouchEvent).touches.length > 0\n      this.readerTouchY = undefined",
+    replace:
+      "      this.historyTouch = 'touches' in event && (event as TouchEvent).touches.length > 0\n      this.readerTouchY = undefined",
   }),
   Object.freeze({
     expect: `  private readonly onIntent = (event: Event): void => {
@@ -888,7 +905,7 @@ interface ViewportEvents {`,
     if (this.paging === null) return`,
   }),
   Object.freeze({
-    expect: "  /** Clear an unapplied one-shot correction when its page was not consumed. */",
+    expect: '  /** Clear an unapplied one-shot correction when its page was not consumed. */',
     replace: `  /** Capture once before the commit; check further changes against the same surviving row. */
   captureReaderPrepend(visibleOnly = false): {
     affects: (changed?: Element) => boolean
@@ -924,16 +941,20 @@ export const CHAT_VIEW_PREPEND_EDITS = Object.freeze([
   ...CHAT_VIEW_WINDOW_EDITS,
   Object.freeze({
     expect: '  const historyWasPartial = useSession(s => s.historyWasPartial)',
-    replace: '  const historyWasPartial = useSession(s => s.historyWasPartial)\n'
-      + '  const historyStaged = useConversation(snapshot => snapshot.chamberStagedHistory === true)',
+    replace:
+      '  const historyWasPartial = useSession(s => s.historyWasPartial)\n' +
+      '  const historyStaged = useConversation(snapshot => snapshot.chamberStagedHistory === true)',
   }),
   Object.freeze({
-    expect: "    isOpen: openState === 'open',\n    order, firstSeq, lastKey, running, loadingOlder, historyLoadStatus, hasMore, chatScroll,",
-    replace: "    isOpen: openState === 'open', historyStaged, sessionId,\n    order, firstSeq, lastKey, running, loadingOlder, historyLoadStatus, hasMore, chatScroll, pendingInputs,",
+    expect:
+      "    isOpen: openState === 'open',\n    order, firstSeq, lastKey, running, loadingOlder, historyLoadStatus, hasMore, chatScroll,",
+    replace:
+      "    isOpen: openState === 'open', historyStaged, sessionId,\n    order, firstSeq, lastKey, running, loadingOlder, historyLoadStatus, hasMore, chatScroll, pendingInputs,",
   }),
   Object.freeze({
-    expect: "  const lastKey = order.at(-1) ?? null",
-    replace: "  const lastKey = order.at(-1) ?? null\n  const lastKind = lastKey === null ? undefined : nodeStore.get(lastKey)?.kind",
+    expect: '  const lastKey = order.at(-1) ?? null',
+    replace:
+      '  const lastKey = order.at(-1) ?? null\n  const lastKind = lastKey === null ? undefined : nodeStore.get(lastKey)?.kind',
   }),
   Object.freeze({
     expect: "    lastIsUser: lastKey !== null && nodeStore.get(lastKey)?.kind === 'user',",
@@ -941,10 +962,12 @@ export const CHAT_VIEW_PREPEND_EDITS = Object.freeze([
   }),
   Object.freeze({
     expect: "import { useChatScroll } from './use-chat-scroll.ts'",
-    replace: "import { ChatPrependAnchor, useChatScroll } from './use-chat-scroll.ts'\nimport { MarkdownCommitContext, MarkdownSessionContext } from '@dsh-chamber/renderer/settled-markdown'",
+    replace:
+      "import { ChatPrependAnchor, useChatScroll } from './use-chat-scroll.ts'\nimport { MarkdownCommitContext, MarkdownSessionContext } from '@dsh-chamber/renderer/settled-markdown'",
   }),
   Object.freeze({
-    expect: "            <MarkdownDelegateProvider\n              getTriggerProps={getMarkdownTriggerProps}\n              openFile={requestOpenFile}\n              openExternalLink={openExternalLink}\n              fileImages={fileImages}\n              renderCode={renderCode}\n            >\n              {renderSlot('conversation.chat.flow', {\n                entries, pendingInputs, lastInputTurn, deferCollapse,\n                cwd, openFile: requestOpenFile, inspectCall, inspectRequest, forkAt, loadImage,\n              }, { hookContext: flowContext })}\n            </MarkdownDelegateProvider>",
+    expect:
+      "            <MarkdownDelegateProvider\n              getTriggerProps={getMarkdownTriggerProps}\n              openFile={requestOpenFile}\n              openExternalLink={openExternalLink}\n              fileImages={fileImages}\n              renderCode={renderCode}\n            >\n              {renderSlot('conversation.chat.flow', {\n                entries, pendingInputs, lastInputTurn, deferCollapse,\n                cwd, openFile: requestOpenFile, inspectCall, inspectRequest, forkAt, loadImage,\n              }, { hookContext: flowContext })}\n            </MarkdownDelegateProvider>",
     replace: `            <ChatPrependAnchor sessionId={sessionId} firstSeq={firstSeq} beforePrepend={scroll.beforePrepend}
               windowLayout={chamberTranscript} beforeWindowReflow={scroll.beforeWindowReflow}>
               <MarkdownSessionContext.Provider key={sessionId} value={sessionId}>
@@ -970,29 +993,33 @@ export const CHAT_VIEW_PREPEND_EDITS = Object.freeze([
 export const LONG_MARKDOWN_EDITS = Object.freeze([
   Object.freeze({
     expect: "import { memo, useMemo, useRef } from 'react'",
-    replace: "import { memo, useDeferredValue, useLayoutEffect, useMemo, useRef } from 'react'\nimport { MARKDOWN_PLAIN_TEXT, MarkdownCommit, readOrParseSettled, usePreparedMarkdown } from '@dsh-chamber/renderer/settled-markdown'",
+    replace:
+      "import { memo, useDeferredValue, useLayoutEffect, useMemo, useRef } from 'react'\nimport { MARKDOWN_PLAIN_TEXT, MarkdownCommit, readOrParseSettled, usePreparedMarkdown } from '@dsh-chamber/renderer/settled-markdown'",
   }),
   Object.freeze({
-    expect: "  omitHtml: boolean,\n): ReactNode[] {\n  const root = parseGfmWithMath(text)",
-    replace: "  omitHtml: boolean,\n  prepared?: ReturnType<typeof parseGfmWithMath>,\n): ReactNode[] {\n  const root = prepared ?? readOrParseSettled(text, parseGfmWithMath)",
+    expect: '  omitHtml: boolean,\n): ReactNode[] {\n  const root = parseGfmWithMath(text)',
+    replace:
+      '  omitHtml: boolean,\n  prepared?: ReturnType<typeof parseGfmWithMath>,\n): ReactNode[] {\n  const root = prepared ?? readOrParseSettled(text, parseGfmWithMath)',
   }),
   Object.freeze({
-    expect: "  text, streaming = false, labels, fileMentions, pathImages, variant = 'body', omitHtml = false, textInteractionSource = false,",
-    replace: "  text, streaming = false, labels, fileMentions, pathImages, variant = 'body', omitHtml = false, textInteractionSource = false, prepareSettled = false,",
+    expect:
+      "  text, streaming = false, labels, fileMentions, pathImages, variant = 'body', omitHtml = false, textInteractionSource = false,",
+    replace:
+      "  text, streaming = false, labels, fileMentions, pathImages, variant = 'body', omitHtml = false, textInteractionSource = false, prepareSettled = false,",
   }),
   Object.freeze({
-    expect: "  textInteractionSource?: boolean\n}) {\n  const streamRef",
-    replace: "  textInteractionSource?: boolean\n  prepareSettled?: boolean\n}) {\n  const streamRef",
+    expect: '  textInteractionSource?: boolean\n}) {\n  const streamRef',
+    replace: '  textInteractionSource?: boolean\n  prepareSettled?: boolean\n}) {\n  const streamRef',
   }),
   Object.freeze({
-    expect: "  const streamLabelsRef = useRef<MarkdownLabels>(labels)",
+    expect: '  const streamLabelsRef = useRef<MarkdownLabels>(labels)',
     replace: `  const streamLabelsRef = useRef<MarkdownLabels>(labels)
   const rootRef = useRef<HTMLDivElement>(null)
   const preparedTree = usePreparedMarkdown(text, prepareSettled && !streaming, rootRef)
   const lastReadable = useRef<{ text: string; children: ReactNode[] } | null>(null)`,
   }),
   Object.freeze({
-    expect: "  const children = useMemo(() => {",
+    expect: '  const children = useMemo(() => {',
     replace: `  const deferredText = useDeferredValue(streaming && text.length >= 4096 ? text : '')
   const displayedText = streaming && deferredText.length >= 4096 && text.startsWith(deferredText)
     ? deferredText
@@ -1011,7 +1038,8 @@ export const LONG_MARKDOWN_EDITS = Object.freeze([
     replace: '      return renderSettled(text, labels, fileMentions, pathImages, omitHtml, preparedTree)',
   }),
   Object.freeze({
-    expect: "    return streamRef.current.render(text)\n  }, [text, streaming, labels, fileMentions, pathImages, omitHtml])",
+    expect:
+      '    return streamRef.current.render(text)\n  }, [text, streaming, labels, fileMentions, pathImages, omitHtml])',
     replace: `    return streamRef.current.render(displayedText)
   }, [displayedText, streaming, labels, fileMentions, pathImages, omitHtml, preparedTree])
   useLayoutEffect(() => {
@@ -1025,7 +1053,7 @@ export const LONG_MARKDOWN_EDITS = Object.freeze([
     data-chamber-markdown-preparing={preparedTree === null ? '' : undefined}`,
   }),
   Object.freeze({
-    expect: "    onCopy={(event) => { copyKatexAsTex(event.nativeEvent, event.currentTarget) }}>{children}</div>",
+    expect: '    onCopy={(event) => { copyKatexAsTex(event.nativeEvent, event.currentTarget) }}>{children}</div>',
     replace: `    onCopy={(event) => { copyKatexAsTex(event.nativeEvent, event.currentTarget) }}>{children}</div>
   return prepareSettled
     ? <MarkdownCommit elementRef={rootRef} readingPending={preparedTree === null}>{content}</MarkdownCommit>
@@ -1034,9 +1062,13 @@ export const LONG_MARKDOWN_EDITS = Object.freeze([
 ])
 
 const THEME_PRESENTER_PATCH = Object.freeze({
-  idSuffixes: Object.freeze(['dsh-client-ui-layout/src/client/theme-presenter.ts', 'packages/client/ui-layout/src/client/theme-presenter.ts']),
+  idSuffixes: Object.freeze([
+    'dsh-client-ui-layout/src/client/theme-presenter.ts',
+    'packages/client/ui-layout/src/client/theme-presenter.ts',
+  ]),
   vendorFile: 'dsh-client-ui-layout/src/client/theme-presenter.ts',
-  reason: 'ADMITTED (cross-source theme writes, paired Swift WKWebView evidence 2026-12-01). On the same screen and two live SSH sources with dark 16px and light 14px themes, alternating four 16-switch batches removed five font-property writes per switch (32 switches per arm, baseline always six, candidate always one). Theme-color matched all 64 computed colors. Palette and metadata remain synchronous. Alias retention, token removal and stylesheet-installed metadata are covered by vendor regressions.',
+  reason:
+    'ADMITTED (cross-source theme writes, paired Swift WKWebView evidence 2026-12-01). On the same screen and two live SSH sources with dark 16px and light 14px themes, alternating four 16-switch batches removed five font-property writes per switch (32 switches per arm, baseline always six, candidate always one). Theme-color matched all 64 computed colors. Palette and metadata remain synchronous. Alias retention, token removal and stylesheet-installed metadata are covered by vendor regressions.',
   noRetireForm: 'Retire when upstream applies only changed inline document theme properties.',
   edits: Object.freeze([
     Object.freeze({
@@ -1112,9 +1144,13 @@ const THEME_PRESENTER_PATCH = Object.freeze({
 
 export const SESSION_INTERACTION_PATCHES = Object.freeze([
   Object.freeze({
-    idSuffixes: Object.freeze(['dsh-api-session-controller/src/client/sessions/manager.ts', 'packages/api/session-controller/src/client/sessions/manager.ts']),
+    idSuffixes: Object.freeze([
+      'dsh-api-session-controller/src/client/sessions/manager.ts',
+      'packages/api/session-controller/src/client/sessions/manager.ts',
+    ]),
     vendorFile: 'dsh-api-session-controller/src/client/sessions/manager.ts',
-    reason: 'ADMITTED (2026-12-07 owner ruling: rides the release; the existing same-machine Swift WKWebView fixture evidence in this reason is accepted as the admission record; no further A/B run). The live Swift WebContent profile sampled buildListSnapshot and its full lineage rebuild while receiving per-session projection frames. Preserve the catalog order, all projection values and the existing microtask publication. Rebuild only the affected rows when the catalog keeps its structure. In the foreground Swift fixture on the same 120 Hz display and two loopback SSH sources, a 742-row transcript with 480 live chunks and 120 projection frames went from 129 lineage rebuilds to 3.',
+    reason:
+      'ADMITTED (2026-12-07 owner ruling: rides the release; the existing same-machine Swift WKWebView fixture evidence in this reason is accepted as the admission record; no further A/B run). The live Swift WebContent profile sampled buildListSnapshot and its full lineage rebuild while receiving per-session projection frames. Preserve the catalog order, all projection values and the existing microtask publication. Rebuild only the affected rows when the catalog keeps its structure. In the foreground Swift fixture on the same 120 Hz display and two loopback SSH sources, a 742-row transcript with 480 live chunks and 120 projection frames went from 129 lineage rebuilds to 3.',
     noRetireForm: 'Retire when projection-only changes update affected rows without rebuilding the catalog order.',
     edits: Object.freeze([
       Object.freeze({
@@ -1219,10 +1255,15 @@ export const SESSION_INTERACTION_PATCHES = Object.freeze([
     ]),
   }),
   Object.freeze({
-    idSuffixes: Object.freeze(['dsh-api-session-controller/src/client/sessions/service.ts', 'packages/api/session-controller/src/client/sessions/service.ts']),
+    idSuffixes: Object.freeze([
+      'dsh-api-session-controller/src/client/sessions/service.ts',
+      'packages/api/session-controller/src/client/sessions/service.ts',
+    ]),
     vendorFile: 'dsh-api-session-controller/src/client/sessions/service.ts',
-    reason: 'ADMITTED (2026-12-07 owner ruling: rides the release; the existing same-machine Swift WKWebView fixture evidence in this reason is accepted as the admission record; no further A/B run). In the live Swift profile projectList recreated all rows and woke list consumers on unchanged catalog identities. Reuse the two projections owned by the list face: catalog order and rows whose source entry and retention have both stayed the same.',
-    noRetireForm: 'Retire when the upstream list face preserves unchanged row and order identities across projection updates.',
+    reason:
+      'ADMITTED (2026-12-07 owner ruling: rides the release; the existing same-machine Swift WKWebView fixture evidence in this reason is accepted as the admission record; no further A/B run). In the live Swift profile projectList recreated all rows and woke list consumers on unchanged catalog identities. Reuse the two projections owned by the list face: catalog order and rows whose source entry and retention have both stayed the same.',
+    noRetireForm:
+      'Retire when the upstream list face preserves unchanged row and order identities across projection updates.',
     edits: Object.freeze([
       Object.freeze({
         expect: '  private projectList(): void {\n    const previousById = this.list.getSnapshot().byId',
@@ -1264,21 +1305,28 @@ export const SESSION_INTERACTION_PATCHES = Object.freeze([
     ]),
   }),
   Object.freeze({
-    idSuffixes: Object.freeze(['dsh-client-ui-chat/src/client/apply.ts', 'packages/client/ui-chat/src/client/apply.ts']),
+    idSuffixes: Object.freeze([
+      'dsh-client-ui-chat/src/client/apply.ts',
+      'packages/client/ui-chat/src/client/apply.ts',
+    ]),
     vendorFile: 'dsh-client-ui-chat/src/client/apply.ts',
-    reason: 'Keep the official Chat seat in its source layout so a background view can park its body. Its source context still owns the saved reading positions used by the session opener.',
-    noRetireForm: 'Retire the seat wrapper when upstream supports background presentation. Retire the reading-presence seam with the opening-page patch in session.ts.',
+    reason:
+      'Keep the official Chat seat in its source layout so a background view can park its body. Its source context still owns the saved reading positions used by the session opener.',
+    noRetireForm:
+      'Retire the seat wrapper when upstream supports background presentation. Retire the reading-presence seam with the opening-page patch in session.ts.',
     edits: Object.freeze([
       Object.freeze({
         expect: '  const chatScrollPositions = new Map<SessionId, ChatScrollPosition>()',
-        replace: '  const chatScrollPositions = new Map<SessionId, ChatScrollPosition>()\n'
-          + "  ctx.provide('chamberHasSavedReadingPosition', (sessionId: SessionId): boolean => chatScrollPositions.has(sessionId))\n"
-          + "  ctx.provide('chamberHasAnySavedReadingPosition', (): boolean => chatScrollPositions.size > 0)",
+        replace:
+          '  const chatScrollPositions = new Map<SessionId, ChatScrollPosition>()\n' +
+          "  ctx.provide('chamberHasSavedReadingPosition', (sessionId: SessionId): boolean => chatScrollPositions.has(sessionId))\n" +
+          "  ctx.provide('chamberHasAnySavedReadingPosition', (): boolean => chatScrollPositions.size > 0)",
       }),
       Object.freeze({
         expect: "import { ChatView } from './chat/ChatView.tsx'",
-        replace: "import { ChatView } from './chat/ChatView.tsx'\n"
-          + "import { presentSourceChat } from '@dsh-chamber/dsh-chamber-client-ui-layout/vendor-wiring'",
+        replace:
+          "import { ChatView } from './chat/ChatView.tsx'\n" +
+          "import { presentSourceChat } from '@dsh-chamber/dsh-chamber-client-ui-layout/vendor-wiring'",
       }),
       Object.freeze({
         expect: '    }, ChatView)\n    return disposeView',
@@ -1287,10 +1335,15 @@ export const SESSION_INTERACTION_PATCHES = Object.freeze([
     ]),
   }),
   Object.freeze({
-    idSuffixes: Object.freeze(['dsh-client-ui-renderer/src/client/document-viewport.ts', 'packages/client/ui-renderer/src/client/document-viewport.ts']),
+    idSuffixes: Object.freeze([
+      'dsh-client-ui-renderer/src/client/document-viewport.ts',
+      'packages/client/ui-renderer/src/client/document-viewport.ts',
+    ]),
     vendorFile: 'dsh-client-ui-renderer/src/client/document-viewport.ts',
-    reason: 'ADMITTED (2026-12-01 maintainer ruling: document viewport snapshots). two oversized-session switches sampled 129 ms in documentElement.clientWidth below the upstream external-store getter. All N-ctx mounts in one document read the same dimensions. Share one snapshot and measure on resize or a root content-box change, rather than forcing layout in React renders. A detached or unobserved document still reads on demand.',
-    noRetireForm: 'Retire once the upstream document viewport shares one measured snapshot and subscribed reads do not query live DOM geometry.',
+    reason:
+      'ADMITTED (2026-12-01 maintainer ruling: document viewport snapshots). two oversized-session switches sampled 129 ms in documentElement.clientWidth below the upstream external-store getter. All N-ctx mounts in one document read the same dimensions. Share one snapshot and measure on resize or a root content-box change, rather than forcing layout in React renders. A detached or unobserved document still reads on demand.',
+    noRetireForm:
+      'Retire once the upstream document viewport shares one measured snapshot and subscribed reads do not query live DOM geometry.',
     edits: Object.freeze([
       Object.freeze({
         expect: `/**
@@ -1362,10 +1415,15 @@ export function documentViewport(page: Document): HostObservable<DocumentViewpor
     ]),
   }),
   Object.freeze({
-    idSuffixes: Object.freeze(['dsh-client-ui-conversation/src/client/skeleton/ConversationMainPanel.tsx', 'packages/client/ui-conversation/src/client/skeleton/ConversationMainPanel.tsx']),
+    idSuffixes: Object.freeze([
+      'dsh-client-ui-conversation/src/client/skeleton/ConversationMainPanel.tsx',
+      'packages/client/ui-conversation/src/client/skeleton/ConversationMainPanel.tsx',
+    ]),
     vendorFile: 'dsh-client-ui-conversation/src/client/skeleton/ConversationMainPanel.tsx',
-    reason: 'THIRD ADMITTED CLASS (behavioral defect): a known nonblank session hid its composer during the entire first journal response, including multi-second waits for an oversized message over SSH. Once the target has its own binding and a nonblank list summary, its resident composer can use the docked position while history loads. Expose that exact loading state to the Chamber reveal gate. Unknown summaries still use the settling layout.',
-    noRetireForm: 'Retire when the upstream main panel exposes an identity-bound docked composer while the history of a known nonblank session is loading.',
+    reason:
+      'THIRD ADMITTED CLASS (behavioral defect): a known nonblank session hid its composer during the entire first journal response, including multi-second waits for an oversized message over SSH. Once the target has its own binding and a nonblank list summary, its resident composer can use the docked position while history loads. Expose that exact loading state to the Chamber reveal gate. Unknown summaries still use the settling layout.',
+    noRetireForm:
+      'Retire when the upstream main panel exposes an identity-bound docked composer while the history of a known nonblank session is loading.',
     edits: Object.freeze([
       Object.freeze({
         expect: `  const settling = sessionId !== undefined && shellPhase === 'blank' && openState === 'loading' && summaryBlank !== true`,
@@ -1380,14 +1438,19 @@ export function documentViewport(page: Document): HostObservable<DocumentViewpor
     ]),
   }),
   Object.freeze({
-    idSuffixes: Object.freeze(['dsh-client-ui-chat/src/client/chat/use-chat-navigation.ts', 'packages/client/ui-chat/src/client/chat/use-chat-navigation.ts']),
+    idSuffixes: Object.freeze([
+      'dsh-client-ui-chat/src/client/chat/use-chat-navigation.ts',
+      'packages/client/ui-chat/src/client/chat/use-chat-navigation.ts',
+    ]),
     vendorFile: 'dsh-client-ui-chat/src/client/chat/use-chat-navigation.ts',
-    reason: 'A temporary staged head and repeated layout checks can request older pages without a new reader approach. Accept one automatic request per upward approach. If motion or pointer ownership dismissed a prepared page, a fresh approach can consume that page without sending a request. Manual paging and turn jumps retain their own intent. The explicit jump prioritizes its deferred Markdown until superseded or interrupted by the reader.',
-    noRetireForm: 'Retire when upstream gates automatic page requests by actual reader approach and gives deferred work to the current navigation owner.',
+    reason:
+      'A temporary staged head and repeated layout checks can request older pages without a new reader approach. Accept one automatic request per upward approach. If motion or pointer ownership dismissed a prepared page, a fresh approach can consume that page without sending a request. Manual paging and turn jumps retain their own intent. The explicit jump prioritizes its deferred Markdown until superseded or interrupted by the reader.',
+    noRetireForm:
+      'Retire when upstream gates automatic page requests by actual reader approach and gives deferred work to the current navigation owner.',
     edits: Object.freeze([
       Object.freeze({
-        expect: "  readonly isOpen: boolean\n}",
-        replace: "  readonly isOpen: boolean\n  readonly historyStaged?: boolean\n}",
+        expect: '  readonly isOpen: boolean\n}',
+        replace: '  readonly isOpen: boolean\n  readonly historyStaged?: boolean\n}',
       }),
       Object.freeze({
         expect: '  readonly seq: SessionSeq\n  phase:',
@@ -1407,7 +1470,7 @@ export function documentViewport(page: Document): HostObservable<DocumentViewpor
     }`,
       }),
       Object.freeze({
-        expect: "  /** Coalesce event-driven checks; waiting never schedules its own next frame. */",
+        expect: '  /** Coalesce event-driven checks; waiting never schedules its own next frame. */',
         replace: `  /** Arm an automatic request or consumption with fresh outer reader input. */
   readerHistoryDirection(direction: -1 | 1): void {
     if (direction > 0) { this.historyApproach = false; return }
@@ -1464,17 +1527,20 @@ export function documentViewport(page: Document): HostObservable<DocumentViewpor
       }),
       Object.freeze({
         expect: "    if (!this.input.isOpen || this.input.historyLoadStatus === 'error') return",
-        replace: "    if (!this.input.isOpen || this.input.historyLoadStatus === 'error') return\n"
-          + "    if (this.historyIntent !== 'manual' && this.input.historyStaged) return",
+        replace:
+          "    if (!this.input.isOpen || this.input.historyLoadStatus === 'error') return\n" +
+          "    if (this.historyIntent !== 'manual' && this.input.historyStaged) return",
       }),
       Object.freeze({
         expect: "    if (input.historyLoadStatus === 'error') return",
-        replace: "    if (input.historyLoadStatus === 'error') return\n"
-          + "    if (this.historyIntent !== 'manual' && input.historyStaged) return",
+        replace:
+          "    if (input.historyLoadStatus === 'error') return\n" +
+          "    if (this.historyIntent !== 'manual' && input.historyStaged) return",
       }),
       Object.freeze({
         expect: '    this.jump = null\n    this.viewport.stopPreserving()',
-        replace: '    this.jump = null\n    this.viewport.setNavigationMarkdown(null)\n    this.viewport.stopPreserving()',
+        replace:
+          '    this.jump = null\n    this.viewport.setNavigationMarkdown(null)\n    this.viewport.stopPreserving()',
       }),
       Object.freeze({
         expect: `    if (item.anchor.kind === 'loaded') {
@@ -1527,34 +1593,47 @@ export function documentViewport(page: Document): HostObservable<DocumentViewpor
     ]),
   }),
   Object.freeze({
-    idSuffixes: Object.freeze(["dsh-client-ui-chat/src/client/chat/use-chat-scroll.ts", "packages/client/ui-chat/src/client/chat/use-chat-scroll.ts"]),
-    vendorFile: "dsh-client-ui-chat/src/client/chat/use-chat-scroll.ts",
-    reason: "THIRD ADMITTED CLASS (behavioral defect): a staged commit can write the floor before an opening reader gesture is sampled. It also prepends older turns without the navigation anchor, so keeping the numeric offset alone moves the visible reading position. Capture the visible anchor before the head changes and restore it during the same DOM commit. ADMITTED (2026-12-01 maintainer ruling: automatic tail scheduling). 178 ms of sampled synchronous layout in two large-message switches came from following the tail in the React layout commit, after the existing metrics reuse. Let the size observer land passive content changes and coalesce a paint task for commits without a size change. In a Swift WKWebView background-resume fixture, eight staged prepends caused about 235 ms of synchronous layout through the fallback. Older staged slices rely on the size observer. A visible input echo removed during a commit can clamp the scroll offset before a same-height replacement reaches the DOM. Swift WKWebView sampled an 80 px gap and released follow even though the final scroll range was unchanged. Treat a removed echo as a tail commit even when the newest input does not change. ADMITTED (warm opening tail landing, paired Swift WKWebView evidence 2026-12-01). Cold opens and remounts share a size-delivery or paint-task landing. Hold the opening generation until the anchor aligns, the relevant content settles, or the reader takes over. Markdown and older-window changes in one React commit share a single pre-mutation capture and compensation. ADMITTED (2026-12-07 owner ruling: rides the release; the paired Swift fixture measurements in this reason are accepted; no further A/B run; streaming tail growth). The live Swift profile sampled repeated followTail geometry reads during assistant output. For observed growth, pass the clean size measurement to the landing and reserve the paint task for a new turn, a potentially clamped replacement or the unobserved viewport. In the paired Swift fixture with 742 flow rows and 480 live chunks, tail landings that needed their own geometry read dropped from 73 to 0. Both runs accepted 12 draft characters and four switching clicks, ending with a zero-pixel bottom gap.",
-    noRetireForm: "Retire the prepend edits with the paired ChatReading edits when upstream retains reader ownership and the visible anchor across staged inserts. Retire automatic tail scheduling and the echo-removal landing when upstream avoids forcing layout on passive commits and handles transient scroll clamping during echo replacement without preempting reader input.",
+    idSuffixes: Object.freeze([
+      'dsh-client-ui-chat/src/client/chat/use-chat-scroll.ts',
+      'packages/client/ui-chat/src/client/chat/use-chat-scroll.ts',
+    ]),
+    vendorFile: 'dsh-client-ui-chat/src/client/chat/use-chat-scroll.ts',
+    reason:
+      'THIRD ADMITTED CLASS (behavioral defect): a staged commit can write the floor before an opening reader gesture is sampled. It also prepends older turns without the navigation anchor, so keeping the numeric offset alone moves the visible reading position. Capture the visible anchor before the head changes and restore it during the same DOM commit. ADMITTED (2026-12-01 maintainer ruling: automatic tail scheduling). 178 ms of sampled synchronous layout in two large-message switches came from following the tail in the React layout commit, after the existing metrics reuse. Let the size observer land passive content changes and coalesce a paint task for commits without a size change. In a Swift WKWebView background-resume fixture, eight staged prepends caused about 235 ms of synchronous layout through the fallback. Older staged slices rely on the size observer. A visible input echo removed during a commit can clamp the scroll offset before a same-height replacement reaches the DOM. Swift WKWebView sampled an 80 px gap and released follow even though the final scroll range was unchanged. Treat a removed echo as a tail commit even when the newest input does not change. ADMITTED (warm opening tail landing, paired Swift WKWebView evidence 2026-12-01). Cold opens and remounts share a size-delivery or paint-task landing. Hold the opening generation until the anchor aligns, the relevant content settles, or the reader takes over. Markdown and older-window changes in one React commit share a single pre-mutation capture and compensation. ADMITTED (2026-12-07 owner ruling: rides the release; the paired Swift fixture measurements in this reason are accepted; no further A/B run; streaming tail growth). The live Swift profile sampled repeated followTail geometry reads during assistant output. For observed growth, pass the clean size measurement to the landing and reserve the paint task for a new turn, a potentially clamped replacement or the unobserved viewport. In the paired Swift fixture with 742 flow rows and 480 live chunks, tail landings that needed their own geometry read dropped from 73 to 0. Both runs accepted 12 draft characters and four switching clicks, ending with a zero-pixel bottom gap.',
+    noRetireForm:
+      'Retire the prepend edits with the paired ChatReading edits when upstream retains reader ownership and the visible anchor across staged inserts. Retire automatic tail scheduling and the echo-removal landing when upstream avoids forcing layout on passive commits and handles transient scroll clamping during echo replacement without preempting reader input.',
     edits: Object.freeze([
       Object.freeze({
         expect: "import type { FlowMotionRows } from './flow-motion.ts'",
-        replace: "import type { FlowMotionRows } from './flow-motion.ts'\nimport { afterNextPaint } from '@dsh-chamber/renderer/frame-coalescer'",
+        replace:
+          "import type { FlowMotionRows } from './flow-motion.ts'\nimport { afterNextPaint } from '@dsh-chamber/renderer/frame-coalescer'",
       }),
       Object.freeze({
         expect: "import type { ChatViewSlotProps } from '../contract/slots.ts'",
         replace: "import type { ChatFlowSlotProps, ChatViewSlotProps } from '../contract/slots.ts'",
       }),
       Object.freeze({
-        expect: "export interface ChatScrollInput extends ChatNavigationInput {\n  readonly chatScroll: ChatViewSlotProps['chatScroll']",
-        replace: "export interface ChatScrollInput extends ChatNavigationInput {\n  readonly historyStaged: boolean\n  readonly sessionId: ChatViewSlotProps['sessionId']\n  readonly pendingInputs: ChatFlowSlotProps['pendingInputs']\n  readonly lastIsTurnTail: boolean\n  readonly chatScroll: ChatViewSlotProps['chatScroll']",
+        expect:
+          "export interface ChatScrollInput extends ChatNavigationInput {\n  readonly chatScroll: ChatViewSlotProps['chatScroll']",
+        replace:
+          "export interface ChatScrollInput extends ChatNavigationInput {\n  readonly historyStaged: boolean\n  readonly sessionId: ChatViewSlotProps['sessionId']\n  readonly pendingInputs: ChatFlowSlotProps['pendingInputs']\n  readonly lastIsTurnTail: boolean\n  readonly chatScroll: ChatViewSlotProps['chatScroll']",
       }),
       Object.freeze({
-        expect: '    isOpen, order, firstSeq, lastKey, lastIsUser, steeringId, submissionId, submissionSteers, running,',
-        replace: '    isOpen, historyStaged, sessionId, order, firstSeq, lastKey, lastIsUser, lastIsTurnTail, steeringId, submissionId, submissionSteers, pendingInputs, running,',
+        expect:
+          '    isOpen, order, firstSeq, lastKey, lastIsUser, steeringId, submissionId, submissionSteers, running,',
+        replace:
+          '    isOpen, historyStaged, sessionId, order, firstSeq, lastKey, lastIsUser, lastIsTurnTail, steeringId, submissionId, submissionSteers, pendingInputs, running,',
       }),
       Object.freeze({
         expect: '      order, lastKey, lastIsUser, steeringId, submissionId, submissionSteers, running, loadedTurns,',
-        replace: '      sessionId, order, lastKey, lastIsUser, lastIsTurnTail, steeringId, submissionId, submissionSteers, pendingInputs, running, loadedTurns,',
+        replace:
+          '      sessionId, order, lastKey, lastIsUser, lastIsTurnTail, steeringId, submissionId, submissionSteers, pendingInputs, running, loadedTurns,',
       }),
       Object.freeze({
-        expect: '    steeringId, submissionId, submissionSteers, running, loadedTurns, chatScroll, deferCompletedTurns, transcriptView,',
-        replace: '    steeringId, submissionId, submissionSteers, pendingInputs, running, loadedTurns, chatScroll, deferCompletedTurns, transcriptView,',
+        expect:
+          '    steeringId, submissionId, submissionSteers, running, loadedTurns, chatScroll, deferCompletedTurns, transcriptView,',
+        replace:
+          '    steeringId, submissionId, submissionSteers, pendingInputs, running, loadedTurns, chatScroll, deferCompletedTurns, transcriptView,',
       }),
       Object.freeze({
         expect: `  const content = useRef<{ input: ChatScrollInput; applied: ChatScrollInput | null; opened: boolean }>({
@@ -1625,28 +1704,35 @@ export function documentViewport(page: Document): HostObservable<DocumentViewpor
         replace: '  }, [reading, navigation, releaseOpeningRestore, queueOpeningRestore])\n\n  useLayoutEffect(() => {',
       }),
       Object.freeze({
-        expect: '      scroll: (event) => {\n        if (!content.current.opened) return\n        if (!event.movedByReader && viewport.motion.foldActive()) return',
-        replace: '      scroll: (event) => {\n        if (!reading.readerIntentPending && (!content.current.opened || (!event.movedByReader && viewport.motion.foldActive()))) return',
+        expect:
+          '      scroll: (event) => {\n        if (!content.current.opened) return\n        if (!event.movedByReader && viewport.motion.foldActive()) return',
+        replace:
+          '      scroll: (event) => {\n        if (!reading.readerIntentPending && (!content.current.opened || (!event.movedByReader && viewport.motion.foldActive()))) return',
       }),
       Object.freeze({
         expect: '      scrollEnd: (outer) => {\n        reading.onScrollEnd(outer)',
-        replace: '      scrollEnd: (outer) => {\n        if (!content.current.opened && !reading.readerIntentPending) return\n        reading.onScrollEnd(outer)',
+        replace:
+          '      scrollEnd: (outer) => {\n        if (!content.current.opened && !reading.readerIntentPending) return\n        reading.onScrollEnd(outer)',
       }),
       Object.freeze({
         expect: '  }, [viewport, reading, navigation, processContent, cancelPendingFollow])',
-        replace: '  }, [viewport, reading, navigation, processContent, cancelPendingFollow, releaseOpeningRestore, restoreOpening, cancelOpeningFrame])',
+        replace:
+          '  }, [viewport, reading, navigation, processContent, cancelPendingFollow, releaseOpeningRestore, restoreOpening, cancelOpeningFrame])',
       }),
       Object.freeze({
         expect: '      resize: () => {\n        if (!content.current.opened) return',
         replace: '      resize: (measured) => {\n        if (!content.current.opened) { restoreOpening(); return }',
       }),
       Object.freeze({
-        expect: '        if (!content.current.input.deferCompletedTurns || !viewport.motion.foldActive()) reading.onResize()',
-        replace: '        if (!content.current.input.deferCompletedTurns || !viewport.motion.foldActive()) reading.onResize(measured)',
+        expect:
+          '        if (!content.current.input.deferCompletedTurns || !viewport.motion.foldActive()) reading.onResize()',
+        replace:
+          '        if (!content.current.input.deferCompletedTurns || !viewport.motion.foldActive()) reading.onResize(measured)',
       }),
       Object.freeze({
         expect: '      disconnectViewport()\n      disconnectReading()\n      content.current.opened = false',
-        replace: '      disconnectViewport()\n      disconnectReading()\n      cancelOpeningFrame()\n      reading.cancelOpeningRestore()\n      content.current.opened = false',
+        replace:
+          '      disconnectViewport()\n      disconnectReading()\n      cancelOpeningFrame()\n      reading.cancelOpeningRestore()\n      content.current.opened = false',
       }),
       Object.freeze({
         expect: '    const previous = content.current.input\n    content.current.input = {',
@@ -1676,7 +1762,8 @@ export function documentViewport(page: Document): HostObservable<DocumentViewpor
       }),
       Object.freeze({
         expect: '    viewport, reading, processContent, navigationInput, isOpen, order, lastKey, lastIsUser,',
-        replace: '    viewport, reading, processContent, navigationInput, isOpen, historyStaged, sessionId, order, lastKey, lastIsUser, lastIsTurnTail,',
+        replace:
+          '    viewport, reading, processContent, navigationInput, isOpen, historyStaged, sessionId, order, lastKey, lastIsUser, lastIsTurnTail,',
       }),
       Object.freeze({
         expect: `  const returnToBottom = useCallback(() => {
@@ -1707,10 +1794,11 @@ export function documentViewport(page: Document): HostObservable<DocumentViewpor
       }),
       Object.freeze({
         expect: "import { useCallback, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'",
-        replace: "import { Component, useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'",
+        replace:
+          "import { Component, useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'",
       }),
       Object.freeze({
-        expect: "interface ChatScrollState extends ChatReadingState {",
+        expect: 'interface ChatScrollState extends ChatReadingState {',
         replace: `type RestorePrepend = () => void
 
 interface PrependAnchorProps {
@@ -1748,7 +1836,7 @@ interface ChatScrollState extends ChatReadingState {
   readonly locateTranscriptMatch: (key: string) => () => void`,
       }),
       Object.freeze({
-        expect: "      intent: () => { cancelPendingFollow(); reading.interruptFollow() },",
+        expect: '      intent: () => { cancelPendingFollow(); reading.interruptFollow() },',
         replace: `      intent: (event) => {
         if (!content.current.input.isOpen && !content.current.opened) return
         if (event.historyInput === 'edge') navigation.readerHistoryDirection(-1)
@@ -1797,7 +1885,7 @@ interface ChatScrollState extends ChatReadingState {
       if (!stagedPrepend) reading.scheduleTailFollow(mayClamp)`,
       }),
       Object.freeze({
-        expect: "  return {\n    listRef, columnRef, ...state, busyTurn, motion: viewport.motion,",
+        expect: '  return {\n    listRef, columnRef, ...state, busyTurn, motion: viewport.motion,',
         replace: `  const pendingTranscriptMatch = useRef<((afterPaint: boolean) => void) | null>(null)
   const locateTranscriptMatch = useCallback((key: string): (() => void) => {
     const session = content.current.input.sessionId
@@ -1881,20 +1969,26 @@ interface ChatScrollState extends ChatReadingState {
     ]),
   }),
   Object.freeze({
-    idSuffixes: Object.freeze(["dsh-api-session-controller/src/client/transport.ts", "packages/api/session-controller/src/client/transport.ts"]),
-    vendorFile: "dsh-api-session-controller/src/client/transport.ts",
-    reason: 'ADMITTED (2026-12-01 maintainer ruling: passive one-message probe). The Chamber journal watchdog compares the opening cursor with the applied window and uses the assistant revision and attempt identity when the cursor is unchanged. Reusing the normal history window made two quiet sessions receive six full opening snapshots (2,578,938 UTF-16 code units) while the Swift window was hidden for 328 seconds. In a paired Swift WKWebView test, one-message probes kept cursor 435 and assistant revision 0 while reducing a snapshot from 429,815 to 24,485 code units. Use a passive one-message follow so a progress check cannot promote a prepared agent. Full follow, pagination and recovery retain their own requests. A large final message or assistant stream still contributes to the probe. Supply the address to the journal so an idle remote recent view can wait for demand before starting a probe.',
-    noRetireForm: 'Retire the continuity read and probe overrides independently when upstream keeps the published history across reconnects and exposes bounded cursor and assistant-attempt evidence.',
+    idSuffixes: Object.freeze([
+      'dsh-api-session-controller/src/client/transport.ts',
+      'packages/api/session-controller/src/client/transport.ts',
+    ]),
+    vendorFile: 'dsh-api-session-controller/src/client/transport.ts',
+    reason:
+      'ADMITTED (2026-12-01 maintainer ruling: passive one-message probe). The Chamber journal watchdog compares the opening cursor with the applied window and uses the assistant revision and attempt identity when the cursor is unchanged. Reusing the normal history window made two quiet sessions receive six full opening snapshots (2,578,938 UTF-16 code units) while the Swift window was hidden for 328 seconds. In a paired Swift WKWebView test, one-message probes kept cursor 435 and assistant revision 0 while reducing a snapshot from 429,815 to 24,485 code units. Use a passive one-message follow so a progress check cannot promote a prepared agent. Full follow, pagination and recovery retain their own requests. A large final message or assistant stream still contributes to the probe. Supply the address to the journal so an idle remote recent view can wait for demand before starting a probe.',
+    noRetireForm:
+      'Retire the continuity read and probe overrides independently when upstream keeps the published history across reconnects and exposes bounded cursor and assistant-attempt evidence.',
     edits: Object.freeze([
       Object.freeze({
-        expect: "    const buffered: BufferedRecords = { records: [], hostHasMore: false }\n    super(remote, {",
+        expect: '    const buffered: BufferedRecords = { records: [], hostHasMore: false }\n    super(remote, {',
         replace: `    const buffered: BufferedRecords = { records: [], hostHasMore: false }
     let appliedAssistant: { revision: number; activeAttemptId: SessionAssistantStreamFrame['attemptId'] | undefined } | undefined
     super(remote, {
       probeAddress: address,`,
       }),
       Object.freeze({
-        expect: "      publish: (change) => {\n        if (change.type === 'replace') buffered.records = []\n        options.publish(toSessionJournalChange(change))\n      },",
+        expect:
+          "      publish: (change) => {\n        if (change.type === 'replace') buffered.records = []\n        options.publish(toSessionJournalChange(change))\n      },",
         replace: `      publish: (change) => {
         if (change.type === 'replace') buffered.records = []
         options.publish(toSessionJournalChange(change))
@@ -1919,15 +2013,17 @@ interface ChatScrollState extends ChatReadingState {
       },`,
       }),
       Object.freeze({
-        expect: "  protected override async * follow(\n    request: ClientSessionPageRequest,\n    signal: AbortSignal,",
-        replace: "  protected override async * follow(\n    request: ClientSessionPageRequest,\n    signal: AbortSignal,\n    passive = false,",
+        expect:
+          '  protected override async * follow(\n    request: ClientSessionPageRequest,\n    signal: AbortSignal,',
+        replace:
+          '  protected override async * follow(\n    request: ClientSessionPageRequest,\n    signal: AbortSignal,\n    passive = false,',
       }),
       Object.freeze({
-        expect: "      address: this.address,\n      activate: true,\n      assistantStream: true,",
-        replace: "      address: this.address,\n      activate: !passive,\n      assistantStream: true,",
+        expect: '      address: this.address,\n      activate: true,\n      assistantStream: true,',
+        replace: '      address: this.address,\n      activate: !passive,\n      assistantStream: true,',
       }),
       Object.freeze({
-        expect: "  /** @inheritdoc */\n  protected override repairRequest(",
+        expect: '  /** @inheritdoc */\n  protected override repairRequest(',
         replace: `  /** Read an exact predecessor cut from the Host, without consuming the client paging buffer. */
   protected override readReconnectPage(
     request: ClientSessionPageRequest,
@@ -1950,44 +2046,66 @@ interface ChatScrollState extends ChatReadingState {
     ]),
   }),
   Object.freeze({
-    idSuffixes: Object.freeze(["dsh-client-ui-conversation/src/client/conversation/assembler.ts", "packages/client/ui-conversation/src/client/conversation/assembler.ts"]),
-    vendorFile: "dsh-client-ui-conversation/src/client/conversation/assembler.ts",
-    reason: 'SECOND ADMITTED CLASS: ADMITTED (2026-11-30 maintainer ruling: it rides the release with no real-machine-test prerequisite). Pair with the trajectory view lifetime edit in assembly.ts. Only trajectory becomes inactive on its last unsubscribe. Cached data is rebuilt by the next normal activation. The upstream comment that activation lasts for the remaining Session lifetime no longer holds for trajectory; the first frame after re-mount can still show the pre-release snapshot once.',
-    noRetireForm: 'The vendor may express target lifetimes through the assembler or binding owner. Follow the paired assembly edit group.',
+    idSuffixes: Object.freeze([
+      'dsh-client-ui-conversation/src/client/conversation/assembler.ts',
+      'packages/client/ui-conversation/src/client/conversation/assembler.ts',
+    ]),
+    vendorFile: 'dsh-client-ui-conversation/src/client/conversation/assembler.ts',
+    reason:
+      'SECOND ADMITTED CLASS: ADMITTED (2026-11-30 maintainer ruling: it rides the release with no real-machine-test prerequisite). Pair with the trajectory view lifetime edit in assembly.ts. Only trajectory becomes inactive on its last unsubscribe. Cached data is rebuilt by the next normal activation. The upstream comment that activation lasts for the remaining Session lifetime no longer holds for trajectory; the first frame after re-mount can still show the pre-release snapshot once.',
+    noRetireForm:
+      'The vendor may express target lifetimes through the assembler or binding owner. Follow the paired assembly edit group.',
     edits: Object.freeze([
       ASSEMBLER_PREFIX_EDIT,
       Object.freeze({
-        expect: "  /**\n   * Read the latest snapshot of a registered target.\n   * @param target - registered view target.\n   * @returns target snapshot, or undefined before registration or activation.\n   */\n  snapshot(target: string): unknown {\n    return this.views.get(target)?.snapshot\n  }",
-        replace: "  /** chamber patch: trajectory has no live owner after the last view unsubscribes. */\n  releaseTrajectoryView(): void {\n    this.activeTargets.delete('trajectory')\n  }\n\n  /**\n   * Read the latest snapshot of a registered target.\n   * @param target - registered view target.\n   * @returns target snapshot, or undefined before registration or activation.\n   */\n  snapshot(target: string): unknown {\n    return this.views.get(target)?.snapshot\n  }",
+        expect:
+          '  /**\n   * Read the latest snapshot of a registered target.\n   * @param target - registered view target.\n   * @returns target snapshot, or undefined before registration or activation.\n   */\n  snapshot(target: string): unknown {\n    return this.views.get(target)?.snapshot\n  }',
+        replace:
+          "  /** chamber patch: trajectory has no live owner after the last view unsubscribes. */\n  releaseTrajectoryView(): void {\n    this.activeTargets.delete('trajectory')\n  }\n\n  /**\n   * Read the latest snapshot of a registered target.\n   * @param target - registered view target.\n   * @returns target snapshot, or undefined before registration or activation.\n   */\n  snapshot(target: string): unknown {\n    return this.views.get(target)?.snapshot\n  }",
       }),
     ]),
   }),
   Object.freeze({
-    idSuffixes: Object.freeze(["dsh-client-ui-chat/src/client/chat/searchable-hidden.ts", "packages/client/ui-chat/src/client/chat/searchable-hidden.ts"]),
-    vendorFile: "dsh-client-ui-chat/src/client/chat/searchable-hidden.ts",
-    reason: "SECOND ADMITTED CLASS: ADMITTED (2026-11-30 maintainer ruling: it rides the release with no real-machine-test prerequisite). The Swift WebKit trace for long-session navigation sampled 1546 of 2264 JavaScript stacks in this module-private commit and independently found style invalidation under Element::setAttribute. Equal-value attribute writes and absent removes now short-circuit. Preserve hidden=until-found, focus, beforematch and the transition owner.",
-    noRetireForm: "The upstream fix can be an equivalent DOM write guard or a different ownership of the searchable fold transition. Re-derive against the pinned effect.",
+    idSuffixes: Object.freeze([
+      'dsh-client-ui-chat/src/client/chat/searchable-hidden.ts',
+      'packages/client/ui-chat/src/client/chat/searchable-hidden.ts',
+    ]),
+    vendorFile: 'dsh-client-ui-chat/src/client/chat/searchable-hidden.ts',
+    reason:
+      'SECOND ADMITTED CLASS: ADMITTED (2026-11-30 maintainer ruling: it rides the release with no real-machine-test prerequisite). The Swift WebKit trace for long-session navigation sampled 1546 of 2264 JavaScript stacks in this module-private commit and independently found style invalidation under Element::setAttribute. Equal-value attribute writes and absent removes now short-circuit. Preserve hidden=until-found, focus, beforematch and the transition owner.',
+    noRetireForm:
+      'The upstream fix can be an equivalent DOM write guard or a different ownership of the searchable fold transition. Re-derive against the pinned effect.',
     edits: Object.freeze([
       Object.freeze({
-        expect: "      if (hidden) element.setAttribute('hidden', 'until-found')\n      else element.removeAttribute('hidden')",
-        replace: "      // chamber patch: avoid invalidating selector dependencies for an unchanged fold.\n      if (hidden) {\n        if (element.getAttribute('hidden') !== 'until-found') element.setAttribute('hidden', 'until-found')\n      } else if (element.hasAttribute('hidden')) element.removeAttribute('hidden')",
+        expect:
+          "      if (hidden) element.setAttribute('hidden', 'until-found')\n      else element.removeAttribute('hidden')",
+        replace:
+          "      // chamber patch: avoid invalidating selector dependencies for an unchanged fold.\n      if (hidden) {\n        if (element.getAttribute('hidden') !== 'until-found') element.setAttribute('hidden', 'until-found')\n      } else if (element.hasAttribute('hidden')) element.removeAttribute('hidden')",
       }),
     ]),
   }),
   Object.freeze({
-    idSuffixes: Object.freeze(["dsh-api-session-controller/src/client/sessions/session.ts", "packages/api/session-controller/src/client/sessions/session.ts"]),
-    vendorFile: "dsh-api-session-controller/src/client/sessions/session.ts",
-    reason: "SECOND ADMITTED CLASS (open-time cost): ADMITTED (2026-11-30 maintainer ruling: it rides the release with no real-machine-test prerequisite) applies to the 240-message cap. ADMITTED (2026-12-01 maintainer ruling: smaller first SSH or HTTP page). With 380 ms RTT and 384 Kibit/s downstream, three cold SSH opens in Swift WKWebView went from 1.93–2.12 s to 1.03–1.19 s before the first body. Recreated Sessions returning to the tail now also use the compact page, so eviction and revisit cannot enlarge the opening window simply because the Session was seen before. In paired Swift WKWebView builds at 1360×846 on two loopback SSH sources, 56 visits grew the same re-opened target from 25 to 85 rendered items on baseline. The candidate kept 25. For six cross-source row switches per build after those visits, the median maximum frame interval went from 246.5 to 113.5 ms with the sidebar layout changes included. The baseline range was 70 ms. A compact journal also reconnects with the same budget while the response covers its published prefix. In a Swift WKWebView fixture hidden for 36 seconds, this kept three resumed journals at 49 entries each with the same cursor, where the ordinary reconnect returned 157. Saved reading, explicit resync, paging and gap repair keep their ordinary budgets. One oversized message or tool result still costs its full bytes.",
-    noRetireForm: "Retire once the vendor bounds opening and reconnect history for tail views while preserving saved reading, repair and explicit older reads.",
+    idSuffixes: Object.freeze([
+      'dsh-api-session-controller/src/client/sessions/session.ts',
+      'packages/api/session-controller/src/client/sessions/session.ts',
+    ]),
+    vendorFile: 'dsh-api-session-controller/src/client/sessions/session.ts',
+    reason:
+      'SECOND ADMITTED CLASS (open-time cost): ADMITTED (2026-11-30 maintainer ruling: it rides the release with no real-machine-test prerequisite) applies to the 240-message cap. ADMITTED (2026-12-01 maintainer ruling: smaller first SSH or HTTP page). With 380 ms RTT and 384 Kibit/s downstream, three cold SSH opens in Swift WKWebView went from 1.93–2.12 s to 1.03–1.19 s before the first body. Recreated Sessions returning to the tail now also use the compact page, so eviction and revisit cannot enlarge the opening window simply because the Session was seen before. In paired Swift WKWebView builds at 1360×846 on two loopback SSH sources, 56 visits grew the same re-opened target from 25 to 85 rendered items on baseline. The candidate kept 25. For six cross-source row switches per build after those visits, the median maximum frame interval went from 246.5 to 113.5 ms with the sidebar layout changes included. The baseline range was 70 ms. A compact journal also reconnects with the same budget while the response covers its published prefix. In a Swift WKWebView fixture hidden for 36 seconds, this kept three resumed journals at 49 entries each with the same cursor, where the ordinary reconnect returned 157. Saved reading, explicit resync, paging and gap repair keep their ordinary budgets. One oversized message or tool result still costs its full bytes.',
+    noRetireForm:
+      'Retire once the vendor bounds opening and reconnect history for tail views while preserving saved reading, repair and explicit older reads.',
     edits: Object.freeze([
       Object.freeze({
-        expect: "const HISTORY_PAGE_OPTIONS = { maxMessages: 500, turnWindow: { minMessages: PAGE_MESSAGES, minTurns: 2 } }",
-        replace: "const HISTORY_PAGE_OPTIONS = { maxMessages: 500, turnWindow: { minMessages: PAGE_MESSAGES, minTurns: 2 } }\n"
-          + "const chamberOpenHistory = { ...HISTORY_PAGE_OPTIONS, maxMessages: 240 }\n"
-          + "const chamberFirstRemoteHistory = { maxMessages: 18, turnWindow: { minMessages: 14, minTurns: 2 } }",
+        expect:
+          'const HISTORY_PAGE_OPTIONS = { maxMessages: 500, turnWindow: { minMessages: PAGE_MESSAGES, minTurns: 2 } }',
+        replace:
+          'const HISTORY_PAGE_OPTIONS = { maxMessages: 500, turnWindow: { minMessages: PAGE_MESSAGES, minTurns: 2 } }\n' +
+          'const chamberOpenHistory = { ...HISTORY_PAGE_OPTIONS, maxMessages: 240 }\n' +
+          'const chamberFirstRemoteHistory = { maxMessages: 18, turnWindow: { minMessages: 14, minTurns: 2 } }',
       }),
       Object.freeze({
-        expect: "      await events.open(HISTORY_PAGE_OPTIONS)\n      if (generation !== this.openGeneration || this.events !== events) return",
+        expect:
+          '      await events.open(HISTORY_PAGE_OPTIONS)\n      if (generation !== this.openGeneration || this.events !== events) return',
         replace: `      const transport = this.actx?.get('chamberTransport')
       const remote = transport === 'ssh' || transport === 'http'
       const hasSavedReadingPosition = this.actx?.get('chamberHasSavedReadingPosition') as ((sessionId: SessionId) => boolean) | undefined
@@ -2005,7 +2123,8 @@ interface ChatScrollState extends ChatReadingState {
       'packages/client/ui-model-selection/src/client/ModelSelect.tsx',
     ]),
     vendorFile: 'dsh-client-ui-model-selection/src/client/ModelSelect.tsx',
-    reason: 'The composer sizing patch needs the real model label and effort width even in compact mode. Keep one set of label markup (including plugin-provided badges) and take it out of the compact button layout, so a read never needs to expand the controls.',
+    reason:
+      'The composer sizing patch needs the real model label and effort width even in compact mode. Keep one set of label markup (including plugin-provided badges) and take it out of the compact button layout, so a read never needs to expand the controls.',
     noRetireForm: 'Retire with the paired InputBar compact measurement seam.',
     edits: Object.freeze([
       Object.freeze({
@@ -2027,14 +2146,20 @@ interface ChatScrollState extends ChatReadingState {
     ]),
   }),
   Object.freeze({
-    idSuffixes: Object.freeze(['dsh-client-ui-conversation/src/client/skeleton/InputBar.tsx', 'packages/client/ui-conversation/src/client/skeleton/InputBar.tsx']),
+    idSuffixes: Object.freeze([
+      'dsh-client-ui-conversation/src/client/skeleton/InputBar.tsx',
+      'packages/client/ui-conversation/src/client/skeleton/InputBar.tsx',
+    ]),
     vendorFile: 'dsh-client-ui-conversation/src/client/skeleton/InputBar.tsx',
-    reason: 'N-ctx input activity lifetime: a source switch hides the old composer without unmounting it or firing document visibilitychange. Mount its input activity only while the owning source is painted so the voice plugin releases active capture and invalidates pending permission grants on unmount. Standalone composers retain upstream behavior. A WKWebView cold-history trace on two SSH sources measured a 26 ms control-row read immediately after expanding the live model button inside the observer. Same-Mac paired cold opens over shaped SSH (three per arm, design 09 §3.6) reduced the largest control-row call from 85–99 ms to below 1 ms in the controlled inactive WKWebView and from 28.6–30.1 ms to 0–0.1 ms in Chromium. Read the model label outside compact flex layout and defer the row mutation to a separate animation frame.',
-    noRetireForm: 'Retire the activity group once upstream exposes the composer activity lifetime when a mounted view leaves the visible surface. Retire the sizing group and its paired ModelSelect seam once upstream can measure the expanded demand without expanding the live controls.',
+    reason:
+      'N-ctx input activity lifetime: a source switch hides the old composer without unmounting it or firing document visibilitychange. Mount its input activity only while the owning source is painted so the voice plugin releases active capture and invalidates pending permission grants on unmount. Standalone composers retain upstream behavior. A WKWebView cold-history trace on two SSH sources measured a 26 ms control-row read immediately after expanding the live model button inside the observer. Same-Mac paired cold opens over shaped SSH (three per arm, design 09 §3.6) reduced the largest control-row call from 85–99 ms to below 1 ms in the controlled inactive WKWebView and from 28.6–30.1 ms to 0–0.1 ms in Chromium. Read the model label outside compact flex layout and defer the row mutation to a separate animation frame.',
+    noRetireForm:
+      'Retire the activity group once upstream exposes the composer activity lifetime when a mounted view leaves the visible surface. Retire the sizing group and its paired ModelSelect seam once upstream can measure the expanded demand without expanding the live controls.',
     edits: Object.freeze([
       Object.freeze({
         expect: "import { observeControlRow } from './control-row-layout.ts'",
-        replace: "import { observeControlRow } from '@dsh-chamber/renderer/composer-control-layout'\nimport { getPaintedSource, subscribePaintedSource } from '@dsh-chamber/dsh-chamber-client-core/painted-source'",
+        replace:
+          "import { observeControlRow } from '@dsh-chamber/renderer/composer-control-layout'\nimport { getPaintedSource, subscribePaintedSource } from '@dsh-chamber/dsh-chamber-client-core/painted-source'",
       }),
       Object.freeze({
         expect: '  const rowRef = useRef<HTMLDivElement | null>(null)',
@@ -2052,43 +2177,59 @@ interface ChatScrollState extends ChatReadingState {
   }, [])`,
       }),
       Object.freeze({
-        expect: '            {input === undefined || sessionId === undefined ? null : <div className={activity ? css.activityExpanded : css.activity}>',
-        replace: '            {!activityVisible || input === undefined || sessionId === undefined ? null : <div className={activity ? css.activityExpanded : css.activity}>',
+        expect:
+          '            {input === undefined || sessionId === undefined ? null : <div className={activity ? css.activityExpanded : css.activity}>',
+        replace:
+          '            {!activityVisible || input === undefined || sessionId === undefined ? null : <div className={activity ? css.activityExpanded : css.activity}>',
       }),
     ]),
   }),
   Object.freeze({
-    idSuffixes: Object.freeze(["dsh-client-shortcuts/src/client/native.ts", "packages/client/shortcuts/src/client/native.ts"]),
-    vendorFile: "dsh-client-shortcuts/src/client/native.ts",
-    reason: "Swift delivers the original WebKit key during capture. Only the active shortcut registry knows whether the event must be consumed.",
-    noRetireForm: "Retire when upstream native keyboard input supports synchronous consumption of the originating document event.",
+    idSuffixes: Object.freeze([
+      'dsh-client-shortcuts/src/client/native.ts',
+      'packages/client/shortcuts/src/client/native.ts',
+    ]),
+    vendorFile: 'dsh-client-shortcuts/src/client/native.ts',
+    reason:
+      'Swift delivers the original WebKit key during capture. Only the active shortcut registry knows whether the event must be consumed.',
+    noRetireForm:
+      'Retire when upstream native keyboard input supports synchronous consumption of the originating document event.',
     edits: Object.freeze([
       Object.freeze({
-        expect: "    reset?.()",
-        replace: "    const consume = input.kind === 'keyboard' ? (input as { chamberConsumeDocumentKey?: () => void }).chamberConsumeDocumentKey : undefined\n    // Unmatched WebKit keys still bubble to the fixed sequence handler (double Escape).\n    if (consume === undefined) reset?.()",
+        expect: '    reset?.()',
+        replace:
+          "    const consume = input.kind === 'keyboard' ? (input as { chamberConsumeDocumentKey?: () => void }).chamberConsumeDocumentKey : undefined\n    // Unmatched WebKit keys still bubble to the fixed sequence handler (double Escape).\n    if (consume === undefined) reset?.()",
       }),
       Object.freeze({
-        expect: "      registry.dispatch({ ...input, composing: false, defaultPrevented: false }, context, () => {})",
-        replace: "      registry.dispatch({ ...input, composing: false, defaultPrevented: false }, context, () => {\n        if (consume !== undefined) { reset?.(); consume() }\n      })",
+        expect: '      registry.dispatch({ ...input, composing: false, defaultPrevented: false }, context, () => {})',
+        replace:
+          '      registry.dispatch({ ...input, composing: false, defaultPrevented: false }, context, () => {\n        if (consume !== undefined) { reset?.(); consume() }\n      })',
       }),
     ]),
   }),
   Object.freeze({
-    idSuffixes: Object.freeze(["dsh-client-shortcuts/src/client/index.ts", "packages/client/shortcuts/src/client/index.ts"]),
-    vendorFile: "dsh-client-shortcuts/src/client/index.ts",
-    reason: "N-ctx keyboard ownership: hidden shells have their own command registries. Bind window and native input only while their source is painted. Switching sources resets native and DOM sequence state.",
-    noRetireForm: "Retire once the upstream shortcut service accepts an active-surface owner for native and DOM input.",
+    idSuffixes: Object.freeze([
+      'dsh-client-shortcuts/src/client/index.ts',
+      'packages/client/shortcuts/src/client/index.ts',
+    ]),
+    vendorFile: 'dsh-client-shortcuts/src/client/index.ts',
+    reason:
+      'N-ctx keyboard ownership: hidden shells have their own command registries. Bind window and native input only while their source is painted. Switching sources resets native and DOM sequence state.',
+    noRetireForm: 'Retire once the upstream shortcut service accepts an active-surface owner for native and DOM input.',
     edits: Object.freeze([
       Object.freeze({
         expect: "import { installNativeKeyboard } from './native.ts'",
-        replace: "import { installNativeKeyboard } from './native.ts'\nimport { bindPaintedSource, getPaintedSource } from '@dsh-chamber/dsh-chamber-client-core/painted-source'",
+        replace:
+          "import { installNativeKeyboard } from './native.ts'\nimport { bindPaintedSource, getPaintedSource } from '@dsh-chamber/dsh-chamber-client-core/painted-source'",
       }),
       Object.freeze({
-        expect: "  private readonly registry: ShortcutRegistry",
-        replace: "  private readonly registry: ShortcutRegistry\n  private readonly chamberSource: string | undefined\n  private chamberSync = 0\n  private static readonly chamberReaders = new Set<ShortcutsService>()",
+        expect: '  private readonly registry: ShortcutRegistry',
+        replace:
+          '  private readonly registry: ShortcutRegistry\n  private readonly chamberSource: string | undefined\n  private chamberSync = 0\n  private static readonly chamberReaders = new Set<ShortcutsService>()',
       }),
       Object.freeze({
-        expect: "      const off = this.adapter?.subscribe(publish)\n      return () => { this.active = false; off?.(); web?.dispose() }",
+        expect:
+          '      const off = this.adapter?.subscribe(publish)\n      return () => { this.active = false; off?.(); web?.dispose() }',
         replace: `      // Preferences belong to the window. A settings-only boot needs the last
       // accepted revision even if no new preferences event follows its mount.
       const readers = ShortcutsService.chamberReaders
@@ -2104,19 +2245,24 @@ interface ChatScrollState extends ChatReadingState {
       return () => { this.active = false; readers.delete(this); off?.(); web?.dispose() }`,
       }),
       Object.freeze({
-        expect: "    this.keyboard = keyboard",
-        replace: "    this.chamberSource = (ctx as { chamberInstanceId?: string }).chamberInstanceId\n    this.keyboard = keyboard",
+        expect: '    this.keyboard = keyboard',
+        replace:
+          '    this.chamberSource = (ctx as { chamberInstanceId?: string }).chamberInstanceId\n    this.keyboard = keyboard',
       }),
       Object.freeze({
-        expect: "    if (keyboard !== undefined) ctx.effect(() => installNativeKeyboard(window, keyboard, this.registry,\n      () => this.config.getSnapshot(), () => { this.fixedInput({ type: 'reset' }) }), 'shortcuts: native keyboard')\n",
-        replace: "    if (keyboard !== undefined) ctx.effect(() => bindPaintedSource(this.chamberSource, () => installNativeKeyboard(\n      window, keyboard, this.registry, () => this.config.getSnapshot(),\n      () => { this.fixedInput({ type: 'reset' }) })), 'shortcuts: native keyboard')\n",
+        expect:
+          "    if (keyboard !== undefined) ctx.effect(() => installNativeKeyboard(window, keyboard, this.registry,\n      () => this.config.getSnapshot(), () => { this.fixedInput({ type: 'reset' }) }), 'shortcuts: native keyboard')\n",
+        replace:
+          "    if (keyboard !== undefined) ctx.effect(() => bindPaintedSource(this.chamberSource, () => installNativeKeyboard(\n      window, keyboard, this.registry, () => this.config.getSnapshot(),\n      () => { this.fixedInput({ type: 'reset' }) })), 'shortcuts: native keyboard')\n",
       }),
       Object.freeze({
-        expect: "    this.syncDefinitions()\n    ctx.effect(() => {\n      const off = installKeyboard(window, this.registry, (input) => { this.fixedInput(input) },\n        keyboard !== undefined && (this.platform === 'macos' || this.platform === 'windows'))\n      return () => { off(); this.fixedListeners.clear() }\n    }, 'shortcuts: keyboard')",
-        replace: "    if (this.runtime !== 'desktop') this.syncDefinitions()\n    ctx.effect((): (() => void) => {\n      const release = bindPaintedSource(this.chamberSource, () => {\n        if (this.runtime === 'desktop') this.syncDefinitions()\n        const off = installKeyboard(window, this.registry, (input) => { this.fixedInput(input) },\n          keyboard !== undefined && (this.platform === 'macos' || this.platform === 'windows'))\n        return () => {\n          off()\n          this.fixedInput({ type: 'reset' })\n          if (this.runtime !== 'desktop') return\n          this.chamberSync++\n          const owner = getPaintedSource()\n          if (owner === undefined || owner === this.chamberSource) void this.adapter?.get([]).catch(() => {})\n        }\n      })\n      return () => { release(); this.fixedListeners.clear() }\n    }, 'shortcuts: painted keyboard owner')",
+        expect:
+          "    this.syncDefinitions()\n    ctx.effect(() => {\n      const off = installKeyboard(window, this.registry, (input) => { this.fixedInput(input) },\n        keyboard !== undefined && (this.platform === 'macos' || this.platform === 'windows'))\n      return () => { off(); this.fixedListeners.clear() }\n    }, 'shortcuts: keyboard')",
+        replace:
+          "    if (this.runtime !== 'desktop') this.syncDefinitions()\n    ctx.effect((): (() => void) => {\n      const release = bindPaintedSource(this.chamberSource, () => {\n        if (this.runtime === 'desktop') this.syncDefinitions()\n        const off = installKeyboard(window, this.registry, (input) => { this.fixedInput(input) },\n          keyboard !== undefined && (this.platform === 'macos' || this.platform === 'windows'))\n        return () => {\n          off()\n          this.fixedInput({ type: 'reset' })\n          if (this.runtime !== 'desktop') return\n          this.chamberSync++\n          const owner = getPaintedSource()\n          if (owner === undefined || owner === this.chamberSource) void this.adapter?.get([]).catch(() => {})\n        }\n      })\n      return () => { release(); this.fixedListeners.clear() }\n    }, 'shortcuts: painted keyboard owner')",
       }),
       Object.freeze({
-        expect: "    if (!this.active) return\n    if (this.adapter === undefined) { this.failRead(); return }",
+        expect: '    if (!this.active) return\n    if (this.adapter === undefined) { this.failRead(); return }',
         replace: `    if (!this.active) return
     if (this.runtime === 'desktop' && this.chamberSource !== undefined && this.chamberSource !== getPaintedSource()) return
     const generation = ++this.chamberSync
@@ -2128,7 +2274,8 @@ interface ChatScrollState extends ChatReadingState {
     if (this.adapter === undefined) { fail(); return }`,
       }),
       Object.freeze({
-        expect: "      this.connected = true\n      if (this.active && snapshot.sequence >= this.config.getSnapshot().sequence) this.registry.configure(snapshot)\n    }, () => { this.failRead() })",
+        expect:
+          '      this.connected = true\n      if (this.active && snapshot.sequence >= this.config.getSnapshot().sequence) this.registry.configure(snapshot)\n    }, () => { this.failRead() })',
         replace: `      if (generation !== this.chamberSync || !this.active) return
       this.connected = true
       for (const reader of readers) {
@@ -2137,27 +2284,35 @@ interface ChatScrollState extends ChatReadingState {
     }, fail)`,
       }),
       Object.freeze({
-        expect: "    const off = this.registry.register(command)",
-        replace: "    const source = this.chamberSource\n    const candidate: typeof command = source === undefined || command.id !== 'workspace.openLocal' ? command : {\n      ...command,\n      resolve: context => {\n        if (context.modal !== null && !command.modals.includes(context.modal)) return { status: 'pass' }\n        const button = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-chamber-open-in-shortcut]'))\n          .find(element => element.dataset.chamberOpenInShortcut === source && !element.disabled\n            && element.closest('[data-instance]')?.getAttribute('data-instance') === source\n            && element.closest('[inert]') === null && element.getClientRects().length > 0)\n        if (button === undefined) return { status: 'pass' }\n        return { status: 'handled', run: () => { button.click() } }\n      },\n    }\n    const off = this.registry.register(candidate)",
+        expect: '    const off = this.registry.register(command)',
+        replace:
+          "    const source = this.chamberSource\n    const candidate: typeof command = source === undefined || command.id !== 'workspace.openLocal' ? command : {\n      ...command,\n      resolve: context => {\n        if (context.modal !== null && !command.modals.includes(context.modal)) return { status: 'pass' }\n        const button = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-chamber-open-in-shortcut]'))\n          .find(element => element.dataset.chamberOpenInShortcut === source && !element.disabled\n            && element.closest('[data-instance]')?.getAttribute('data-instance') === source\n            && element.closest('[inert]') === null && element.getClientRects().length > 0)\n        if (button === undefined) return { status: 'pass' }\n        return { status: 'handled', run: () => { button.click() } }\n      },\n    }\n    const off = this.registry.register(candidate)",
       }),
     ]),
   }),
   Object.freeze({
-    idSuffixes: Object.freeze(["dsh-client-ui-chat/src/client/chat/ReasoningRow.tsx", "packages/client/ui-chat/src/client/chat/ReasoningRow.tsx"]),
-    vendorFile: "dsh-client-ui-chat/src/client/chat/ReasoningRow.tsx",
-    reason: "SECOND ADMITTED CLASS (measured shell frame cost) - ADMITTED (2026-11-29 maintainer ruling: the candidate rides the release). Reuse the scan on a verified append while publishing its summary on that render. Rewrites rescan from the beginning, and settled rows use the upstream first line.",
-    noRetireForm: "Retire once upstream bounds streaming summary work while preserving append, rewrite and settle semantics.",
+    idSuffixes: Object.freeze([
+      'dsh-client-ui-chat/src/client/chat/ReasoningRow.tsx',
+      'packages/client/ui-chat/src/client/chat/ReasoningRow.tsx',
+    ]),
+    vendorFile: 'dsh-client-ui-chat/src/client/chat/ReasoningRow.tsx',
+    reason:
+      'SECOND ADMITTED CLASS (measured shell frame cost) - ADMITTED (2026-11-29 maintainer ruling: the candidate rides the release). Reuse the scan on a verified append while publishing its summary on that render. Rewrites rescan from the beginning, and settled rows use the upstream first line.',
+    noRetireForm:
+      'Retire once upstream bounds streaming summary work while preserving append, rewrite and settle semantics.',
     edits: Object.freeze([
       Object.freeze({
         expect: "import { memo, useMemo } from 'react'",
         replace: "import { memo, useMemo, useRef } from 'react'",
       }),
       Object.freeze({
-        expect: "function latestCompletedParagraphFirstLine(text: string): string {\n  let summary = ''\n  let paragraphStart = 0\n  const separator = /\\r?\\n(?:[\\t ]*\\r?\\n)+/g\n  while (true) {\n    const nextParagraph = separator.exec(text)\n    const paragraphEnd = nextParagraph === null ? text.length\n      : nextParagraph.index + nextParagraph[0].indexOf('\\n')\n    const newline = text.indexOf('\\n', paragraphStart)\n    if (newline !== -1 && newline <= paragraphEnd) {\n      const candidate = text.slice(paragraphStart, newline).trim()\n      if (candidate !== '') summary = candidate\n    }\n    if (nextParagraph === null) return summary\n    paragraphStart = nextParagraph.index + nextParagraph[0].length\n  }\n}\n\n",
-        replace: "interface ReasoningSummary {\n  text: string\n  start: number\n  first: boolean\n  value: string\n}\n\n/** Continue scanning complete lines when the transcript grows by append. */\nfunction scanReasoningSummary(text: string, previous?: ReasoningSummary): ReasoningSummary {\n  const prior = previous !== undefined && text.startsWith(previous.text) ? previous : undefined\n  let start = prior?.start ?? 0\n  let first = prior?.first ?? true\n  let value = prior?.value ?? ''\n  for (let newline = text.indexOf('\\n', prior?.text.length ?? 0);\n    newline !== -1; newline = text.indexOf('\\n', start)) {\n    const line = text.slice(start, newline)\n    if (first) {\n      const candidate = line.trim()\n      if (candidate !== '') value = candidate\n    }\n    // The upstream separator needs two line breaks; a blank first line alone is not a separator.\n    first = start > 0 && /^[\\t ]*\\r?$/.test(line)\n    start = newline + 1\n  }\n  return { text, start, first, value }\n}\n\n",
+        expect:
+          "function latestCompletedParagraphFirstLine(text: string): string {\n  let summary = ''\n  let paragraphStart = 0\n  const separator = /\\r?\\n(?:[\\t ]*\\r?\\n)+/g\n  while (true) {\n    const nextParagraph = separator.exec(text)\n    const paragraphEnd = nextParagraph === null ? text.length\n      : nextParagraph.index + nextParagraph[0].indexOf('\\n')\n    const newline = text.indexOf('\\n', paragraphStart)\n    if (newline !== -1 && newline <= paragraphEnd) {\n      const candidate = text.slice(paragraphStart, newline).trim()\n      if (candidate !== '') summary = candidate\n    }\n    if (nextParagraph === null) return summary\n    paragraphStart = nextParagraph.index + nextParagraph[0].length\n  }\n}\n\n",
+        replace:
+          "interface ReasoningSummary {\n  text: string\n  start: number\n  first: boolean\n  value: string\n}\n\n/** Continue scanning complete lines when the transcript grows by append. */\nfunction scanReasoningSummary(text: string, previous?: ReasoningSummary): ReasoningSummary {\n  const prior = previous !== undefined && text.startsWith(previous.text) ? previous : undefined\n  let start = prior?.start ?? 0\n  let first = prior?.first ?? true\n  let value = prior?.value ?? ''\n  for (let newline = text.indexOf('\\n', prior?.text.length ?? 0);\n    newline !== -1; newline = text.indexOf('\\n', start)) {\n    const line = text.slice(start, newline)\n    if (first) {\n      const candidate = line.trim()\n      if (candidate !== '') value = candidate\n    }\n    // The upstream separator needs two line breaks; a blank first line alone is not a separator.\n    first = start > 0 && /^[\\t ]*\\r?$/.test(line)\n    start = newline + 1\n  }\n  return { text, start, first, value }\n}\n\n",
       }),
       Object.freeze({
-        expect: "  const summaryText = running ? latestCompletedParagraphFirstLine(text) : firstLine(text)",
+        expect: '  const summaryText = running ? latestCompletedParagraphFirstLine(text) : firstLine(text)',
         replace: `  const summaryScan = useRef<ReasoningSummary | undefined>(undefined)
   const summaryText = (() => {
     if (!running) {

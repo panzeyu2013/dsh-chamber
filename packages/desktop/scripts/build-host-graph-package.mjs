@@ -74,8 +74,8 @@ function buildHostGraphPackages() {
     const manifest = join(entry.sourceDir, 'package.json')
     if (!existsSync(artifact) || !existsSync(manifest)) {
       console.error(
-        `[build-host-graph-package] 缺少 ${entry.label} 构建产物：${!existsSync(artifact) ? artifact : manifest}\n`
-        + '请先构建全部 chamber host packages',
+        `[build-host-graph-package] 缺少 ${entry.label} 构建产物：${!existsSync(artifact) ? artifact : manifest}\n` +
+          '请先构建全部 chamber host packages',
       )
       process.exit(1)
     }
@@ -98,12 +98,13 @@ function buildHostGraphPackages() {
     })
     rmSync(entry.outDir, { recursive: true, force: true })
     renameSync(tmpDir, entry.outDir)
-    console.log(`[build-host-graph-package] ${entry.label} package -> ${entry.outDir}/（.build-manifest.json：${manifest.inputsCount} 输入 / ${manifest.outputs.length} 输出）`)
+    console.log(
+      `[build-host-graph-package] ${entry.label} package -> ${entry.outDir}/（.build-manifest.json：${manifest.inputsCount} 输入 / ${manifest.outputs.length} 输出）`,
+    )
   }
 }
 
 // Import guard: a packaging test importing HOST_PACKAGE_BUILD_ROWS must not
 // trigger the build.
-const isMain = process.argv[1] !== undefined
-  && import.meta.url === pathToFileURL(resolve(process.argv[1])).href
+const isMain = process.argv[1] !== undefined && import.meta.url === pathToFileURL(resolve(process.argv[1])).href
 if (isMain) buildHostGraphPackages()

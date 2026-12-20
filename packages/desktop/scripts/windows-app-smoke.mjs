@@ -43,8 +43,11 @@ export function smokeLaunchEnvironment(root, port, parent) {
   const drive = win32.parse(home).root.replace(/[\\/]$/u, '')
   // Preserve the runner's native tool and module search paths together.
   // Replacing PSModulePath with only PSHOME can stall a local CIM lookup.
-  const modules = Object.entries(parent).find(([key]) => key.toLowerCase() === 'psmodulepath')?.[1]
-    ?.split(';').filter(path => /^[a-z]:[\\/]/iu.test(path)).join(';')
+  const modules = Object.entries(parent)
+    .find(([key]) => key.toLowerCase() === 'psmodulepath')?.[1]
+    ?.split(';')
+    .filter(path => /^[a-z]:[\\/]/iu.test(path))
+    .join(';')
   return {
     ...Object.fromEntries(Object.entries(parent).filter(([key]) => keys.test(key))),
     ...(modules ? { PSModulePath: modules } : {}),
@@ -240,25 +243,72 @@ function pidExists(pid) {
 
 // Report only fixed labels. App output can include URLs, paths or credentials.
 const BOOT_STAGES = [
-  'when-ready', 'precreate-main-window', 'host-assembly', 'control-plane-started', 'controlPlaneReady',
-  'shortcut-protocol', 'tray-and-deep-link', 'create-main-window', 'ready-to-show', 'first-frame',
-  'did-finish-load', 'pageReady',
+  'when-ready',
+  'precreate-main-window',
+  'host-assembly',
+  'control-plane-started',
+  'controlPlaneReady',
+  'shortcut-protocol',
+  'tray-and-deep-link',
+  'create-main-window',
+  'ready-to-show',
+  'first-frame',
+  'did-finish-load',
+  'pageReady',
 ]
 const FAILURE_CODES = [
-  'ERR_MODULE_NOT_FOUND', 'ERR_UNKNOWN_FILE_EXTENSION', 'ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX',
-  'ERR_PACKAGE_PATH_NOT_EXPORTED', 'ERR_DLOPEN_FAILED', 'MODULE_NOT_FOUND',
-  'SyntaxError', 'ReferenceError', 'TypeError', 'EACCES', 'EPERM', 'EADDRINUSE', 'ENOENT', 'EISDIR', 'EBADF', 'EINVAL', 'ENOTDIR', 'EBUSY', 'ENOSPC',
+  'ERR_MODULE_NOT_FOUND',
+  'ERR_UNKNOWN_FILE_EXTENSION',
+  'ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX',
+  'ERR_PACKAGE_PATH_NOT_EXPORTED',
+  'ERR_DLOPEN_FAILED',
+  'MODULE_NOT_FOUND',
+  'SyntaxError',
+  'ReferenceError',
+  'TypeError',
+  'EACCES',
+  'EPERM',
+  'EADDRINUSE',
+  'ENOENT',
+  'EISDIR',
+  'EBADF',
+  'EINVAL',
+  'ENOTDIR',
+  'EBUSY',
+  'ENOSPC',
 ]
 
 // Public health hides a quarantined candidate. Query the desktop's separate
 // runtime verdict without publishing its free-form text.
 const RUNTIME_CHECK = 'window.dshChamber?.runtime?.state()'
 const RUNTIME_FAILURES = [
-  ...FAILURE_CODES, 'port-busy', 'child-exit', 'listen-timeout', 'spawn-error', 'identity-probe', 'auth-bootstrap',
-  'runtime compatibility probes failed', 'clientGraph/graph', 'settings/describe', 'data.settings',
-  'gitWorktree/previewCreate', 'archiveCleanup/probe', 'openInApp/probe', 'commands/execute',
-  'runtime current pointer', 'no readable exact dsh version', 'workspace not found', 'managed Web profile startup failed',
-  'dsh failed to start', 'dsh CLI entry', '写进程', '元数据', '数据恢复', 'private state', 'seed', 'patch',
+  ...FAILURE_CODES,
+  'port-busy',
+  'child-exit',
+  'listen-timeout',
+  'spawn-error',
+  'identity-probe',
+  'auth-bootstrap',
+  'runtime compatibility probes failed',
+  'clientGraph/graph',
+  'settings/describe',
+  'data.settings',
+  'gitWorktree/previewCreate',
+  'archiveCleanup/probe',
+  'openInApp/probe',
+  'commands/execute',
+  'runtime current pointer',
+  'no readable exact dsh version',
+  'workspace not found',
+  'managed Web profile startup failed',
+  'dsh failed to start',
+  'dsh CLI entry',
+  '写进程',
+  '元数据',
+  '数据恢复',
+  'private state',
+  'seed',
+  'patch',
 ]
 
 export function runtimeFailure(state) {
@@ -271,15 +321,27 @@ export function smokeDiagnostics(userData, host, renderer, failureCode) {
   let log = ''
   try {
     log = readFileSync(join(userData, 'logs', 'shell.log'), 'utf8')
-  } catch { /* startup can fail before the log is configured */ }
+  } catch {
+    /* startup can fail before the log is configured */
+  }
   const marks = BOOT_STAGES.filter(stage => log.includes('[perf] boot ' + stage + ' +'))
   const code = FAILURE_CODES.find(key => key === failureCode || log.includes(key)) ?? 'none'
-  const state = ['stopped', 'starting', 'ready', 'degraded', 'restarting', 'error'].includes(host) ? host : 'unreachable'
-  const page = ['no-target', 'no-response', 'loading', 'ready', 'fatal', 'boot-gap'].includes(renderer) ? renderer : 'not-checked'
-  const quit = log.includes('[shell] 退出清理超时') ? 'timeout'
-    : log.includes('[shell] 退出清理链完成') ? 'complete'
-    : log.includes('[shell] 退出清理链开始') ? 'started' : 'none'
-  return 'stages=' + (marks.join(',') || 'none') + ' host=' + state + ' page=' + page + ' error=' + code + ' quit=' + quit
+  const state = ['stopped', 'starting', 'ready', 'degraded', 'restarting', 'error'].includes(host)
+    ? host
+    : 'unreachable'
+  const page = ['no-target', 'no-response', 'loading', 'ready', 'fatal', 'boot-gap'].includes(renderer)
+    ? renderer
+    : 'not-checked'
+  const quit = log.includes('[shell] 退出清理超时')
+    ? 'timeout'
+    : log.includes('[shell] 退出清理链完成')
+      ? 'complete'
+      : log.includes('[shell] 退出清理链开始')
+        ? 'started'
+        : 'none'
+  return (
+    'stages=' + (marks.join(',') || 'none') + ' host=' + state + ' page=' + page + ' error=' + code + ' quit=' + quit
+  )
 }
 
 // Use the production CIM probe in a separate process with the exact app
@@ -351,11 +413,15 @@ async function forceCleanup(child, exited, root, env) {
       '}',
       'exit 1',
     ].join('\n')
-    const cleanup = execFile(join(psHome, 'powershell.exe'), ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script], {
-      env: { ...env, CHAMBER_SMOKE_ROOT: root },
-      timeout: 30_000,
-      windowsHide: true,
-    })
+    const cleanup = execFile(
+      join(psHome, 'powershell.exe'),
+      ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script],
+      {
+        env: { ...env, CHAMBER_SMOKE_ROOT: root },
+        timeout: 30_000,
+        windowsHide: true,
+      },
+    )
     // Windows PowerShell can wait for EOF on a redirected input pipe.
     cleanup.child.stdin?.end()
     await cleanup
@@ -407,9 +473,12 @@ async function runWindowsAppSmoke(appDir) {
 
     const origin = `http://${LOOPBACK}:${port}`
     const bootSignal = AbortSignal.any([interrupt.signal, AbortSignal.timeout(BOOT_TIMEOUT_MS)])
-    const pageEndpoint = async () => discoverSmokeTarget(
-      await fetchLocalJson(`http://${LOOPBACK}:${debugPort}/json/list`, bootSignal), origin, debugPort,
-    )
+    const pageEndpoint = async () =>
+      discoverSmokeTarget(
+        await fetchLocalJson(`http://${LOOPBACK}:${debugPort}/json/list`, bootSignal),
+        origin,
+        debugPort,
+      )
     let nextRuntimeCheck = Date.now() + 5_000
     const hostPid = await poll(
       async () => {
@@ -450,7 +519,8 @@ async function runWindowsAppSmoke(appDir) {
       bootSignal,
       () => {
         return (
-          'timed out waiting for packaged renderer checks: ' + PAGE_CHECKS.filter(key => last?.[key] !== true).join(', ')
+          'timed out waiting for packaged renderer checks: ' +
+          PAGE_CHECKS.filter(key => last?.[key] !== true).join(', ')
         )
       },
     )

@@ -10,11 +10,11 @@
 export type SharedTextureHostRequest =
   | { op: 'capabilities' }
   | {
-    /** Main replies with the LUID text of Chromium's compositor adapter or null. */
-    op: 'adapter-luid'
-    /** Deadline in milliseconds for exporting the compositor texture whose adapter Main reads. */
-    timeoutMs: number
-  }
+      /** Main replies with the LUID text of Chromium's compositor adapter or null. */
+      op: 'adapter-luid'
+      /** Deadline in milliseconds for exporting the compositor texture whose adapter Main reads. */
+      timeoutMs: number
+    }
 
 /** Whether the presentation host presents shared textures; a reason accompanies false. */
 export interface SharedTextureCapabilities {

@@ -20,8 +20,10 @@ const TAB = String.fromCharCode(9)
 /** The PowerShell argv for one CIM process query; shell:false by construction. */
 export function windowsProcessQueryArgs(pid: number): string[] {
   if (!Number.isSafeInteger(pid) || pid <= 0) throw new RangeError('invalid pid for the windows process query')
-  const script = "$p = Get-CimInstance Win32_Process -Filter 'ProcessId=" + String(pid)
-    + "' -ErrorAction SilentlyContinue; if ($null -ne $p) { [pscustomobject]@{ startTime = $p.CreationDate.ToUniversalTime().ToString('o'); commandLine = $p.CommandLine } | ConvertTo-Json -Compress }"
+  const script =
+    "$p = Get-CimInstance Win32_Process -Filter 'ProcessId=" +
+    String(pid) +
+    "' -ErrorAction SilentlyContinue; if ($null -ne $p) { [pscustomobject]@{ startTime = $p.CreationDate.ToUniversalTime().ToString('o'); commandLine = $p.CommandLine } | ConvertTo-Json -Compress }"
   return ['-NoProfile', '-NonInteractive', '-Command', script]
 }
 

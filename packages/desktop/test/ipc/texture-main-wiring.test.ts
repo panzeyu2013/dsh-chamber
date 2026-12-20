@@ -40,14 +40,14 @@ const section = (text: string, start: string, end: string): string => {
 
 test('main creates the shared-texture runtime before the control plane and wires the addon layout', () => {
   assert.match(main, /import \{ createSharedTextureRuntime, type SharedTextureRuntime \} from '\.\/shared-texture\/wiring\.ts'/)
-  assert.match(main, /let sharedTextureRuntime: SharedTextureRuntime \| null = null;/)
-  assert.equal((main.match(/sharedTextureRuntime = createSharedTextureRuntime\(\(\) => mainWindow \?\? undefined\);/g) ?? []).length, 1)
+  assert.match(main, /let sharedTextureRuntime: SharedTextureRuntime \| null = null;?$/m)
+  assert.equal((main.match(/sharedTextureRuntime = createSharedTextureRuntime\(\(\) => mainWindow \?\? undefined\);?$/gm) ?? []).length, 1)
   const createAt = main.indexOf('sharedTextureRuntime = createSharedTextureRuntime(')
   const planeAt = main.indexOf('controlPlane = createControlPlane({')
   assert.ok(createAt !== -1 && planeAt !== -1 && createAt < planeAt,
     'the presenter must exist before the control plane can spawn the managed host')
-  assert.match(main, /sharedTextureRuntime\?\.attachWindow\(win\);/)
-  assert.match(main, /sharedTextureRuntime\?\.registerRendererIpc\(isTrustedSender\);/)
+  assert.match(main, /sharedTextureRuntime\?\.attachWindow\(win\);?$/m)
+  assert.match(main, /sharedTextureRuntime\?\.registerRendererIpc\(isTrustedSender\);?$/m)
   assert.match(wiring, /import \{ createDesktopSharedTextures, type DesktopSharedTextures \} from '\.\/main\.ts'/)
   assert.match(wiring, /const root = sharedTextureNativeRoot\(\)/)
   assert.match(wiring, /return app\.isPackaged \? join\(process\.resourcesPath, 'app\.asar\.unpacked'\) : app\.getAppPath\(\)/)
@@ -75,8 +75,8 @@ test('main creates the shared-texture runtime before the control plane and wires
 test('managed host wiring: parentIpc + launcher --frame-receiver-path + observeHostSpawn channel attach', () => {
   // Main composes the texture connection options with the local-host recovery observer,
   // preserving the texture channel attach inside the combined observeHostSpawn callback.
-  assert.match(main, /const sharedTextureConnection = sharedTextureRuntime\.localConnectionOptions;/)
-  assert.match(main, /localConnectionOptions: \{\s*\.\.\.sharedTextureConnection,\s*observeHostSpawn: child => \{\s*sharedTextureConnection\.observeHostSpawn\(child\);\s*localRecovery\.observeHostSpawn\(child\);\s*\},\s*\},/)
+  assert.match(main, /const sharedTextureConnection = sharedTextureRuntime\.localConnectionOptions;?$/m)
+  assert.match(main, /localConnectionOptions: \{\s*\.\.\.sharedTextureConnection,\s*observeHostSpawn: child => \{\s*sharedTextureConnection\.observeHostSpawn\(child\);?\s*localRecovery\.observeHostSpawn\(child\);?\s*\},\s*\},/)
   assert.match(wiring, /const hostLauncher = app\.isPackaged\s*\? join\(root, 'dist', 'local-host-launcher\.js'\)\s*: join\(app\.getAppPath\(\), 'local-host-launcher\.ts'\)/)
   assert.match(wiring, /const frameReceiverPath = sharedTextureFrameReceiverPath\(root\)/)
   assert.match(wiring, /import \{ installedDiagnosticHostArgs \} from '\.\.\/\.\.\/installed-diagnostic-host-args\.ts'/)
@@ -97,7 +97,7 @@ test('managed host wiring: parentIpc + launcher --frame-receiver-path + observeH
   assert.match(attach, /cleanup\?\.\(\)/, 'a new spawn tears down the previous host generation')
   // Upstream DesktopHostProcess.fail -> onFailure -> textures.dispose: a broken control
   // channel disposes the presenter and ends this host generation.
-  assert.match(attach, /fail: error => \{\s*if \(released\) return\s*console\.error\([\s\S]*?void textures\.dispose\(\)\.catch[\s\S]*?try \{ child\.kill\(\) \} catch/)
+  assert.match(attach, /fail: error => \{\s*if \(released\) return\s*console\.error\([\s\S]*?void textures\.dispose\(\)\.catch[\s\S]*?try \{\s*child\.kill\(\)\s*\} catch/)
 })
 
 test('non-Windows localConnectionOptions disable parentIpc and never wrap/attach textures', () => {
@@ -142,7 +142,7 @@ test('non-Windows localConnectionOptions disable parentIpc and never wrap/attach
 
 test('renderer texture reports accept only the trusted sender and route to the presenter', () => {
   assert.match(main, /const isTrustedSender = \(event: Parameters<typeof isTrustedIpcSender>\[0\]\): boolean => \{[\s\S]*?isTrustedIpcSender\(event, win\.webContents, rendererOrigin\)/)
-  assert.match(main, /const trustedIpc = createTrustedIpc\(\{ isTrustedSender, isQuitting: \(\) => quitRequested \}\);/)
+  assert.match(main, /const trustedIpc = createTrustedIpc\(\{ isTrustedSender, isQuitting: \(\) => quitRequested \}\);?$/m)
   const register = section(wiring, 'registerRendererIpc(isTrustedSender) {', 'dispose() {')
   assert.match(register, /ipcMain\.on\(SHARED_TEXTURE_CHANNELS\.sharedTextureImported, \(event, id: unknown, result: unknown\) => \{\s*if \(typeof id !== 'number' \|\| !isTrustedSender\(event\)\) return\s*textures\.rendererImported\(id, result\)\s*\}\)/)
   assert.match(register, /ipcMain\.on\(SHARED_TEXTURE_CHANNELS\.sharedTextureReleased, \(event, id: unknown\) => \{\s*if \(typeof id !== 'number' \|\| !isTrustedSender\(event\)\) return\s*textures\.rendererReleased\(id\)\s*\}\)/)
@@ -156,8 +156,8 @@ test('window, GPU, host and quit lifecycles reset or dispose the shared textures
   assert.match(attachWindow, /win\.webContents\.on\('did-navigate', \(\) => \{\s*void textures\.reset\(\)/)
   assert.match(attachWindow, /win\.webContents\.on\('render-process-gone', \(\) => \{\s*void textures\.reset\(\)/)
   assert.match(attachWindow, /win\.on\('closed', \(\) => \{\s*void textures\.reset\(\)/)
-  const cleanup = section(main, 'function runQuitCleanupChain(): Promise<QuitCleanupResult> {', 'const pending = quitCleanupPromise;')
-  assert.match(cleanup, /const sharedTextures = sharedTextureRuntime;\s*sharedTextureRuntime = null;/)
+  const cleanup = section(main, 'function runQuitCleanupChain(): Promise<QuitCleanupResult> {', 'const pending = quitCleanupPromise')
+  assert.match(cleanup, /const sharedTextures = sharedTextureRuntime;?\s*sharedTextureRuntime = null;?$/m)
   assert.match(cleanup, /sharedTextures === null \? Promise\.resolve\(\) : sharedTextures\.dispose\(\),/)
   assert.match(wiring, /dispose\(\) \{\s*cleanup\?\.\(\)\s*cleanup = null\s*return textures\.dispose\(\)\.catch/)
 })
@@ -171,7 +171,7 @@ test('Windows Electron renderer path: no dshChamber.sharedTexture, local upstrea
   assert.match(adapter, /name === SHARED_TEXTURE_PLUGIN \|\| name === FRAME_FORWARDING_PLUGIN \|\| name === APP_CAST_PLUGIN/)
   assert.match(adapter, /if \(name === CUA_PLUGIN\) return adaptCuaWithoutPreview\(module\)/)
   // preload dshChamber both branches omit sharedTexture; dshDesktop.textures is exposed instead.
-  const chamberBlocks = [...preload.matchAll(/contextBridge\.exposeInMainWorld\('dshChamber', \{([\s\S]*?)\n    \}\);/g)]
+  const chamberBlocks = [...preload.matchAll(/contextBridge\.exposeInMainWorld\('dshChamber', \{([\s\S]*?)\n    \}\);?$/gm)]
   assert.equal(chamberBlocks.length, 2)
   for (const block of chamberBlocks) assert.equal(/\bsharedTexture\b/.test(block[1]), false)
   assert.match(preload, /textures: createSharedTextureClientExport\(ipcRenderer\),/)

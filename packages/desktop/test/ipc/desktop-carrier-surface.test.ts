@@ -31,12 +31,13 @@ import { DESKTOP_FILE_CHANNELS } from '../../file-transfer-channels.ts'
 const ROOT = join(import.meta.dirname, '..', '..', '..', '..')
 const preload = readSource(join(ROOT, 'packages', 'desktop', 'electron', 'preload.cts'))
 const main = readSource(join(ROOT, 'packages', 'desktop', 'electron', 'main.ts'))
+const transfers = readSource(join(ROOT, 'packages', 'desktop', 'electron', 'file-transfers.ts'))
 const textureWiring = readSource(join(ROOT, 'packages', 'desktop', 'electron', 'shared-texture', 'wiring.ts'))
 const bridge = readSource(join(ROOT, 'packages', 'desktop', 'shortcuts-bridge.ts'))
 const shim = readSource(join(ROOT, 'macos', 'Sources', 'DSHChamber', 'Resources', 'bridge-shim.js'))
 
 function preloadLiteralTable(name: string): Record<string, string> {
-  const block = preload.match(new RegExp('const ' + name + ' = \\{([\\s\\S]*?)\\n\\} as const;'))
+  const block = preload.match(new RegExp('const ' + name + ' = \\{([\\s\\S]*?)\\n\\} as const'))
   assert.ok(block !== null, 'preload.cts 应声明 ' + name + ' 字面量表')
   const table: Record<string, string> = {}
   for (const line of block[1].split('\n')) {
@@ -47,8 +48,8 @@ function preloadLiteralTable(name: string): Record<string, string> {
 }
 
 test('dshDesktop.updates projection carries version for checking/available (upstream presentDesktopUpdate)', () => {
-  assert.match(preload, /case 'checking': return withVersion\('checking'\)/)
-  assert.match(preload, /case 'available': return withVersion\('available'\)/)
+  assert.match(preload, /case 'checking':\s+return withVersion\('checking'\)/)
+  assert.match(preload, /case 'available':\s+return withVersion\('available'\)/)
   assert.match(preload, /const version = state\?\.latestVersion \?\? undefined/)
 })
 
@@ -129,7 +130,7 @@ test('② preload 用常量 invoke/on；main 用常量 handle；bridge 用常量
   for (const key of ['GET', 'EDIT', 'RECORDING', 'CLOSE_WINDOW']) {
     assert.ok(preload.includes(`ipcRenderer.invoke(DESKTOP_SHORTCUTS_CHANNELS.${key}`),
       `preload.cts 应以常量 invoke ${key}`)
-    assert.ok(main.includes(`ipcMain.handle(DESKTOP_SHORTCUTS_CHANNELS.${key}`),
+    assert.match(main, new RegExp(String.raw`ipcMain\.handle\(\s*DESKTOP_SHORTCUTS_CHANNELS\.${key}\b`),
       `main.ts 应以常量 handle ${key}`)
   }
   assert.ok(preload.includes('ipcRenderer.on(DESKTOP_SHORTCUTS_CHANNELS.CHANGED'),
@@ -161,8 +162,8 @@ test('② preload 用常量 invoke/on；main 用常量 handle；bridge 用常量
   )
   assert.match(shim, /reveal: artifactTransfer\.reveal/, 'Swift shim keeps its desktopFileActions.reveal')
   assert.ok(
-    main.includes('ipcMain.handle(DESKTOP_FILE_CHANNELS.fileReveal, trustedIpc('),
-    'main.ts must register fileReveal through the shared channel table + trustedIpc fence',
+    /ipcMain\.handle\(\s*DESKTOP_FILE_CHANNELS\.fileReveal,\s*trustedIpc\(/.test(transfers),
+    'file-transfers.ts must register fileReveal through the shared channel table + trustedIpc fence',
   )
   // Windows caption UI channels: main registers with the shared constants and preload
   // talks through its inline mirror (both pinned to WINDOWS_UI_CHANNELS above).
@@ -173,16 +174,16 @@ test('② preload 用常量 invoke/on；main 用常量 handle；bridge 用常量
   ]) {
     assert.ok(preload.includes(call), `preload.cts must use ${call}`)
   }
-  assert.ok(main.includes('ipcMain.handle(WINDOWS_UI_CHANNELS.windowsMenu'),
+  assert.match(main, /ipcMain\.handle\(\s*WINDOWS_UI_CHANNELS\.windowsMenu\b/,
     'main.ts must register the caption menu with WINDOWS_UI_CHANNELS.windowsMenu')
-  assert.ok(main.includes('ipcMain.on(WINDOWS_UI_CHANNELS.windowsAppearance'),
+  assert.match(main, /ipcMain\.on\(\s*WINDOWS_UI_CHANNELS\.windowsAppearance\b/,
     'main.ts must listen on WINDOWS_UI_CHANNELS.windowsAppearance')
-  assert.ok(main.includes('ipcMain.on(WINDOWS_UI_CHANNELS.localeChanged'),
+  assert.match(main, /ipcMain\.on\(\s*WINDOWS_UI_CHANNELS\.localeChanged\b/,
     'main.ts must listen on WINDOWS_UI_CHANNELS.localeChanged')
 })
 
 test('③ dshDesktop 共享键与 Swift 文件动作表面', () => {
-  const carrier = preload.match(/exposeInMainWorld\('dshDesktop', \{([\s\S]*?)\n  \}\);/)
+  const carrier = preload.match(/exposeInMainWorld\('dshDesktop', \{([\s\S]*?)\n  \}\);?$/m)
   assert.ok(carrier !== null, 'preload.cts 应 exposeInMainWorld dshDesktop')
   const keys = new Set<string>()
   for (const line of carrier[1].split('\n')) {

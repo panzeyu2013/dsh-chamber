@@ -15,39 +15,39 @@
  * 其余产物随目录删除——preload 必须保持自包含（仅 type-only 本地 import）；
  * 若未来引入运行时本地 import，请改为显式多文件打包而非依赖本清理。
  */
-import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, renameSync, rmSync } from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { spawnSync } from 'node:child_process'
+import { existsSync, mkdirSync, renameSync, rmSync } from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 
-const desktopDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const repoRoot = path.resolve(desktopDir, '..', '..');
+const desktopDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+const repoRoot = path.resolve(desktopDir, '..', '..')
 // Use the JS entry directly; do not make a distributable build depend on
 // package-manager-specific `.bin` shim materialization.
-const tscEntry = path.join(repoRoot, 'node_modules', 'typescript', 'bin', 'tsc');
-const project = path.join(desktopDir, 'tsconfig.preload.build.json');
-const tempOut = path.join(desktopDir, 'dist', '.preload-build');
-const entry = path.join(tempOut, 'electron', 'preload.cjs');
-const finalEntry = path.join(desktopDir, 'dist', 'preload.cjs');
+const tscEntry = path.join(repoRoot, 'node_modules', 'typescript', 'bin', 'tsc')
+const project = path.join(desktopDir, 'tsconfig.preload.build.json')
+const tempOut = path.join(desktopDir, 'dist', '.preload-build')
+const entry = path.join(tempOut, 'electron', 'preload.cjs')
+const finalEntry = path.join(desktopDir, 'dist', 'preload.cjs')
 
 if (!existsSync(tscEntry)) {
-  console.error('[build-preload] 未找到 TypeScript。请先在仓库根目录执行 pnpm install。');
-  process.exit(1);
+  console.error('[build-preload] 未找到 TypeScript。请先在仓库根目录执行 pnpm install。')
+  process.exit(1)
 }
 
-mkdirSync(tempOut, { recursive: true });
+mkdirSync(tempOut, { recursive: true })
 const result = spawnSync(process.execPath, [tscEntry, '-p', project, '--outDir', tempOut], {
   stdio: 'inherit',
   shell: false,
-});
+})
 if (result.error || result.status !== 0) {
-  console.error(`[build-preload] 编译失败（exit ${result.status ?? 'null'}）`);
-  process.exit(result.status ?? 1);
+  console.error(`[build-preload] 编译失败（exit ${result.status ?? 'null'}）`)
+  process.exit(result.status ?? 1)
 }
 if (!existsSync(entry)) {
-  console.error(`[build-preload] 编译异常：${entry} 不存在`);
-  process.exit(1);
+  console.error(`[build-preload] 编译异常：${entry} 不存在`)
+  process.exit(1)
 }
-renameSync(entry, finalEntry);
-rmSync(tempOut, { recursive: true, force: true });
-console.log('[build-preload] preload 已编译为 CJS -> dist/preload.cjs');
+renameSync(entry, finalEntry)
+rmSync(tempOut, { recursive: true, force: true })
+console.log('[build-preload] preload 已编译为 CJS -> dist/preload.cjs')

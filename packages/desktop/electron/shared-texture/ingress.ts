@@ -11,22 +11,22 @@ import { join } from 'node:path'
 /** Ingress notifications, delivered on the JavaScript thread. */
 export type SharedTextureIngressEvent =
   | {
-    type: 'frame'
-    /** The Host's request number; every reply for this frame carries it. */
-    requestId: number
-    /**
-     * Main-local NT handle on Windows, eight bytes, owned by the receiver until
-     * SharedTextureIngressBindings.release, which it calls exactly once.
-     */
-    handle: Buffer
-    /** 1 to 8192. */
-    width: number
-    /** 1 to 8192. */
-    height: number
-    pixelFormat: 'bgra' | 'rgba'
-    /** UTF-8 JSON text of at most 4096 bytes, or '' when the Host sent none; the addon does not parse it. */
-    metadata: string
-  }
+      type: 'frame'
+      /** The Host's request number; every reply for this frame carries it. */
+      requestId: number
+      /**
+       * Main-local NT handle on Windows, eight bytes, owned by the receiver until
+       * SharedTextureIngressBindings.release, which it calls exactly once.
+       */
+      handle: Buffer
+      /** 1 to 8192. */
+      width: number
+      /** 1 to 8192. */
+      height: number
+      pixelFormat: 'bgra' | 'rgba'
+      /** UTF-8 JSON text of at most 4096 bytes, or '' when the Host sent none; the addon does not parse it. */
+      metadata: string
+    }
   /** Terminal failure; no event follows. */
   | { type: 'error'; text: string }
 
@@ -166,10 +166,12 @@ export function loadSharedTextureIngressBindings(path: string): SharedTextureIng
             }
           }
         },
-        close: () => closed ??= addon.close(native),
+        close: () => (closed ??= addon.close(native)),
       }
     },
-    release(handle) { addon.release(handle) },
+    release(handle) {
+      addon.release(handle)
+    },
     adapterLuid: handle => addon.adapterLuid(handle),
     sameTexture: (first, second) => addon.sameTexture(first, second),
   }

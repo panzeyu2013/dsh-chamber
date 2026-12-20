@@ -55,8 +55,10 @@ export const GROUPS = {
       file: 'scripts/chamber-base-path-real-context.test.mjs',
       nodeArgs: [
         '--experimental-transform-types',
-        '--import', '../../scripts/dev/test-loaders/test-shell-register.mjs',
-        '--import', '../../scripts/dev/test-loaders/test-cordis-src-register.mjs',
+        '--import',
+        '../../scripts/dev/test-loaders/test-shell-register.mjs',
+        '--import',
+        '../../scripts/dev/test-loaders/test-cordis-src-register.mjs',
       ],
     },
   ],
@@ -127,8 +129,10 @@ export const GROUPS = {
       file: 'test/lifecycle/directory-picker-routing-real-context.test.ts',
       nodeArgs: [
         '--experimental-transform-types',
-        '--import', '../../scripts/dev/test-loaders/test-cordis-src-register.mjs',
-        '--import', '../../scripts/dev/test-loaders/test-slots-register.mjs',
+        '--import',
+        '../../scripts/dev/test-loaders/test-cordis-src-register.mjs',
+        '--import',
+        '../../scripts/dev/test-loaders/test-slots-register.mjs',
       ],
     },
     // 延迟簇每行的装载期限：悬挂 chunk 是逐行失败报告，不是整簇静默不挂。
@@ -149,14 +153,29 @@ export const GROUPS = {
     // The shell *.test.ts split is served from test/support/shell-harness.ts and needs the
     // dsh-client-web fixture loader (see scripts/dev/test-loaders/test-shell-loader.mjs); the --import
     // specifier resolves from the package root (spawn cwd).
-    { file: 'test/lifecycle/shell.test.ts', nodeArgs: ['--import', '../../scripts/dev/test-loaders/test-shell-register.mjs'] },
+    {
+      file: 'test/lifecycle/shell.test.ts',
+      nodeArgs: ['--import', '../../scripts/dev/test-loaders/test-shell-register.mjs'],
+    },
     // D2 壳启动绑定（roster 换代的唯一内存事实）：boot 入口写入、两个 dispose 原语删除、
     // 重挂换代后旧代 settle 仍被 boot 代际栅栏丢弃。
-    { file: 'test/lifecycle/shell-boot-binding.test.ts', nodeArgs: ['--import', '../../scripts/dev/test-loaders/test-shell-register.mjs'] },
+    {
+      file: 'test/lifecycle/shell-boot-binding.test.ts',
+      nodeArgs: ['--import', '../../scripts/dev/test-loaders/test-shell-register.mjs'],
+    },
     // Public client-plugin context contract v1 (design 09 §4): value shape + rejection cases.
-    { file: 'test/lifecycle/chamber-base-path-contract.test.ts', nodeArgs: ['--import', '../../scripts/dev/test-loaders/test-shell-register.mjs'] },
-    { file: 'test/lifecycle/shell-tail-wait-teardown.test.ts', nodeArgs: ['--import', '../../scripts/dev/test-loaders/test-shell-register.mjs'] },
-    { file: 'test/lifecycle/session-open-poll.test.ts', nodeArgs: ['--import', '../../scripts/dev/test-loaders/test-shell-register.mjs'] },
+    {
+      file: 'test/lifecycle/chamber-base-path-contract.test.ts',
+      nodeArgs: ['--import', '../../scripts/dev/test-loaders/test-shell-register.mjs'],
+    },
+    {
+      file: 'test/lifecycle/shell-tail-wait-teardown.test.ts',
+      nodeArgs: ['--import', '../../scripts/dev/test-loaders/test-shell-register.mjs'],
+    },
+    {
+      file: 'test/lifecycle/session-open-poll.test.ts',
+      nodeArgs: ['--import', '../../scripts/dev/test-loaders/test-shell-register.mjs'],
+    },
     'test/lifecycle/page-read-path-lockstep.test.ts',
     // 呈现事实的 vendor 源文本锁：shell 的 openSession 路由 + rc.2 retainedBy 计数。
     'test/lifecycle/vendor-presented-fact-contract.test.ts',
@@ -274,12 +293,18 @@ export const GROUPS = {
     // 该文件运行时导入 use-bridge-subscriptions.ts，其模块图经 shell.ts
     // 触达 @deepseek-ai/dsh-client-web：只需 web-only 夹具负载器，不能用替换 client-core
     // 的 shell shim（本测试已加载真实 barrel）。
-    { file: 'test/wiring/unread-prune-roster-gate.test.ts', nodeArgs: ['--import', '../../scripts/dev/test-loaders/test-dsh-web-register.mjs'] },
+    {
+      file: 'test/wiring/unread-prune-roster-gate.test.ts',
+      nodeArgs: ['--import', '../../scripts/dev/test-loaders/test-dsh-web-register.mjs'],
+    },
     // roster 提交（health+instances 快照对 → partial/complete 计划 → 一次提交）：partial 不得动
     // 已确认显示行/身份/durable pending，完整快照对同 id 换代恰好退役一次。行为测试走真实
     // complete-ledger + notification-outbox + ownership registry；模块图经 roster hook 触达
     // shell.ts（use-bridge-subscriptions），故与上一条同用 web-only 夹具负载器。
-    { file: 'test/wiring/source-roster-commit.test.ts', nodeArgs: ['--import', '../../scripts/dev/test-loaders/test-dsh-web-register.mjs'] },
+    {
+      file: 'test/wiring/source-roster-commit.test.ts',
+      nodeArgs: ['--import', '../../scripts/dev/test-loaders/test-dsh-web-register.mjs'],
+    },
   ],
   // warm: 来源诊断快照、显式释放和输入保护。
   warm: [
@@ -293,7 +318,10 @@ export const GROUPS = {
     'test/view-runtime/settings-dropdown.test.mjs',
     'test/view-runtime/frame-coalescer.test.ts',
     'test/view-runtime/transcript-history-schedule.test.ts',
-    { file: 'test/view-runtime/recovery-timing.test.mjs', nodeArgs: ['--import', '../../scripts/dev/test-loaders/test-dsh-web-register.mjs'] },
+    {
+      file: 'test/view-runtime/recovery-timing.test.mjs',
+      nodeArgs: ['--import', '../../scripts/dev/test-loaders/test-dsh-web-register.mjs'],
+    },
     // 揭示门（选择/绘制分离 + 有界持有窗）：规则本体（稳态/不可挂载/settled/失败/到期/回拨）。
     'test/view-runtime/reveal-gate.test.ts',
     // 无白帧判据（三形态 + 温壳进度面 + INFO/严格档语义）；采集腿见 scripts/perf/switch-frame-probe.mjs。
@@ -309,9 +337,7 @@ export const GROUPS = {
     'test/view-runtime/warm-conversation.test.ts',
   ],
   // svg-resource: 文档级 SVG 资源 id 归属（N-ctx 失绘不变量，design 05 §4.4）
-  'svg-resource': [
-    'test/svg-resource/svg-resource-scope.test.ts',
-  ],
+  'svg-resource': ['test/svg-resource/svg-resource-scope.test.ts'],
   // frame-chrome: frame 文案/主题兜底与视觉锁
   'frame-chrome': [
     // 错误文案助手的敌意值边界。
@@ -325,7 +351,11 @@ export const GROUPS = {
     'test/frame-chrome/host-path-scope.test.ts',
     {
       file: 'test/frame-chrome/shared-texture.test.ts',
-      nodeArgs: ['--experimental-transform-types', '--import', '../../scripts/dev/test-loaders/test-cordis-src-register.mjs'],
+      nodeArgs: [
+        '--experimental-transform-types',
+        '--import',
+        '../../scripts/dev/test-loaders/test-cordis-src-register.mjs',
+      ],
     },
   ],
 }

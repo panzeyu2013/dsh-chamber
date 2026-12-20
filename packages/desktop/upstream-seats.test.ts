@@ -28,10 +28,10 @@ test('S-52: both flavors expose the upstream dshDesktop carrier', () => {
     assert.match(text, /protocolVersion: 1,/, name + ' must carry upstream protocolVersion 1')
     assert.match(text, /status: (?:function \(\)|\(\) =>)/, name + ' must implement status()')
     assert.match(text, /open: (?:function \(\)|\(\) =>)/, name + ' must implement open()')
-    assert.match(text, /subscribe: (?:function|\()/, name + ' must implement subscribe()')
+    assert.match(text, /subscribe: (?:function|\(|listener =>)/, name + ' must implement subscribe()')
     // One mapping, both arms: downloaded → ready, everything else idle-ish.
-    assert.match(text, /case 'downloaded': return withVersion\('ready'\)/, name + ' maps downloaded → ready')
-    assert.match(text, /default: return \{ phase: 'idle' \}/, name + ' maps up-to-date/unknown → idle')
+    assert.match(text, /case 'downloaded':\s+return withVersion\('ready'\)/, name + ' maps downloaded → ready')
+    assert.match(text, /default:\s+return \{ phase: 'idle' \}/, name + ' maps up-to-date/unknown → idle')
   }
 })
 
@@ -118,12 +118,12 @@ test('Windows caption seat: preload marker + hidden-titlebar window branch', () 
   assert.match(preload, /root\.dataset\.windowsTitlebar = ''/)
   assert.match(preload, /root\.style\.setProperty\('--dsh-windows-titlebar-height', WINDOWS_TITLEBAR_HEIGHT \+ 'px'\)/)
   assert.match(preload, /const syncWindowsAppearance = \(\): void => \{/, 'upstream syncWindowsAppearance is inlined')
-  assert.match(preload, /markWindowsTitlebar\(\);/)
+  assert.match(preload, /markWindowsTitlebar\(\);?$/m)
   // Mirrored constants must stay equal (preload cannot import across the CJS boundary).
   const main = read(join(DESKTOP, 'electron', 'main.ts'))
   const shippedLayout = read(join(DESKTOP, 'electron', 'windows-layout.ts'))
   const layoutHeight = shippedLayout.match(/export const WINDOWS_TITLEBAR_HEIGHT = (\d+)/)?.[1]
-  const preloadHeight = preload.match(/const WINDOWS_TITLEBAR_HEIGHT = (\d+);/)?.[1]
+  const preloadHeight = preload.match(/const WINDOWS_TITLEBAR_HEIGHT = (\d+);?$/m)?.[1]
   assert.equal(layoutHeight, '40', 'windows-layout.ts mirrors upstream windows-layout.ts:4')
   assert.equal(preloadHeight, layoutHeight, 'preload mirrors the caption height (self-contained CJS copy)')
   assert.match(main, /import \{ WINDOWS_TITLEBAR_HEIGHT \} from '\.\/windows-layout\.ts'/,
@@ -131,7 +131,7 @@ test('Windows caption seat: preload marker + hidden-titlebar window branch', () 
   assert.match(main, /height: WINDOWS_TITLEBAR_HEIGHT,/, 'overlay dimensions use the imported constant')
   assert.match(main, /titleBarStyle: 'hidden' as const/, 'upstream main.ts:118-122 win32 branch')
   assert.match(main, /titleBarOverlay: \{/)
-  assert.match(preload, /markWindowsTitlebar\(\);/, 'bootstrap installs the mark')
+  assert.match(preload, /markWindowsTitlebar\(\);?$/m, 'bootstrap installs the mark')
 })
 
 test('Windows caption appearance/menu/locale seat: upstream preload-windows + preload-menu inlined', () => {
@@ -163,7 +163,7 @@ test('Windows caption appearance/menu/locale seat: upstream preload-windows + pr
   assert.match(preload, /observer\.observe\(document\.head, \{ childList: true, subtree: true, characterData: true \}\)/)
   assert.match(preload, /ipcRenderer\.send\(DESKTOP_WINDOWS_CHANNELS\.LOCALE_CHANGED, lang\)/)
   assert.match(preload, /ipcRenderer\.send\(DESKTOP_WINDOWS_CHANNELS\.APPEARANCE, lang, color, symbolColor\)/)
-  assert.match(preload, /window\.addEventListener\('pagehide'/)
+  assert.match(preload, /window\.addEventListener\(\s*'pagehide'/)
   assert.match(preload, /document\.head\.addEventListener\('load', send, true\)/)
 })
 
@@ -222,8 +222,9 @@ test('S-55: Electron preload no longer publishes the darwin vibrancy marker; Swi
 })
 
 test('S-52: the carrier is installed before info hydration', () => {
+  const installAt = preload.search(/^exposeDesktopCarrier\(\);?$/m)
   assert.ok(
-    preload.indexOf('exposeDesktopCarrier();') < preload.indexOf('requestAppInfo().then('),
+    installAt >= 0 && installAt < preload.indexOf('requestAppInfo().then('),
     'Electron: the carrier must precede the bridge payload request',
   )
   // lastIndexOf: the rehydrate helper declares an earlier fetchInfo call, the
@@ -279,7 +280,7 @@ test('S-56: both flavors expose the upstream host-path carrier', () => {
   assert.match(preload, /webUtils\.getPathForFile/)
   assert.match(preload, /function exposeHostPaths\(\): void \{/)
   assert.match(preload, /data-chamber-painted-source/)
-  const hostPathsCall = preload.indexOf('exposeHostPaths();')
+  const hostPathsCall = preload.search(/^exposeHostPaths\(\);?$/m)
   const bridgeRequest = preload.indexOf('requestAppInfo().then(')
   assert.notEqual(hostPathsCall, -1, 'Electron: the bootstrap must call exposeHostPaths()')
   assert.notEqual(bridgeRequest, -1, 'Electron: the bridge payload request must stay')

@@ -28,8 +28,8 @@ export function createModuleIdGuard({
     const pathPart = moduleIdPathPart(rawId)
     if (isWindows && pathPart.includes('\\')) {
       throw new Error(
-        'module id guard: Windows module id contains a backslash — a custom resolveId returned an unnormalized path: '
-          + rawId,
+        'module id guard: Windows module id contains a backslash — a custom resolveId returned an unnormalized path: ' +
+          rawId,
       )
     }
     const key = moduleIdComparisonKey(rawId)

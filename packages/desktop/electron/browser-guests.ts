@@ -181,8 +181,7 @@ export class ElectronBrowserGuests {
       // did-stop-loading has no frame argument: a subframe stop while the main frame
       // is still loading must not fail the provisional main-frame navigation.
       if (!this.documents.navigationPending) return
-      if (window.isDestroyed() || window.webContents.isDestroyed()
-        || window.webContents.isLoadingMainFrame()) return
+      if (window.isDestroyed() || window.webContents.isDestroyed() || window.webContents.isLoadingMainFrame()) return
       this.documents.noteNavigationFailed()
     }
     const onRenderProcessGone = (): void => {
@@ -309,8 +308,10 @@ export class ElectronBrowserGuests {
       if (!(await this.forwardListProof(request.sourceId, request.sourceFingerprint))) {
         return this.refuse(BROWSER_GUEST_FAILURES.sourceUnverified, request.sourceId)
       }
-      if (!ownsNotificationSource(proof.source.token)
-        || !matchesNotificationSource(request.sourceId, request.sourceFingerprint)) {
+      if (
+        !ownsNotificationSource(proof.source.token) ||
+        !matchesNotificationSource(request.sourceId, request.sourceFingerprint)
+      ) {
         return this.refuse(BROWSER_GUEST_FAILURES.sourceUnverified, request.sourceId)
       }
       facts = {
@@ -320,13 +321,16 @@ export class ElectronBrowserGuests {
     }
     // Revalidate the await boundary: document generation, boundary and window must
     // still be the ones observed before the proof (FW1 ①/⑦ parity).
-    if (this.disposed || !this.documents.acceptsAcquire
-      || this.documents.activeDocumentId !== startDocumentId) {
+    if (this.disposed || !this.documents.acceptsAcquire || this.documents.activeDocumentId !== startDocumentId) {
       return this.refuse(BROWSER_GUEST_FAILURES.ownerMismatch, request.sourceId)
     }
     const currentWindow = this.options.window()
-    if (currentWindow === null || currentWindow.isDestroyed()
-      || currentWindow !== window || this.boundWindow !== window) {
+    if (
+      currentWindow === null ||
+      currentWindow.isDestroyed() ||
+      currentWindow !== window ||
+      this.boundWindow !== window
+    ) {
       return this.refuse(BROWSER_GUEST_FAILURES.ownerMismatch, request.sourceId)
     }
     const lease = randomUUID()
@@ -425,7 +429,7 @@ export class ElectronBrowserGuests {
       return this.refuse(BROWSER_GUEST_FAILURES.ownerMismatch)
     }
     if (listed === null || !listed.ok) return this.refuse(BROWSER_GUEST_FAILURES.forwardUnresolved)
-    const record = listed.records.find((candidate) => candidate.id === target.recordId)
+    const record = listed.records.find(candidate => candidate.id === target.recordId)
     if (record === undefined || record.sourceId !== controller.entry.sourceId) {
       return this.refuse(BROWSER_GUEST_FAILURES.forwardUnresolved)
     }
@@ -455,13 +459,13 @@ export class ElectronBrowserGuests {
     this.sweepStaleSources()
     const documentId = this.documents.activeDocumentId
     if (documentId === null) return this.refuse(BROWSER_GUEST_FAILURES.ownerMismatch)
-    const reauthorized = this.book.authorized(
-      controller.entry.lease,
-      controller.entry.tabId,
-      documentId,
-    )
-    if (!reauthorized.ok || documentId !== controller.entry.documentId
-      || this.controllers.get(controller.entry.lease) !== controller || controller.disposed) {
+    const reauthorized = this.book.authorized(controller.entry.lease, controller.entry.tabId, documentId)
+    if (
+      !reauthorized.ok ||
+      documentId !== controller.entry.documentId ||
+      this.controllers.get(controller.entry.lease) !== controller ||
+      controller.disposed
+    ) {
       return this.refuse(BROWSER_GUEST_FAILURES.ownerMismatch)
     }
     this.loadTarget(controller, composed)
@@ -546,7 +550,10 @@ export class ElectronBrowserGuests {
 
   // ---- internals ---------------------------------------------------------
 
-  private refuse(code: BrowserGuestFailure, sourceId?: string): { readonly ok: false; readonly code: BrowserGuestFailure } {
+  private refuse(
+    code: BrowserGuestFailure,
+    sourceId?: string,
+  ): { readonly ok: false; readonly code: BrowserGuestFailure } {
     try {
       this.options.ctx.audit({
         ts: new Date().toISOString(),
@@ -587,9 +594,7 @@ export class ElectronBrowserGuests {
   private captureSourceToken(expectedSourceId: string | undefined, instanceId: string): NotificationSourceToken | null {
     if (expectedSourceId !== undefined) return captureNotificationSource(expectedSourceId)
     if (instanceId === 'local') return captureNotificationSource('local')
-    const matches = this.options.ctx.transportManager
-      .listInstances()
-      .filter(candidate => candidate.id === instanceId)
+    const matches = this.options.ctx.transportManager.listInstances().filter(candidate => candidate.id === instanceId)
     if (matches.length !== 1) return null
     const [instance] = matches
     if (instance.kind !== 'dsh' && instance.kind !== 'gateway') return null
@@ -623,8 +628,7 @@ export class ElectronBrowserGuests {
     if (!isBrowserSourceId(sourceId) || sourceId === 'local') return false
     if (!isValidBrowserSourceFingerprint(sourceId, fingerprint)) return false
     const proof = proveBrowserSource(this.sourceProofContext(sourceId), sourceId, fingerprint)
-    return proof.ok && ownsNotificationSource(proof.source.token)
-        && matchesNotificationSource(sourceId, fingerprint)
+    return proof.ok && ownsNotificationSource(proof.source.token) && matchesNotificationSource(sourceId, fingerprint)
   }
 
   private sweepStaleSources(): void {
@@ -640,7 +644,10 @@ export class ElectronBrowserGuests {
     for (const partition of this.partitions.values()) check(partition.sourceId, partition.fingerprint)
   }
 
-  private authorize(payload: { readonly tabId: string; readonly lease: string }):
+  private authorize(payload: {
+    readonly tabId: string
+    readonly lease: string
+  }):
     | { readonly ok: true; readonly controller: GuestController }
     | { readonly ok: false; readonly code: BrowserGuestFailure } {
     const documentId = this.documents.activeDocumentId
@@ -671,17 +678,25 @@ export class ElectronBrowserGuests {
   private configureSession(partition: Session, mayForward: () => boolean): void {
     if (this.configuredSessions.has(partition)) return
     this.configuredSessions.add(partition)
-    partition.setPermissionRequestHandler((_contents, _permission, callback) => { callback(false) })
+    partition.setPermissionRequestHandler((_contents, _permission, callback) => {
+      callback(false)
+    })
     partition.setPermissionCheckHandler(() => false)
     partition.setDevicePermissionHandler(() => false)
     // Empty Streams = no video/audio granted (upstream browser-guests.ts:145 spelling,
     // valid under both the Electron 43 and 44 Streams/Streams|null handler signatures).
-    partition.setDisplayMediaRequestHandler((_request, callback) => { callback({}) })
-    partition.on('will-download', (event) => { event.preventDefault() })
+    partition.setDisplayMediaRequestHandler((_request, callback) => {
+      callback({})
+    })
+    partition.on('will-download', event => {
+      event.preventDefault()
+    })
     partition.webRequest.onBeforeRequest((details, callback) => {
-      callback(browserRequestPolicy(details.url, this.options.controlPlaneOrigin() ?? '', {
-        blocksDirectLoopback: mayForward(),
-      }))
+      callback(
+        browserRequestPolicy(details.url, this.options.controlPlaneOrigin() ?? '', {
+          blocksDirectLoopback: mayForward(),
+        }),
+      )
     })
   }
 
@@ -726,7 +741,7 @@ export class ElectronBrowserGuests {
         this.options.push.forwardNeeded({ tabId, lease, url })
       }
     }
-    contents.setWindowOpenHandler((details) => {
+    contents.setWindowOpenHandler(details => {
       if (current()) {
         const outcome = browserNewWindowOutcome(
           details.url,
@@ -744,21 +759,29 @@ export class ElectronBrowserGuests {
       }
       return { action: 'deny' }
     })
-    contents.on('will-frame-navigate', (details) => {
+    contents.on('will-frame-navigate', details => {
       if (!current() || details.isSameDocument) return
-      gate(details.url, details.isMainFrame, () => { details.preventDefault() })
+      gate(details.url, details.isMainFrame, () => {
+        details.preventDefault()
+      })
     })
-    contents.on('will-redirect', (details) => {
+    contents.on('will-redirect', details => {
       if (!current()) return
-      gate(details.url, details.isMainFrame, () => { details.preventDefault() })
+      gate(details.url, details.isMainFrame, () => {
+        details.preventDefault()
+      })
     })
-    contents.on('will-attach-webview', (event) => { event.preventDefault() })
+    contents.on('will-attach-webview', event => {
+      event.preventDefault()
+    })
     contents.on('login', (event, _details, _authInfo, callback) => {
       event.preventDefault()
       callback()
     })
     const keyboard = new BrowserGuestKeyboard()
-    contents.on('blur', () => { keyboard.reset() })
+    contents.on('blur', () => {
+      keyboard.reset()
+    })
     contents.on('before-input-event', (event, input) => {
       // Upstream keyboard.ts editingInput bypass: a caption Edit-menu key injected into a
       // focused guest must reach the editor's own history/selection handling, not the site
@@ -773,7 +796,7 @@ export class ElectronBrowserGuests {
       event.preventDefault()
       this.options.push.input({ ...accepted, lease })
     })
-    contents.on('did-start-navigation', (details) => {
+    contents.on('did-start-navigation', details => {
       if (!current() || !details.isMainFrame || details.isSameDocument) return
       keyboard.reset()
       this.publishState(controller, { loading: true, includeURL: false })

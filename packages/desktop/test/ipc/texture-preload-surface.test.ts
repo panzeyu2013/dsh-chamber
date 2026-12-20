@@ -23,7 +23,7 @@ const shim = readSource(join(ROOT, 'macos', 'Sources', 'DSHChamber', 'Resources'
 const upstreamIpc = readSource(join(ROOT, 'vendor', 'harness-checkout', 'apps', 'desktop', 'src', 'ipc.ts'))
 
 function preloadLiteralTable(name: string): Record<string, string> {
-  const block = preload.match(new RegExp('const ' + name + ' = \\{([\\s\\S]*?)\\n\\} as const;'))
+  const block = preload.match(new RegExp('const ' + name + ' = \\{([\\s\\S]*?)\\n\\} as const'))
   assert.ok(block !== null, 'preload.cts must declare ' + name)
   const table: Record<string, string> = {}
   for (const line of block[1].split('\n')) {
@@ -106,7 +106,7 @@ interface ClientExport {
 type ClientFactory = (ipc: FakeIpc) => ClientExport
 
 function loadPreloadClient(sharedTexture: unknown): ClientFactory {
-  const table = preload.match(/const DESKTOP_SHARED_TEXTURE_CHANNELS = \{[\s\S]*?\n\} as const;/)
+  const table = preload.match(/const DESKTOP_SHARED_TEXTURE_CHANNELS = \{[\s\S]*?\n\} as const;?$/m)
   assert.ok(table !== null, 'preload.cts must declare DESKTOP_SHARED_TEXTURE_CHANNELS')
   const start = preload.indexOf('function isSharedTextureRecord')
   const end = preload.indexOf('function exposeDesktopCarrier(', start)
@@ -135,7 +135,7 @@ test('shared-texture channels lock preload literals to the main source and upstr
     assert.ok(upstreamIpc.includes(`${key}: '${value}'`), `upstream DESKTOP_IPC.${key} must stay ${value}`)
   }
   // The sandboxed preload keeps the client self-contained: no runtime relative import.
-  assert.match(preload, /import type \{ SharedTextureClientExport, SharedTextureLease \} from '\.\/shared-texture\/types\.ts';/)
+  assert.match(preload, /import type \{ SharedTextureClientExport, SharedTextureLease \} from '\.\/shared-texture\/types\.ts';?$/m)
   assert.equal(/^import\s+(?!type\b)[^\n]*shared-texture/m.test(preload), false)
   assert.equal(/require\(['"]\.\/shared-texture/m.test(preload), false)
   // Inlined client export + dshDesktop.textures carrier member.
@@ -146,11 +146,11 @@ test('shared-texture channels lock preload literals to the main source and upstr
   // Main reports channels use the main-side constants and trusted sender gate.
   assert.match(wiring, /ipcMain\.on\(SHARED_TEXTURE_CHANNELS\.sharedTextureImported/)
   assert.match(wiring, /ipcMain\.on\(SHARED_TEXTURE_CHANNELS\.sharedTextureReleased/)
-  assert.match(main, /sharedTextureRuntime\?\.registerRendererIpc\(isTrustedSender\);/)
+  assert.match(main, /sharedTextureRuntime\?\.registerRendererIpc\(isTrustedSender\);?$/m)
 })
 
 test('Windows Electron does not expose dshChamber.sharedTexture; Swift shim has no dshDesktop.textures', () => {
-  const chamberBlocks = [...preload.matchAll(/contextBridge\.exposeInMainWorld\('dshChamber', \{([\s\S]*?)\n    \}\);/g)]
+  const chamberBlocks = [...preload.matchAll(/contextBridge\.exposeInMainWorld\('dshChamber', \{([\s\S]*?)\n    \}\);?$/gm)]
   assert.equal(chamberBlocks.length, 2, 'both dshChamber expose branches stay present')
   for (const block of chamberBlocks) {
     assert.equal(/\bsharedTexture\b/.test(block[1]), false, 'dshChamber must not expose the Swift-only sharedTexture bridge')

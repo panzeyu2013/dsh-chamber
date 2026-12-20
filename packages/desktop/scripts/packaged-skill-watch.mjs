@@ -47,7 +47,12 @@ export function tunePackagedSkillWatchers(workspace) {
     const manifest = path.join(packageDir, 'package.json')
     if (!existsSync(manifest)) continue
     const declaration = JSON.parse(readFileSync(manifest, 'utf8')).dsh?.bundle?.patch
-    const declared = new Set([declaration].flat().filter(file => typeof file === 'string').map(file => path.normalize(file)))
+    const declared = new Set(
+      [declaration]
+        .flat()
+        .filter(file => typeof file === 'string')
+        .map(file => path.normalize(file)),
+    )
     for (const relativeFile of defaults) {
       if (!declared.has(relativeFile)) continue
       const file = realpathSync(path.join(packageDir, relativeFile))

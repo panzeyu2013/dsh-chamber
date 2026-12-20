@@ -5,19 +5,19 @@
 // 沙箱 preload 编译为 dist/preload.cjs（tsconfig.preload.build.json / build-preload.mjs 同步）。
 // 桥面 manifest/镜像锁步仍以本文件为 Electron 面单源（见 test/ipc/*）。
 // ============================================================================
-import type { IpcRendererEvent } from 'electron';
+import type { IpcRendererEvent } from 'electron'
 import type {
   TransportInstanceInput as SshInstanceInput,
   TransportInstanceSpec as RegistrySshInstanceSpec,
   TransportLogEntry as SshLogEntry,
   TransportStatusProjection as SshStatusProjection,
-} from '../transport-provider.ts';
-import type { SshConfigDiscovery } from '../ssh-config.ts';
-import type { UpdateState } from '../updater.ts';
+} from '../transport-provider.ts'
+import type { SshConfigDiscovery } from '../ssh-config.ts'
+import type { UpdateState } from '../updater.ts'
 import type { RuntimeState } from '../dsh-runtime-controller.ts'
-import type { PluginRow as PluginRowProjection } from '@dsh-chamber/dsh-chamber-client-core/plugin-row';
-import type { SharedTextureClientExport, SharedTextureLease } from './shared-texture/types.ts';
-const { contextBridge, ipcRenderer, sharedTexture, webUtils } = require('electron');
+import type { PluginRow as PluginRowProjection } from '@dsh-chamber/dsh-chamber-client-core/plugin-row'
+import type { SharedTextureClientExport, SharedTextureLease } from './shared-texture/types.ts'
+const { contextBridge, ipcRenderer, sharedTexture, webUtils } = require('electron')
 
 /**
  * Desktop-carrier IPC channels (upstream apps/desktop/src/ipc.ts DESKTOP_IPC
@@ -33,7 +33,7 @@ const DESKTOP_SHORTCUTS_CHANNELS = {
   CLOSE_WINDOW: 'dsh-desktop:shortcuts-close-window',
   INPUT: 'dsh-desktop:shortcuts-input',
   CHANGED: 'dsh-desktop:shortcuts-changed',
-} as const;
+} as const
 
 /**
  * Desktop-carrier shared-texture IPC channels (upstream apps/desktop/src/ipc.ts
@@ -46,7 +46,7 @@ const DESKTOP_SHARED_TEXTURE_CHANNELS = {
   sharedTexture: 'dsh-desktop:shared-texture',
   sharedTextureImported: 'dsh-desktop:shared-texture-imported',
   sharedTextureReleased: 'dsh-desktop:shared-texture-released',
-} as const;
+} as const
 
 /**
  * Windows caption/menu internal desktop channels (upstream preload-windows.ts /
@@ -60,7 +60,7 @@ const DESKTOP_WINDOWS_CHANNELS = {
   APPEARANCE: 'dsh-desktop:windows-appearance',
   MENU: 'dsh-desktop:windows-menu',
   LOCALE_CHANGED: 'dsh-desktop:locale-changed',
-} as const;
+} as const
 
 /**
  * Desktop file actions / drag channels (upstream preload-app.ts:20-36 + ipc.ts
@@ -77,7 +77,7 @@ const DESKTOP_FILE_CHANNELS = {
   fileDragCancel: 'dsh-desktop:file-drag-cancel',
   fileDragStart: 'dsh-desktop:file-drag-start',
   fileDragRelease: 'dsh-desktop:file-drag-release',
-} as const;
+} as const
 
 // Keep the sandboxed preload self-contained. Shell locale tests compare the two palettes.
 const WINDOWS_MENU_LABELS = {
@@ -89,18 +89,18 @@ const WINDOWS_MENU_LABELS = {
   de: { application: 'Anwendung', edit: 'Bearbeiten', menuBar: 'Anwendungsmenü' },
   ru: { application: 'Приложение', edit: 'Правка', menuBar: 'Меню приложения' },
   pt: { application: 'Aplicação', edit: 'Editar', menuBar: 'Menu da aplicação' },
-} as const;
+} as const
 
 function resolveWindowsMenuLocale(lang: string): keyof typeof WINDOWS_MENU_LABELS {
-  const [primary] = lang.trim().toLowerCase().split(/[-_]/u);
-  if (primary === 'zh') return 'zh-CN';
-  return primary && Object.hasOwn(WINDOWS_MENU_LABELS, primary) ? primary as keyof typeof WINDOWS_MENU_LABELS : 'en';
+  const [primary] = lang.trim().toLowerCase().split(/[-_]/u)
+  if (primary === 'zh') return 'zh-CN'
+  return primary && Object.hasOwn(WINDOWS_MENU_LABELS, primary) ? (primary as keyof typeof WINDOWS_MENU_LABELS) : 'en'
 }
 
 // Keep preload runtime self-contained: importing a value from a TypeScript ESM
 // module crosses the emitted CommonJS preload boundary. This strict mirror is
 // intentionally local; main remains authoritative for the delta contents.
-const INSTANCE_ID_PATTERN = /^(?!local$)[a-zA-Z0-9_-]{1,64}$/;
+const INSTANCE_ID_PATTERN = /^(?!local$)[a-zA-Z0-9_-]{1,64}$/
 
 /**
  * Windows caption seat (upstream preload-windows.ts + windows-layout.ts): the
@@ -109,10 +109,10 @@ const INSTANCE_ID_PATTERN = /^(?!local$)[a-zA-Z0-9_-]{1,64}$/;
  * and draws its own overlay. Mirrored value, not imported: the preload runtime
  * stays self-contained; upstream-seats.test.ts pins both copies equal.
  */
-const WINDOWS_TITLEBAR_HEIGHT = 40;
+const WINDOWS_TITLEBAR_HEIGHT = 40
 function markWindowsTitlebar(): void {
-  if (process.platform !== 'win32') return;
-  syncWindowsAppearance();
+  if (process.platform !== 'win32') return
+  syncWindowsAppearance()
 }
 
 /**
@@ -129,35 +129,35 @@ function markWindowsTitlebar(): void {
  *   dsh-desktop:locale-changed for main's shell-language cache (tray/popup labels).
  */
 const syncWindowsAppearance = (): void => {
-  if (process.platform !== 'win32') return;
-  if (typeof document === 'undefined' || document === null) return;
+  if (process.platform !== 'win32') return
+  if (typeof document === 'undefined' || document === null) return
   const mark = (): void => {
-    const root = document.documentElement;
-    if (root === null || root === undefined) return;
-    root.dataset.windowsTitlebar = '';
+    const root = document.documentElement
+    if (root === null || root === undefined) return
+    root.dataset.windowsTitlebar = ''
     if (root.style !== undefined && typeof root.style.setProperty === 'function') {
-      root.style.setProperty('--dsh-windows-titlebar-height', WINDOWS_TITLEBAR_HEIGHT + 'px');
+      root.style.setProperty('--dsh-windows-titlebar-height', WINDOWS_TITLEBAR_HEIGHT + 'px')
     }
-  };
-  const rootNow = document.documentElement as HTMLElement | null;
+  }
+  const rootNow = document.documentElement as HTMLElement | null
   if (rootNow === null || rootNow === undefined) {
-    if (typeof window !== 'undefined') window.addEventListener('DOMContentLoaded', mark, { once: true });
+    if (typeof window !== 'undefined') window.addEventListener('DOMContentLoaded', mark, { once: true })
   } else {
-    mark();
+    mark()
   }
   const install = (): void => {
-    if (typeof document.body === 'undefined' || document.body === null) return;
-    if (typeof document.createElement !== 'function') return;
-    if (typeof document.head === 'undefined' || document.head === null) return;
-    mark();
-    const root = document.documentElement;
-    if (root === null || root === undefined) return;
+    if (typeof document.body === 'undefined' || document.body === null) return
+    if (typeof document.createElement !== 'function') return
+    if (typeof document.head === 'undefined' || document.head === null) return
+    mark()
+    const root = document.documentElement
+    if (root === null || root === undefined) return
 
     const installWindowsMenu = (): { update(): void; dispose(): void } => {
-      const host = document.createElement('div');
-      host.dataset.windowsMenu = '';
-      const shadow = host.attachShadow({ mode: 'open' });
-      const style = document.createElement('style');
+      const host = document.createElement('div')
+      host.dataset.windowsMenu = ''
+      const shadow = host.attachShadow({ mode: 'open' })
+      const style = document.createElement('style')
       style.textContent = [
         ':host { position: fixed; top: 0; left: var(--dsh-windows-menu-start, 48px); z-index: 1100;',
         '  height: var(--dsh-windows-titlebar-height); display: flex; align-items: center;',
@@ -171,162 +171,181 @@ const syncWindowsAppearance = (): void => {
         '  color: var(--dsw-alias-label-primary); }',
         'button:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary); outline-offset: -2px; }',
         ":host-context(html[data-input-modality='pointer']) button:focus-visible { outline-color: transparent; }",
-      ].join('\n');
-      const bar = document.createElement('div');
-      bar.setAttribute('role', 'menubar');
-      let restoreEditor = (): void => {};
+      ].join('\n')
+      const bar = document.createElement('div')
+      bar.setAttribute('role', 'menubar')
+      let restoreEditor = (): void => {}
       const rememberEditor = (event: FocusEvent): void => {
-        const target = event.composedPath()[0];
-        if (!(target instanceof HTMLElement) || target === host || shadow.contains(target)) return;
-        if (!(target instanceof HTMLInputElement) && !(target instanceof HTMLTextAreaElement)
-          && !target.matches('[contenteditable="true"]')) return;
-        const selection = document.getSelection();
-        const ranges = selection === null ? [] : Array.from({ length: selection.rangeCount }, (_, i) => selection.getRangeAt(i).cloneRange());
-        const input = target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement ? target : undefined;
-        const start = input?.selectionStart;
-        const end = input?.selectionEnd;
-        const direction = input?.selectionDirection;
+        const target = event.composedPath()[0]
+        if (!(target instanceof HTMLElement) || target === host || shadow.contains(target)) return
+        if (
+          !(target instanceof HTMLInputElement) &&
+          !(target instanceof HTMLTextAreaElement) &&
+          !target.matches('[contenteditable="true"]')
+        )
+          return
+        const selection = document.getSelection()
+        const ranges =
+          selection === null
+            ? []
+            : Array.from({ length: selection.rangeCount }, (_, i) => selection.getRangeAt(i).cloneRange())
+        const input = target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement ? target : undefined
+        const start = input?.selectionStart
+        const end = input?.selectionEnd
+        const direction = input?.selectionDirection
         restoreEditor = () => {
-          if (!target.isConnected) return;
-          target.focus({ preventScroll: true });
-          if (input !== undefined && start != null && end != null) input.setSelectionRange(start, end, direction ?? undefined);
+          if (!target.isConnected) return
+          target.focus({ preventScroll: true })
+          if (input !== undefined && start != null && end != null)
+            input.setSelectionRange(start, end, direction ?? undefined)
           else if (selection !== null && ranges.length > 0) {
-            selection.removeAllRanges();
-            for (const range of ranges) selection.addRange(range);
+            selection.removeAllRanges()
+            for (const range of ranges) selection.addRange(range)
           }
-        };
-      };
-      document.addEventListener('focusout', rememberEditor, true);
+        }
+      }
+      document.addEventListener('focusout', rememberEditor, true)
       const createButton = (name: 'application' | 'edit', index: 0 | 1): HTMLButtonElement => {
-        const button = document.createElement('button');
-        button.type = 'button';
-        button.setAttribute('role', 'menuitem');
-        button.setAttribute('aria-haspopup', 'menu');
-        button.setAttribute('aria-expanded', 'false');
-        button.tabIndex = index === 0 ? 0 : -1;
-        button.addEventListener('pointerdown', (event) => { event.preventDefault(); });
-        button.addEventListener('mousedown', (event) => { event.preventDefault(); });
+        const button = document.createElement('button')
+        button.type = 'button'
+        button.setAttribute('role', 'menuitem')
+        button.setAttribute('aria-haspopup', 'menu')
+        button.setAttribute('aria-expanded', 'false')
+        button.tabIndex = index === 0 ? 0 : -1
+        button.addEventListener('pointerdown', event => {
+          event.preventDefault()
+        })
+        button.addEventListener('mousedown', event => {
+          event.preventDefault()
+        })
         const open = async (): Promise<void> => {
-          if (button.getAttribute('aria-expanded') === 'true') return;
-          const rect = button.getBoundingClientRect();
-          button.setAttribute('aria-expanded', 'true');
-          if (document.activeElement === host) restoreEditor();
+          if (button.getAttribute('aria-expanded') === 'true') return
+          const rect = button.getBoundingClientRect()
+          button.setAttribute('aria-expanded', 'true')
+          if (document.activeElement === host) restoreEditor()
           try {
-            await ipcRenderer.invoke(DESKTOP_WINDOWS_CHANNELS.MENU, name, rect.left, rect.bottom);
+            await ipcRenderer.invoke(DESKTOP_WINDOWS_CHANNELS.MENU, name, rect.left, rect.bottom)
           } catch (error) {
-            console.error('Desktop caption menu failed', error);
+            console.error('Desktop caption menu failed', error)
           } finally {
-            button.setAttribute('aria-expanded', 'false');
+            button.setAttribute('aria-expanded', 'false')
           }
-        };
-        button.addEventListener('click', () => { void open(); });
-        button.addEventListener('keydown', (event) => {
+        }
+        button.addEventListener('click', () => {
+          void open()
+        })
+        button.addEventListener('keydown', event => {
           if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
-            event.preventDefault();
-            const next = buttons[index === 0 ? 1 : 0];
-            button.tabIndex = -1;
-            next.tabIndex = 0;
-            next.focus();
+            event.preventDefault()
+            const next = buttons[index === 0 ? 1 : 0]
+            button.tabIndex = -1
+            next.tabIndex = 0
+            next.focus()
           } else if (event.key === 'ArrowDown') {
-            event.preventDefault();
-            void open();
+            event.preventDefault()
+            void open()
           }
-        });
-        bar.append(button);
-        return button;
-      };
-      const buttons = [createButton('application', 0), createButton('edit', 1)] as const;
-      shadow.append(style, bar);
+        })
+        bar.append(button)
+        return button
+      }
+      const buttons = [createButton('application', 0), createButton('edit', 1)] as const
+      shadow.append(style, bar)
       const mount = (): void => {
         // AppFrame owns this seat; boot readiness alone precedes the rendered application.
-        if (document.querySelector('[data-shell-overlay]') === null) return;
-        document.body.append(host);
-        observer.disconnect();
-      };
-      const observer = new MutationObserver(mount);
-      observer.observe(document.body, { childList: true, subtree: true });
-      mount();
+        if (document.querySelector('[data-shell-overlay]') === null) return
+        document.body.append(host)
+        observer.disconnect()
+      }
+      const observer = new MutationObserver(mount)
+      observer.observe(document.body, { childList: true, subtree: true })
+      mount()
       const update = (): void => {
-        const labels = WINDOWS_MENU_LABELS[resolveWindowsMenuLocale(document.documentElement.lang)];
-        bar.setAttribute('aria-label', labels.menuBar);
-        buttons[0].textContent = labels.application;
-        buttons[1].textContent = labels.edit;
-      };
-      update();
+        const labels = WINDOWS_MENU_LABELS[resolveWindowsMenuLocale(document.documentElement.lang)]
+        bar.setAttribute('aria-label', labels.menuBar)
+        buttons[0].textContent = labels.application
+        buttons[1].textContent = labels.edit
+      }
+      update()
       return {
         update,
         dispose: () => {
-          observer.disconnect();
-          document.removeEventListener('focusout', rememberEditor, true);
-          host.remove();
+          observer.disconnect()
+          document.removeEventListener('focusout', rememberEditor, true)
+          host.remove()
         },
-      };
-    };
-
-    const menu = installWindowsMenu();
-    const probe = document.createElement('span');
-    probe.style.cssText = 'position:fixed;visibility:hidden;pointer-events:none;background-color:var(--dsw-specific-sidebar-fill);color:var(--dsw-alias-label-primary)';
-    document.body.append(probe);
-    const canvas = document.createElement('canvas');
-    canvas.width = canvas.height = 1;
-    const context = canvas.getContext('2d', { willReadFrequently: true });
-    if (context === null) throw new Error('Desktop caption requires a 2D canvas context');
-    const nativeColor = (color: string): string => {
-      context.clearRect(0, 0, 1, 1);
-      context.fillStyle = color;
-      context.fillRect(0, 0, 1, 1);
-      const [red, green, blue, alpha] = context.getImageData(0, 0, 1, 1).data;
-      return 'rgba(' + red + ', ' + green + ', ' + blue + ', ' + Number(alpha) / 255 + ')';
-    };
-    let previous = '';
-    let previousLanguage = '';
-    const send = (): void => {
-      const style = getComputedStyle(probe);
-      const color = nativeColor(style.backgroundColor);
-      const symbolColor = nativeColor(style.color);
-      const lang = root.lang;
-      const values: [string, string, string] = [lang, color, symbolColor];
-      const current = JSON.stringify(values);
-      if (current === previous) return;
-      previous = current;
-      menu.update();
-      if (lang !== '' && lang !== previousLanguage) {
-        previousLanguage = lang;
-        ipcRenderer.send(DESKTOP_WINDOWS_CHANNELS.LOCALE_CHANGED, lang);
       }
-      ipcRenderer.send(DESKTOP_WINDOWS_CHANNELS.APPEARANCE, lang, color, symbolColor);
-    };
-    const observer = new MutationObserver(send);
-    observer.observe(root, { attributes: true, attributeFilter: ['lang'] });
-    observer.observe(document.body, { attributes: true, attributeFilter: ['data-ds-dark-theme', 'style'] });
-    observer.observe(document.head, { childList: true, subtree: true, characterData: true });
-    document.head.addEventListener('load', send, true);
-    if (typeof window !== 'undefined') {
-      window.addEventListener('pagehide', () => {
-        observer.disconnect();
-        menu.dispose();
-        probe.remove();
-        document.head.removeEventListener('load', send, true);
-      }, { once: true });
     }
-    send();
-  };
-  if (document.readyState === 'loading') {
-    if (typeof window !== 'undefined') window.addEventListener('DOMContentLoaded', install, { once: true });
-  } else {
-    install();
+
+    const menu = installWindowsMenu()
+    const probe = document.createElement('span')
+    probe.style.cssText =
+      'position:fixed;visibility:hidden;pointer-events:none;background-color:var(--dsw-specific-sidebar-fill);color:var(--dsw-alias-label-primary)'
+    document.body.append(probe)
+    const canvas = document.createElement('canvas')
+    canvas.width = canvas.height = 1
+    const context = canvas.getContext('2d', { willReadFrequently: true })
+    if (context === null) throw new Error('Desktop caption requires a 2D canvas context')
+    const nativeColor = (color: string): string => {
+      context.clearRect(0, 0, 1, 1)
+      context.fillStyle = color
+      context.fillRect(0, 0, 1, 1)
+      const [red, green, blue, alpha] = context.getImageData(0, 0, 1, 1).data
+      return 'rgba(' + red + ', ' + green + ', ' + blue + ', ' + Number(alpha) / 255 + ')'
+    }
+    let previous = ''
+    let previousLanguage = ''
+    const send = (): void => {
+      const style = getComputedStyle(probe)
+      const color = nativeColor(style.backgroundColor)
+      const symbolColor = nativeColor(style.color)
+      const lang = root.lang
+      const values: [string, string, string] = [lang, color, symbolColor]
+      const current = JSON.stringify(values)
+      if (current === previous) return
+      previous = current
+      menu.update()
+      if (lang !== '' && lang !== previousLanguage) {
+        previousLanguage = lang
+        ipcRenderer.send(DESKTOP_WINDOWS_CHANNELS.LOCALE_CHANGED, lang)
+      }
+      ipcRenderer.send(DESKTOP_WINDOWS_CHANNELS.APPEARANCE, lang, color, symbolColor)
+    }
+    const observer = new MutationObserver(send)
+    observer.observe(root, { attributes: true, attributeFilter: ['lang'] })
+    observer.observe(document.body, { attributes: true, attributeFilter: ['data-ds-dark-theme', 'style'] })
+    observer.observe(document.head, { childList: true, subtree: true, characterData: true })
+    document.head.addEventListener('load', send, true)
+    if (typeof window !== 'undefined') {
+      window.addEventListener(
+        'pagehide',
+        () => {
+          observer.disconnect()
+          menu.dispose()
+          probe.remove()
+          document.head.removeEventListener('load', send, true)
+        },
+        { once: true },
+      )
+    }
+    send()
   }
-};
-const REMOTE_SOURCE_FINGERPRINT_PATTERN = /^[a-f0-9]{64}$/;
+  if (document.readyState === 'loading') {
+    if (typeof window !== 'undefined') window.addEventListener('DOMContentLoaded', install, { once: true })
+  } else {
+    install()
+  }
+}
+const REMOTE_SOURCE_FINGERPRINT_PATTERN = /^[a-f0-9]{64}$/
 
 function validSourceFingerprint(sourceId: string, value: unknown): value is string {
   return sourceId === 'local'
     ? value === 'local'
-    : REMOTE_SOURCE_FINGERPRINT_PATTERN.test(typeof value === 'string' ? value : '');
+    : REMOTE_SOURCE_FINGERPRINT_PATTERN.test(typeof value === 'string' ? value : '')
 }
 
 function validDeliveryCoordinate(value: unknown): value is number {
-  return Number.isSafeInteger(value) && (value as number) >= 1;
+  return Number.isSafeInteger(value) && (value as number) >= 1
 }
 
 /** Main-process registry projection. sourceFingerprint is an opaque,
@@ -407,14 +426,20 @@ export interface DesktopSshSurface {
    *  roster gate, and an incomplete (row-dropping) load's partial roster must
    *  not retire its durable unread keys. */
   instances_health(): Promise<SshInstancesHealth>
-  rosterSnapshot(): Promise<SshInstancesHealth & {
-    sshPasswordSupported?: boolean
-    snapshot?: { version: 1; instances: SshInstanceSpec[]; status: Record<string, SshStatusProjection | null> }
-  }>
+  rosterSnapshot(): Promise<
+    SshInstancesHealth & {
+      sshPasswordSupported?: boolean
+      snapshot?: { version: 1; instances: SshInstanceSpec[]; status: Record<string, SshStatusProjection | null> }
+    }
+  >
   /** Exact id-addressed main-owned delete; an absent id is an idempotent no-op. */
   delete_connection(id: string): Promise<SshInstanceSpec[]>
   /** Main-owned registry + write-only credential transaction. */
-  save_connection(previousId: string | null, input: SshInstanceInput, credentials: ConnectionCredentialMutations): Promise<SaveConnectionResult>
+  save_connection(
+    previousId: string | null,
+    input: SshInstanceInput,
+    credentials: ConnectionCredentialMutations,
+  ): Promise<SaveConnectionResult>
   /**
    * Explicitly clear the SSH password. Non-empty writes are authoritative
    * only through save_connection's main-owned transaction.
@@ -440,7 +465,11 @@ export interface DesktopSshSurface {
   connect(id: string): Promise<SshStatusProjection | null>
   disconnect(id: string): Promise<SshStatusProjection | null>
   status(id: string): Promise<SshStatusProjection | null>
-  recoveryHint(id: string | null, reason: 'selection' | 'online' | 'foreground', expectedOwner?: string): Promise<SshStatusProjection | null | void>
+  recoveryHint(
+    id: string | null,
+    reason: 'selection' | 'online' | 'foreground',
+    expectedOwner?: string,
+  ): Promise<SshStatusProjection | null | void>
   /** On-demand ready-state re-verification (user activation of a source/
    *  session): main runs one identity probe for a READY transport and
    *  returns the fresh status projection. */
@@ -510,9 +539,7 @@ export interface ChamberHostPackageState {
 /** Chamber-injected component state (design 09): ok:false = unreadable (loud,
  *  never a silent "not injected"). The preload mirror of plugin-sync.ts /
  *  renderer global.d.ts — the L3 lockstep test guards shape drift. */
-export type ChamberInjectionState =
-  | { ok: true; packages: ChamberHostPackageState[] }
-  | { ok: false; error: string }
+export type ChamberInjectionState = { ok: true; packages: ChamberHostPackageState[] } | { ok: false; error: string }
 /**
  * One read-face plugin row (design 21 §6.11.5): one row per profile dependency,
  * carrying the backend-computed role and `protected` flag (the renderer never
@@ -539,9 +566,7 @@ export interface SshRemotePluginManifest {
    *  mirrors the same shape. */
   chamber: ChamberInjectionState
 }
-export type SshRemotePluginListResult =
-  | { ok: true; manifest: SshRemotePluginManifest }
-  | { ok: false; error: string }
+export type SshRemotePluginListResult = { ok: true; manifest: SshRemotePluginManifest } | { ok: false; error: string }
 
 /** Local plugin manifest projection (design 13 §4.1). */
 export interface SshLocalPluginManifest {
@@ -552,14 +577,10 @@ export interface SshLocalPluginManifest {
   unsyncable: { name: string; reason: string }[]
   chamber: ChamberInjectionState
 }
-export type SshLocalPluginListResult =
-  | { ok: true; manifest: SshLocalPluginManifest }
-  | { ok: false; error: string }
+export type SshLocalPluginListResult = { ok: true; manifest: SshLocalPluginManifest } | { ok: false; error: string }
 
 /** Host-graph seed outcome (design 13 §3). */
-export type SshSeedHostGraphResult =
-  | { ok: true; wrote: boolean; patched: boolean }
-  | { ok: false; error: string }
+export type SshSeedHostGraphResult = { ok: true; wrote: boolean; patched: boolean } | { ok: false; error: string }
 
 /** Manual chamber-plugin sync outcome (design 21 §6.5): the seed-cache sync
  *  the gateway ready registration performs automatically, re-run on demand.
@@ -733,7 +754,9 @@ export interface SystemResumeSurface {
 
 /** Renderer-stall evidence push (frame-probe strikes / input-block RTT). */
 export interface RendererStallSurface {
-  onEvidence(callback: (observation: { scheduleStrikes: number; inputBlockStrikes: number; at: number }) => void): () => void
+  onEvidence(
+    callback: (observation: { scheduleStrikes: number; inputBlockStrikes: number; at: number }) => void,
+  ): () => void
 }
 
 /**
@@ -753,7 +776,12 @@ export interface OpenInAppInfo {
 }
 export interface OpenInSurface {
   apps(): Promise<OpenInAppInfo[]>
-  open(appId: string, instanceId: string, path: string, sourceFingerprint: string): Promise<{ ok: true } | { ok: false; error: string }>
+  open(
+    appId: string,
+    instanceId: string,
+    path: string,
+    sourceFingerprint: string,
+  ): Promise<{ ok: true } | { ok: false; error: string }>
 }
 
 /**
@@ -887,16 +915,14 @@ export interface ForwardOpenArgs {
 
 export type ForwardRequestResult =
   | {
-    readonly ok: true
-    readonly record: ForwardRecord
-    /** v2: main-composed iframe URL (present only for an attached+bound record). */
-    readonly frameUrl?: string
-  }
+      readonly ok: true
+      readonly record: ForwardRecord
+      /** v2: main-composed iframe URL (present only for an attached+bound record). */
+      readonly frameUrl?: string
+    }
   | { readonly ok: false; readonly error: ForwardError }
 
-export type ForwardReleaseResult =
-  | { readonly ok: true }
-  | { readonly ok: false; readonly error: ForwardError }
+export type ForwardReleaseResult = { readonly ok: true } | { readonly ok: false; readonly error: ForwardError }
 
 /** v2 local-frame failure entry (additive list field; no forward record exists). */
 export interface ForwardFrameErrorEntry {
@@ -907,19 +933,17 @@ export interface ForwardFrameErrorEntry {
 
 export type ForwardListResult =
   | {
-    readonly ok: true
-    readonly records: readonly ForwardRecord[]
-    readonly limits: ForwardLimitsSnapshot
-    /** v2 embedding capability (default enabled; emergency rollback may disable). */
-    readonly embedding?: ForwardEmbeddingSnapshot
-    /** v2 local-frame failures main observed (local list only). */
-    readonly frameErrors?: readonly ForwardFrameErrorEntry[]
-  }
+      readonly ok: true
+      readonly records: readonly ForwardRecord[]
+      readonly limits: ForwardLimitsSnapshot
+      /** v2 embedding capability (default enabled; emergency rollback may disable). */
+      readonly embedding?: ForwardEmbeddingSnapshot
+      /** v2 local-frame failures main observed (local list only). */
+      readonly frameErrors?: readonly ForwardFrameErrorEntry[]
+    }
   | { readonly ok: false; readonly error: ForwardError }
 
-export type ForwardOpenResult =
-  | { readonly ok: true }
-  | { readonly ok: false; readonly error: ForwardError }
+export type ForwardOpenResult = { readonly ok: true } | { readonly ok: false; readonly error: ForwardError }
 
 /** window.dshChamber.forward — the four-invoke remote-browser forward surface
  *  (design 28 §16.6). No subscribe member: the launcher still polls list()
@@ -999,7 +1023,9 @@ export interface NotificationOpenRequest {
  *  while Windows Electron keeps the method and the handler honestly returns
  *  false (no macOS Electron branch). */
 export interface NotificationSurface {
-  notify(payload: NotificationRequest): Promise<{ shown: boolean; outcome: 'shown' | 'suppressed' | 'retryable' | 'permanent'; error?: string }>
+  notify(
+    payload: NotificationRequest,
+  ): Promise<{ shown: boolean; outcome: 'shown' | 'suppressed' | 'retryable' | 'permanent'; error?: string }>
   ready(): Promise<boolean>
   /** Commit only after App has accepted/queued this exact click. */
   ack(deliveryId: number, attempt: number): Promise<boolean>
@@ -1017,28 +1043,54 @@ export interface BadgeSurface {
 }
 
 /** Placeholder geometry in CSS pixels, relative to the shell viewport (design 28 v3 §3). */
-export interface BrowserGuestFrame { readonly x: number; readonly y: number; readonly width: number; readonly height: number }
+export interface BrowserGuestFrame {
+  readonly x: number
+  readonly y: number
+  readonly width: number
+  readonly height: number
+}
 /** One geometry report: geometry plus top-level visibility flags. */
-export interface BrowserFrameReport { readonly frame: BrowserGuestFrame; readonly visible: boolean; readonly occluded: boolean }
+export interface BrowserFrameReport {
+  readonly frame: BrowserGuestFrame
+  readonly visible: boolean
+  readonly occluded: boolean
+}
 /** One forwarded shortcut combination (`browser.keymap`; canonical wire shape). */
-export interface BrowserKeyCombo { readonly code: string; readonly primary: boolean; readonly alt: boolean; readonly shift: boolean; readonly control: boolean }
+export interface BrowserKeyCombo {
+  readonly code: string
+  readonly primary: boolean
+  readonly alt: boolean
+  readonly shift: boolean
+  readonly control: boolean
+}
 /** Guest navigation target: direct URL, or a forward record main composes as its alias. */
 export type BrowserGuestTarget =
   | { readonly kind: 'direct'; readonly url: string }
   | { readonly kind: 'forward'; readonly recordId: string; readonly path: string }
 /** Lease identity: one tab occurrence, minted by main. */
-export interface BrowserGuestLease { readonly tabId: string; readonly lease: string }
+export interface BrowserGuestLease {
+  readonly tabId: string
+  readonly lease: string
+}
 /** Pushed guest state (browser-state). */
 export interface BrowserGuestState {
-  readonly tabId: string; readonly lease: string
-  readonly url: string; readonly title: string
-  readonly canGoBack: boolean; readonly canGoForward: boolean; readonly loading: boolean
+  readonly tabId: string
+  readonly lease: string
+  readonly url: string
+  readonly title: string
+  readonly canGoBack: boolean
+  readonly canGoForward: boolean
+  readonly loading: boolean
   readonly error?: { readonly code?: number; readonly description?: string }
   readonly visible?: boolean
   readonly occluded?: boolean
 }
 /** Pushed new-window request (browser-open-requested). */
-export interface BrowserGuestOpenRequest { readonly tabId: string; readonly url: string; readonly lease?: string }
+export interface BrowserGuestOpenRequest {
+  readonly tabId: string
+  readonly url: string
+  readonly lease?: string
+}
 /** Pushed guest-focused shortcut (browser-input); canonical modifier names. */
 export interface BrowserGuestInput {
   readonly tabId: string
@@ -1049,7 +1101,11 @@ export interface BrowserGuestInput {
   readonly lease?: string
 }
 /** Pushed forward negotiation request (browser-forward-needed). */
-export interface BrowserGuestForwardNeeded { readonly tabId: string; readonly url: string; readonly lease?: string }
+export interface BrowserGuestForwardNeeded {
+  readonly tabId: string
+  readonly url: string
+  readonly lease?: string
+}
 export type BrowserGuestAck = { readonly ok: true } | { readonly ok: false; readonly code: string }
 
 /** window.dshChamber.browser — native guest carrier (design 28 v3 §3).
@@ -1059,10 +1115,20 @@ export type BrowserGuestAck = { readonly ok: true } | { readonly ok: false; read
  *  the flat on* aliases mirror the Swift shim's browser namespace (events is the
  *  renderer-facing wrapper over the same four push channels). */
 export interface BrowserSurface {
-  acquire(input: { tabId: string; sessionId: string; sourceId: string; sourceFingerprint: string; workspaceKey: string } & BrowserFrameReport): Promise<{ readonly ok: true; readonly lease: string } | { readonly ok: false; readonly code: string }>
+  acquire(
+    input: {
+      tabId: string
+      sessionId: string
+      sourceId: string
+      sourceFingerprint: string
+      workspaceKey: string
+    } & BrowserFrameReport,
+  ): Promise<{ readonly ok: true; readonly lease: string } | { readonly ok: false; readonly code: string }>
   release(input: BrowserGuestLease): Promise<BrowserGuestAck>
   navigate(input: BrowserGuestLease & { readonly target: BrowserGuestTarget }): Promise<BrowserGuestAck>
-  command(input: BrowserGuestLease & { readonly command: 'goBack' | 'goForward' | 'reload' | 'stop' }): Promise<BrowserGuestAck>
+  command(
+    input: BrowserGuestLease & { readonly command: 'goBack' | 'goForward' | 'reload' | 'stop' },
+  ): Promise<BrowserGuestAck>
   frame(input: BrowserGuestLease & BrowserFrameReport): Promise<BrowserGuestAck>
   /** Optional on a shim that predates the keyboard bridge (fail-safe: keys inert). */
   keymap?(input: BrowserGuestLease & { readonly combos: readonly BrowserKeyCombo[] }): Promise<BrowserGuestAck>
@@ -1174,7 +1240,8 @@ function desktopSshApi(): DesktopSshSurface {
     instances_health: () => ipcRenderer.invoke('desktop_ssh_instances_health'),
     rosterSnapshot: () => ipcRenderer.invoke('desktop_ssh_roster_snapshot'),
     delete_connection: id => ipcRenderer.invoke('desktop_ssh_delete_connection', { id }),
-    save_connection: (previousId, input, credentials) => ipcRenderer.invoke('desktop_ssh_save_connection', { previousId, input, credentials }),
+    save_connection: (previousId, input, credentials) =>
+      ipcRenderer.invoke('desktop_ssh_save_connection', { previousId, input, credentials }),
     set_password: (id, password) => ipcRenderer.invoke('desktop_ssh_set_password', { id, password }),
     set_gateway_token: (id, token) => ipcRenderer.invoke('desktop_gateway_set_token', { id, token }),
     set_gateway_password: (id, password) => ipcRenderer.invoke('desktop_gateway_set_password', { id, password }),
@@ -1198,36 +1265,36 @@ function desktopSshApi(): DesktopSshSurface {
     host_key_probe: id => ipcRenderer.invoke('desktop_ssh_host_key_probe', { id }),
     host_key_trust: (id, type, blob) => ipcRenderer.invoke('desktop_ssh_host_key_trust', { id, type, blob }),
     onStatusChanged: callback => {
-      if (typeof callback !== 'function') return () => {};
-      const listener = (_event: IpcRendererEvent, payload: SshStatusChangedPayload) => callback(payload);
-      ipcRenderer.on('desktop_ssh_status_changed', listener);
-      return () => ipcRenderer.removeListener('desktop_ssh_status_changed', listener);
+      if (typeof callback !== 'function') return () => {}
+      const listener = (_event: IpcRendererEvent, payload: SshStatusChangedPayload) => callback(payload)
+      ipcRenderer.on('desktop_ssh_status_changed', listener)
+      return () => ipcRenderer.removeListener('desktop_ssh_status_changed', listener)
     },
     onInstancesChanged: callback => {
-      if (typeof callback !== 'function') return () => {};
+      if (typeof callback !== 'function') return () => {}
       const listener = (_event: IpcRendererEvent, payload: unknown) => {
         if (payload === null || typeof payload !== 'object') {
-          console.error('[dsh-chamber] ignored malformed instances-changed payload');
-          callback({ removedIds: [], retiredIds: [] });
-          return;
+          console.error('[dsh-chamber] ignored malformed instances-changed payload')
+          callback({ removedIds: [], retiredIds: [] })
+          return
         }
-        const { removedIds, retiredIds } = payload as { removedIds?: unknown; retiredIds?: unknown };
+        const { removedIds, retiredIds } = payload as { removedIds?: unknown; retiredIds?: unknown }
         const validIds = (ids: unknown): ids is string[] =>
-          Array.isArray(ids) && ids.every(id => typeof id === 'string' && INSTANCE_ID_PATTERN.test(id));
+          Array.isArray(ids) && ids.every(id => typeof id === 'string' && INSTANCE_ID_PATTERN.test(id))
         if (!validIds(removedIds) || !validIds(retiredIds)) {
-          console.error('[dsh-chamber] ignored malformed instances-changed lifecycle delta');
-          callback({ removedIds: [], retiredIds: [] });
-          return;
+          console.error('[dsh-chamber] ignored malformed instances-changed lifecycle delta')
+          callback({ removedIds: [], retiredIds: [] })
+          return
         }
         callback({
           removedIds: [...new Set(removedIds)],
           retiredIds: [...new Set(retiredIds)],
-        });
-      };
-      ipcRenderer.on('desktop_ssh_instances_changed', listener);
-      return () => ipcRenderer.removeListener('desktop_ssh_instances_changed', listener);
+        })
+      }
+      ipcRenderer.on('desktop_ssh_instances_changed', listener)
+      return () => ipcRenderer.removeListener('desktop_ssh_instances_changed', listener)
     },
-  };
+  }
 }
 
 /**
@@ -1244,12 +1311,12 @@ function updateApi(): UpdateSurface {
     restartAndInstall: (revision: number) => ipcRenderer.invoke('dsh-chamber:update-restart', { revision }),
     openReleasePage: url => ipcRenderer.invoke('dsh-chamber:open-release', { url }),
     onChanged: callback => {
-      if (typeof callback !== 'function') return () => {};
-      const listener = (_event: IpcRendererEvent, state: UpdateState) => callback(state);
-      ipcRenderer.on('dsh-chamber:update-state-changed', listener);
-      return () => ipcRenderer.removeListener('dsh-chamber:update-state-changed', listener);
+      if (typeof callback !== 'function') return () => {}
+      const listener = (_event: IpcRendererEvent, state: UpdateState) => callback(state)
+      ipcRenderer.on('dsh-chamber:update-state-changed', listener)
+      return () => ipcRenderer.removeListener('dsh-chamber:update-state-changed', listener)
     },
-  };
+  }
 }
 
 /**
@@ -1262,35 +1329,38 @@ function settingsApi(): SettingsSurface {
     get: () => ipcRenderer.invoke('dsh-chamber:settings-get'),
     set: patch => ipcRenderer.invoke('dsh-chamber:settings-set', { patch }),
     onChanged: callback => {
-      if (typeof callback !== 'function') return () => {};
-      const listener = (_event: IpcRendererEvent, status: ChamberSettingsStatus) => callback(status);
-      ipcRenderer.on('dsh-chamber:settings-changed', listener);
-      return () => ipcRenderer.removeListener('dsh-chamber:settings-changed', listener);
+      if (typeof callback !== 'function') return () => {}
+      const listener = (_event: IpcRendererEvent, status: ChamberSettingsStatus) => callback(status)
+      ipcRenderer.on('dsh-chamber:settings-changed', listener)
+      return () => ipcRenderer.removeListener('dsh-chamber:settings-changed', listener)
     },
-  };
+  }
 }
 
 /** The dsh-chamber:system-resume push surface (design 14 D4). */
 function systemResumeApi(): SystemResumeSurface {
   return {
     onResume: callback => {
-      if (typeof callback !== 'function') return () => {};
-      const listener = (_event: IpcRendererEvent, payload: { timestamp: number }) => callback(payload);
-      ipcRenderer.on('dsh-chamber:system-resume', listener);
-      return () => ipcRenderer.removeListener('dsh-chamber:system-resume', listener);
+      if (typeof callback !== 'function') return () => {}
+      const listener = (_event: IpcRendererEvent, payload: { timestamp: number }) => callback(payload)
+      ipcRenderer.on('dsh-chamber:system-resume', listener)
+      return () => ipcRenderer.removeListener('dsh-chamber:system-resume', listener)
     },
-  };
+  }
 }
 
 function rendererStallApi(): RendererStallSurface {
   return {
     onEvidence: callback => {
-      if (typeof callback !== 'function') return () => {};
-      const listener = (_event: IpcRendererEvent, payload: { scheduleStrikes: number; inputBlockStrikes: number; at: number }) => callback(payload);
-      ipcRenderer.on('dsh-chamber:renderer-stall-evidence', listener);
-      return () => ipcRenderer.removeListener('dsh-chamber:renderer-stall-evidence', listener);
+      if (typeof callback !== 'function') return () => {}
+      const listener = (
+        _event: IpcRendererEvent,
+        payload: { scheduleStrikes: number; inputBlockStrikes: number; at: number },
+      ) => callback(payload)
+      ipcRenderer.on('dsh-chamber:renderer-stall-evidence', listener)
+      return () => ipcRenderer.removeListener('dsh-chamber:renderer-stall-evidence', listener)
     },
-  };
+  }
 }
 
 /** The dsh-chamber:runtime-* IPC surface (design 18 M2). Non-secret projection
@@ -1311,12 +1381,12 @@ function runtimeApi(): RuntimeSurface {
     restorePreRollback: stashName => ipcRenderer.invoke('dsh-chamber:runtime-restore-pre-rollback', { stashName }),
     restart: () => ipcRenderer.invoke('dsh-chamber:runtime-restart'),
     onChanged: callback => {
-      if (typeof callback !== 'function') return () => {};
-      const listener = (_event: IpcRendererEvent, state: RuntimeState) => callback(state);
-      ipcRenderer.on('dsh-chamber:runtime-state-changed', listener);
-      return () => ipcRenderer.removeListener('dsh-chamber:runtime-state-changed', listener);
+      if (typeof callback !== 'function') return () => {}
+      const listener = (_event: IpcRendererEvent, state: RuntimeState) => callback(state)
+      ipcRenderer.on('dsh-chamber:runtime-state-changed', listener)
+      return () => ipcRenderer.removeListener('dsh-chamber:runtime-state-changed', listener)
     },
-  };
+  }
 }
 
 /**
@@ -1328,11 +1398,12 @@ function runtimeApi(): RuntimeSurface {
 function openInApi(): OpenInSurface {
   return {
     apps: async () => {
-      const payload = await ipcRenderer.invoke('dsh-chamber:open-in-apps') as { apps: OpenInAppInfo[] };
-      return payload.apps;
+      const payload = (await ipcRenderer.invoke('dsh-chamber:open-in-apps')) as { apps: OpenInAppInfo[] }
+      return payload.apps
     },
-    open: (appId, instanceId, path, sourceFingerprint) => ipcRenderer.invoke('dsh-chamber:open-in', { appId, instanceId, path, sourceFingerprint }),
-  };
+    open: (appId, instanceId, path, sourceFingerprint) =>
+      ipcRenderer.invoke('dsh-chamber:open-in', { appId, instanceId, path, sourceFingerprint }),
+  }
 }
 
 /**
@@ -1348,64 +1419,96 @@ function openInApi(): OpenInSurface {
  */
 function browserApi(): BrowserSurface {
   const api: BrowserSurface & BrowserSurfaceAliases = {
-    acquire: input => ipcRenderer.invoke('dsh-chamber:browser-acquire', { tabId: input.tabId, sessionId: input.sessionId, sourceId: input.sourceId, sourceFingerprint: input.sourceFingerprint, workspaceKey: input.workspaceKey, frame: input.frame, visible: input.visible, occluded: input.occluded }),
+    acquire: input =>
+      ipcRenderer.invoke('dsh-chamber:browser-acquire', {
+        tabId: input.tabId,
+        sessionId: input.sessionId,
+        sourceId: input.sourceId,
+        sourceFingerprint: input.sourceFingerprint,
+        workspaceKey: input.workspaceKey,
+        frame: input.frame,
+        visible: input.visible,
+        occluded: input.occluded,
+      }),
     release: input => ipcRenderer.invoke('dsh-chamber:browser-release', { tabId: input.tabId, lease: input.lease }),
-    navigate: input => ipcRenderer.invoke('dsh-chamber:browser-navigate', { tabId: input.tabId, lease: input.lease, target: input.target }),
-    command: input => ipcRenderer.invoke('dsh-chamber:browser-command', { tabId: input.tabId, lease: input.lease, command: input.command }),
-    frame: input => ipcRenderer.invoke('dsh-chamber:browser-frame', { tabId: input.tabId, lease: input.lease, frame: input.frame, visible: input.visible, occluded: input.occluded }),
-    keymap: input => ipcRenderer.invoke('dsh-chamber:browser-keymap', { tabId: input.tabId, lease: input.lease, combos: input.combos }),
+    navigate: input =>
+      ipcRenderer.invoke('dsh-chamber:browser-navigate', {
+        tabId: input.tabId,
+        lease: input.lease,
+        target: input.target,
+      }),
+    command: input =>
+      ipcRenderer.invoke('dsh-chamber:browser-command', {
+        tabId: input.tabId,
+        lease: input.lease,
+        command: input.command,
+      }),
+    frame: input =>
+      ipcRenderer.invoke('dsh-chamber:browser-frame', {
+        tabId: input.tabId,
+        lease: input.lease,
+        frame: input.frame,
+        visible: input.visible,
+        occluded: input.occluded,
+      }),
+    keymap: input =>
+      ipcRenderer.invoke('dsh-chamber:browser-keymap', {
+        tabId: input.tabId,
+        lease: input.lease,
+        combos: input.combos,
+      }),
     onState: callback => {
-      if (typeof callback !== 'function') return () => {};
-      const listener = (_event: IpcRendererEvent, payload: BrowserGuestState) => callback(payload);
-      ipcRenderer.on('dsh-chamber:browser-state', listener);
-      return () => ipcRenderer.removeListener('dsh-chamber:browser-state', listener);
+      if (typeof callback !== 'function') return () => {}
+      const listener = (_event: IpcRendererEvent, payload: BrowserGuestState) => callback(payload)
+      ipcRenderer.on('dsh-chamber:browser-state', listener)
+      return () => ipcRenderer.removeListener('dsh-chamber:browser-state', listener)
     },
     onOpenRequested: callback => {
-      if (typeof callback !== 'function') return () => {};
-      const listener = (_event: IpcRendererEvent, payload: BrowserGuestOpenRequest) => callback(payload);
-      ipcRenderer.on('dsh-chamber:browser-open-requested', listener);
-      return () => ipcRenderer.removeListener('dsh-chamber:browser-open-requested', listener);
+      if (typeof callback !== 'function') return () => {}
+      const listener = (_event: IpcRendererEvent, payload: BrowserGuestOpenRequest) => callback(payload)
+      ipcRenderer.on('dsh-chamber:browser-open-requested', listener)
+      return () => ipcRenderer.removeListener('dsh-chamber:browser-open-requested', listener)
     },
     onInput: callback => {
-      if (typeof callback !== 'function') return () => {};
-      const listener = (_event: IpcRendererEvent, payload: BrowserGuestInput) => callback(payload);
-      ipcRenderer.on('dsh-chamber:browser-input', listener);
-      return () => ipcRenderer.removeListener('dsh-chamber:browser-input', listener);
+      if (typeof callback !== 'function') return () => {}
+      const listener = (_event: IpcRendererEvent, payload: BrowserGuestInput) => callback(payload)
+      ipcRenderer.on('dsh-chamber:browser-input', listener)
+      return () => ipcRenderer.removeListener('dsh-chamber:browser-input', listener)
     },
     onForwardNeeded: callback => {
-      if (typeof callback !== 'function') return () => {};
-      const listener = (_event: IpcRendererEvent, payload: BrowserGuestForwardNeeded) => callback(payload);
-      ipcRenderer.on('dsh-chamber:browser-forward-needed', listener);
-      return () => ipcRenderer.removeListener('dsh-chamber:browser-forward-needed', listener);
+      if (typeof callback !== 'function') return () => {}
+      const listener = (_event: IpcRendererEvent, payload: BrowserGuestForwardNeeded) => callback(payload)
+      ipcRenderer.on('dsh-chamber:browser-forward-needed', listener)
+      return () => ipcRenderer.removeListener('dsh-chamber:browser-forward-needed', listener)
     },
     events: {
       state: callback => {
-        if (typeof callback !== 'function') return () => {};
-        const listener = (_event: IpcRendererEvent, payload: BrowserGuestState) => callback(payload);
-        ipcRenderer.on('dsh-chamber:browser-state', listener);
-        return () => ipcRenderer.removeListener('dsh-chamber:browser-state', listener);
+        if (typeof callback !== 'function') return () => {}
+        const listener = (_event: IpcRendererEvent, payload: BrowserGuestState) => callback(payload)
+        ipcRenderer.on('dsh-chamber:browser-state', listener)
+        return () => ipcRenderer.removeListener('dsh-chamber:browser-state', listener)
       },
       openRequested: callback => {
-        if (typeof callback !== 'function') return () => {};
-        const listener = (_event: IpcRendererEvent, payload: BrowserGuestOpenRequest) => callback(payload);
-        ipcRenderer.on('dsh-chamber:browser-open-requested', listener);
-        return () => ipcRenderer.removeListener('dsh-chamber:browser-open-requested', listener);
+        if (typeof callback !== 'function') return () => {}
+        const listener = (_event: IpcRendererEvent, payload: BrowserGuestOpenRequest) => callback(payload)
+        ipcRenderer.on('dsh-chamber:browser-open-requested', listener)
+        return () => ipcRenderer.removeListener('dsh-chamber:browser-open-requested', listener)
       },
       input: callback => {
-        if (typeof callback !== 'function') return () => {};
-        const listener = (_event: IpcRendererEvent, payload: BrowserGuestInput) => callback(payload);
-        ipcRenderer.on('dsh-chamber:browser-input', listener);
-        return () => ipcRenderer.removeListener('dsh-chamber:browser-input', listener);
+        if (typeof callback !== 'function') return () => {}
+        const listener = (_event: IpcRendererEvent, payload: BrowserGuestInput) => callback(payload)
+        ipcRenderer.on('dsh-chamber:browser-input', listener)
+        return () => ipcRenderer.removeListener('dsh-chamber:browser-input', listener)
       },
       forwardNeeded: callback => {
-        if (typeof callback !== 'function') return () => {};
-        const listener = (_event: IpcRendererEvent, payload: BrowserGuestForwardNeeded) => callback(payload);
-        ipcRenderer.on('dsh-chamber:browser-forward-needed', listener);
-        return () => ipcRenderer.removeListener('dsh-chamber:browser-forward-needed', listener);
+        if (typeof callback !== 'function') return () => {}
+        const listener = (_event: IpcRendererEvent, payload: BrowserGuestForwardNeeded) => callback(payload)
+        ipcRenderer.on('dsh-chamber:browser-forward-needed', listener)
+        return () => ipcRenderer.removeListener('dsh-chamber:browser-forward-needed', listener)
       },
     },
-  };
-  return api;
+  }
+  return api
 }
 
 /**
@@ -1423,63 +1526,67 @@ function browserApi(): BrowserSurface {
  */
 function forwardApi(): ForwardSurface {
   return {
-    request: input => ipcRenderer.invoke('dsh-chamber:forward-request', {
-      sourceId: input.sourceId,
-      sourceFingerprint: input.sourceFingerprint,
-      port: input.port,
-      scheme: input.scheme,
-      consumer: input.consumer,
-      path: input.path,
-    }),
-    release: input => ipcRenderer.invoke('dsh-chamber:forward-release', {
-      sourceId: input.sourceId,
-      sourceFingerprint: input.sourceFingerprint,
-      id: input.id,
-      consumer: input.consumer,
-    }),
-    list: input => ipcRenderer.invoke('dsh-chamber:forward-list', {
-      sourceId: input.sourceId,
-      sourceFingerprint: input.sourceFingerprint,
-    }),
-    openInBrowser: input => ipcRenderer.invoke('dsh-chamber:forward-open-in-browser', {
-      sourceId: input.sourceId,
-      sourceFingerprint: input.sourceFingerprint,
-      id: input.id,
-      path: input.path,
-    }),
-  };
+    request: input =>
+      ipcRenderer.invoke('dsh-chamber:forward-request', {
+        sourceId: input.sourceId,
+        sourceFingerprint: input.sourceFingerprint,
+        port: input.port,
+        scheme: input.scheme,
+        consumer: input.consumer,
+        path: input.path,
+      }),
+    release: input =>
+      ipcRenderer.invoke('dsh-chamber:forward-release', {
+        sourceId: input.sourceId,
+        sourceFingerprint: input.sourceFingerprint,
+        id: input.id,
+        consumer: input.consumer,
+      }),
+    list: input =>
+      ipcRenderer.invoke('dsh-chamber:forward-list', {
+        sourceId: input.sourceId,
+        sourceFingerprint: input.sourceFingerprint,
+      }),
+    openInBrowser: input =>
+      ipcRenderer.invoke('dsh-chamber:forward-open-in-browser', {
+        sourceId: input.sourceId,
+        sourceFingerprint: input.sourceFingerprint,
+        id: input.id,
+        path: input.path,
+      }),
+  }
 }
 
 /** The dsh-chamber:deep-link-intent push surface (design 16 §2). */
 function deepLinkApi(): DeepLinkSurface {
   return {
     onIntent: callback => {
-      if (typeof callback !== 'function') return () => {};
+      if (typeof callback !== 'function') return () => {}
       const listener = (_event: IpcRendererEvent, payload: unknown) => {
         if (payload === null || typeof payload !== 'object') {
-          console.error('[dsh-chamber] ignored malformed deep-link delivery');
-          return;
+          console.error('[dsh-chamber] ignored malformed deep-link delivery')
+          return
         }
-        const intent = payload as Partial<DeepLinkIntent>;
+        const intent = payload as Partial<DeepLinkIntent>
         if (
-          typeof intent.instanceId !== 'string'
-          || (intent.instanceId !== 'local' && !INSTANCE_ID_PATTERN.test(intent.instanceId))
-          || typeof intent.path !== 'string'
-          || !validSourceFingerprint(intent.instanceId, intent.sourceFingerprint)
-          || !validDeliveryCoordinate(intent.deliveryId)
-          || !validDeliveryCoordinate(intent.attempt)
+          typeof intent.instanceId !== 'string' ||
+          (intent.instanceId !== 'local' && !INSTANCE_ID_PATTERN.test(intent.instanceId)) ||
+          typeof intent.path !== 'string' ||
+          !validSourceFingerprint(intent.instanceId, intent.sourceFingerprint) ||
+          !validDeliveryCoordinate(intent.deliveryId) ||
+          !validDeliveryCoordinate(intent.attempt)
         ) {
-          console.error('[dsh-chamber] ignored malformed deep-link delivery');
-          return;
+          console.error('[dsh-chamber] ignored malformed deep-link delivery')
+          return
         }
-        callback(intent as DeepLinkIntent);
-      };
-      ipcRenderer.on('dsh-chamber:deep-link-intent', listener);
-      return () => ipcRenderer.removeListener('dsh-chamber:deep-link-intent', listener);
+        callback(intent as DeepLinkIntent)
+      }
+      ipcRenderer.on('dsh-chamber:deep-link-intent', listener)
+      return () => ipcRenderer.removeListener('dsh-chamber:deep-link-intent', listener)
     },
     ready: () => ipcRenderer.invoke('dsh-chamber:deep-link-ready'),
     ack: (deliveryId, attempt) => ipcRenderer.invoke('dsh-chamber:deep-link-ack', { deliveryId, attempt }),
-  };
+  }
 }
 
 /**
@@ -1500,40 +1607,38 @@ function notificationsApi(): NotificationSurface {
     ready: () => ipcRenderer.invoke('dsh-chamber:notifications-ready'),
     ack: (deliveryId, attempt) => ipcRenderer.invoke('dsh-chamber:notification-open-ack', { deliveryId, attempt }),
     onOpen: callback => {
-      if (typeof callback !== 'function') return () => {};
+      if (typeof callback !== 'function') return () => {}
       const listener = (_event: IpcRendererEvent, payload: unknown) => {
         if (payload === null || typeof payload !== 'object') {
-          console.error('[dsh-chamber] ignored malformed notification-open delivery');
-          return;
+          console.error('[dsh-chamber] ignored malformed notification-open delivery')
+          return
         }
-        const req = payload as Partial<NotificationOpenRequest>;
-        const sourceId = req.sourceId;
-        const validRemoteSourceId = typeof sourceId === 'string'
-          && ['dsh-', 'gateway-', 'ssh-'].some((prefix) => {
-            if (!sourceId.startsWith(prefix)) return false;
-            return INSTANCE_ID_PATTERN.test(sourceId.slice(prefix.length));
-          });
-        const validSourceId = typeof sourceId === 'string' && (
-          sourceId === 'local'
-          || validRemoteSourceId
-        );
+        const req = payload as Partial<NotificationOpenRequest>
+        const sourceId = req.sourceId
+        const validRemoteSourceId =
+          typeof sourceId === 'string' &&
+          ['dsh-', 'gateway-', 'ssh-'].some(prefix => {
+            if (!sourceId.startsWith(prefix)) return false
+            return INSTANCE_ID_PATTERN.test(sourceId.slice(prefix.length))
+          })
+        const validSourceId = typeof sourceId === 'string' && (sourceId === 'local' || validRemoteSourceId)
         if (
-          !validSourceId
-          || !validSourceFingerprint(sourceId as string, req.sourceFingerprint)
-          || typeof req.sessionId !== 'string'
-          || req.sessionId.length === 0
-          || !validDeliveryCoordinate(req.deliveryId)
-          || !validDeliveryCoordinate(req.attempt)
+          !validSourceId ||
+          !validSourceFingerprint(sourceId as string, req.sourceFingerprint) ||
+          typeof req.sessionId !== 'string' ||
+          req.sessionId.length === 0 ||
+          !validDeliveryCoordinate(req.deliveryId) ||
+          !validDeliveryCoordinate(req.attempt)
         ) {
-          console.error('[dsh-chamber] ignored malformed notification-open delivery');
-          return;
+          console.error('[dsh-chamber] ignored malformed notification-open delivery')
+          return
         }
-        callback(req as NotificationOpenRequest);
-      };
-      ipcRenderer.on('dsh-chamber:notification-open', listener);
-      return () => ipcRenderer.removeListener('dsh-chamber:notification-open', listener);
+        callback(req as NotificationOpenRequest)
+      }
+      ipcRenderer.on('dsh-chamber:notification-open', listener)
+      return () => ipcRenderer.removeListener('dsh-chamber:notification-open', listener)
     },
-  };
+  }
 }
 
 /** The badge surface (design 19 §3.7): a single invoke carrying the current
@@ -1543,40 +1648,40 @@ function notificationsApi(): NotificationSurface {
 function badgeApi(): BadgeSurface {
   return {
     set: count => ipcRenderer.invoke('dsh-chamber:badge-count', { count }),
-  };
+  }
 }
 
 /** Private preload ↔ main channel returning the current shell-document generation id.
  *  Not part of the A-bridge manifest (dsh-desktop namespace, constant-called so the
  *  A-bridge channel scan does not treat it as a dsh-chamber A-channel). */
-const SESSION_TODO_DOCUMENT_CHANNEL = 'dsh-desktop:session-todo-document-id';
+const SESSION_TODO_DOCUMENT_CHANNEL = 'dsh-desktop:session-todo-document-id'
 
-let sessionTodoDocumentId: string | null = null;
-let sessionTodoDocumentIdRequest: Promise<string | null> | null = null;
+let sessionTodoDocumentId: string | null = null
+let sessionTodoDocumentIdRequest: Promise<string | null> | null = null
 
 /** Fetch the main-issued document id once per preload document; retry after a failed/empty read. */
 function resolveSessionTodoDocumentId(): Promise<string | null> {
-  if (sessionTodoDocumentId !== null) return Promise.resolve(sessionTodoDocumentId);
-  if (sessionTodoDocumentIdRequest !== null) return sessionTodoDocumentIdRequest;
+  if (sessionTodoDocumentId !== null) return Promise.resolve(sessionTodoDocumentId)
+  if (sessionTodoDocumentIdRequest !== null) return sessionTodoDocumentIdRequest
   const pending = ipcRenderer.invoke(SESSION_TODO_DOCUMENT_CHANNEL).then(
     (value: unknown) => {
-      const id = typeof value === 'string' && value.length > 0 && value.length <= 128 ? value : null;
-      if (id !== null) sessionTodoDocumentId = id;
-      return id;
+      const id = typeof value === 'string' && value.length > 0 && value.length <= 128 ? value : null
+      if (id !== null) sessionTodoDocumentId = id
+      return id
     },
     () => null,
-  );
+  )
   const request = pending.finally(() => {
-    if (sessionTodoDocumentIdRequest === request) sessionTodoDocumentIdRequest = null;
-  });
-  sessionTodoDocumentIdRequest = request;
-  return request;
+    if (sessionTodoDocumentIdRequest === request) sessionTodoDocumentIdRequest = null
+  })
+  sessionTodoDocumentIdRequest = request
+  return request
 }
 
 // P3-2: fetch the document id eagerly at preload/document load so an old document that
 // never publishes before navigation still owns its generation id (publish awaits the same
 // in-flight/request result; failures stay retryable on the next publish).
-void resolveSessionTodoDocumentId();
+void resolveSessionTodoDocumentId()
 
 /** sessionTodoMenu — shared A-bridge surface (design 25 §5.10): publish the current
  *  page's bounded attention snapshot (main validates/binds it to the document and
@@ -1584,17 +1689,17 @@ void resolveSessionTodoDocumentId();
 function sessionTodoMenuApi(): SessionTodoMenuSurface {
   return {
     publish: async snapshot => {
-      const documentId = await resolveSessionTodoDocumentId();
-      if (documentId === null) return false;
-      return ipcRenderer.invoke('dsh-chamber:session-todo-menu-publish', { documentId, snapshot });
+      const documentId = await resolveSessionTodoDocumentId()
+      if (documentId === null) return false
+      return ipcRenderer.invoke('dsh-chamber:session-todo-menu-publish', { documentId, snapshot })
     },
     onOpen: callback => {
-      if (typeof callback !== 'function') return () => {};
-      const listener = (_event: IpcRendererEvent, payload: SessionTodoMenuTarget) => callback(payload);
-      ipcRenderer.on('dsh-chamber:session-todo-menu-open', listener);
-      return () => ipcRenderer.removeListener('dsh-chamber:session-todo-menu-open', listener);
+      if (typeof callback !== 'function') return () => {}
+      const listener = (_event: IpcRendererEvent, payload: SessionTodoMenuTarget) => callback(payload)
+      ipcRenderer.on('dsh-chamber:session-todo-menu-open', listener)
+      return () => ipcRenderer.removeListener('dsh-chamber:session-todo-menu-open', listener)
     },
-  };
+  }
 }
 
 /** Normalized native input the official shortcuts service accepts (upstream
@@ -1603,16 +1708,16 @@ function sessionTodoMenuApi(): SessionTodoMenuSurface {
 export type DesktopShortcutInput = { readonly revision: string } & (
   | { readonly kind: 'menu'; readonly commandId: string }
   | {
-    readonly kind: 'keyboard' | 'iframe' | 'webview'
-    readonly frameName: string
-    readonly code: string
-    readonly secondCode?: string
-    readonly control: boolean
-    readonly alt: boolean
-    readonly shift: boolean
-    readonly meta: boolean
-    readonly repeat: boolean
-  }
+      readonly kind: 'keyboard' | 'iframe' | 'webview'
+      readonly frameName: string
+      readonly code: string
+      readonly secondCode?: string
+      readonly control: boolean
+      readonly alt: boolean
+      readonly shift: boolean
+      readonly meta: boolean
+      readonly repeat: boolean
+    }
 )
 
 /** Physical-key capability of the desktop carrier (upstream DesktopKeyboardApi). */
@@ -1677,15 +1782,24 @@ function toUpstreamUpdatePresentation(state: UpdateState | null | undefined): De
   else if (state?.phase === 'installing') upstreamActiveOperation = 'install'
   else if (state?.phase === 'checking') upstreamActiveOperation = 'check'
   switch (state?.phase) {
-    case 'checking': return withVersion('checking')
-    case 'available': return withVersion('available')
-    case 'downloading': return { phase: 'downloading',
-      ...(state.downloadPercent === null ? {} : { percent: Math.floor(state.downloadPercent) }),
-      ...(version === undefined ? {} : { version }) }
-    case 'downloaded': return withVersion('ready')
-    case 'installing': return withVersion('installing')
-    case 'error': return { ...withVersion('error'), failure: state.failureKind ?? state.failedOperation ?? upstreamActiveOperation }
-    default: return { phase: 'idle' }
+    case 'checking':
+      return withVersion('checking')
+    case 'available':
+      return withVersion('available')
+    case 'downloading':
+      return {
+        phase: 'downloading',
+        ...(state.downloadPercent === null ? {} : { percent: Math.floor(state.downloadPercent) }),
+        ...(version === undefined ? {} : { version }),
+      }
+    case 'downloaded':
+      return withVersion('ready')
+    case 'installing':
+      return withVersion('installing')
+    case 'error':
+      return { ...withVersion('error'), failure: state.failureKind ?? state.failedOperation ?? upstreamActiveOperation }
+    default:
+      return { phase: 'idle' }
   }
 }
 
@@ -1703,15 +1817,18 @@ export interface DesktopUpdatesApi {
  *  update check, which on the native shell fronts the standard Sparkle window. */
 function desktopUpdatesApi(): DesktopUpdatesApi {
   return {
-    status: () => (ipcRenderer.invoke('dsh-chamber:update-state') as Promise<UpdateState>).then(toUpstreamUpdatePresentation),
+    status: () =>
+      (ipcRenderer.invoke('dsh-chamber:update-state') as Promise<UpdateState>).then(toUpstreamUpdatePresentation),
     open: () => (ipcRenderer.invoke('dsh-chamber:update-check') as Promise<unknown>).then(() => undefined),
-    subscribe: (listener) => {
-      if (typeof listener !== 'function') return () => {};
-      const handle = (_event: IpcRendererEvent, state: UpdateState) => { listener(toUpstreamUpdatePresentation(state)); };
-      ipcRenderer.on('dsh-chamber:update-state-changed', handle);
-      return () => ipcRenderer.removeListener('dsh-chamber:update-state-changed', handle);
+    subscribe: listener => {
+      if (typeof listener !== 'function') return () => {}
+      const handle = (_event: IpcRendererEvent, state: UpdateState) => {
+        listener(toUpstreamUpdatePresentation(state))
+      }
+      ipcRenderer.on('dsh-chamber:update-state-changed', handle)
+      return () => ipcRenderer.removeListener('dsh-chamber:update-state-changed', handle)
     },
-  };
+  }
 }
 
 /** The dshDesktop.keyboard capability (upstream preload-app.ts createProductApi
@@ -1720,23 +1837,34 @@ function desktopUpdatesApi(): DesktopUpdatesApi {
 function keyboardApi(): DesktopKeyboardApi {
   return {
     closeWindow: revision => ipcRenderer.invoke(DESKTOP_SHORTCUTS_CHANNELS.CLOSE_WINDOW, revision),
-    subscribe: (listener) => {
+    subscribe: listener => {
       const handle = (_event: IpcRendererEvent, input: DesktopShortcutInput): void => {
         if (input.kind === 'iframe') {
           const element = document.activeElement
-          if (!(element instanceof HTMLIFrameElement) || !element.isConnected
-            || !element.matches('iframe[data-sidebar-browser-frame], iframe[data-html-preview]')) return
+          if (
+            !(element instanceof HTMLIFrameElement) ||
+            !element.isConnected ||
+            !element.matches('iframe[data-sidebar-browser-frame], iframe[data-html-preview]')
+          )
+            return
           if (input.frameName === '' || element.name !== input.frameName) return
         }
         if (input.kind === 'webview') {
           const element = document.activeElement
-          if (element?.matches('webview[data-sidebar-browser-frame]') !== true || !element.isConnected
-            || input.frameName === '' || element.getAttribute('name') !== input.frameName) return
+          if (
+            element?.matches('webview[data-sidebar-browser-frame]') !== true ||
+            !element.isConnected ||
+            input.frameName === '' ||
+            element.getAttribute('name') !== input.frameName
+          )
+            return
         }
         listener(input)
       }
       ipcRenderer.on(DESKTOP_SHORTCUTS_CHANNELS.INPUT, handle)
-      return () => { ipcRenderer.removeListener(DESKTOP_SHORTCUTS_CHANNELS.INPUT, handle) }
+      return () => {
+        ipcRenderer.removeListener(DESKTOP_SHORTCUTS_CHANNELS.INPUT, handle)
+      }
     },
   }
 }
@@ -1749,69 +1877,96 @@ function shortcutsApi(): DesktopShortcutsApi {
     edit: (edit, revision) => ipcRenderer.invoke(DESKTOP_SHORTCUTS_CHANNELS.EDIT, edit, revision),
     recording: active => ipcRenderer.invoke(DESKTOP_SHORTCUTS_CHANNELS.RECORDING, active),
     subscribe(listener) {
-      const handle = (_event: IpcRendererEvent, snapshot: DesktopShortcutsSnapshot): void => { listener(snapshot) };
-      ipcRenderer.on(DESKTOP_SHORTCUTS_CHANNELS.CHANGED, handle);
-      return () => { ipcRenderer.removeListener(DESKTOP_SHORTCUTS_CHANNELS.CHANGED, handle) };
+      const handle = (_event: IpcRendererEvent, snapshot: DesktopShortcutsSnapshot): void => {
+        listener(snapshot)
+      }
+      ipcRenderer.on(DESKTOP_SHORTCUTS_CHANNELS.CHANGED, handle)
+      return () => {
+        ipcRenderer.removeListener(DESKTOP_SHORTCUTS_CHANNELS.CHANGED, handle)
+      }
     },
   }
 }
 
 /** Shared-texture renderer IPC (upstream apps/desktop/src/shared-texture/preload.ts). */
 interface SharedTextureRendererIpc {
-  on(channel: string, listener: (event: unknown, value: unknown) => void): unknown;
-  send(channel: string, ...args: unknown[]): void;
+  on(channel: string, listener: (event: unknown, value: unknown) => void): unknown
+  send(channel: string, ...args: unknown[]): void
 }
 
 /** The renderer's import result on DESKTOP_SHARED_TEXTURE_CHANNELS.sharedTextureImported. */
 type SharedTextureRendererImport =
   | { readonly syncToken: string }
-  | { readonly error: string; readonly invalidated?: true };
+  | { readonly error: string; readonly invalidated?: true }
 
 interface SharedTextureTransferMessage {
-  readonly id: number;
-  readonly transfer: Electron.SharedTextureTransfer;
-  readonly metadata: string;
+  readonly id: number
+  readonly transfer: Electron.SharedTextureTransfer
+  readonly metadata: string
 }
 
 function isSharedTextureRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 function isSharedTextureNumber(value: unknown): value is number {
-  return typeof value === 'number';
+  return typeof value === 'number'
 }
 
 function parseSharedTextureTransferData(value: unknown): Electron.SharedTextureTransfer | undefined {
-  if (!isSharedTextureRecord(value) || !isSharedTextureRecord(value.codedSize) || !isSharedTextureRecord(value.visibleRect)) return undefined;
-  const { transfer, syncToken, pixelFormat, timestamp } = value;
-  const { width, height } = value.codedSize;
-  const { x, y, width: visibleWidth, height: visibleHeight } = value.visibleRect;
-  if (typeof transfer !== 'string' || typeof syncToken !== 'string' || typeof pixelFormat !== 'string' || !isSharedTextureNumber(timestamp)
-    || !isSharedTextureNumber(width) || !isSharedTextureNumber(height) || !isSharedTextureNumber(x) || !isSharedTextureNumber(y)
-    || !isSharedTextureNumber(visibleWidth) || !isSharedTextureNumber(visibleHeight)) {
-    return undefined;
+  if (
+    !isSharedTextureRecord(value) ||
+    !isSharedTextureRecord(value.codedSize) ||
+    !isSharedTextureRecord(value.visibleRect)
+  )
+    return undefined
+  const { transfer, syncToken, pixelFormat, timestamp } = value
+  const { width, height } = value.codedSize
+  const { x, y, width: visibleWidth, height: visibleHeight } = value.visibleRect
+  if (
+    typeof transfer !== 'string' ||
+    typeof syncToken !== 'string' ||
+    typeof pixelFormat !== 'string' ||
+    !isSharedTextureNumber(timestamp) ||
+    !isSharedTextureNumber(width) ||
+    !isSharedTextureNumber(height) ||
+    !isSharedTextureNumber(x) ||
+    !isSharedTextureNumber(y) ||
+    !isSharedTextureNumber(visibleWidth) ||
+    !isSharedTextureNumber(visibleHeight)
+  ) {
+    return undefined
   }
   return {
-    transfer, syncToken, pixelFormat, timestamp, codedSize: { width, height },
+    transfer,
+    syncToken,
+    pixelFormat,
+    timestamp,
+    codedSize: { width, height },
     visibleRect: { x, y, width: visibleWidth, height: visibleHeight },
-  };
+  }
 }
 
 /** Main is the only sender on the channel; a transfer without an identifier cannot be answered. */
-function parseSharedTextureTransfer(value: unknown): { id: number; message: SharedTextureTransferMessage | undefined } | undefined {
-  if (!isSharedTextureRecord(value) || typeof value.id !== 'number') return undefined;
-  const transfer = parseSharedTextureTransferData(value.transfer);
-  const { metadata } = value;
-  return { id: value.id, message: transfer === undefined || typeof metadata !== 'string' ? undefined : { id: value.id, transfer, metadata } };
+function parseSharedTextureTransfer(
+  value: unknown,
+): { id: number; message: SharedTextureTransferMessage | undefined } | undefined {
+  if (!isSharedTextureRecord(value) || typeof value.id !== 'number') return undefined
+  const transfer = parseSharedTextureTransferData(value.transfer)
+  const { metadata } = value
+  return {
+    id: value.id,
+    message: transfer === undefined || typeof metadata !== 'string' ? undefined : { id: value.id, transfer, metadata },
+  }
 }
 
 /** The Host serializes metadata with JSON.stringify, and Main forwards the text; an empty text carries no metadata. */
 function parseSharedTextureMetadata(text: string): { value: unknown } | undefined {
-  if (text === '') return { value: null };
+  if (text === '') return { value: null }
   try {
-    return { value: JSON.parse(text) };
+    return { value: JSON.parse(text) }
   } catch (_invalidJson) {
-    return undefined;
+    return undefined
   }
 }
 
@@ -1827,71 +1982,77 @@ function parseSharedTextureMetadata(text: string): { value: unknown } | undefine
  * @returns Texture consumption; native handles stay in Electron.
  */
 function createSharedTextureClientExport(ipc: SharedTextureRendererIpc): SharedTextureClientExport {
-  let listener: ((lease: SharedTextureLease) => void) | undefined;
+  let listener: ((lease: SharedTextureLease) => void) | undefined
   const report = (id: number, result: SharedTextureRendererImport): void => {
-    ipc.send(DESKTOP_SHARED_TEXTURE_CHANNELS.sharedTextureImported, id, result);
-  };
+    ipc.send(DESKTOP_SHARED_TEXTURE_CHANNELS.sharedTextureImported, id, result)
+  }
   ipc.on(DESKTOP_SHARED_TEXTURE_CHANNELS.sharedTexture, (_event, value: unknown) => {
-    const parsed = parseSharedTextureTransfer(value);
+    const parsed = parseSharedTextureTransfer(value)
     if (parsed === undefined) {
-      console.error('Desktop shared texture: ignored a transfer without an identifier');
-      return;
+      console.error('Desktop shared texture: ignored a transfer without an identifier')
+      return
     }
-    const { id, message } = parsed;
+    const { id, message } = parsed
     if (message === undefined) {
-      report(id, { error: 'Invalid shared-texture transfer' });
-      return;
+      report(id, { error: 'Invalid shared-texture transfer' })
+      return
     }
-    const metadata = parseSharedTextureMetadata(message.metadata);
+    const metadata = parseSharedTextureMetadata(message.metadata)
     if (metadata === undefined) {
-      report(id, { error: 'Shared-texture metadata is not valid JSON' });
-      return;
+      report(id, { error: 'Shared-texture metadata is not valid JSON' })
+      return
     }
-    const consumer = listener;
+    const consumer = listener
     if (consumer === undefined) {
-      report(id, { error: 'Shared textures have no consumer' });
-      return;
+      report(id, { error: 'Shared textures have no consumer' })
+      return
     }
-    let imported: Electron.SharedTextureImportedSubtle | undefined;
+    let imported: Electron.SharedTextureImportedSubtle | undefined
     try {
-      const finished = sharedTexture.subtle.finishTransferSharedTexture(message.transfer);
-      imported = finished;
-      report(id, finished.getFrameCreationSyncToken());
+      const finished = sharedTexture.subtle.finishTransferSharedTexture(message.transfer)
+      imported = finished
+      report(id, finished.getFrameCreationSyncToken())
     } catch (error) {
-      const text = error instanceof Error ? error.message : String(error);
-      if (imported === undefined) report(id, { error: text });
+      const text = error instanceof Error ? error.message : String(error)
+      if (imported === undefined) report(id, { error: text })
       else {
-        try { report(id, { error: text, invalidated: true }) } finally { imported.release(); }
+        try {
+          report(id, { error: text, invalidated: true })
+        } finally {
+          imported.release()
+        }
       }
-      return;
+      return
     }
-    if (imported === undefined) return;
-    const texture = imported;
-    let frame: VideoFrame | undefined;
-    let released = false;
+    if (imported === undefined) return
+    const texture = imported
+    let frame: VideoFrame | undefined
+    let released = false
     const release = (): void => {
-      if (released) return;
-      released = true;
-      frame?.close();
-      texture.release(() => { ipc.send(DESKTOP_SHARED_TEXTURE_CHANNELS.sharedTextureReleased, id); });
-    };
-    try {
-      frame = texture.getVideoFrame();
-      consumer({ metadata: metadata.value, frame, release });
-    } catch (error) {
-      release();
-      throw error;
+      if (released) return
+      released = true
+      frame?.close()
+      texture.release(() => {
+        ipc.send(DESKTOP_SHARED_TEXTURE_CHANNELS.sharedTextureReleased, id)
+      })
     }
-  });
+    try {
+      frame = texture.getVideoFrame()
+      consumer({ metadata: metadata.value, frame, release })
+    } catch (error) {
+      release()
+      throw error
+    }
+  })
   return {
     onFrame(next) {
-      if (listener !== undefined) throw new Error('Shared textures already have a consumer');
-      listener = next;
+      if (listener !== undefined) throw new Error('Shared textures already have a consumer')
+      listener = next
       return () => {
-        if (listener === next) listener = undefined;
-      };
+        if (listener === next) listener = undefined
+      }
     },
-  };
+  }
 }
 
 /** Expose the upstream desktop carrier (apps/desktop/src/preload-app.ts
@@ -1916,17 +2077,18 @@ function exposeDesktopCarrier(): void {
       readClipboardImage: (url: string) => ipcRenderer.invoke(DESKTOP_FILE_CHANNELS.clipboardImageRead, url),
     },
     fileDrag: {
-      prepare: (source: unknown, requestId: string) => ipcRenderer.invoke(DESKTOP_FILE_CHANNELS.fileDragPrepare, source, requestId),
+      prepare: (source: unknown, requestId: string) =>
+        ipcRenderer.invoke(DESKTOP_FILE_CHANNELS.fileDragPrepare, source, requestId),
       cancel: (requestId: string) => {
         void ipcRenderer.invoke(DESKTOP_FILE_CHANNELS.fileDragCancel, requestId).catch(() => {
           // Main-process shutdown cancels any remaining preparations.
-        });
+        })
       },
       start: (handle: unknown) => ipcRenderer.invoke(DESKTOP_FILE_CHANNELS.fileDragStart, handle),
       release: (handle: unknown) => {
         void ipcRenderer.invoke(DESKTOP_FILE_CHANNELS.fileDragRelease, handle).catch(() => {
           // Main-process shutdown also releases every prepared file.
-        });
+        })
       },
     },
     // Windows shared textures (design 23 §3): Electron-only carrier member; the Swift
@@ -1937,7 +2099,7 @@ function exposeDesktopCarrier(): void {
     // machine description rides the existing info payload, read on demand so the
     // carrier still installs before hydration.
     deviceInfo: () => readAppInfo().then(info => (typeof info?.deviceInfo === 'string' ? info.deviceInfo : '')),
-  });
+  })
 }
 
 /**
@@ -1949,7 +2111,7 @@ function exposeDesktopCarrier(): void {
  * (no global at all), never a pathFor that throws on every call.
  */
 function exposeHostPaths(): void {
-  if (webUtils === undefined || typeof webUtils.getPathForFile !== 'function') return;
+  if (webUtils === undefined || typeof webUtils.getPathForFile !== 'function') return
   contextBridge.exposeInMainWorld('__DSH_HOST_PATHS__', {
     pathFor: (file: File): string => {
       // Painted-source scope (packages/renderer/src/host-path-scope.ts): the chamber
@@ -1958,22 +2120,22 @@ function exposeHostPaths(): void {
       // instance's composer may resolve host paths -- a local absolute path inside a
       // REMOTE session draft would be meaningless (upstream's desktop hosts one instance,
       // this page hosts local + remote views).
-      let scopeLocal = false;
+      let scopeLocal = false
       try {
-        scopeLocal = document.documentElement.getAttribute('data-chamber-painted-source') === 'local';
+        scopeLocal = document.documentElement.getAttribute('data-chamber-painted-source') === 'local'
       } catch {
-        scopeLocal = false;
+        scopeLocal = false
       }
-      if (!scopeLocal) return '';
+      if (!scopeLocal) return ''
       try {
-        const path = webUtils.getPathForFile(file);
-        return typeof path === 'string' ? path : '';
+        const path = webUtils.getPathForFile(file)
+        return typeof path === 'string' ? path : ''
       } catch {
         // Non-File arguments throw upstream; the composer must degrade to upload.
-        return '';
+        return ''
       }
     },
-  });
+  })
 }
 
 function syncNativeTheme(): void {
@@ -1982,29 +2144,29 @@ function syncNativeTheme(): void {
   // so native chrome — including the Windows titleBarOverlay — and prefers-color-scheme
   // queries follow the APP palette instead of the OS appearance ('system' keeps
   // following the OS). Bootstrap-internal: not part of the page's dshChamber surface.
-  if (typeof document === 'undefined' || document === null || document.documentElement === undefined) return;
-  if (typeof MutationObserver === 'undefined') return;
-  const attribute = 'data-ds-theme-source';
-  let sent: string | null = null;
+  if (typeof document === 'undefined' || document === null || document.documentElement === undefined) return
+  if (typeof MutationObserver === 'undefined') return
+  const attribute = 'data-ds-theme-source'
+  let sent: string | null = null
   const send = (): void => {
-    const value = document.documentElement.getAttribute(attribute);
-    if (value === null || value === sent) return;
-    sent = value;
+    const value = document.documentElement.getAttribute(attribute)
+    if (value === null || value === sent) return
+    sent = value
     // Fire-and-forget: a rejected host invoke must never break the bootstrap (the
     // host edge is exceptionally safe; the channel name is pinned by upstream-seats).
-    void ipcRenderer.invoke('dsh-chamber:native-theme-set', { source: value }).catch(() => undefined);
-  };
+    void ipcRenderer.invoke('dsh-chamber:native-theme-set', { source: value }).catch(() => undefined)
+  }
   const observe = (): void => {
-    if (!document.documentElement) return;
-    new MutationObserver(send).observe(document.documentElement, { attributes: true, attributeFilter: [attribute] });
-    send();
-  };
+    if (!document.documentElement) return
+    new MutationObserver(send).observe(document.documentElement, { attributes: true, attributeFilter: [attribute] })
+    send()
+  }
   // At document start even the root may not exist. The renderer writes the
   // initial theme before DOMContentLoaded, so also read it when attaching.
   if (!document.documentElement) {
-    window.addEventListener('DOMContentLoaded', observe, { once: true });
+    window.addEventListener('DOMContentLoaded', observe, { once: true })
   } else {
-    observe();
+    observe()
   }
 }
 
@@ -2012,16 +2174,16 @@ function syncNativeTheme(): void {
 function markDocumentPlatform(): void {
   // A host without a document (text-level test harnesses) skips: a real renderer
   // always has the root, which is what upstream assumes too.
-  if (typeof document === 'undefined' || document === null || document.documentElement === undefined) return;
+  if (typeof document === 'undefined' || document === null || document.documentElement === undefined) return
   // Electron is Windows-only (macOS/Linux Electron removed). Only data-platform is
   // written here — the window-vibrancy marker
   // belongs to the Swift shell's shim (bridge-shim.js), never to Electron.
   const mark = () => {
-    document.documentElement.dataset.platform = process.platform;
-  };
-  const root = document.documentElement;
-  if (root === null) window.addEventListener('DOMContentLoaded', mark);
-  else mark();
+    document.documentElement.dataset.platform = process.platform
+  }
+  const root = document.documentElement
+  if (root === null) window.addEventListener('DOMContentLoaded', mark)
+  else mark()
 }
 
 /**
@@ -2032,30 +2194,30 @@ function markDocumentPlatform(): void {
  * still guards every actual request, and the null fallback below remains the
  * last resort.
  */
-const INFO_RETRY_MS = 50;
-const INFO_MAX_ATTEMPTS = 10;
+const INFO_RETRY_MS = 50
+const INFO_MAX_ATTEMPTS = 10
 
 /** On-demand info read for the carrier's deviceInfo(); the boot chain below keeps
  *  its own hydration request (independent retry chains, no shared state). */
 function readAppInfo(): Promise<Partial<DshChamberBridge>> {
-  return requestAppInfo();
+  return requestAppInfo()
 }
 
 function requestAppInfo(): Promise<Partial<DshChamberBridge>> {
   return new Promise((resolve, reject) => {
-    let attempts = 0;
+    let attempts = 0
     const attempt = () => {
       ipcRenderer.invoke('dsh-chamber:info').then(resolve, (err: unknown) => {
         if (attempts < INFO_MAX_ATTEMPTS) {
-          attempts += 1;
-          setTimeout(attempt, INFO_RETRY_MS);
+          attempts += 1
+          setTimeout(attempt, INFO_RETRY_MS)
         } else {
-          reject(err);
+          reject(err)
         }
-      });
-    };
-    attempt();
-  });
+      })
+    }
+    attempt()
+  })
 }
 
 // Upstream parity bootstrap (the S-52 desktop carrier, the desktop platform
@@ -2064,10 +2226,10 @@ function requestAppInfo(): Promise<Partial<DshChamberBridge>> {
 // service reads window.dshDesktop during boot and the composer captures
 // __DSH_HOST_PATHS__ when its per-session inject closure is created, both
 // before any info round-trip.
-markDocumentPlatform();
-markWindowsTitlebar();
-exposeDesktopCarrier();
-exposeHostPaths();
+markDocumentPlatform()
+markWindowsTitlebar()
+exposeDesktopCarrier()
+exposeHostPaths()
 
 requestAppInfo().then(
   (info: Partial<DshChamberBridge>) => {
@@ -2089,10 +2251,10 @@ requestAppInfo().then(
       forward: forwardApi(),
       browser: browserApi(),
       sessionTodoMenu: sessionTodoMenuApi(),
-    });
+    })
   },
   (err: unknown) => {
-    console.error('[dsh-chamber] 获取应用信息失败：', err);
+    console.error('[dsh-chamber] 获取应用信息失败：', err)
     contextBridge.exposeInMainWorld('dshChamber', {
       controlPlaneUrl: null,
       dshVersion: null,
@@ -2111,9 +2273,9 @@ requestAppInfo().then(
       forward: forwardApi(),
       browser: browserApi(),
       sessionTodoMenu: sessionTodoMenuApi(),
-    });
+    })
   },
-);
+)
 
 // Native chrome must never prevent the bridge's independent info request.
-syncNativeTheme();
+syncNativeTheme()
