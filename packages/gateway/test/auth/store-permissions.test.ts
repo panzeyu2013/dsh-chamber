@@ -4,6 +4,7 @@ import {
   chmodSync,
   chownSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -33,15 +34,16 @@ function expectOwnerOnlyFile(path: string, label: string = path): void {
   assert.equal(mode(path), 0o600, label)
 }
 
-/** POSIX owner-only 0700; on Windows the directory is validated by identity/ACL,
- *  not by the synthetic mode projection. */
+/** Windows can report a writable directory as 0666. Only POSIX exposes the
+ *  directory search bit and owner-only 0700 through the mode. */
 function expectOwnerOnlyDir(path: string, label: string = path): void {
+  const stat = lstatSync(path)
+  assert.equal(stat.isDirectory(), true, `${label}: expected a real directory`)
   if (isWindows) {
-    assert.equal(statSync(path).isDirectory(), true, `${label}: directory exists`)
-    assert.equal(mode(path) & 0o700, 0o700, `${label}: Windows owner-writable directory projection`)
+    assert.equal(stat.mode & 0o600, 0o600, `${label}: Windows directory read/write projection`)
     return
   }
-  assert.equal(mode(path), 0o700, label)
+  assert.equal(stat.mode & 0o777, 0o700, label)
 }
 
 function symlinkOrSkip(t: any, target: string, path: string, type: 'file' | 'dir'): boolean {
@@ -82,12 +84,8 @@ test('gateway creates a new dedicated stateDir as 0700 on POSIX (ACL-owned on Wi
   const stateDir = join(parent, 'state')
   t.after(() => rmSync(parent, { recursive: true, force: true }))
   const store = createGatewayStore(stateDir, { log() {}, warn() {}, error() {} })
-  if (isWindows) {
-    assert.equal(statSync(stateDir).isDirectory(), true, 'the dedicated Windows stateDir is created')
-  } else {
-    assert.equal(mode(stateDir), 0o700)
-    assert.equal(mode(join(stateDir, 'gateway')), 0o700)
-  }
+  expectOwnerOnlyDir(stateDir)
+  expectOwnerOnlyDir(join(stateDir, 'gateway'))
   store.setPasswordCredential(hashCredential('a sufficiently long private password'))
   expectOwnerOnlyFile(join(stateDir, 'password-credential'))
   assert.notEqual(store.getPasswordCredential(), null, 'the new stateDir is fully usable')
