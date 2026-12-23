@@ -7,5 +7,5 @@
 # Upgrade ONLY via `node scripts/upstream/pin/update-vendor.mjs <tag>` — never by hand.
 # Keep in sync with pnpm-lock.yaml: bumping without regenerating the lockfile
 # makes `pnpm install --frozen-lockfile` fail (intended reproducibility guard).
-22a53e17f6b4c38096bfa655da76c46f2f9887b3
+42235f1263a2e7bd2e07617d27f498dcbb77a261
 
