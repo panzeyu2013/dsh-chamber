@@ -490,9 +490,9 @@ function prunePrefs(prefs: ChamberSidebarViewPrefs): ChamberSidebarViewPrefs {
       if (!isSourceGitFlagsLoaded(server.id)) continue
       authoritativeWorkspaces.set(server.id, server.workspaces)
     }
-    const mainWorkspaceOf = (workspaces: ChamberServerAggregate['workspaces'], mainPath: string) => {
+    const hasMainWorkspace = (workspaces: ChamberServerAggregate['workspaces'], mainPath: string) => {
       const mainKey = canonicalPathKey(mainPath)
-      return workspaces.find(
+      return workspaces.some(
         workspace =>
           workspace.kind !== 'checkout' && workspace.path !== undefined && canonicalPathKey(workspace.path) === mainKey,
       )
@@ -505,7 +505,7 @@ function prunePrefs(prefs: ChamberSidebarViewPrefs): ChamberSidebarViewPrefs {
         const live = authoritativeWorkspaces.get(parsed.sourceId)
         // No authoritative layout-backed projection yet: keep the user's order.
         if (live === undefined) return false
-        return mainWorkspaceOf(live, parsed.mainPath) === undefined
+        return !hasMainWorkspace(live, parsed.mainPath)
       }) || changed
     // Values are deliberately NOT pruned against the current checkout rows: a partial
     // layout round is not deletion evidence, and orderCheckoutRows ignores unknown paths.

@@ -27,30 +27,14 @@ import {
   type BundleRowDisableTarget,
 } from '../../src/bundle-row-disables.ts'
 import { parsePatchRows, renderCordisDisablePatches } from '../../src/cordis-inserts.ts'
+import { FORGE_BUNDLE_PACKAGE_NAME, FORGE_PATCH, forgeRow } from './forge-bundle-fixture.ts'
 
-const FORGE_BUNDLE_PACKAGE_NAME = '@deepseek-ai/dsh-experimental-forge-bundle'
-
-const FORGE_PATCH = `- insert:
-    - id: worktree
-      name: '@deepseek-ai/dsh-experimental-worktree'
-    - id: tool-worktree
-      name: '@deepseek-ai/dsh-experimental-tool-worktree'
-    - id: forge
-      name: '@deepseek-ai/dsh-experimental-forge'
-    - id: forge-github
-      name: '@deepseek-ai/dsh-experimental-forge-github'
-    - id: forge-gitlab
-      name: '@deepseek-ai/dsh-forge-gitlab'
-    - id: forge-session
-      name: '@deepseek-ai/dsh-experimental-forge-session'
-    - id: forge-panel
-      name: '@deepseek-ai/dsh-experimental-client-ui-forge'
-`
-
+const FORGE_GITHUB = forgeRow('forge-github')
+const FORGE_GITLAB = forgeRow('forge-gitlab')
 const TARGET: BundleRowDisableTarget = {
   bundle: FORGE_BUNDLE_PACKAGE_NAME,
-  id: 'forge-github',
-  name: '@deepseek-ai/dsh-experimental-forge-github',
+  id: FORGE_GITHUB.id,
+  name: FORGE_GITHUB.name,
 }
 
 function tempDir(t: { after: (fn: () => void) => void }): string {
@@ -84,8 +68,8 @@ test('the pinned Forge bundle supplies both providers without an overlay disable
     return
   }
   const rows = parsePatchRows(readFileSync(patchPath, 'utf8'))
-  assert.deepEqual(rows.filter(row => row.id === 'forge-github').map(row => row.names), [[TARGET.name]])
-  assert.deepEqual(rows.filter(row => row.id === 'forge-gitlab').map(row => row.names), [['@deepseek-ai/dsh-forge-gitlab']])
+  assert.deepEqual(rows.filter(row => row.id === TARGET.id).map(row => row.names), [[TARGET.name]])
+  assert.deepEqual(rows.filter(row => row.id === FORGE_GITLAB.id).map(row => row.names), [[FORGE_GITLAB.name]])
   assert.deepEqual(resolveBundleRowDisables({
     enabledBundles: [FORGE_BUNDLE_PACKAGE_NAME],
     readBundlePatches() { throw new Error('Forge activation belongs to the dsh profile') },
@@ -244,9 +228,11 @@ test('an enabled bundle with its row present yields the exact id-targeted disabl
 test('the panel ids are addressable after the rc.2 flatten (no group row)', () => {
   // rc.2 removed the optional-forge-panel group and its isolate.worktrees: the panel
   // rows are top-level again (one worktree service), so a disable addresses them flat.
+  const WORKTREE = forgeRow('worktree')
+  const FORGE_PANEL = forgeRow('forge-panel')
   const targets: BundleRowDisableTarget[] = [
-    { ...TARGET, id: 'worktree', name: '@deepseek-ai/dsh-experimental-worktree' },
-    { ...TARGET, id: 'forge-panel', name: '@deepseek-ai/dsh-experimental-client-ui-forge' },
+    { ...TARGET, id: WORKTREE.id, name: WORKTREE.name },
+    { ...TARGET, id: FORGE_PANEL.id, name: FORGE_PANEL.name },
   ]
   const disables = resolveBundleRowDisables({
     enabledBundles: [FORGE_BUNDLE_PACKAGE_NAME],
@@ -254,7 +240,7 @@ test('the panel ids are addressable after the rc.2 flatten (no group row)', () =
     targets,
     log() {},
   })
-  assert.deepEqual(disables.map(row => row.id), ['worktree', 'forge-panel'],
+  assert.deepEqual(disables.map(row => row.id), [WORKTREE.id, FORGE_PANEL.id],
     'top-level rows are found at the depth the loader indexes them')
 })
 

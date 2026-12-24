@@ -8,7 +8,8 @@
  * (`chamber` input → dist/assets/chamber-<hash>.js), which self-registers as
  * `@dsh-chamber/app` through `window.__ModuleLoader__.load` (factory form).
  * The wire shape matches dsh-client-modules' parseBootManifest contract
- * (packages/client/modules/src/client/manifest.ts):
+ * (packages/client/modules/src/protocol.ts; client/manifest.ts is only the
+ * re-export facade):
  *
  *   {
  *     rev,

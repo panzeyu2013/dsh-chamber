@@ -9,7 +9,6 @@ const repo = fileURLToPath(new URL('../../..', import.meta.url))
 const vendor = join(repo, 'vendor/harness-packages', scope)
 const generated = join(repo, 'packages/renderer/src/generated/typert')
 const forks = new Set(['dsh-api-gateway', 'dsh-client-connection', 'dsh-client-web'])
-const directories = 'dsh-api-session-controller/client/directories'
 
 /** Chamber plugin entries and renderer leaves bundled straight from workspace source. */
 export const CHAMBER_SOURCE_ALIASES = Object.freeze(
@@ -49,10 +48,7 @@ function sourceCandidates(name, subpath, remoteArtifact, source = join(vendor, n
 
   if (subpath === '') return [join(source, 'index.ts')]
   if (subpath.startsWith('src/')) return [join(source, subpath.slice(4))]
-  // The vendor export map points at a lib file that is absent in a source checkout.
-  const special = `${name}/${subpath}` === directories ? [join(source, 'client/sessions/directories.ts')] : []
   return [
-    ...special,
     join(source, subpath, 'index.ts'),
     join(source, subpath + '.ts'),
     join(source, subpath, 'index.tsx'),
@@ -91,8 +87,6 @@ export function vendorTypePaths(inherited, remoteDir = generated) {
   for (const name of EXPECTED_GENERATED_REMOTES) {
     paths[name + '/remote'] = [join(remoteDir, name.slice(scope.length), declaration)]
   }
-  const directoriesSource = resolveVendorSource(scope + directories)
-  if (directoriesSource !== undefined) paths[scope + directories] = [directoriesSource]
   for (const [specifier, source] of Object.entries(CHAMBER_SOURCE_ALIASES)) paths[specifier] = [source]
   return paths
 }

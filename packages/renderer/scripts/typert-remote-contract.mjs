@@ -51,7 +51,7 @@ export const EXPECTED_MOUNT_PACKAGES = Object.freeze([
   '@deepseek-ai/dsh-subagent',
   '@deepseek-ai/dsh-api-session-controller',
   // 0.2.3-alpha.1: the Host Session reading records (the
-  // ui-session-status row injects `remote.sessionStatus`).
+  // ui-session-status row injects `remote:sessionStatus`).
   '@deepseek-ai/dsh-client-ui-session-status',
   '@deepseek-ai/dsh-api-job-controller',
   '@deepseek-ai/dsh-api-workspace-controller',

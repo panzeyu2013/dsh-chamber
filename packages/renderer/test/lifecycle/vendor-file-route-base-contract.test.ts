@@ -76,9 +76,15 @@ const URL_SURFACE_TOKENS = ['document.baseURI', 'document[', 'location.href', 'l
 
 /**
  * Per-file URL-surface census of one pinned package: the count of every token above,
- * including `.css` (`url(...)`). A filename allow-list alone lets a new file - or a
- * second producer inside an already-locked file - escape; counting tokens catches both.
+ * including `.css` (`url(...)`). Inline `data:` url() payloads are self-contained and
+ * are excluded; relative CSS asset URLs stay counted. A filename allow-list alone lets
+ * a new file - or a second producer inside an already-locked file - escape; counting
+ * tokens catches both.
  */
+function stripInlineDataUrls(text: string): string {
+  return text.replace(/url\(\s*(?:"data:[^"]*"|'data:[^']*'|data:[^)]*)\s*\)/gi, '')
+}
+
 function urlSurfaceCensus(dir: string): string[] {
   const rows: string[] = []
   const walk = (current: string): void => {
@@ -87,7 +93,7 @@ function urlSurfaceCensus(dir: string): string[] {
       if (entry.isDirectory() || (entry.isSymbolicLink() && statSync(full).isDirectory())) {
         walk(full)
       } else if (/\.(ts|tsx|css)$/u.test(entry.name)) {
-        const text = stripComments(readFileSync(full, 'utf8'))
+        const text = stripInlineDataUrls(stripComments(readFileSync(full, 'utf8')))
         const counts = URL_SURFACE_TOKENS
           .map((token) => token + '@' + (text.split(token).length - 1))
           .filter((cell) => !cell.endsWith('@0'))
@@ -98,6 +104,13 @@ function urlSurfaceCensus(dir: string): string[] {
   walk(dir)
   return rows.sort()
 }
+
+test('the URL-surface census ignores inline data: urls but still counts relative CSS asset urls', () => {
+  assert.equal(stripInlineDataUrls(`mask: url("data:image/svg+xml,%3Csvg%3E");`), 'mask: ;')
+  assert.equal(stripInlineDataUrls("background: url('data:image/png;base64,AAAA');"), 'background: ;')
+  assert.equal(stripInlineDataUrls('mask: url(data:image/png;base64,AAAA);'), 'mask: ;')
+  assert.equal(stripInlineDataUrls("background: url('./assets/empty.svg');"), "background: url('./assets/empty.svg');")
+})
 
 test('the slots runtime merges the root standard binding into every scope', { skip: VENDOR_SKIP }, () => {
   const slots = vendorSource(SCOPED_SLOTS)
@@ -254,6 +267,8 @@ test('the instance-served preview package URL surface stays exactly the recorded
   // The recorded gap is this package's Markdown image resolver. A second producer would
   // widen the gap silently, so census the package the same way the ui-chat producers are
   // enumerated above: every file's URL surface (including .css) must match exactly.
+  // Its failed-page PDF mask is an inline data: URL, which the census excludes as a
+  // non-route payload rather than an instance-served route surface.
   assert.deepEqual(
     urlSurfaceCensus(DOCUMENT_PREVIEW),
     [
@@ -351,8 +366,15 @@ const ROUTE_SURFACE_REGISTRY: readonly RouteSurfaceRegistryEntry[] = [
     packageId: '@deepseek-ai/dsh-client-ui-plugin-manager',
     clientDir: 'dsh-client-ui-plugin-manager/src/client',
     status: 'wrapped',
+    // 0.4.0-alpha.1 / WP-UI-1: upstream moved the plugin workspace and detail
+    // markup into MyPluginsWorkspace + PluginDetailShell. Their icon sources and
+    // the two bundled empty-state CSS assets are static presentation surface; the
+    // wrapped page is still the only owner (no new base resolution).
     census: [
-      'PluginManagerPage.tsx: src=@6',
+      'MyPluginsWorkspace.module.css: url(@2',
+      'MyPluginsWorkspace.tsx: src=@1',
+      'PluginDetailShell.tsx: src=@3',
+      'PluginManagerPage.tsx: src=@3',
       'detail-store.ts: new URL(@1',
       'manager-store.ts: document.baseURI@1',
       'presentation.ts: new URL(@1',

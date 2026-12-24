@@ -4,8 +4,9 @@
  *
  * Why a filtered gate: packages/renderer/src/host-graph.ts deliberately
  * deep-imports upstream's own boot-graph validators from
- * vendor/harness-packages/@deepseek-ai/dsh-client-modules/src/client/manifest.ts
- * by real relative path ("never hand-rolled"), so the root program necessarily
+ * vendor/harness-packages/@deepseek-ai/dsh-client-modules/src/protocol.ts
+ * (client/manifest.ts is only the re-export facade) by real relative path
+ * ("never hand-rolled"), so the root program necessarily
  * compiles pinned vendor sources. Those sources are upstream code compiled under
  * a different (looser) workspace: their own peers
  * (@deepseek-ai/cordis-plugin-loader, @deepseek-ai/dsh-package-manifest) are not

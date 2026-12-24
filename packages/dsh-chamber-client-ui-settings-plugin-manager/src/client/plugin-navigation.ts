@@ -15,6 +15,7 @@ export type PluginNavigationTarget =
   | 'list'
   | { readonly kind: 'package'; readonly name: string }
   | { readonly kind: 'item'; readonly id: string }
+  | { readonly kind: 'section'; readonly sectionId: string; readonly entryId: string }
 
 /** The service shape other plugins consume (upstream's `pluginNavigation`). */
 export interface PluginNavigationProvider {
@@ -32,6 +33,12 @@ export interface PluginNavigationProvider {
   openBundle(packageName: string): void
   /** Open the settings page of a registered built-in item in this instance. */
   openItem(id: string): void
+  /**
+   * Open an entry contributed to the Installed sidebar.
+   * @param sectionId - registered section id.
+   * @param entryId - entry id within that section.
+   */
+  openSection(sectionId: string, entryId: string): void
 }
 
 /** Wiring face for the page store and for a late settings-navigation seat. */
@@ -49,8 +56,12 @@ export interface PluginNavigation {
 
 /** Dependencies owned by the plugin body (ctx lookups stay there, not in this module). */
 export interface PluginNavigationDeps {
-  /** Ask the shell to open the plugin-manager section; false when the seat is absent. */
-  readonly openSection: () => boolean
+  /**
+   * Ask the settings shell to open the plugin-manager section; false when the seat is absent.
+   * Named distinctly from the upstream `pluginNavigation.openSection(sectionId, entryId)`
+   * provider method, which targets an Installed-sidebar entry rather than the shell seat.
+   */
+  readonly openSettingsSection: () => boolean
 }
 
 /** Bounded retry for an open refused during a TRANSIENT window (ctx.get / seat.open
@@ -127,7 +138,7 @@ export function createPluginNavigation(deps: PluginNavigationDeps): PluginNaviga
     // A refused/absent seat keeps the open queued for the inject flush, but the page
     // target above is still applied so a later manual open lands on the right view.
     // A later successful request clears the queued open (no stale re-open on a flap).
-    openPending = !deps.openSection()
+    openPending = !deps.openSettingsSection()
   }
 
   return {
@@ -140,6 +151,9 @@ export function createPluginNavigation(deps: PluginNavigationDeps): PluginNaviga
       },
       openItem: id => {
         request({ kind: 'item', id })
+      },
+      openSection: (sectionId, entryId) => {
+        request({ kind: 'section', sectionId, entryId })
       },
     },
     attach: next => {
@@ -155,7 +169,7 @@ export function createPluginNavigation(deps: PluginNavigationDeps): PluginNaviga
     },
     retryOpen: () => {
       if (!openPending) return false
-      if (!deps.openSection()) return false
+      if (!deps.openSettingsSection()) return false
       openPending = false
       return true
     },

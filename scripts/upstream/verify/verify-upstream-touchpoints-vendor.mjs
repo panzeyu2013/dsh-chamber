@@ -4,7 +4,8 @@
  * WHY THIS EXISTS: `packages/renderer/src/host-graph.ts` reads the boot-graph
  * wire validators (`optionalStringArray` / `stripClientSuffix`) from the PINNED
  * upstream module by real-source RELATIVE path
- * (`../../../vendor/harness-packages/@deepseek-ai/dsh-client-modules/src/client/manifest.ts`).
+ * (`../../../vendor/harness-packages/@deepseek-ai/dsh-client-modules/src/protocol.ts`;
+ * `client/manifest.ts` is only the re-export facade).
  * That path is public in the vendor package's `exports` (`./src/*`), the module
  * is browser-safe with zero runtime imports, and a plain-node renderer test
  * cannot resolve `@deepseek-ai/*` — so the chamber rule is "keep the vendor

@@ -187,7 +187,7 @@ export function registerArtifactExport(ctx: Context, t: Translate): void {
   const office = resolveOfficePreviewBridge(carriers)
   if (bridge === undefined && office === undefined) return
   const sourceId = (ctx as { chamberInstanceId?: string }).chamberInstanceId
-  ctx.inject(['contextMenus', 'remote', 'remote.workspaceFiles'], (child: Context) => {
+  ctx.inject(['contextMenus', 'remote', 'remote:workspaceFiles'], (child: Context) => {
     const read: ReadOriginal = async (sessionId, path, signal) => {
       const result = await child.remote.workspaceFiles.readBytes(sessionId, path, {}, signal)
       if (!result.ok) throw new Error('Original file unavailable')

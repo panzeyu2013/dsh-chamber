@@ -75,7 +75,7 @@ export function installLocalTaskProtection(ctx: Context, getShutdown: () => (() 
       if (message.action === 'quit') return inspectQuit()
       if (message.action === 'unlock' && message.lease !== undefined) await release(message.lease)
       if (!locking) {
-        return { activeTasks: await controlUpdate('inspect'), scheduledTasks: false }
+        return { activeTasks: (await controlUpdate('inspect')) !== null, scheduledTasks: false }
       }
       const lease = message.lease
       if (lease === undefined || lock !== undefined || !getShutdown()) return null
@@ -89,7 +89,7 @@ export function installLocalTaskProtection(ctx: Context, getShutdown: () => (() 
         }, LOCAL_TASK_LOCK_LEASE_MS).unref(),
       }
       try {
-        const activeTasks = await controlUpdate('lock')
+        const activeTasks = (await controlUpdate('lock')) !== null
         const facts = message.action === 'lock-quit' ? await inspectQuit() : { activeTasks, scheduledTasks: false }
         if (lock?.lease !== lease || performance.now() >= lock.deadline) return null
         lock.ready = true

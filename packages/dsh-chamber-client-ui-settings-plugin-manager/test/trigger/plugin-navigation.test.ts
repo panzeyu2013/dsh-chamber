@@ -1,17 +1,19 @@
 /**
- * pluginNavigation provider (`plugin-navigation.ts`): all three methods queue a page
+ * pluginNavigation provider (`plugin-navigation.ts`): all four methods queue a page
  * target and surface the settings dialog. Either consumer may arrive late (both peers
  * are deferred chunks), so a queued request must never be dropped or thrown.
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  createOpenRetryScheduler, createPluginNavigation, type PluginNavigationTarget,
+  createOpenRetryScheduler,
+  createPluginNavigation,
+  type PluginNavigationTarget,
 } from '../../src/client/plugin-navigation.ts'
 
 test('a built-in item supersedes an earlier bundle and survives both deferred peers', () => {
   let ready = false
-  const navigation = createPluginNavigation({ openSection: () => ready })
+  const navigation = createPluginNavigation({ openSettingsSection: () => ready })
   navigation.provider.openBundle('old')
   navigation.provider.openItem('ui-cua')
   const targets: PluginNavigationTarget[] = []
@@ -27,15 +29,24 @@ test('a built-in item supersedes an earlier bundle and survives both deferred pe
 test('a request before the page store exists applies on attach', () => {
   const opens: string[] = []
   const navigation = createPluginNavigation({
-    openSection: () => { opens.push('open'); return true },
+    openSettingsSection: () => {
+      opens.push('open')
+      return true
+    },
   })
   navigation.provider.openList()
   assert.deepEqual(opens, ['open'], 'the dialog half is requested even before the store binds')
   const targets: PluginNavigationTarget[] = []
-  const detach = navigation.attach((target) => { targets.push(target) })
+  const detach = navigation.attach(target => {
+    targets.push(target)
+  })
   assert.deepEqual(targets, ['list'])
   navigation.provider.openBundle('@deepseek-ai/plugin')
-  assert.deepEqual(targets, ['list', { kind: 'package', name: '@deepseek-ai/plugin' }])
+  assert.deepEqual(
+    targets,
+    ['list', { kind: 'package', name: '@deepseek-ai/plugin' }],
+    'openBundle queues the package view target; applyNavigation supplies the settings detail tab',
+  )
   detach()
   navigation.provider.openList()
   assert.equal(targets.length, 2, 'a detached store receives nothing; the target queues again')
@@ -45,7 +56,10 @@ test('an absent seat keeps the open queued until retryOpen flushes it once', () 
   let present = false
   let opens = 0
   const navigation = createPluginNavigation({
-    openSection: () => { if (present) opens += 1; return present },
+    openSettingsSection: () => {
+      if (present) opens += 1
+      return present
+    },
   })
   navigation.provider.openList()
   assert.equal(opens, 0)
@@ -60,7 +74,10 @@ test('a later successful request clears a previously queued open', () => {
   let present = false
   let opens = 0
   const navigation = createPluginNavigation({
-    openSection: () => { if (present) opens += 1; return present },
+    openSettingsSection: () => {
+      if (present) opens += 1
+      return present
+    },
   })
   navigation.provider.openList()
   assert.equal(opens, 0)
@@ -72,17 +89,19 @@ test('a later successful request clears a previously queued open', () => {
 })
 
 test('the latest target wins while the store is absent', () => {
-  const navigation = createPluginNavigation({ openSection: () => true })
+  const navigation = createPluginNavigation({ openSettingsSection: () => true })
   navigation.provider.openBundle('first')
   navigation.provider.openList()
   const targets: PluginNavigationTarget[] = []
-  navigation.attach((target) => { targets.push(target) })
+  navigation.attach(target => {
+    targets.push(target)
+  })
   assert.deepEqual(targets, ['list'])
 })
 
 test('retryOpen reports whether a queued open was flushed', () => {
   let present = false
-  const navigation = createPluginNavigation({ openSection: () => present })
+  const navigation = createPluginNavigation({ openSettingsSection: () => present })
   assert.equal(navigation.retryOpen(), false, 'nothing queued: nothing flushed')
   navigation.provider.openList()
   assert.equal(navigation.retryOpen(), false, 'still refused: stays queued')
@@ -97,8 +116,16 @@ test('the bounded retry scheduler stops on success, exhausts, and cancels', () =
   let opens = 0
   let flushed = false
   const scheduler = createOpenRetryScheduler({
-    retryOpen: () => { opens += 1; return flushed },
-    schedule: (run) => { runs.push(run); return () => { cancelCalls.push(runs.length) } },
+    retryOpen: () => {
+      opens += 1
+      return flushed
+    },
+    schedule: run => {
+      runs.push(run)
+      return () => {
+        cancelCalls.push(runs.length)
+      }
+    },
     maxAttempts: 3,
   })
   scheduler.request()
@@ -125,4 +152,23 @@ test('the bounded retry scheduler stops on success, exhausts, and cancels', () =
   runs[4]!()
   assert.equal(runs.length, 5, 'a cancelled scheduler never re-arms')
   assert.deepEqual(cancelCalls, [5], 'cancel releases the injected timer')
+})
+
+test('openSection queues the upstream section target and surfaces the settings dialog', () => {
+  let ready = false
+  const navigation = createPluginNavigation({ openSettingsSection: () => ready })
+  navigation.provider.openSection('connectors', 'remote-fs')
+  const targets: PluginNavigationTarget[] = []
+  navigation.attach(target => {
+    targets.push(target)
+  })
+  assert.deepEqual(
+    targets,
+    [{ kind: 'section', sectionId: 'connectors', entryId: 'remote-fs' }],
+    'the page store applies the target as soon as it attaches; the shell open retries separately',
+  )
+  assert.equal(navigation.retryOpen(), false, 'an absent seat keeps the shell open queued for retry')
+  ready = true
+  assert.equal(navigation.retryOpen(), true)
+  assert.equal(navigation.retryOpen(), false, 'a flushed open is not repeated')
 })

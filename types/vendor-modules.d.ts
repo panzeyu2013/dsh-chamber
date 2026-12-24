@@ -645,7 +645,7 @@ declare module '@deepseek-ai/dsh-client-ui-settings-general/client'
 declare module '@deepseek-ai/dsh-client-ui-settings-models/client'
 declare module '@deepseek-ai/dsh-client-ui-session/client'
 // alpha.1: the Session status table split out of ui-session (the composite registers it
-// first-screen; `uiSession.sessionStatus` is its nested service).
+// first-screen; `uiSession:sessionStatus` is its associated service).
 declare module '@deepseek-ai/dsh-client-ui-session-status/client'
 declare module '@deepseek-ai/dsh-client-ui-skill/client'
 declare module '@deepseek-ai/dsh-client-ui-subagent/client'
@@ -658,5 +658,4 @@ declare module '@deepseek-ai/dsh-client-hmr/remote'
 declare module '@deepseek-ai/dsh-client-ui-tool/client'
 declare module '@deepseek-ai/dsh-client-ui-trajectory/client'
 declare module '@deepseek-ai/dsh-client-ui-user-questions/client'
-declare module '@deepseek-ai/dsh-client-ui-workflow-run/client'
 declare module '@deepseek-ai/dsh-client-ui-workspace/client'

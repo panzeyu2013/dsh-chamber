@@ -249,8 +249,8 @@ const AUDITED_FIRST_SCREEN_FACES: ReadonlyArray<readonly [id: string, members: r
   ['@deepseek-ai/dsh-client-ui-context-menu', ['slots', 'locale', 'shortcuts']],
   ['@deepseek-ai/dsh-api-remotes', ['remote']],
   ['@deepseek-ai/dsh-api-session-controller',
-    ['connection', 'fileUpload', 'typert', 'remote', 'remote.commands', 'remote.session', 'remote.subagents']],
-  ['@deepseek-ai/dsh-api-workspace-controller', ['remote', 'remote.workspace']],
+    ['connection', 'fileUpload', 'typert', 'remote', 'remote:commands', 'remote:session', 'remote:subagents']],
+  ['@deepseek-ai/dsh-api-workspace-controller', ['remote', 'remote:workspace']],
   ['@deepseek-ai/dsh-client-file-upload', ['remote']],
   ['@deepseek-ai/dsh-client-locale', ['slots', 'remote', 'configForms']],
   ['@deepseek-ai/dsh-client-shortcuts', ['locale']],
@@ -259,29 +259,29 @@ const AUDITED_FIRST_SCREEN_FACES: ReadonlyArray<readonly [id: string, members: r
   ['@deepseek-ai/dsh-client-ui-responsive', ['slots']],
   ['@dsh-chamber/dsh-chamber-client-ui-layout', ['slots', 'theme', 'locale', 'shortcuts']],
   // 0.2.3-alpha.1: the sidebar producer reads the extracted Session status service
-  // (`uiSession.sessionStatus`) directly instead of the old nested cast.
+  // (`uiSession:sessionStatus`) directly instead of the old nested cast.
   ['@dsh-chamber/dsh-chamber-client-ui-sidebar',
-    ['slots', 'layout', 'sessions', 'workspaces', 'uiSession', 'uiSession.sessionStatus', 'uiWorkspace', 'locale', 'shortcuts', 'contextMenus']],
+    ['slots', 'layout', 'sessions', 'workspaces', 'uiSession', 'uiSession:sessionStatus', 'uiWorkspace', 'locale', 'shortcuts', 'contextMenus']],
   ['@dsh-chamber/dsh-chamber-client-ui-git', ['slots', 'locale']],
   ['@dsh-chamber/dsh-chamber-client-ui-open-in', ['slots', 'locale']],
-  ['@deepseek-ai/dsh-client-ui-settings', ['remote', 'remote.settings']],
+  ['@deepseek-ai/dsh-client-ui-settings', ['remote', 'remote:settings']],
   ['@deepseek-ai/dsh-client-ui-conversation',
-    ['slots', 'sessions', 'fileUpload', 'uiSession', 'uiSession.sessionStatus', 'uiWorkspace', 'locale', 'configForms', 'uiResponsive']],
-  ['@deepseek-ai/dsh-client-ui-commands', ['inputTriggers', 'sessions', 'remote', 'remote.commands', 'locale']],
+    ['slots', 'sessions', 'fileUpload', 'uiSession', 'uiSession:sessionStatus', 'uiWorkspace', 'locale', 'configForms', 'uiResponsive']],
+  ['@deepseek-ai/dsh-client-ui-commands', ['inputTriggers', 'sessions', 'remote', 'remote:commands', 'locale']],
   ['@deepseek-ai/dsh-client-ui-input-trigger', ['sessions', 'locale']],
   ['@deepseek-ai/dsh-client-ui-workspace',
-    ['contextMenus', 'slots', 'sessions', 'workspaces', 'locale', 'remote', 'remote.directoryPicker', 'layout', 'shortcuts', 'remoteAccess', 'uiSession', 'uiSession.sessionStatus']],
+    ['contextMenus', 'slots', 'sessions', 'workspaces', 'locale', 'remote', 'remote:directoryPicker', 'layout', 'shortcuts', 'remoteAccess', 'uiSession', 'uiSession:sessionStatus']],
   // 0.2.3-alpha.4: the composer model directory reads its own generated Remote
   // namespace (`remote.models`), provided by the api-remotes first-screen composite.
   ['@deepseek-ai/dsh-client-ui-model-selection',
-    ['commandUi', 'locale', 'sessions', 'slots', 'remote', 'remote.session', 'remote.models', 'remote.subagents', 'uiResponsive']],
+    ['commandUi', 'locale', 'sessions', 'slots', 'remote', 'remote:session', 'remote:models', 'remote:subagents', 'uiResponsive']],
   ['@deepseek-ai/dsh-client-ui-session', ['sessions', 'slots', 'remoteAccess']],
   // alpha.1: the Session status table extracted from ui-session; the covered conversation/
-  // workspace families and the chamber sidebar inject `uiSession.sessionStatus`.
+  // workspace families and the chamber sidebar inject `uiSession:sessionStatus`.
   ['@deepseek-ai/dsh-client-ui-session-status',
-    ['remote', 'remote.sessionStatus', 'remoteAccess', 'sessions', 'slots', 'uiSession']],
+    ['remote', 'remote:sessionStatus', 'remoteAccess', 'sessions', 'slots', 'uiSession']],
   ['@deepseek-ai/dsh-client-ui-chat',
-    ['slots', 'sessions', 'uiWorkspace', 'uiSession', 'uiConversation', 'locale', 'configForms', 'connection', 'remote', 'remote.session', 'sidebarRight', 'fileDrag']],
+    ['slots', 'sessions', 'uiWorkspace', 'uiSession', 'uiConversation', 'locale', 'configForms', 'connection', 'remote', 'remote:session', 'sidebarRight', 'fileDrag']],
   ['@deepseek-ai/dsh-client-ui-approval', ['sessions', 'remote', 'uiSession', 'slots', 'locale']],
   ['@deepseek-ai/dsh-client-ui-directory-picker-browse', ['slots', 'uiWorkspace', 'locale']],
   // M06-B: the directory-picker ROUTING is the composition root's own per-ctx
@@ -299,10 +299,10 @@ const AUDITED_FIRST_SCREEN_FACES: ReadonlyArray<readonly [id: string, members: r
 const AUDITED_REQUIRED_SERVICES: readonly string[] = [
   'slots', 'locale', 'sessions', 'workspaces', 'connection', 'remote', 'typert', 'fileUpload',
   'uiSession', 'uiConversation', 'uiWorkspace', 'layout', 'theme', 'configForms',
-  'commandUi', 'inputTriggers', 'remote.session', 'shortcuts', 'sidebarRight',
+  'commandUi', 'inputTriggers', 'remote:session', 'shortcuts', 'sidebarRight',
   // alpha.1: the extracted Session status service + the access-control service it and every
   // conversation/workspace family inject; the probe must keep covering both.
-  'uiSession.sessionStatus', 'remoteAccess',
+  'uiSession:sessionStatus', 'remoteAccess',
 ]
 
 /**
@@ -316,20 +316,20 @@ const AUDITED_DEFERRED_ONLY_SERVICES: readonly string[] = [
   'jobs', 'modules',
   // alpha.3: the deferred account row injects the official account namespace; the
   // provider is the first-screen remote composite (api-remotes mounts it).
-  'remote.account',
-  'remote.goals', 'remote.skills', 'remote.messageFeedback', 'remote.sessionFeedback',
-  'remote.agentPresets', 'remote.credentials', 'remote.llm', 'remote.pluginInventory',
-  'remote.pluginManager', 'remote.pluginRegistryProbe',
-  'remote.permissionPresets', 'remote.fileReferences', 'remote.sessionReferenceResolver',
+  'remote:account',
+  'remote:goals', 'remote:skills', 'remote:messageFeedback', 'remote:sessionFeedback',
+  'remote:agentPresets', 'remote:credentials', 'remote:llm', 'remote:pluginInventory',
+  'remote:pluginManager', 'remote:pluginRegistryProbe',
+  'remote:permissionPresets', 'remote:fileReferences', 'remote:sessionReferenceResolver',
   // rc.2: the deferred ui-user-questions row INJECTS the new remote namespace (its
   // answer/attachWait wire). The PROVIDER is the first-screen remote composite
   // (api-remotes mounts it; api-gateway creates the namespace), which is exactly
   // why the member is deferred-only and joins this list.
-  'remote.userQuestions',
+  'remote:userQuestions',
   // 0.2.2: the deferred rows gained the tool-results namespace (same first-screen provider).
-  'remote.toolResults',
+  'remote:toolResults',
   // 0.2.3-alpha.1: the deferred workspace-files family injects its own mounted namespace.
-  'remote.workspaceFiles',
+  'remote:workspaceFiles',
   'resources', 'sidebarRightTabs', 'settingsSchema',
 ]
 
@@ -443,8 +443,8 @@ test('the deferred cluster carries exactly the audited deferred-only inject memb
         `${entry.service} is injected by ${id}, which is not a deferred row — the deferred-only audit is stale`)
     }
   }
-  // Spot-check `remote.goals`: it comes from ui-goal.
-  assert.deepEqual(missing.find(entry => entry.service === 'remote.goals')?.injectedBy,
+  // Spot-check `remote:goals`: it comes from ui-goal.
+  assert.deepEqual(missing.find(entry => entry.service === 'remote:goals')?.injectedBy,
     ['@deepseek-ai/dsh-client-ui-goal'])
 })
 
@@ -455,9 +455,9 @@ test('a roster that grows after the probe started is probed (finding 1: the live
   // other, which is what makes the re-armed pass worth its one extra poll.
   const roster: RegisteredPluginInject[] = [{ id: '@deepseek-ai/dsh-client-ui-chat', inject: ['slots'] }]
   assert.deepEqual(missingInjectedServices(roster, name => name === 'slots'), [])
-  roster.push({ id: '@deepseek-ai/dsh-client-ui-goal', inject: ['slots', 'remote.goals'] })
+  roster.push({ id: '@deepseek-ai/dsh-client-ui-goal', inject: ['slots', 'remote:goals'] })
   assert.deepEqual(missingInjectedServices(roster, name => name === 'slots'), [
-    { service: 'remote.goals', injectedBy: ['@deepseek-ai/dsh-client-ui-goal'] },
+    { service: 'remote:goals', injectedBy: ['@deepseek-ai/dsh-client-ui-goal'] },
   ])
 })
 

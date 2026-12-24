@@ -16,8 +16,7 @@ export interface ArchivedSessionMetaRow {
   /** Epoch ms of last activity; absent on the wire when unknown. */
   updatedAt?: number
   /** Workspace attribution: the host workspace whose
-   *  registry membership contains this session — or, failing that, whose
-   *  path equals the session's canonical cwd. Absent = the session is not
+   *  registry membership contains this session. Absent = the session is not
    *  accounted by any live workspace (deleted-workspace orphans etc.); the
    *  manager lists it in the trailing ungrouped bucket. */
   workspace?: { id: string; title: string }

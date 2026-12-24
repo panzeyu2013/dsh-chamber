@@ -39,6 +39,7 @@ import {
   HOST_GRAPH_PATCH_FILENAME,
   OFFICIAL_OPEN_IN_DISABLE,
 } from '../../src/host-graph-seed.ts'
+import { FORGE_PATCH, FORGE_ROW_IDS, FORGE_ROW_NAMES, forgeRow } from './forge-bundle-fixture.ts'
 
 const CLIENT_GRAPH: CordisInsert = { id: 'client-graph', name: '@dsh-chamber/dsh-chamber-seed-client-graph' }
 const GIT_WORKTREE: CordisInsert = { id: 'git-worktree', name: '@dsh-chamber/dsh-chamber-seed-git-worktree' }
@@ -267,27 +268,16 @@ test('parsePatchRows finds rows nested in a group entry, in block insert and con
   assert.deepEqual(parsePatchRows(flowConfig).map(row => row.id), ['some-optional-group', 'grouped-child'])
 })
 
-test('parsePatchRows reads the rc.2 flat forge-bundle shape (one worktree service, no group)', () => {
-  // rc.2 removed the optional-forge-panel group (and its isolate.worktrees): the
-  // panel rows are top-level again, so a bundle-row disable must address them flat.
-  const patch = `- insert:
-    - id: worktree
-      name: '@deepseek-ai/dsh-experimental-worktree'
-    - id: tool-worktree
-      name: '@deepseek-ai/dsh-experimental-tool-worktree'
-    - id: forge
-      name: '@deepseek-ai/dsh-experimental-forge'
-    - id: forge-github
-      name: '@deepseek-ai/dsh-experimental-forge-github'
-    - id: forge-session
-      name: '@deepseek-ai/dsh-experimental-forge-session'
-    - id: forge-panel
-      name: '@deepseek-ai/dsh-experimental-client-ui-forge'
-`
-  const rows = parsePatchRows(patch)
-  assert.deepEqual(rows.map(row => row.id),
-    ['worktree', 'tool-worktree', 'forge', 'forge-github', 'forge-session', 'forge-panel'])
-  assert.deepEqual(rows[5]!.names, ['@deepseek-ai/dsh-experimental-client-ui-forge'])
+test('parsePatchRows reads the flat forge-bundle shape (eight rows, worktree-ui third, no group)', () => {
+  // The target bundle keeps every row top-level (no optional-forge-panel group):
+  // worktree-ui is the third row and forge-gitlab follows forge-github, so a
+  // bundle-row disable and the loader-row audit must address all eight flat.
+  const rows = parsePatchRows(FORGE_PATCH)
+  assert.deepEqual(rows.map(row => row.id), FORGE_ROW_IDS)
+  assert.deepEqual(rows.map(row => row.names), FORGE_ROW_NAMES.map(name => [name]))
+  assert.deepEqual(rows[2]!.names, [forgeRow('worktree-ui').name])
+  assert.deepEqual(rows[5]!.names, [forgeRow('forge-gitlab').name])
+  assert.deepEqual(rows[7]!.names, [forgeRow('forge-panel').name])
 })
 
 test('parsePatchRows ignores comments, config keys and rows without exactly one id', () => {
@@ -363,4 +353,3 @@ test('buildPatchOverlay writes a disable-only overlay (all insert rows user-owne
   const path = await buildPatchOverlay(dir, [], [OFFICIAL_OPEN_IN_DISABLE])
   assert.equal(readFileSync(path, 'utf8'), GOLDEN_OFFICIAL_DISABLE)
 })
-

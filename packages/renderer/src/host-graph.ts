@@ -8,7 +8,7 @@
  * the AppWebEntry is constructed. Isolated rows join during the entry's boot.
  * Trust boundary (declared): remote client bundles execute in the local renderer
  * (the official model); a plugin missing its built `./client` bundle fails loud,
- * never silently dropped. Wire shapes: upstream manifest.ts helpers plus the
+ * never silently dropped. Wire shapes: upstream protocol.ts helpers plus the
  * authoritative control-plane rpc-envelope.ts via the shared browser kernel.
  */
 
@@ -25,7 +25,7 @@ import {
   optionalStringArray,
   parseClientIsolation,
   stripClientSuffix,
-} from '../../../vendor/harness-packages/@deepseek-ai/dsh-client-modules/src/client/manifest.ts'
+} from '../../../vendor/harness-packages/@deepseek-ai/dsh-client-modules/src/protocol.ts'
 
 /** Wire mode of the alpha.3 `isolation` field (mirror of the vendor union; `isClientIsolation` validates). */
 type ClientIsolation = 'script' | 'style' | 'scriptandstyle'
@@ -100,7 +100,7 @@ export interface HostGraphRow {
    *  the kept rows: covered rows are filtered out of the merge but their values are the only
    *  source for the composite's synced-config supply (`synced-config.ts`). */
   config?: SyncedConfigValues
-  /** Requested script/style isolation, decoded by the upstream manifest parser. */
+  /** Requested script/style isolation, decoded by the upstream protocol parser. */
   isolation?: ClientIsolation
 }
 
@@ -532,7 +532,7 @@ export function parseGraphRows(entries: readonly PluginGraphBaseEntry[]): HostGr
       throw new Error(graphEntryImmediatelyMessage(row))
     }
     // Synced Config (alpha.1 wire field): a present value must be a JSON object, exactly
-    // as upstream's parseBootManifest requires (`manifest.ts`); the values are copied so a
+    // as upstream's parseBootManifest requires (`protocol.ts`); the values are copied so a
     // caller cannot mutate the parsed graph.
     if (
       row.config !== undefined &&
@@ -544,7 +544,7 @@ export function parseGraphRows(entries: readonly PluginGraphBaseEntry[]): HostGr
     // alpha.3 isolation: the wire field is the MODE string; decode it at the row→module
     // boundary (`toExtraRows`), but reject a present-but-unknown mode here — a wrong graph
     // is a boot hazard, like every other optional field.
-    // Upstream's decoder treats null exactly like absent (`manifest.ts:85-88`); the local
+    // Upstream's decoder treats null exactly like absent (`protocol.ts`); the local
     // parse stays looser than upstream everywhere else, so it must not turn null into a throw.
     if (row.isolation !== undefined && row.isolation !== null && !isClientIsolation(row.isolation)) {
       throw new Error(`${subject} isolation must name a Client isolation mode`)

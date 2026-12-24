@@ -130,14 +130,14 @@ const RUNNING_DIVERGENCE_FLOOR_MS = 30_000
  * Services required by the sidebar plugin.
  *
  * alpha.1: the status projection moved out of `ui-session` into the separate
- * `dsh-client-ui-session-status` service, registered under the NESTED name
- * `uiSession.sessionStatus`. Cordis resolves a nested member only when that exact
+ * `dsh-client-ui-session-status` service, registered under the associated name
+ * `uiSession:sessionStatus`. Cordis resolves an associated member only when that exact
  * name is injected (otherwise the get throws "cannot get property … without
- * inject"), so the nested entry is declared next to its parent; this shell reads
+ * inject"), so the associated entry is declared next to its parent; this shell reads
  * nothing else from that package (`session-status-face.ts`).
  */
 export const inject = [
-  'slots', 'layout', 'sessions', 'workspaces', 'uiSession', 'uiSession.sessionStatus',
+  'slots', 'layout', 'sessions', 'workspaces', 'uiSession', 'uiSession:sessionStatus',
   'uiWorkspace', 'locale', 'shortcuts', 'contextMenus',
 ]
 

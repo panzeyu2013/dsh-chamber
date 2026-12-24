@@ -125,7 +125,6 @@ export const CHAMBER_COVERED_IDS: readonly string[] = [
   '@deepseek-ai/dsh-client-ui-tool',
   '@deepseek-ai/dsh-client-ui-trajectory',
   '@deepseek-ai/dsh-client-ui-user-questions',
-  '@deepseek-ai/dsh-client-ui-workflow-run',
   '@deepseek-ai/dsh-client-ui-agent-preset',
   '@deepseek-ai/dsh-client-ui-deliverables',
   '@deepseek-ai/dsh-client-ui-file-actions',
@@ -133,7 +132,7 @@ export const CHAMBER_COVERED_IDS: readonly string[] = [
   '@deepseek-ai/dsh-client-ui-session',
   // alpha.1: the Session status table (running / pendingInteraction / completionUnread /
   // completionFailed) moved OUT of ui-session into its own package/service
-  // (`uiSession.sessionStatus`); the covered conversation/workspace families + the chamber
+  // (`uiSession:sessionStatus`); the covered conversation/workspace families + the chamber
   // sidebar inject it, so the composite must register the row first-screen (a host-graph
   // load would double-register the service, and a missing row leaves those fibers PENDING).
   '@deepseek-ai/dsh-client-ui-session-status',
@@ -161,7 +160,7 @@ export const CHAMBER_COVERED_IDS: readonly string[] = [
   '@deepseek-ai/dsh-client-ui-directory-picker-native',
   // 0.2.3-alpha.4 (M06-B): the adaptive picker's host row. It is NOT mounted any more —
   // the composition root owns the routing per source (chamber-entry.ts +
-  // directory-picker-routing.ts: unified `directory.browser` Factory + three hole
+  // directory-picker-routing.ts: unified `directory.browser` Factory + four hole
   // occupants from the vendored flow/outlet sources). The alpha.4 host graph still emits
   // this row; loading it would register a SECOND routing surface (duplicate slot
   // occupants / factory name) on the same page, so it stays a covered skip: no factory,
@@ -309,7 +308,7 @@ export const CHAMBER_COVERED_FACTORY_IDS: readonly string[] = [
   '@deepseek-ai/dsh-client-ui-session',
   // alpha.1: the extracted Session status table, covered first-screen with its factory
   // (the chamber sidebar's status producer and the covered conversation families consume
-  // `uiSession.sessionStatus`; see CHAMBER_COVERED_IDS).
+  // `uiSession:sessionStatus`; see CHAMBER_COVERED_IDS).
   '@deepseek-ai/dsh-client-ui-session-status',
   '@deepseek-ai/dsh-client-ui-chat',
   '@deepseek-ai/dsh-client-ui-approval',

@@ -4,10 +4,10 @@
  * Upstream alpha.4 split the capability into: two provider packages that register only
  * their Component Factory (`directory.browser.web` / `directory.browser.native`), a
  * Host-side resolver that advertises the chosen backend through a PAGE global, and an
- * adaptive browser row that reads that global and fills ui-workspace's three
+ * adaptive browser row that reads that global and fills ui-workspace's four
  * directory-flow holes. A page global expresses a per-PAGE fact, but the backend is a
  * per-SOURCE fact (one page hosts N-ctx shells) — so the chamber composition root owns
- * the routing here instead: one unified Factory + three hole occupants per instance ctx,
+ * the routing here instead: one unified Factory + four hole occupants per instance ctx,
  * with the surface resolved from THAT instance's own boot facts.
  *
  * The implementation is the vendored component source, never a copy (upstream
@@ -18,11 +18,12 @@
 /** Unified Factory every directory-flow consumer renders (vendor contract). */
 export const DIRECTORY_BROWSER_FACTORY = 'directory.browser'
 
-/** The three ui-workspace directory-flow holes the routing occupies (vendor contract). */
+/** The four ui-workspace directory-flow holes the routing occupies (vendor contract). */
 export const DIRECTORY_FLOW_HOLE_IDS: readonly string[] = [
   'conversation.hero.workspace.directoryFlow',
   'sidebar.workspaces.directoryFlow',
   'workspace.picker.directoryFlow',
+  'workspace.dialogs.directoryFlow',
 ]
 
 /** Provider Factory a routing instance forwards each occurrence to. */

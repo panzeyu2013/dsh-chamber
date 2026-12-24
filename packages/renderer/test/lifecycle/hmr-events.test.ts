@@ -76,7 +76,7 @@ function harness() {
       },
     },
     get(name: string) {
-      assert.equal(name, 'remote.pluginEvents')
+      assert.equal(name, 'remote:pluginEvents')
       return {
         async *follow() {
           for (const frame of frameQueue) yield frame as never
@@ -119,7 +119,7 @@ test('a Host reload error is mapped to a carrier loss so the stream reconnects (
   const h = harness()
   // Replace the mounted namespace with one whose follow throws the reloading error.
   ;(h.ctx as unknown as { get(name: string): unknown }).get = (name: string) => {
-    assert.equal(name, 'remote.pluginEvents')
+    assert.equal(name, 'remote:pluginEvents')
     return {
       async *follow() {
         throw Object.assign(new Error('host reloading'), { code: 'gateway/invocation-unavailable' })

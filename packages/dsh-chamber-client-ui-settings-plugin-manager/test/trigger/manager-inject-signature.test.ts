@@ -76,9 +76,9 @@ vendorTest('vendor inject 恰是 (configLedger, pluginTabs, resolveText) 三参�
 
 vendorTest('本包调用点按序传入 configLedger、tabLedgerSource(ctx)、resolveText', () => {
   const ourIndex = normalize(stripComments(readFileSync(OUR_INDEX, 'utf8')))
-  assert.match(ourIndex, /controller\.inject\(configLedger, tabLedgerSource\(ctx\), resolveText\)/u,
+  assert.match(ourIndex, /controller\.inject\(\s*configLedger,\s*tabLedgerSource\(ctx\),\s*resolveText,?\s*\)/u,
     '调用点必须逐字保持三参序（参数对调不会有类型错误可见面，本锁就是那面）')
-  assert.match(ourIndex, /import \{ tabLedgerSource \} from '@deepseek-ai\/dsh-client-ui-plugin-manager\/src\/client\/tab-ledger\.ts'/u,
+  assert.match(ourIndex, /import\s*\{\s*tabLedgerSource\s*\}\s*from '@deepseek-ai\/dsh-client-ui-plugin-manager\/src\/client\/tab-ledger\.ts'/u,
     'tabLedgerSource 必须仍从 vendor tab-ledger.ts 命名导入')
 })
 

@@ -2128,19 +2128,22 @@ interface ChatScrollState extends ChatReadingState {
     noRetireForm: 'Retire with the paired InputBar compact measurement seam.',
     edits: Object.freeze([
       Object.freeze({
-        expect: '        className={css.trigger}\n        style={anchorStyle}',
-        replace: '        className={css.trigger}\n        data-chamber-model-trigger=""\n        style={anchorStyle}',
+        expect: '        className={clsx(css.trigger, showTeam && css.teamMode)}\n        style={anchorStyle}',
+        replace:
+          '        className={clsx(css.trigger, showTeam && css.teamMode)}\n        data-chamber-model-trigger=""\n        style={anchorStyle}',
       }),
       Object.freeze({
         expect: `        <span className={css.triggerLabel}>
           {currentChoice === undefined ? modelLabel : renderModelLabel(currentChoice.group.provider, currentChoice.model, 'trigger', true)}
         </span>
-        {effortLabel !== undefined && <span className={css.triggerEffort}>{effortLabel}</span>}`,
+        {showTeam && <span className={css.teamIcon}>{renderSlot('conversation.input.model.teamIcon', { size: 14 })}</span>}
+        {effortLabel !== undefined && <span className={css.triggerCaption}>{effortLabel}</span>}`,
         replace: `        <span data-chamber-model-labels="">
           <span className={css.triggerLabel}>
             {currentChoice === undefined ? modelLabel : renderModelLabel(currentChoice.group.provider, currentChoice.model, 'trigger', true)}
           </span>
-          {effortLabel !== undefined && <span className={css.triggerEffort}>{effortLabel}</span>}
+          {showTeam && <span className={css.teamIcon}>{renderSlot('conversation.input.model.teamIcon', { size: 14 })}</span>}
+          {effortLabel !== undefined && <span className={css.triggerCaption}>{effortLabel}</span>}
         </span>`,
       }),
     ]),

@@ -182,11 +182,12 @@ test('withSessionEcho: injects the row AND its workspace membership, keeping exi
   assert.equal(before.workspaces[0]?.sessionIds.length, 1)
 })
 
-test('withSessionEcho: matches a cwd-derived synthetic group by canonical path (trailing separator)', () => {
+test('withSessionEcho: does not match a cwd-derived synthetic group by path', () => {
   const before = aggregate([syntheticGroup('/p/a', ['old'])], [sessionRow('old', '/p/a')])
   const after = withSessionEcho(before, [pending('new', 'w-host-id', '/p/a/')])
   assert.equal(after.workspaces.length, 1, 'no second group for the same directory')
-  assert.deepEqual(after.workspaces[0]?.sessionIds, ['new', 'old'], 'the host workspace id is unknown on this view — the path matches')
+  assert.deepEqual(after.workspaces[0]?.sessionIds, ['old'], 'an unknown host workspace id never matches by path')
+  assert.ok(after.sessions.some(session => session.sessionId === 'new'), 'the row still renders as an ungrouped echo')
 })
 
 test('withSessionEcho: a listed row gets membership only — never a duplicate', () => {
@@ -268,7 +269,7 @@ test('integration: authoritative accounting converges the echo and the row does 
     'same position and same rows before and after convergence — the row never jumps')
 })
 
-test('integration: an unmounted source carries the new id in its cwd-derived group and converges on the pull', () => {
+test('integration: an unmounted source echo waits ungrouped and converges on the pull', () => {
   __resetMembershipGracesForTests()
   // Unary fallback view of an unmounted source: synthetic cwd group listing the new session (it
   // has a cwd on the host), and NOTHING to attach it to yet.
@@ -277,7 +278,8 @@ test('integration: an unmounted source carries the new id in its cwd-derived gro
     'control: the freshly created row is unaccounted, so it renders in the trailing bucket (the position jump the echo removes)')
   const ledger = { 'ssh-b': [pending('new', 'w1', '/p/a', 900)] }
   const echoed = derive(withSessionEcho(fallback, ledger['ssh-b']), 'new')
-  assert.deepEqual(echoed[0]?.sessions.map(session => session.id), ['new'], 'the echo puts it in the directory group by path')
+  assert.deepEqual(shape(echoed), [['__cwd__:/p/a', []], ['__ungrouped__', ['new']]],
+    'the echo does not infer membership from the path; it stays ungrouped until the authoritative row arrives')
   // The listing pull's synthetic rows ARE this view's workspaces: reconcile there.
   const reconciled = reconcilePendingSessions(ledger, 'ssh-b', [
     syntheticGroup('/p/a', ['new']),
@@ -414,4 +416,3 @@ test('ledger plumbing: a TTL sweep never releases a tombstone early and preserve
   assert.deepEqual(reconcilePendingArchives(base, 'ssh-a', ['a', 'b']), {})
   assert.equal(forgetPendingArchives(base, new Set()), base)
 })
-

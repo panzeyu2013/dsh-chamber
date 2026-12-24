@@ -514,8 +514,8 @@ test('C15: the gate actually consults the verdict on the pinned tree (wiring sca
 // ---------------------------------------------------------------------------
 
 const VENDOR_CONSUMER = 'packages/renderer/src/host-graph.ts'
-const VENDOR_FILE = 'vendor/harness-packages/@deepseek-ai/dsh-client-modules/src/client/manifest.ts'
-const VENDOR_SPECIFIER = '../../../vendor/harness-packages/@deepseek-ai/dsh-client-modules/src/client/manifest.ts'
+const VENDOR_FILE = 'vendor/harness-packages/@deepseek-ai/dsh-client-modules/src/protocol.ts'
+const VENDOR_SPECIFIER = '../../../vendor/harness-packages/@deepseek-ai/dsh-client-modules/src/protocol.ts'
 const VENDOR_ENTRY = {
   consumer: VENDOR_CONSUMER,
   vendorFile: VENDOR_FILE,
@@ -608,12 +608,12 @@ test('C16: declaration symbols are read source-side and decoy literals are neutr
     "// import { x } from '../../../vendor/harness-packages/x.ts'",
     'const s = "import { y } from ' + "'../../../vendor/harness-packages/y.ts'" + '"',
     'const r = /vendor\\/z\\.ts/',
-    "import { optionalStringArray } from '../../../vendor/harness-packages/@deepseek-ai/dsh-client-modules/src/client/manifest.ts'",
+    "import { optionalStringArray } from '../../../vendor/harness-packages/@deepseek-ai/dsh-client-modules/src/protocol.ts'",
     'const dyn = await import("../../../vendor/dyn.ts")',
     'const req = require("../../../vendor/req.ts")',
   ].join('\n')
   assert.deepEqual(sourceModuleSpecifiers(text).map((item) => item.specifier), [
-    '../../../vendor/harness-packages/@deepseek-ai/dsh-client-modules/src/client/manifest.ts',
+    '../../../vendor/harness-packages/@deepseek-ai/dsh-client-modules/src/protocol.ts',
     '../../../vendor/dyn.ts',
     '../../../vendor/req.ts',
   ])
@@ -701,4 +701,3 @@ test('pre-install lock self-test: a synthetic bare specifier is caught', () => {
     rmSync(dir, { recursive: true, force: true })
   }
 })
-

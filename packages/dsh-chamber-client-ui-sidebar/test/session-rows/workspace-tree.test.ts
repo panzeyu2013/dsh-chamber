@@ -111,6 +111,14 @@ test('workspaceTreeParents/Depths stay cycle-safe on a degenerate registration',
   assert.equal(depths.get('b'), 1)
 })
 
+test('workspaceTreeParents never picks one workspace identity for a shared folder path', () => {
+  const rows = [entry('a', '/x'), entry('b', '/x'), entry('child', '/x/child')]
+  const parents = workspaceTreeParents(rows)
+  assert.equal(parents.get('a'), undefined)
+  assert.equal(parents.get('b'), undefined)
+  assert.equal(parents.get('child'), undefined, 'an ambiguous shared parent path resolves no single parent id')
+})
+
 test('the section renders tree mode from the pure projection (source lock)', () => {
   assert.ok(REVEAL.includes('const treeDepths = useMemo(') && REVEAL.includes("groupByMode !== 'workspace-tree'"),
     'tree mode is a per-source groupBy state, computed in one memoized projection')

@@ -716,7 +716,7 @@ test('the chat view file images resolve from the per-entry base path (executed m
   assert.deepEqual(patched.applied, ['dsh-client-ui-chat/src/client/chat/ChatView.tsx'])
   assert.ok(patched.code.includes('useInteractionIds, dispatchInteraction, t, fileDrag, chamberFileApiBase,'), 'the prop is destructured out of the composed props')
   assert.ok(patched.code.includes('}), [chamberFileApiBase, directory, t, fileDrag, sessionId])'),
-    'the memo depends on the base path (and keeps upstream\'s selectSessionDirectory dependency)')
+    'the memo depends on the base path (and keeps upstream\'s resolveWorkingDirectory dependency)')
 
   // Behaviour: evaluate the patched memo with a recording resolver; the base it
   // hands the resolver must be this entry's own file-API directory, and the
@@ -2715,8 +2715,8 @@ test('the delivery-card file actions carry the per-entry base path (executed pat
         IconChevronUpOutlineRegular: function IconChevronUpOutlineRegular() {},
         presentedFileUrl: (sessionId, seq, index) => 'api/present.open?sessionId=' + sessionId + '&seq=' + seq + '&index=' + index,
         changesSummaryUrl: (sessionId, seq) => 'api/changes.summary?sessionId=' + sessionId + '&seq=' + seq,
-        // 0.2.3-alpha.1: relative paths resolve from the Session's CURRENT directory.
-        selectSessionDirectory: (state, id) => state.byId[id]?.cwd,
+        // 0.4.0-alpha.1: relative paths resolve from the Session's current working directory.
+        resolveWorkingDirectory: (workingDirectory, cwd) => workingDirectory ?? cwd,
       },
       binding: 'Deliverables',
     })
@@ -2725,7 +2725,7 @@ test('the delivery-card file actions carry the per-entry base path (executed pat
       sessionId: 'local',
       openFile: () => {}, openPresented: () => {}, openChangesReview: () => {},
       loadChangesSummary: () => {}, loadChangesDiff: () => {}, reloadPresentedHost: () => {},
-      useChangesDiff: () => undefined, useChangesSummary: () => undefined, useSessions: (selector) => selector({ byId: {} }),
+      useChangesDiff: () => undefined, useChangesSummary: () => undefined, useSession: (selector) => selector({ cwd: '/w' }), useProjection: () => undefined,
       usePresentedHost: (selector) => selector({ available: true }), usePresentedOpen: (selector) => selector({}),
       useShowCodeDiff: (selector) => selector(false), t: (key) => key,
       // 0.2.2-alpha.3: the delivery card opens the context-menu bindings at render.
@@ -2781,8 +2781,8 @@ test('the review file actions carry the per-entry base path (executed patched co
         changesDiffUrl: diffUrl,
         changedFileUrl: changedUrl,
         fileAddressFor: () => '/w/a.txt',
-        // 0.2.3-alpha.1: current-directory selection + workspace-relative resolution.
-        selectSessionDirectory: (state, id) => state.byId[id]?.cwd,
+        // 0.4.0-alpha.1: current-working-directory resolution + workspace-relative resolution.
+        resolveWorkingDirectory: (workingDirectory, cwd) => workingDirectory ?? cwd,
         resolveWorkspacePath: (_cwd, path) => path,
         GROUPED: { format: (value) => String(value) },
         Counts: function Counts() {}, FileDiff: function FileDiff() {}, Menu: function Menu() {},
@@ -2798,7 +2798,8 @@ test('the review file actions carry the per-entry base path (executed patched co
     ReviewTab({
       useTabInfo: () => ({ tab }),
       sessionId: 'local',
-      useSessions: (selector) => selector({ byId: {} }),
+      useSession: (selector) => selector({ cwd: '/w' }),
+      useProjection: () => undefined,
       useStore: (selector) => selector({ byTab: { [tab.id]: { navigated: 0, index: 0, split: false, wrap: false } } }),
       useChangesSummary: (selector) => selector({ [summaryUrl('local', 2)]: { files: [{ path: 'a.txt', display: 'a.txt', added: 1, deleted: 0 }], turn: 1 } }),
       useChangesDiff: (selector) => selector({}),
@@ -5409,6 +5410,7 @@ test('a withheld warm history renders its composer before the Views slot (execut
           useSession: select => select({ openState: 'open', blank: false }),
           useSessions: select => select({ byId: {} }),
           useSessionStatus: select => select(new Map()),
+          useWorkspaceMark: select => select(false),
           useWorkspaces: select => select({ items: [] }),
           useInput: select => select({}),
           useComposerBlock: select => select(undefined),

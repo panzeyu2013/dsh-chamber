@@ -3970,7 +3970,7 @@ if (!gotTheLock) {
 
       fileTransfers.install(trustedIpc, rendererOrigin)
 
-      // ---- Windows caption UI channels (upstream main.ts windowsMenu / windowsAppearance /
+      // ---- Windows caption UI channels (upstream main.ts windowsMenu / windowsAppearance(2) /
       // localeChanged; private desktop channels mirrored inline by preload.cts) -----------
       const isTrustedWindowUiEvent = (event: IpcMainEvent): boolean => {
         const win = mainWindow
@@ -4156,22 +4156,19 @@ if (!gotTheLock) {
             })
           }),
         )
-        ipcMain.on(
-          WINDOWS_UI_CHANNELS.windowsAppearance,
-          (event, _language: unknown, color: unknown, symbolColor: unknown) => {
-            if (!isTrustedWindowUiEvent(event)) return
-            const validColor = (value: unknown): value is string =>
-              typeof value === 'string' && /^(?:#[\da-f]{3,8}|rgba?\([\d.,%\s]+\))$/iu.test(value)
-            if (!validColor(color) || !validColor(symbolColor)) return
-            const win = mainWindow
-            if (win === null || win.isDestroyed()) return
-            try {
-              win.setTitleBarOverlay({ color, symbolColor })
-            } catch (error) {
-              console.warn('[dsh-chamber] 标题栏配色更新失败：', describeUnknownError(error))
-            }
-          },
-        )
+        ipcMain.on(WINDOWS_UI_CHANNELS.windowsAppearance, (event, color: unknown, symbolColor: unknown) => {
+          if (!isTrustedWindowUiEvent(event)) return
+          const validColor = (value: unknown): value is string =>
+            typeof value === 'string' && /^(?:#[\da-f]{3,8}|rgba?\([\d.,%\s]+\))$/iu.test(value)
+          if (!validColor(color) || !validColor(symbolColor)) return
+          const win = mainWindow
+          if (win === null || win.isDestroyed()) return
+          try {
+            win.setTitleBarOverlay({ color, symbolColor })
+          } catch (error) {
+            console.warn('[dsh-chamber] 标题栏配色更新失败：', describeUnknownError(error))
+          }
+        })
         ipcMain.on(WINDOWS_UI_CHANNELS.localeChanged, (event, next: unknown) => {
           if (!isTrustedWindowUiEvent(event) || typeof next !== 'string' || next === '') return
           const normalized = resolveShellLocale(next)

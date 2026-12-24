@@ -544,8 +544,8 @@ export const VENDOR_PATCHES = Object.freeze([
           '}) {',
       }),
       Object.freeze({
-        // current pin re-anchor: upstream now resolves relative targets from the Session's
-        // CURRENT directory (selectSessionDirectory) instead of the workspace root `cwd`.
+        // current pin re-anchor: upstream now resolves relative targets from the Session's current
+        // working directory (resolveWorkingDirectory/useProjection), not the workspace root `cwd`.
         expect: '    resolve: (path: string) => fileMediaUrl(document.baseURI, resolveWorkspacePath(directory, path)),',
         replace:
           "    resolve: (path: string) => fileMediaUrl(chamberFileApiBase === undefined || chamberFileApiBase === '' ? document.baseURI : new URL(`${chamberFileApiBase}/`, document.baseURI).href, resolveWorkspacePath(directory, path)),",
@@ -555,8 +555,8 @@ export const VENDOR_PATCHES = Object.freeze([
         // keeps this deps anchor from moving onto a sibling memo that shares the same
         // `cwd` / `t` dependencies.
         // current pin re-anchor: the memo's directory dependency follows upstream's
-        // selectSessionDirectory rename (the labels block itself is unchanged and keeps this
-        // anchor off the sibling memo that shares the same deps).
+        // resolveWorkingDirectory/useProjection shape (the labels block itself is unchanged
+        // and keeps this anchor off the sibling memo that shares the same deps).
         expect:
           '    labels: {\n' +
           "      open: t('image.open'), loading: t('image.loading'), failed: t('image.failed'),\n" +

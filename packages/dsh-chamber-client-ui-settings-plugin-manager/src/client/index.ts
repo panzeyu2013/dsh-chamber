@@ -16,12 +16,20 @@ import {
   PluginRefreshToast,
   type PluginRefreshToastFace,
 } from '@deepseek-ai/dsh-client-ui-plugin-manager/src/client/PluginRefreshToast.tsx'
-// 0.2.2: the page drives its sticky/compact header from this face (header-scroll.ts); the
-// upstream registration synthesizes it onto the manager face the same way.
 import {
-  createPluginHeaderRef,
-  type PluginHeaderLayoutFace,
-} from '@deepseek-ai/dsh-client-ui-plugin-manager/src/client/header-scroll.ts'
+  BundleFeaturePreview,
+  PluginDetailShell,
+} from '@deepseek-ai/dsh-client-ui-plugin-manager/src/client/PluginDetailShell.tsx'
+import { PluginEnableButton } from '@deepseek-ai/dsh-client-ui-plugin-manager/src/client/PluginManagerPage.tsx'
+import {
+  createSectionLedger,
+  type PluginSectionRegistry,
+  type PluginSectionsFace,
+} from '@deepseek-ai/dsh-client-ui-plugin-manager/src/client/section-ledger.ts'
+import {
+  followCompletedUpgrades,
+  followRemovedPackages,
+} from '@deepseek-ai/dsh-client-ui-plugin-manager/src/client/removed-package-selection.ts'
 import { createNavigationStore } from '@deepseek-ai/dsh-client-ui-plugin-manager/src/client/navigation-store.ts'
 import { installPluginReference } from '@deepseek-ai/dsh-client-ui-plugin-manager/src/client/plugin-reference.ts'
 import type { PluginManagerFace } from '@deepseek-ai/dsh-client-ui-plugin-manager/src/client/manager-store.ts'
@@ -49,6 +57,8 @@ declare module '@deepseek-ai/cordis' {
   interface Context {
     /** Cross-plugin navigation to the Plugins page (upstream shape). */
     pluginNavigation: PluginNavigationProvider
+    /** Registry for workspace sections contributed to the Installed Plugins sidebar. */
+    pluginSections: PluginSectionRegistry
     /**
      * 本实例设置壳的座席（per-ctx）：settings-bridge 通过 `ctx.reflect.provide` 提供。
      * 结构声明放在这里，消费方就不必写显式类型实参——cordis 的 `get` 只接受 key
@@ -68,10 +78,14 @@ export const inject = [
   'slots',
   'locale',
   'remote',
-  'remote.pluginManager',
-  'remote.pluginInventory',
-  'remote.pluginRegistryProbe',
+  'remote:pluginManager',
+  'remote:pluginInventory',
+  'remote:pluginRegistryProbe',
   'configForms',
+  // The page reads the `useTheme`/`useMediaQuery` standard props; each provider service
+  // must be injected so both props are published before the first render.
+  'theme',
+  'uiResponsive',
 ]
 
 /**
@@ -108,10 +122,13 @@ const MANAGER_CHILDREN = {
   // SlotOwnershipError. Locked by test/dom-seam/vendor-page-dom-seam.test.ts.
   'plugins.add.actions': { kind: 'list', scope: 'root' },
   'plugins.tab': { kind: 'list', scope: 'root' },
+  'plugins.section.detail': { kind: 'keyed', scope: 'root' },
   'plugins.item': { kind: 'list', scope: 'root' },
+  'plugins.item.preview': { kind: 'keyed', scope: 'root' },
   'plugins.item.control': { kind: 'keyed', scope: 'root' },
   'plugins.bundle.activation': { kind: 'keyed', scope: 'root' },
   'plugins.bundle.config': { kind: 'keyed', scope: 'root' },
+  'plugins.bundle.settings': { kind: 'list', scope: 'root' },
   'plugins.row.config': { kind: 'keyed', scope: 'root' },
   'plugins.detail.actions': { kind: 'list', scope: 'root' },
   'plugins.detail.badge': { kind: 'list', scope: 'root' },
@@ -124,6 +141,32 @@ export function apply(ctx: ClientContext): void {
     'settings-plugin-manager: manager dictionaries',
   )
   ctx.effect(() => ctx.locale.register(SECTION_NS, sectionLocales), 'settings-plugin-manager: section dictionary')
+  ctx.effect(
+    () =>
+      ctx.slots.registerFactory({ name: 'plugins.detail.shell', scope: 'root', locale: MANAGER_NS }, PluginDetailShell),
+    'settings-plugin-manager: detail shell factory',
+  )
+  ctx.effect(
+    () =>
+      ctx.slots.registerFactory(
+        { name: 'plugins.detail.toggle', scope: 'root', locale: MANAGER_NS },
+        PluginEnableButton,
+      ),
+    'settings-plugin-manager: detail toggle factory',
+  )
+  ctx.effect(
+    () =>
+      ctx.slots.registerFactory(
+        { name: 'plugins.detail.preview', scope: 'root', locale: MANAGER_NS },
+        BundleFeaturePreview,
+      ),
+    'settings-plugin-manager: detail preview factory',
+  )
+  const sectionLedger = createSectionLedger()
+  ctx.effect(
+    () => ctx.reflect.provide('pluginSections', sectionLedger.registry),
+    'settings-plugin-manager: plugin sections service',
+  )
   installPluginReference(ctx, ctx.locale.bind(MANAGER_NS))
 
   const controller = new PluginManagerController(ctx)
@@ -233,7 +276,7 @@ export function apply(ctx: ClientContext): void {
   // deferred chunks and either may arrive first, so a request queues and the dynamic
   // inject flushes a queued open when the seat appears (a refused seat stays queued).
   let armOpenRetry: (() => void) | undefined
-  const openSection = (): boolean => {
+  const openSettingsSection = (): boolean => {
     // ctx.get / the seat's open() can throw while a service is being disposed (the
     // cordis proxy's documented edge; same guard as the sidebar's goal-activation
     // read). A click in that window must queue, not surface a TypeError — and unlike
@@ -249,7 +292,7 @@ export function apply(ctx: ClientContext): void {
       return false
     }
   }
-  const navigation = createPluginNavigation({ openSection })
+  const navigation = createPluginNavigation({ openSettingsSection })
   // The dynamic inject flushes a queued open when the seat appears; a transient throw
   // has no such event, so the bounded scheduler retries on the next ticks. No timer
   // outlives the plugin ctx.
@@ -283,11 +326,17 @@ export function apply(ctx: ClientContext): void {
     const instance = handle.create()
     const store: typeof handle = { ...handle, create: () => instance }
     const applyNavigation = (target: PluginNavigationTarget): void => {
-      // The page has tabs: any programmatic open lands on Installed first.
+      // The page has tabs: any programmatic open lands on Installed first. A bundle
+      // open also preselects its settings detail tab (upstream openBundle behavior).
+      if (target !== 'list' && target.kind === 'package') {
+        instance.actions.setDetailTab(target.name, 'settings')
+      }
       instance.actions.setTab('installed')
       instance.actions.setView(target === 'list' ? { kind: 'list' } : target)
     }
     yield navigation.attach(applyNavigation)
+    yield followRemovedPackages(face.hooks.pluginManager, instance.actions.forgetRemovedPackages)
+    yield followCompletedUpgrades(face.hooks.pluginManager, instance.actions.openUpgradedPackage)
     yield ctx.slots.register(
       {
         name: 'settings.section',
@@ -296,19 +345,22 @@ export function apply(ctx: ClientContext): void {
         label: () => sectionLabel('nav'),
         locale: MANAGER_NS,
         store,
-        // The page drives its sticky/compact header through a face that is not part of
-        // `PluginManagerFace`; the intersection keeps that member typed so an upstream
-        // rename turns this line red instead of being erased by a cast.
+        // The page reads its section ledger and client-sync faces beside the controller
+        // face (`InjectFace<PluginSectionsFace>` / `InjectFace<ClientSyncFace>`); the
+        // intersection keeps those members typed so an upstream rename turns this red.
         // The live graph and its retry belong to this boot context.
         inject: () =>
           ({
             ...face,
-            createHeaderRef: createPluginHeaderRef,
-            hooks: { ...face.hooks, clientSync: pluginRefresh?.clientSync ?? CLIENT_SYNC_FALLBACK },
+            hooks: {
+              ...face.hooks,
+              sections: sectionLedger.source,
+              clientSync: pluginRefresh?.clientSync ?? CLIENT_SYNC_FALLBACK,
+            },
             retryClient: () => {
               pluginRefresh?.retryClient()
             },
-          }) as PluginManagerFace & PluginHeaderLayoutFace & ClientSyncFace,
+          }) as PluginManagerFace & PluginSectionsFace & ClientSyncFace,
         children: MANAGER_CHILDREN,
       },
       EmbeddedPluginManagerPage as never,

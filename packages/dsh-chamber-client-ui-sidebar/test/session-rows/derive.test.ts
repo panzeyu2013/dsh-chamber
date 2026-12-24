@@ -1,6 +1,6 @@
 /**
- * derive.ts unit tests: reconnect-baseline snapshot projection, cwd-derived
- * workspace membership, blank/subagent visibility, membership and fork first-observation graces, plus the consolidated projection
+ * derive.ts unit tests: reconnect-baseline snapshot projection, workspace-id
+ * membership, blank/subagent visibility, membership and fork first-observation graces, plus the consolidated projection
  * contracts (facts merge, ordering, labels/reuse, search/archive and the
  * publish signatures).
  *
@@ -168,13 +168,7 @@ test('projectInstanceSnapshot requires complete reconnect baselines and maps ctx
   })
 })
 
-test('projectInstanceSnapshot synthesizes workspace membership from cwd facts when the baseline sessionIds are degenerate', () => {
-  // Wire-degradation defense: the host's canonical-cwd header
-  // index can be incomplete at init, so the follow baseline carries workspace
-  // rows with EMPTY sessionIds while sessions exist. When every workspace is
-  // empty AND at least one session's cwd matches a workspace path, membership
-  // is synthesized from the session cwd facts (store identity/order/title
-  // preserved).
+test('projectInstanceSnapshot does not synthesize workspace membership from session cwd facts', () => {
   const workspaceState = wsState([], [workspace('w1', 'Work', []), workspace('w2', 'Other', [])])
   const sessionState = {
     ids: ['s1', 's2', 's3'],
@@ -186,36 +180,52 @@ test('projectInstanceSnapshot synthesizes workspace membership from cwd facts wh
     },
   }
   const projected = projectInstanceSnapshot(workspaceState, sessionState)
-  assert.deepEqual(projected?.workspaces[0].sessionIds, ['s1', 's2'])
-  assert.deepEqual(projected?.workspaces[1].sessionIds, [])
+  assert.deepEqual(projected?.workspaces.map(item => item.sessionIds), [[], []],
+    'cwd facts never synthesize workspace membership')
   // Sessions with no matching workspace stay ungrouped by the derive layer.
   assert.deepEqual(projected?.sessions.map(row => row.sessionId), ['s1', 's2', 's3'])
 })
 
-test('projectInstanceSnapshot does NOT synthesize membership when cwd facts do not match any workspace path', () => {
-  // Genuinely-empty workspaces must stay empty: no cwd row matches a
-  // workspace path, so the degenerate cross-section guard does not fire.
-  const workspaceState = wsState([], [workspace('w1', 'Work', [])])
+test('projectInstanceSnapshot preserves optional defaultEnvironmentId without adding environments state', () => {
+  const workspaceState = wsState([], [
+    { ...workspace('w1', 'Work', ['s1']), defaultEnvironmentId: 'env-1' },
+    workspace('w2', 'Other', []),
+  ])
   const sessionState = {
     ids: ['s1'],
     phase: 'ready',
-    byId: { s1: { id: 's1', title: 'One', cwd: '/elsewhere', running: false, blank: false } },
+    byId: { s1: { id: 's1', title: 'One', cwd: '/w1', running: false, blank: false } },
   }
   const projected = projectInstanceSnapshot(workspaceState, sessionState)
-  assert.deepEqual(projected?.workspaces[0].sessionIds, [])
+  assert.equal(projected?.workspaces[0]?.defaultEnvironmentId, 'env-1',
+    'the wire WorkspaceView field is carried through')
+  assert.equal(Object.hasOwn(projected!.workspaces[0]!, 'defaultEnvironmentId'), true)
+  assert.equal(Object.hasOwn(projected!.workspaces[1]!, 'defaultEnvironmentId'), false,
+    'an old/synthetic row without the field stays without it')
+  assert.equal('environments' in projected!, false, 'no environments field is invented')
 })
 
-test('projectInstanceSnapshot cwd synthesis normalizes trailing separators on both sides', () => {
-  // The session cwd may carry a trailing slash while the workspace path is
-  // stored canonical without one — both sides normalize before matching.
-  const workspaceState = wsState([], [workspace('w1', 'Work', [])])
+test('projectInstanceSnapshot keeps same-path workspaces distinct by sessionIds, never by cwd', () => {
+  const workspaceState = wsState([], [
+    { ...workspace('w1', 'One', ['a']), path: '/same' },
+    { ...workspace('w2', 'Two', ['b']), path: '/same' },
+  ])
   const sessionState = {
-    ids: ['s1'],
+    ids: ['a', 'b', 'c'],
     phase: 'ready',
-    byId: { s1: { id: 's1', title: 'One', cwd: '/w1/', running: false, blank: false } },
+    byId: {
+      a: { id: 'a', title: 'A', cwd: '/same', running: false, blank: false, updatedAt: 3 },
+      b: { id: 'b', title: 'B', cwd: '/same', running: false, blank: false, updatedAt: 2 },
+      c: { id: 'c', title: 'C', cwd: '/same', running: false, blank: false, updatedAt: 1 },
+    },
   }
   const projected = projectInstanceSnapshot(workspaceState, sessionState)
-  assert.deepEqual(projected?.workspaces[0].sessionIds, ['s1'])
+  assert.deepEqual(
+    projected?.workspaces.map(item => [item.workspaceId, item.sessionIds]),
+    [['w1', ['a']], ['w2', ['b']]],
+    'same-path rows keep their own sessionIds; c remains unaccounted (the ungrouped bucket)',
+  )
+  assert.deepEqual(projected?.sessions.map(row => row.sessionId), ['a', 'b', 'c'])
 })
 
 test('blank sessions are hidden from workspaces and from the ungrouped bucket when not current', () => {
@@ -783,6 +793,11 @@ test('findReusableBlankSession mirrors connectWorkspace and reuse stays off with
   assert.equal(findReusableBlankSession(ws, [blank('blank')], new Set()), 'blank')
   assert.equal(findReusableBlankSession(ws, [{ ...blank('blank'), blank: false }], new Set()), undefined)
   assert.equal(findReusableBlankSession(ws, [blank('blank', { cwd: '/elsewhere' })], new Set()), undefined)
+  assert.equal(
+    findReusableBlankSession(ws, [blank('blank', { workingDirectory: '/w1/.agents/worktrees/feat' })], new Set()),
+    undefined,
+    'a blank inside a checkout is not the workspace main-directory blank',
+  )
   assert.equal(findReusableBlankSession(ws, [blank('blank')], new Set(['blank'])), undefined)
   assert.equal(findReusableBlankSession(ws, [blank('blank', { parentSessionId: 'p' })], new Set()), undefined)
   const withKnown = deriveServerWorkspaces({
@@ -855,7 +870,7 @@ test('mergeSearchResults: local lead, remote-snippet adoption, dedupe, limit and
     [{ sessionId: 'x', snippet: 'kept' }], 'a NOT-ready projection degrades to no filtering')
 })
 
-test('deriveArchivedSessions/groupArchivedRows: newest-first, membership then canonical cwd, ungrouped last', () => {
+test('deriveArchivedSessions/groupArchivedRows: newest-first, authoritative membership only, ungrouped last', () => {
   const snap: InstanceSnapshot = {
     workspaces: [workspace('w1', 'Alpha', []), workspace('w2', 'Beta', ['a2'])],
     archivedSessionIds: ['a1', 'a2', 'orphan'],
@@ -867,7 +882,7 @@ test('deriveArchivedSessions/groupArchivedRows: newest-first, membership then ca
   const rows = deriveArchivedSessions(snap)
   assert.deepEqual(rows.map(row => row.sessionId), ['a2', 'orphan', 'a1'])
   const byId = new Map(rows.map(row => [row.sessionId, row]))
-  assert.deepEqual(byId.get('a1')?.workspace, { id: 'w1', title: 'Alpha' }, 'membership never landed -> canonical cwd fallback')
+  assert.equal(byId.get('a1')?.workspace, undefined, 'cwd facts never attribute an archived row to a workspace')
   assert.deepEqual(byId.get('a2')?.workspace, { id: 'w2', title: 'Beta' }, 'membership wins over a non-matching cwd')
   assert.equal(byId.get('orphan')?.workspace, undefined)
   assert.equal(byId.has('v1'), false)
@@ -1192,7 +1207,7 @@ test('round-3 restore: archive metadata and overflow hasMore', () => {
   const conflict = deriveArchivedSessions({ workspaces: [workspace('w1', 'Alpha', ['conflict'])], archivedSessionIds: ['conflict'], sessions: [session('conflict', 250, { cwd: '/w2' })] })
   assert.deepEqual(conflict[0]?.workspace, { id: 'w1', title: 'Alpha' }, 'membership wins over another workspace cwd')
   const trailing = deriveArchivedSessions({ workspaces: [workspace('w1', 'Alpha', [])], archivedSessionIds: ['a3'], sessions: [session('a3', 3, { cwd: '/w1/' })] })
-  assert.deepEqual(trailing[0]?.workspace, { id: 'w1', title: 'Alpha' }, 'the cwd fallback normalizes trailing separators')
+  assert.equal(trailing[0]?.workspace, undefined, 'a trailing-separator cwd still never attributes by path')
   const groups = groupArchivedRows([
     { sessionId: 'o1', updatedAt: 999 },
     { sessionId: 'a2', updatedAt: 100, workspace: { id: 'w2', title: 'Beta' } },
@@ -1361,6 +1376,3 @@ test('round-3 restore: InstanceRuntimeReport declares the optional judgment fact
   assert.match(store, /listComplete\?: boolean/, 'listComplete is an optional additive field')
   assert.match(store, /stale\?: boolean/, 'the stale marker is optional')
 })
-
-
-

@@ -1,23 +1,7 @@
 /**
- * Window drag recollection for the upstream Electron desktop shell. Electron
- * rebuilds the window's `-webkit-app-region` rects only when a style pass changes
- * a computed app-region value (electron#32341), and Blink skips hidden boxes when
- * it collects them, so a chrome row that appears, moves, or disappears without
- * such a change leaves the native window holding the previous geometry: a press
- * inside the row drags from where it used to be, and a row that slid under the
- * pointer keeps its controls unreachable or its blank runs undraggable. This
- * module owns the one watcher that closes that gap, so no chrome row has to know
- * the trap.
- *
- * A row's viewport box is the measurement: every row in this composition shows and
- * hides by mounting, unmounting, or moving, so a changed box is the signal. The
- * watcher starts on a DOM change that touches a marked row — inside it, on it, on
- * an ancestor that holds one, on a container it lives in, or adding or removing one
- * — on a marked row's box resizing, or on a transition or animation starting on an
- * element that holds one, and then measures every marked row once per frame for as
- * long as any box keeps changing. Each frame that changed sets the recall mark, and
- * the frame that finds the same geometry clears it and stops once the short grace
- * window below has passed: that clear is the collection the steady state comes from.
+ * Refreshes macOS drag regions when marked rows move. Electron recollects rectangles only after a computed
+ * app-region change (electron/electron#32341). Clear the mark once geometry stabilizes to capture the
+ * final layout.
  *
  * In this repository the module stays as the pinned upstream-shared contract:
  * neither shipping shell installs it (the renderer passes `nativeDragRegions`
@@ -41,7 +25,7 @@ const GRACE_FRAMES = 2
 /** The event types that mark a box starting or finishing a transition or animation. */
 const MOTION_EVENTS = ['transitionstart', 'transitionend', 'animationstart', 'animationend'] as const
 
-/** How a shell installs the one window drag watcher. */
+/** How the shell installs the one window drag watcher. */
 export interface WindowDragRecallOptions {
   /** Document whose marked rows are watched. */
   readonly document: Document

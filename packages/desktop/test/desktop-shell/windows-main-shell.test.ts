@@ -432,7 +432,7 @@ test('Windows caption UI: private desktop channels with sender guards, 1280x820 
     localeChanged: 'dsh-desktop:locale-changed',
   }, 'private Windows UI channel literals mirror the upstream DESKTOP_IPC subset')
   assert.match(main, /ipcMain\.handle\(\s*WINDOWS_UI_CHANNELS\.windowsMenu,\s*trustedIpc\(\(name: unknown, x: unknown, y: unknown\) => \{/)
-  assert.match(main, /ipcMain\.on\(\s*WINDOWS_UI_CHANNELS\.windowsAppearance,\s*\(event, _language: unknown, color: unknown, symbolColor: unknown\) => \{/)
+  assert.match(main, /ipcMain\.on\(\s*WINDOWS_UI_CHANNELS\.windowsAppearance,\s*\(event, color: unknown, symbolColor: unknown\) => \{/)
   assert.match(main, /ipcMain\.on\(WINDOWS_UI_CHANNELS\.localeChanged, \(event, next: unknown\) => \{/)
   assert.match(main, /const isTrustedWindowUiEvent = \(event: IpcMainEvent\): boolean => \{[\s\S]*?event\.sender !== win\.webContents[\s\S]*?frame === win\.webContents\.mainFrame && isTrustedRendererUrl\(frame\.url, rendererOrigin\)/,
     'Windows UI events accept only the main window main frame on the trusted shell origin')

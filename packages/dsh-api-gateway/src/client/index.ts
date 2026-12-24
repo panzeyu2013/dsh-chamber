@@ -1,6 +1,6 @@
 /**
  * Client projection of generated Typert Remote descriptors: contributions install
- * traced `remote.<namespace>` services; no JavaScript Proxy participates in method
+ * traced `remote:<namespace>` services; no JavaScript Proxy participates in method
  * lookup, invocation, or type exposure.
  *
  * chamber fork: per-entry base-path patch — `apply(ctx)` reads the entry
@@ -963,8 +963,8 @@ function dependsOnProvider(caller: Fiber, provider: Fiber): boolean {
   return false
 }
 
-function remoteServiceKey(namespace: string): string {
-  return `remote.${namespace}`
+function remoteServiceKey(namespace: string): `remote:${string}` {
+  return `remote:${namespace}`
 }
 
 function endpointOf(descriptor: Pick<InvocationDescriptor, 'namespace' | 'method'>): string {
@@ -1045,7 +1045,7 @@ function carrierFailure(endpoint: string, error: unknown): Extract<RemoteResult<
   const message = `client api: ${endpoint} failed: ${error instanceof Error ? error.message : String(error)}`
   // Only a thrown local carrier error can carry this in-process cause. Never
   // derive it from a Host's wire message, code, or details in rebuiltFailure().
-  if (endpoint === 'session/page' && error instanceof Error
+  if (endpoint === 'session/events' && error instanceof Error
     && 'dshSessionPageResponseLost' in error && error.dshSessionPageResponseLost === true) {
     return { ok: false, error: new RemoteError('gateway/internal', message, {}, { cause: SESSION_PAGE_RESPONSE_LOST }) }
   }

@@ -52,8 +52,8 @@ const UPSTREAM_VERBATIM: Readonly<Record<string, string>> = {
   'src/client/browser/url.ts': '2786182f1c3ace14f7fe2b27cf161951f830348563c45c45474548f1223e9bc2',
   'src/client/view/BrowserPresentation.ts': '49f421cab07c3e59c056263959af9420c51e5f2e8d753d1f2a0aea8ef0c33f17',
   'src/client/view/BrowserTitle.tsx': '5335e94f0ca145f5e3f193217ba52037b21f001a249814578850cf29c23a94be',
-  'src/client/view/Browser.module.css': 'b4acf8f453c9692ea66904c75237dc73153c4f15d2db228d751ea0c1ead54880',
-  'src/client/locales.ts': 'b39b299ab4e067f355003166d84c3bde23e74f7401a9efe17803efd5549cc942',
+  'src/client/view/Browser.module.css': '93ef2490b36a86f34fcf7bb5b99e38804f5fa4a50597d4881029db05e1d65a0f',
+  'src/client/locales.ts': '8607bddf86728cc965eb200946e509b0cd9762c12039d3fe2526632e07a3d4b2',
   'src/index.ts': 'eda8f35390ed2ed274f44e678fa74d7b12e74c2bef0ba4003452810b194d8fc7',
 }
 

@@ -214,7 +214,7 @@ export function subscribeHmrPluginEvents(
       else await release()
     })
     if (!active()) return
-    const namespace = ctx.get?.('remote.pluginEvents') as PluginEventsNamespaceFace | undefined
+    const namespace = ctx.get?.('remote:pluginEvents') as PluginEventsNamespaceFace | undefined
     if (namespace === undefined || typeof namespace.follow !== 'function') {
       handlers.onError?.('namespace-missing', 'the mounted pluginEvents namespace is not registered')
       disposeArm()

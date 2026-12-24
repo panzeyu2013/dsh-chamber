@@ -280,8 +280,8 @@ session-echo ledger (`packages/dsh-chamber-client-core/src/session-echo.ts`) and
   A successful create therefore also publishes a one-way fact
   (`packages/dsh-chamber-client-core/src/session-mutations.ts`: sidebar `+`/fork/archive and the Git plugin's
   session creates), the App records the HOST id in a renderer-local ledger and
-  projects the row INTO its workspace (`withSessionEcho` — host workspace id
-  first, canonical path second), requests that source's official session-list
+  projects the row INTO its workspace (`withSessionEcho` — by host
+  `workspaceId`/`sessionIds` only; path is display/blank-reuse/checkout-dedup metadata, not an attribution fallback), requests that source's official session-list
   refresh (mounted contexts only) and retires the entry as soon as the
   authoritative membership names the id (the push, or an unmounted source's
   fallback pull) — except a checkout PLACEMENT intent (`workingDirectory`),

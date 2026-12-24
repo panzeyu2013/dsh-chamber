@@ -17,7 +17,14 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import type { Session } from '@deepseek-ai/dsh-session'
-import { assertLocalWorktreeSession, pickEffectiveCwd, readWorkingDirectory, type WorkingDirectoryReader } from './core-validation.ts'
+import {
+  assertLocalWorktreeSession,
+  pickEffectiveCwd,
+  readWorkingDirectory,
+  workspaceFactsFromRegistry,
+  type WorkingDirectoryReader,
+  type WorkspaceRegistryHostView,
+} from './core-validation.ts'
 import { enteredWorktreeRecord, rememberEnteredPath } from './enter-record.ts'
 import { appendEnteredWorktreeRecord } from './host-api/session-records.ts'
 import {
@@ -42,12 +49,7 @@ import {
 // Keep this gateway's compilation boundary narrow; runtime ownership is enforced by
 // static injection. These structural views avoid dragging every transitive host package in.
 interface GitWorktreeHostContext extends Context {
-  readonly workspaceRegistry: {
-    list(): ReadonlyArray<{
-      readonly id: unknown
-      readonly path: string
-      readonly sessionIds: readonly unknown[]
-    }>
+  readonly workspaceRegistry: WorkspaceRegistryHostView & {
     /** Authoritative archived-session set: an archived running session is INERT and must
      *  not block a worktree removal. A missing surface throws, never reads as empty. */
     readonly archivedSessionIds: readonly unknown[]
@@ -104,11 +106,7 @@ export class GitWorktreeGateway extends TypertRemoteService {
       ctx.get('workingDirectory') as WorkingDirectoryReader | undefined
     this.core = new GitWorktreeCore({
       source: {
-        listWorkspaces: () => host.workspaceRegistry.list().map(workspace => ({
-          workspaceId: String(workspace.id),
-          path: workspace.path,
-          sessionIds: workspace.sessionIds.map(String),
-        })),
+        listWorkspaces: () => workspaceFactsFromRegistry(host.workspaceRegistry),
         // Only delegated agents contribute a lineage edge to the running guard.
         listAgents: () => host.agents.list().map(agent => ({
           sessionId: String(agent.id),

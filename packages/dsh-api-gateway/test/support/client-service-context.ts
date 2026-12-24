@@ -3,8 +3,8 @@
  *
  * The vendor checkout ships cordis source only, with no built `lib/` the package
  * exports point at, so the suites drive the real `apply()` service through this
- * fake: a service registry (`provide` nests dotted names under `ctx.remote`, as
- * cordis does), the effect/plugin lifecycle the service owns, and the Typert
+ * fake: a service registry (`provide` nests dotted and associated-colon names
+ * under `ctx.remote`, as cordis does), the effect/plugin lifecycle the service owns, and the Typert
  * registry seam.
  */
 import type { TypertRemoteContribution } from '@deepseek-ai/dsh-typert-protocol'
@@ -31,8 +31,10 @@ export function createFakeContext(connection: unknown, inputs: Record<string, un
   const fake = {} as FakeContext & Record<string, unknown>
   const services: Record<string, unknown> = { ...inputs, connection }
 
+  const servicePath = (name: string): string[] => name.replaceAll(':', '.').split('.')
+
   const provide = (name: string, service: unknown): void => {
-    const parts = name.split('.')
+    const parts = servicePath(name)
     let target: Record<string, unknown> = fake
     for (const part of parts.slice(0, -1)) {
       const next = target[part]
@@ -89,7 +91,15 @@ export function createFakeContext(connection: unknown, inputs: Record<string, un
   Object.assign(fake, {
     reflect: { props: {}, provide },
     disposeAll,
-    get: (name: string) => services[name],
+    get: (name: string) => {
+      if (Object.hasOwn(services, name)) return services[name]
+      let target: unknown = fake
+      for (const part of servicePath(name)) {
+        if (target === null || target === undefined || typeof target !== 'object') return undefined
+        target = (target as Record<string, unknown>)[part]
+      }
+      return target
+    },
     effect,
     plugin,
     emit: () => {},

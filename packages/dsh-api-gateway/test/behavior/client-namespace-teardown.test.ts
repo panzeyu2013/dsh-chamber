@@ -54,15 +54,15 @@ test('a namespace can retire while its dependent withdraws another contribution'
   await owner
   await ctx.plugin({
     name: 'settings consumer',
-    inject: ['remote', 'remote.settings'],
+    inject: ['remote', 'remote:settings'],
     async apply(scope) { await scope.remote.$mount(contribution('secondary')) },
   })
-  assert.ok(ctx.get('remote.secondary', false))
+  assert.ok(ctx.get('remote:secondary', false))
 
   await owner.dispose()
 
-  assert.equal(ctx.get('remote.settings', false), undefined)
-  assert.equal(ctx.get('remote.secondary', false), undefined)
+  assert.equal(ctx.get('remote:settings', false), undefined)
+  assert.equal(ctx.get('remote:secondary', false), undefined)
   await ctx.fiber.dispose()
 })
 
@@ -74,7 +74,7 @@ test('a replacement waits for its own provider to retire while unrelated mounts 
   const allowDisposal = Promise.withResolvers<void>()
   await ctx.plugin({
     name: 'settings consumer',
-    inject: ['remote.settings'],
+    inject: ['remote:settings'],
     apply(scope) {
       scope.effect(() => async () => {
         disposing.resolve()
@@ -90,13 +90,13 @@ test('a replacement waits for its own provider to retire while unrelated mounts 
     return dispose
   })
   const unmountIndependent = await ctx.remote.$mount(contribution('independent'))
-  assert.ok(ctx.get('remote.independent', false))
+  assert.ok(ctx.get('remote:independent', false))
   assert.equal(remounted, false)
 
   allowDisposal.resolve()
   await retired
   const unmountReplacement = await replacement
-  assert.ok(ctx.get('remote.settings', false))
+  assert.ok(ctx.get('remote:settings', false))
   await unmountIndependent()
   await unmountReplacement()
   await ctx.fiber.dispose()
@@ -108,7 +108,7 @@ test('a loading dependent cannot mount into the provider it is keeping alive', {
   const unmountSettings = await ctx.remote.$mount(settings)
   await ctx.plugin({
     name: 'settings adapter',
-    inject: ['remote.settings'],
+    inject: ['remote:settings'],
     apply(scope) { scope.provide('settingsAdapter', true) },
   })
   const started = Promise.withResolvers<void>()
@@ -134,7 +134,7 @@ test('a loading dependent cannot mount into the provider it is keeping alive', {
   await retired
   await consumer.dispose()
   const replacement = await ctx.remote.$mount(settings)
-  assert.ok(ctx.get('remote.settings', false))
+  assert.ok(ctx.get('remote:settings', false))
   await replacement()
   await unmountIndependent()
   await ctx.fiber.dispose()
@@ -146,11 +146,11 @@ test('failed provider activation can clean up other contributions before rollbac
   const failure = new Error('fixture activation failure')
   let partialWasProvided = false
   const removeEffect = ctx.on('internal/plugin', fiber => {
-    if (fiber.name === 'remote.failed') fiber.ctx.effect(() => unmountAuxiliary)
+    if (fiber.name === 'remote:failed') fiber.ctx.effect(() => unmountAuxiliary)
   })
   const removeFailure = ctx.on('internal/config', (fiber, next) => {
-    if (fiber.name !== 'remote.failed') return next()
-    partialWasProvided = ctx.get('remote.partial', false) !== undefined
+    if (fiber.name !== 'remote:failed') return next()
+    partialWasProvided = ctx.get('remote:partial', false) !== undefined
     throw failure
   })
   const group = contribution('partial', 'failed')
@@ -158,14 +158,14 @@ test('failed provider activation can clean up other contributions before rollbac
   await assert.rejects(ctx.remote.$mount(group), error => error === failure)
 
   assert.equal(partialWasProvided, true)
-  assert.equal(ctx.get('remote.partial', false), undefined)
-  assert.equal(ctx.get('remote.failed', false), undefined)
-  assert.equal(ctx.get('remote.auxiliary', false), undefined)
+  assert.equal(ctx.get('remote:partial', false), undefined)
+  assert.equal(ctx.get('remote:failed', false), undefined)
+  assert.equal(ctx.get('remote:auxiliary', false), undefined)
   removeEffect()
   removeFailure()
   const unmountRetry = await ctx.remote.$mount(group)
-  assert.ok(ctx.get('remote.partial', false))
-  assert.ok(ctx.get('remote.failed', false))
+  assert.ok(ctx.get('remote:partial', false))
+  assert.ok(ctx.get('remote:failed', false))
   await unmountRetry()
   await ctx.fiber.dispose()
 })

@@ -150,7 +150,7 @@ sidebar 包声明座位（kind single / scope root / `{wide}` owner）与 `hookC
 
 ### 3.3 家族、折叠、树、拖动与会话拖动
 - **折叠**：派生行带 `familyMainId`；`hiddenByMainWorkspaceFold` 读派生行字段，主行折叠隐藏同族 checkout，展开恢复；主行消失时谓词要求主行仍在列表，避免旧 folded 偏好把派生行锁死；隐藏行不携带破坏性在途状态。派生行**有自己的 folded 状态**（行头折叠钮，与旧 worktree 行同形）：只隐藏本行会话，不影响同族其它行。
-- **树（家族优先）**：`workspaceTreeParents` 接受 `kind:'checkout'`，派生行的显示父级取它 main 的父级；池在 `<repo>/.agents/worktrees` 时纯前缀本可落在 repo 之内，但派生行不是注册 workspace，树仍以 familyMain 归位。无 git 家族信息时退化为纯前缀；树只改缩进、不解顺序（同级顺序仍由 wire 序与家族约束决定）。
+- **树（家族优先）**：`workspaceTreeParents` 接受 `kind:'checkout'`，派生行的显示父级取它 main 的父级；池在 `<repo>/.agents/worktrees` 时纯前缀本可落在 repo 之内，但派生行不是注册 workspace，树仍以 familyMain 归位。无 git 家族信息时退化为纯前缀；共享父路径不解析唯一父级、相关行保持同级；树只改缩进、不解顺序（同级顺序仍由 wire 序与家族约束决定）。
 - **行拖动 = checkoutOrder 子序（本地持久化）**：`view-prefs` 的独立字段 `checkoutOrder: Record<string,string[]>`，key = `__checkout__:<sourceId>/<canonicalMainPath>`，value = checkout 的 canonical path 数组（与 `ungroupedOrder` 同型）。checkout 行只在**自己族内**移动；跨族/跨库 blocked；主行拖拽仍由现有 family 机制移动整族；`resolveWorkspaceDrop`/`commitWorkspaceDrag` **零改动**。未知名跳过、新行按派生序追加；view-prefs 只在本机 localStorage 持久化，不写宿主、不跨实例同步；回滚/清理见 §7.4。**不发布 flags 合成行、不把派生行 id 写进 workspace order**。
 - **会话拖动**：`accountKey = source workspace id`；锚点用 **source full order**（放置前的 `snapshot.workspaces[].sessionIds`，作为源行非渲染字段 `allSessionIds` 随 derive 输出、参与签名）；before=target、after=full order 中 target 的下一个、无=append； `insertSessionBefore(sourceId, dragged, anchor)`；跨 checkout 行 no-op；pinned/blank/ archived 门不变。
 - **置顶与归档**：placed session 随行进入 checkout 行分区；源行只显示未放置；宿主集合不变；归档集/可见性仍按源 workspace。

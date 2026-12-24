@@ -20,7 +20,7 @@ const GROUPS = {
   'dom-seam': [
     'test/dom-seam/vendor-page-dom-seam.test.ts',
     'test/dom-seam/containment-selectors.test.ts',
-    // design 05 §6: the reused upstream page face is exactly the registered ten
+    // design 05 §6: the reused upstream page face is exactly the registered twelve
     // deep source imports (bidirectional set lock + vendor-tree existence).
     'test/dom-seam/vendor-source-imports.test.ts',
   ],

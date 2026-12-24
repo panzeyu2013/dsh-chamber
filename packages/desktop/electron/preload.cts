@@ -116,17 +116,19 @@ function markWindowsTitlebar(): void {
 }
 
 /**
- * Windows caption appearance (upstream preload-windows.ts syncWindowsAppearance +
- * preload-menu.ts installWindowsMenu, inlined for the self-contained preload).
+ * Windows caption (upstream preload-caption.ts installWorkspaceCaption +
+ * preload-windows.ts syncWindowsAppearance + preload-menu.ts installCaptionMenu,
+ * inlined for the self-contained preload).
  *
  * - marks html[data-windows-titlebar] + --dsh-windows-titlebar-height (40px);
  * - mounts the Application/Edit caption menubar inside a shadow root once the
  *   upstream AppFrame overlay seat ([data-shell-overlay]) exists; buttons keep
  *   editor focus/selection across the native popup and expose keyboard navigation;
+ * - root.lang changes refresh the caption menu labels and send
+ *   dsh-desktop:locale-changed for main's shell-language cache (tray/popup labels);
  * - probes the page's CSS palette (--dsw-specific-sidebar-fill / --dsw-alias-label-primary)
- *   through a 1x1 canvas and sends dsh-desktop:windows-appearance(lang, color,
- *   symbolColor) whenever language/palette change; language changes also send
- *   dsh-desktop:locale-changed for main's shell-language cache (tray/popup labels).
+ *   through a 1x1 canvas and sends dsh-desktop:windows-appearance(color, symbolColor)
+ *   whenever the palette changes.
  */
 const syncWindowsAppearance = (): void => {
   if (process.platform !== 'win32') return
@@ -278,6 +280,18 @@ const syncWindowsAppearance = (): void => {
     }
 
     const menu = installWindowsMenu()
+    // Upstream preload-caption.ts observes root.lang next to the caption menu;
+    // preload-windows.ts owns only the two-value palette push.
+    let previousLanguage = ''
+    const syncLanguage = (): void => {
+      const lang = root.lang
+      if (lang === '' || lang === previousLanguage) return
+      previousLanguage = lang
+      menu.update()
+      ipcRenderer.send(DESKTOP_WINDOWS_CHANNELS.LOCALE_CHANGED, lang)
+    }
+    const languageObserver = new MutationObserver(syncLanguage)
+    languageObserver.observe(root, { attributes: true, attributeFilter: ['lang'] })
     const probe = document.createElement('span')
     probe.style.cssText =
       'position:fixed;visibility:hidden;pointer-events:none;background-color:var(--dsw-specific-sidebar-fill);color:var(--dsw-alias-label-primary)'
@@ -294,25 +308,17 @@ const syncWindowsAppearance = (): void => {
       return 'rgba(' + red + ', ' + green + ', ' + blue + ', ' + Number(alpha) / 255 + ')'
     }
     let previous = ''
-    let previousLanguage = ''
     const send = (): void => {
       const style = getComputedStyle(probe)
       const color = nativeColor(style.backgroundColor)
       const symbolColor = nativeColor(style.color)
-      const lang = root.lang
-      const values: [string, string, string] = [lang, color, symbolColor]
+      const values: [string, string] = [color, symbolColor]
       const current = JSON.stringify(values)
       if (current === previous) return
       previous = current
-      menu.update()
-      if (lang !== '' && lang !== previousLanguage) {
-        previousLanguage = lang
-        ipcRenderer.send(DESKTOP_WINDOWS_CHANNELS.LOCALE_CHANGED, lang)
-      }
-      ipcRenderer.send(DESKTOP_WINDOWS_CHANNELS.APPEARANCE, lang, color, symbolColor)
+      ipcRenderer.send(DESKTOP_WINDOWS_CHANNELS.APPEARANCE, color, symbolColor)
     }
     const observer = new MutationObserver(send)
-    observer.observe(root, { attributes: true, attributeFilter: ['lang'] })
     observer.observe(document.body, { attributes: true, attributeFilter: ['data-ds-dark-theme', 'style'] })
     observer.observe(document.head, { childList: true, subtree: true, characterData: true })
     document.head.addEventListener('load', send, true)
@@ -320,6 +326,7 @@ const syncWindowsAppearance = (): void => {
       window.addEventListener(
         'pagehide',
         () => {
+          languageObserver.disconnect()
           observer.disconnect()
           menu.dispose()
           probe.remove()
@@ -328,6 +335,7 @@ const syncWindowsAppearance = (): void => {
         { once: true },
       )
     }
+    syncLanguage()
     send()
   }
   if (document.readyState === 'loading') {

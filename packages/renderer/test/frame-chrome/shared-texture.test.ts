@@ -568,7 +568,7 @@ for (const carrier of ['Swift', 'Windows'] as const) {
       frameForwarding: frames,
       $stream: () => Object.assign(stream, { dispose: () => stream.destroy() }),
     })
-    ctx.provide('remote.frameForwarding', frames)
+    ctx.provide('remote:frameForwarding', frames)
     const watched: (string | undefined)[] = []
     const plugin = {
       inject: ['remote', 'sidebarRight'],
@@ -646,7 +646,7 @@ test('local app-cast reuses upstream snapshots, nonterminal errors and terminal 
       })
     },
   })
-  ctx.provide('remote.frameForwarding', frames)
+  ctx.provide('remote:frameForwarding', frames)
   ctx.provide('sidebarRight', { mounted: source('A') })
   ctx.provide('uiSession', { adapter: { current: source({ key: 'A' }) } })
   type Event = { kind: string; error: string }
@@ -668,7 +668,7 @@ test('local app-cast reuses upstream snapshots, nonterminal errors and terminal 
   change(true)
   const adapted = (await texturePluginAdapter('local', bridge)!(cast + '/client', plugin)) as typeof plugin
   assert.deepEqual(plugin.inject, ['remote', 'sidebarRight'])
-  assert.deepEqual(adapted.inject, ['remote', 'sidebarRight', 'remote.frameForwarding', 'uiSession'])
+  assert.deepEqual(adapted.inject, ['remote', 'sidebarRight', 'remote:frameForwarding', 'uiSession'])
   const fiber = ctx.plugin(adapted)
   await fiber.await()
   assert.equal(ctx.get('frameForwarding'), undefined)

@@ -64,10 +64,10 @@ export function createWebConnectionRpc(options: WebConnectionRpcOptions = {}): C
         ? await afterBodyMarker(response) : undefined
       init.signal?.throwIfAborted()
       if (phase !== undefined) {
-        // Only this idempotent page read can ask its journal for a fresh follow.
+        // Only this idempotent session/events (history page) read can ask its journal for a fresh follow.
         // The generic RPC transport never retries a request, including this one.
-        if (phase === 'lost' && route === 'api/session/page') {
-          throw Object.assign(new Error('the host did not answer /api/session/page'), { dshSessionPageResponseLost: true })
+        if (phase === 'lost' && route === 'api/session/events') {
+          throw Object.assign(new Error('the host did not answer /api/session/events'), { dshSessionPageResponseLost: true })
         }
         throw new Error(`the host did not answer /${route} after the request was sent; the call may have applied — refresh before retrying`)
       }

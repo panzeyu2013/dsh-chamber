@@ -11,7 +11,7 @@
 ## 主要模块
 
 - `src/core.ts` / `core-ops-create.ts` / `core-git-runner.ts` — 操作编排与 git 调用。
-- `src/core-validation.ts` / `core-parse.ts` / `core-errors.ts` — 校验、解析与错误分类。
+- `src/core-validation.ts` / `core-parse.ts` / `core-errors.ts` — 校验、解析与错误分类；`core-validation.ts` 还承载 `WorkspaceRegistryHostView` / `workspaceFactsFromRegistry` 的 host workspace 适配（经 `environments.mainDirectory` 取主目录）。
  - `src/enter-record.ts` / `src/host-api/session-records.ts` — 上游 `plugin:worktree/entered` 载荷与唯一的私有插件记录写入缝（实验包 API 偏差与退出口见 design 08 §4.2）。
 
 开放项/已知限制见 owning design 的「已知限制」段与 [TODO](../../docs/progress/TODO.md)。

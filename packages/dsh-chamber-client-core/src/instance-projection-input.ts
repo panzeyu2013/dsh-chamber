@@ -14,6 +14,9 @@ export interface ProjectionWorkspaceBaseline {
     sessionIds: readonly string[]
     createdAt: string
     updatedAt: string
+    /** Target `WorkspaceView.defaultEnvironmentId`; optional on old hosts / synthetic rows.
+     *  Retained for the D5 workspace/environment-identity model (no production consumer yet). */
+    defaultEnvironmentId?: string
   }[]
   archivedSessionIds?: readonly string[]
   /** 宿主 `WorkspaceBaseline.pinnedSessionIds`（最新置顶在前）；缺字段（老宿主 / 手搓快照）

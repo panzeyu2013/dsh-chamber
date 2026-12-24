@@ -63,14 +63,25 @@ export function workspaceTreeParents(
   familyMainOf: (workspaceId: string) => string | undefined = () => undefined,
 ): Map<string, string | undefined> {
   const real = workspaces.filter(workspace => workspace.synthetic !== true && workspace.ungrouped !== true)
-  const paths = real.flatMap(workspace => (workspace.path === undefined ? [] : [workspace.path]))
-  const idByPath = new Map(
-    real.flatMap(workspace => (workspace.path === undefined ? [] : [[workspace.path, workspace.id] as const])),
-  )
+  const idsByPath = new Map<string, string[]>()
+  for (const workspace of real) {
+    if (workspace.path === undefined) continue
+    const ids = idsByPath.get(workspace.path)
+    if (ids === undefined) idsByPath.set(workspace.path, [workspace.id])
+    else ids.push(workspace.id)
+  }
+  const paths = [...idsByPath.keys()]
+  // A shared folder path names no single workspace identity: only an unambiguous
+  // parent path resolves to a parent row; duplicate-path rows stay siblings.
+  const idForParentPath = (path: string | undefined): string | undefined => {
+    if (path === undefined) return undefined
+    const ids = idsByPath.get(path)
+    return ids !== undefined && ids.length === 1 ? ids[0] : undefined
+  }
   const pathParent = new Map<string, string | undefined>(
     real.map(workspace => {
       const parentPath = workspace.path === undefined ? undefined : owningParentFolder(workspace.path, paths)
-      return [workspace.id, parentPath === undefined ? undefined : idByPath.get(parentPath)]
+      return [workspace.id, idForParentPath(parentPath)]
     }),
   )
   const parents = new Map(pathParent)

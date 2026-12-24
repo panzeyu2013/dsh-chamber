@@ -53,8 +53,7 @@ export const UNGROUPED_WORKSPACE_ID = '__ungrouped__'
 /**
  * One-shot diagnostic flag for a malformed `goal` projection value (design 19
  * §3.2.1): the value repeats on every store notification while the host stays
- * broken, so the warning fires once per page lifetime (same discipline as
- * warnedCwdMembershipFallback below).
+ * broken, so the warning fires once per page lifetime.
  */
 let warnedGoalProjectionShape = false
 
@@ -128,13 +127,6 @@ export function __resetGoalProjectionWarningForTests(): void {
 export function canonicalPathKey(value: string): string {
   return value.replace(/[\\/]+$/, '')
 }
-
-/**
- * One-shot diagnostic flag for the cwd-membership wire-degradation fallback:
- * the degenerate cross-section repeats on every store notification, so the
- * console warning fires once per page lifetime.
- */
-let warnedCwdMembershipFallback = false
 
 /** Wire search query clamp: at most 500 UTF-16 code units. */
 export const SEARCH_QUERY_MAX_CODE_UNITS = 500
@@ -575,16 +567,6 @@ export function projectInstanceSnapshot(
   // single completeness authority (upstream has no `baselinesReady` field).
   if (workspaces.state !== 'idle' || workspaces.phase !== 'ready' || sessions.phase !== 'ready') return undefined
   const byId = sessions.byId ?? {}
-  // Wire-degradation defense: the host projects `WorkspaceView.sessionIds`
-  // through a canonical-cwd header index built at registry init; when that
-  // index is incomplete (legacy headers without cwd, cwd not resolving), the
-  // baseline carries workspace rows with EMPTY sessionIds while sessions
-  // exist — the sidebar would sink every session into the ungrouped bucket.
-  // Detect that degenerate cross-section (ready + non-empty items + non-empty
-  // sessions + zero accounted members + a cwd match) and synthesize membership
-  // from the session cwd facts, keeping the store's workspace
-  // identity/order/title; the cwd-match guard keeps genuinely-empty workspaces
-  // untouched.
   const items = (workspaces.items ?? []).map(item => ({
     workspaceId: String(item.workspaceId),
     path: item.path,
@@ -592,40 +574,9 @@ export function projectInstanceSnapshot(
     sessionIds: item.sessionIds.map(String),
     createdAt: item.createdAt,
     updatedAt: item.updatedAt,
+    // D5 workspace/environment-identity placeholder: carried only when the host supplies it.
+    ...(item.defaultEnvironmentId === undefined ? {} : { defaultEnvironmentId: String(item.defaultEnvironmentId) }),
   }))
-  const zeroAccounted = items.length > 0 && items.every(item => item.sessionIds.length === 0)
-  const cwdRows = (sessions.ids ?? []).flatMap(id => {
-    const row = byId[id]
-    return row !== undefined && !isHiddenSessionOrigin(row.origin) && typeof row.cwd === 'string'
-      ? [{ id: String(row.id), cwd: row.cwd }]
-      : []
-  })
-  // Canonical-path equality is not available client-side (no fs.realpath in
-  // the browser): compare with trailing separators normalized only. Symlinked
-  // spellings (e.g. macOS /tmp → /private/tmp) can still miss; unmatched
-  // sessions stay in the ungrouped bucket.
-  if (
-    zeroAccounted &&
-    (sessions.ids ?? []).length > 0 &&
-    cwdRows.length > 0 &&
-    items.some(item => cwdRows.some(row => canonicalPathKey(row.cwd) === canonicalPathKey(item.path)))
-  ) {
-    // ONE diagnostic warning per page lifetime (module-level flag): the
-    // degenerate cross-section repeats on every store notification while the
-    // host index stays incomplete — the console must not flood.
-    if (!warnedCwdMembershipFallback) {
-      warnedCwdMembershipFallback = true
-      console.warn(
-        '[chamber] workspace baseline carries zero session membership while sessions exist — ' +
-          'synthesizing membership from session cwd facts (host canonical-cwd index incomplete?)',
-      )
-    }
-    const pathToItem = new Map(items.map(item => [canonicalPathKey(item.path), item]))
-    for (const row of cwdRows) {
-      const item = pathToItem.get(canonicalPathKey(row.cwd))
-      if (item !== undefined) item.sessionIds.push(row.id)
-    }
-  }
   return {
     workspaces: items,
     sessions: (sessions.ids ?? []).flatMap(id => {
@@ -1407,8 +1358,7 @@ export function mergeSearchResults(
  * has NO archive-set wire source (known degradation) and carries an empty set —
  * except when the App substitutes its remembered authoritative set on a
  * degraded commit, while `archiveSetKnown` stays false as the provenance gate.
- * Workspace attribution: authoritative membership first, then a canonical
- * cwd==path fallback, otherwise no workspace.
+ * Workspace attribution is authoritative membership only.
  */
 export function deriveArchivedSessions(snapshot: InstanceSnapshot): ArchivedSessionMetaRow[] {
   // Fast paths: the derive runs on the render path for every connected source,
@@ -1421,22 +1371,17 @@ export function deriveArchivedSessions(snapshot: InstanceSnapshot): ArchivedSess
   const rows = snapshot.sessions.filter(session => archived.has(session.sessionId))
   if (rows.length === 0) return []
   rows.sort((left, right) => (right.updatedAt ?? 0) - (left.updatedAt ?? 0))
-  // Attribution indexes over the SNAPSHOT's workspace rows (the full membership
-  // view, not the nav projection, which drops archived rows); synthetic
-  // cwd-derived groups only coexist with an empty archive set, so attribution
-  // never resolves through them in practice. Built only when rows exist (the fast
-  // paths above returned already).
+  // Attribution is built only from the SNAPSHOT's authoritative workspace rows
+  // (the full membership view, not the nav projection, which drops archived
+  // rows): memberOf indexes sessionIds by host workspaceId only, never by path.
+  // Built only when rows exist (the fast paths above returned already).
   const memberOf = new Map<string, { id: string; title: string }>()
-  const byCwd = new Map<string, { id: string; title: string }>()
   for (const workspace of snapshot.workspaces) {
     const meta = { id: workspace.workspaceId, title: workspace.title }
     for (const sessionId of workspace.sessionIds) memberOf.set(sessionId, meta)
-    byCwd.set(canonicalPathKey(workspace.path), meta)
   }
   return rows.map(session => {
-    const workspace =
-      memberOf.get(session.sessionId) ??
-      (session.cwd !== undefined ? byCwd.get(canonicalPathKey(session.cwd)) : undefined)
+    const workspace = memberOf.get(session.sessionId)
     return {
       sessionId: session.sessionId,
       ...(session.title !== undefined ? { title: session.title } : {}),

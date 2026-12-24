@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { replaceOnce, reviewedEntry } from './packaged-module.mjs'
 
 const helper = 'profile-startup-inputs.mjs'
-const bootDigest = '97f6fdd5beb6eaa9765ed113c090ce3385f23e0891748ea167237cd9799efbfe'
+const bootDigest = '301398a745bafd73cae5137f0b580c6dfe484f281da67ebc3845a1c89ebc589e'
 const hmrDigest = 'f021dd78f59b9eac4e69636a4efacd8007caecd06dee8e21ebf3cecba391aa66'
 
 function adaptBoot(source) {
@@ -26,7 +26,7 @@ function adaptBoot(source) {
   const userLayer =
     'const patches = options.userLayer !== false && existsSync(patchPath) ? loadOverlayPatches(binName, patchPath) : [];'
   code = replaceOnce(code, userLayer, userLayer + ' loadedProfile(patches, manifest);')
-  const signature = 'function readProfilePatches(binName, context, initialProfile) {'
+  const signature = 'function readProfilePatches(binName, context, initialProfile, warn) {'
   code = replaceOnce(code, signature, signature + ' const capture = observeLayers(context, initialProfile);')
   for (const layer of [
     'initialProfile?.patches ?? loadOptionalPatches(binName, context.patchPath)',

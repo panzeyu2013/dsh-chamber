@@ -54,7 +54,7 @@ function replayFixture(local = false) {
   }
   const sibling = { ...row, retainedBy: { ...row.retainedBy } }
   const sessions = { list: observable({ byId: { s: row, sibling } }), binding: () => ({ session: observable(session) }) }
-  const services = new Map<string, unknown>([['sessions', sessions], ['uiSession.sessionStatus', observable(status)]])
+  const services = new Map<string, unknown>([['sessions', sessions], ['uiSession:sessionStatus', observable(status)]])
   const ctx = { reflect: services }
   const request = { address: { kind: 'session', sessionId: 's' }, activate: true, assistantStream: true }
   const controller = new AbortController()
@@ -104,7 +104,7 @@ test('cold opens, ordinary passive reads, other consumers and missing contracts 
   f.row.retainedBy.sidebarView = 1
   assert.equal(f.wait(), undefined)
   delete f.row.retainedBy.sidebarView
-  f.services.delete('uiSession.sessionStatus')
+  f.services.delete('uiSession:sessionStatus')
   assert.equal(f.wait(), undefined)
   assert.equal(f.listeners.size, 0)
 })
@@ -149,7 +149,7 @@ test('only the watchdog waits for remote recent views, promotion drains without 
   f.request.address.kind = 'subagent'
   assert.equal(probe(), undefined)
   f.request.address.kind = 'session'
-  f.services.delete('uiSession.sessionStatus')
+  f.services.delete('uiSession:sessionStatus')
   assert.equal(probe(), undefined)
   const local = replayFixture(true)
   assert.equal(local.gate.waitForProbe(local.controller.signal, local.request.address), undefined)
@@ -159,7 +159,7 @@ test('only the watchdog waits for remote recent views, promotion drains without 
 
 test('partial demand registration failure releases its first subscription and continues the open', async () => {
   const f = replayFixture()
-  f.services.set('uiSession.sessionStatus', {
+  f.services.set('uiSession:sessionStatus', {
     getSnapshot: () => f.status,
     subscribe() { throw new Error('retired') },
   })

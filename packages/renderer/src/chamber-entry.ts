@@ -131,7 +131,7 @@ import * as UiConversation from '@deepseek-ai/dsh-client-ui-conversation/client'
 import * as FileUpload from '@deepseek-ai/dsh-client-file-upload/client'
 import * as UiSession from '@deepseek-ai/dsh-client-ui-session/client'
 // alpha.1: the Session status table moved OUT of ui-session into ui-session-status
-// (`uiSession.sessionStatus`); the covered conversation/workspace families and the chamber
+// (`uiSession:sessionStatus`); the covered conversation/workspace families and the chamber
 // sidebar inject it, so it is FIRST-SCREEN here (a deferred provider would leave them PENDING).
 import * as UiSessionStatus from '@deepseek-ai/dsh-client-ui-session-status/client'
 import * as UiChat from '@deepseek-ai/dsh-client-ui-chat/client'
@@ -146,7 +146,7 @@ import * as UiWorkspace from '@deepseek-ai/dsh-client-ui-workspace/client'
 import * as UiModelSelection from '@deepseek-ai/dsh-client-ui-model-selection/client'
 // Directory picking (0.2.3-alpha.4 M06-B): the two provider packages register only their
 // Component Factories now; the ROUTING surface belongs to the composition root (this
-// per-instance apply) — one unified `directory.browser` Factory plus the three
+// per-instance apply) — one unified `directory.browser` Factory plus the four
 // ui-workspace directory-flow occupants, with the surface resolved from THIS source's
 // boot facts. The components are the vendored upstream source (no chamber copy), and the
 // upstream adaptive host row stays covered: it is not mounted, so no page-global
@@ -167,7 +167,7 @@ const DIRECTORY_FLOW_HOLE_DEADLINE_MS = 5_000
 /**
  * Post-settle startup validation for the per-source routing (M06-B): the unified Factory
  * registration is synchronous (a duplicate/invalid registration throws at apply), but the
- * three hole occupants install when their declaring families apply. A hole whose
+ * four hole occupants install when their declaring families apply. A hole whose
  * declaration never lands leaves the add-workspace surfaces blank, so the settled boot
  * reports it through the shell's one degrade channel instead of a console-only line. The
  * fact reuses `deferred-registration-failed` (this page's routing registration that never
@@ -217,7 +217,6 @@ const DEFERRED_ROWS: ReadonlyArray<readonly [id: string, load: () => Promise<unk
   // into: its chunk failing is the silent slot gap the failure diagnostic below names.
   ['@deepseek-ai/dsh-client-ui-tool', () => import('@deepseek-ai/dsh-client-ui-tool/client')],
   ['@deepseek-ai/dsh-client-ui-trajectory', () => import('@deepseek-ai/dsh-client-ui-trajectory/client')],
-  ['@deepseek-ai/dsh-client-ui-workflow-run', () => import('@deepseek-ai/dsh-client-ui-workflow-run/client')],
   ['@deepseek-ai/dsh-client-ui-deliverables', () => import('@deepseek-ai/dsh-client-ui-deliverables/client')],
   ['@deepseek-ai/dsh-client-ui-file-actions', () => import('@deepseek-ai/dsh-client-ui-file-actions/client')],
   ['@deepseek-ai/dsh-client-ui-subagent', () => import('@deepseek-ai/dsh-client-ui-subagent/client')],
@@ -615,7 +614,7 @@ export function apply(ctx: Context): void {
   // entry forwards to, never a hole occupant itself.
   register('@deepseek-ai/dsh-client-ui-directory-picker-browse', UiDirectoryPickerBrowse)
   // The composition root owns the routing surface for THIS source (M06-B): the unified
-  // `directory.browser` Factory + the three ui-workspace directory-flow occupants, using
+  // `directory.browser` Factory + the four ui-workspace directory-flow occupants, using
   // the vendored upstream components. No page global: the surface comes from this
   // instance's own transport fact (see resolveDirectoryPickerSurface). The startup
   // validation for the hole occupants rides the post-settle degrade seam below.

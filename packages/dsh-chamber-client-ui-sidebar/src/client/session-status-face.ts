@@ -1,10 +1,10 @@
 /**
- * The alpha.1 `uiSession.sessionStatus` client face this shell consumes.
+ * The alpha.1 `uiSession:sessionStatus` client face this shell consumes.
  *
- * VENDOR CONTRACT (pinned): `dsh-client-ui-session-status` provides the nested
- * Cordis service `uiSession.sessionStatus` (`src/client/index.ts` `inject`
- * carries `'uiSession' + 'remote.sessionStatus'`; the class registers itself as
- * `super(ctx, 'uiSession.sessionStatus')`) and declares the member on
+ * VENDOR CONTRACT (pinned): `dsh-client-ui-session-status` provides the associated
+ * Cordis service `uiSession:sessionStatus` (`src/client/index.ts` `inject`
+ * carries `'uiSession' + 'remote:sessionStatus'`; the class registers itself as
+ * `super(ctx, 'uiSession:sessionStatus')`) and declares the member on
  * `UiSessionService` (`src/client/status.ts`). Its row shape is
  * `{ running, pendingInteraction, completionUnread, completionFailed }`; it also
  * exposes `readingReady` (`HostObservable<boolean>`: the Host reading baseline
@@ -14,10 +14,10 @@
  * (`types/vendor-modules.d.ts`) declares `@deepseek-ai/cordis` with an index
  * signature, so this package's program sees `ctx.uiSession` as `any`; before
  * alpha.1 the producer carried an inline `as unknown as { sessionStatus: … }`
- * cast. The inject entry below is the runtime requirement — cordis resolves a
- * NESTED service only when the exact name is injected (an un-injected nested get
- * throws `cannot get property "…" without inject`), so the producer declares
- * `'uiSession.sessionStatus'` and reads through this one documented interface.
+ * cast. The inject entry below is the runtime requirement — cordis resolves an
+ * associated service only when the exact name is injected (an un-injected associated
+ * get throws `cannot get property "…" without inject`), so the producer declares
+ * `'uiSession:sessionStatus'` and reads through this one documented interface.
  * `test/session-state/session-status-alpha1.test.ts` pins the inject entry and the
  * field names this face reads against the pinned vendor source.
  */

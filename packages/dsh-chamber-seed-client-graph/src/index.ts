@@ -7,7 +7,7 @@
  * Endpoint contract (global, fixed): namespace 'clientGraph', method 'graph' →
  * wire endpoint 'clientGraph/graph', returning the WebBootGraph shape
  * {rev, entries: [{id, url, rev, inject?, external?, immediately?}]}, single-sourced from
- * client-modules' client/manifest.ts.
+ * client-modules' protocol.ts (client/manifest.ts is only its re-export facade).
  * Vendor TypertGatewayService discovers live @Remote-marked subclasses; `static inject` orders after the node half.
  */
 

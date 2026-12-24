@@ -352,7 +352,7 @@ test('fetchHostGraph: carries the row `external` requests (BootModuleRow parity)
 
 test('fetchHostGraph: a malformed optional field throws (A4: upstream optionalStringArray)', async (t) => {
   // The optional string-array fields are
-  // validated by upstream's own helper (manifest.ts `optionalStringArray`), the
+  // validated by upstream's own helper (protocol.ts `optionalStringArray`), the
   // one its `parseBootManifest` uses for this same wire. A present-but-malformed
   // field therefore fails the fetch LOUD (the boot then degrades to no profile
   // plugins with a named diagnostic) instead of being dropped silently — a
@@ -1920,13 +1920,13 @@ test('alpha.3 isolation: the wire mode decodes at the row→module boundary and 
 test('A4: the wire helpers are upstream\'s own and the parse stays entries-only', async (t) => {
   const source = normalize(stripComments(
     readFileSync(new URL('../../src/host-graph.ts', import.meta.url), 'utf8')))
-  // The deep vendor specifier is deliberate: manifest.ts is the browser-safe
+  // The deep vendor specifier is deliberate: protocol.ts is the browser-safe
   // contract face of the pinned dsh-client-modules (zero runtime imports), and
   // the renderer has no install-tree copy of it — the plain-node run of this
   // very file must resolve the real module without a bundler or ambient table.
   assert.match(
     source,
-    /import \{ isClientIsolation, optionalStringArray, parseClientIsolation, stripClientSuffix,? \} from '\.\.\/\.\.\/\.\.\/vendor\/harness-packages\/@deepseek-ai\/dsh-client-modules\/src\/client\/manifest\.ts'/,
+    /import \{ isClientIsolation, optionalStringArray, parseClientIsolation, stripClientSuffix,? \} from '\.\.\/\.\.\/\.\.\/vendor\/harness-packages\/@deepseek-ai\/dsh-client-modules\/src\/protocol\.ts'/,
     'the row validators must come from upstream, not from a local copy')
   assert.match(source, /optionalStringArray\(subject, 'inject', row\.inject\)/)
   assert.match(source, /optionalStringArray\(subject, 'external', row\.external\)/)
@@ -1934,9 +1934,9 @@ test('A4: the wire helpers are upstream\'s own and the parse stays entries-only'
   assert.doesNotMatch(source, /endsWith\('\/client'\)/, 'the previously inlined suffix strip is retired')
 
   // The LOCAL parse stays deliberately looser than upstream's
-  // `parseBootManifest` (manifest.ts:167-256): it reads the wire's `entries`
+  // `parseBootManifest` (protocol.ts): it reads the wire's `entries`
   // only, so neither a missing graph-level `rev` nor the absent `batches` /
-  // per-entry batch membership (:238-253) may fail a chamber boot's plugin set.
+  // per-entry batch membership may fail a chamber boot's plugin set.
   stubFetch(t, 200, {
     rpcId: 'r1',
     result: { ok: true, value: { entries: [{ id: '@scope/only', url: '/plugins/only', rev: 'r1' }] } },

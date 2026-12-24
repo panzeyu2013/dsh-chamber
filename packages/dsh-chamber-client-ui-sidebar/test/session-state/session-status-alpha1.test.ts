@@ -5,8 +5,8 @@
  * for the two trailing holes.
  *
  * Each arm pins a SILENT failure mode:
- * 1. INJECT/FACE — the nested service `uiSession.sessionStatus` is only resolvable when
- *    that exact name is injected (cordis throws on an un-injected nested get), and the
+ * 1. INJECT/FACE — the associated service key `uiSession:sessionStatus` is only resolvable
+ *    when that exact name is injected (cordis throws on an un-injected associated get), and the
  *    producer must read the alpha.1 fields (`completionFailed`, `readingReady`, `mark`)
  *    without the old inline cast. Missing either = the whole sidebar shell fails to mount.
  * 2. SEAT — a row is rendered by every shell, but a mark is per-instance: the seat's
@@ -56,12 +56,12 @@ const seeIt = (name: string, body: () => void): void => {
   })
 }
 
-test('the shell injects the nested session-status service and reads it through the face (no cast)', () => {
-  assert.match(INDEX, /export const inject = \[[\s\S]*?'uiSession\.sessionStatus',[\s\S]*?\]/u,
-    'the nested service name must be injected — an un-injected nested get throws in cordis')
-  assert.match(INDEX, /'uiSession', 'uiSession\.sessionStatus',/u, 'the parent service stays injected beside the nested one')
+test('the shell injects the associated session-status service and reads it through the face (no cast)', () => {
+  assert.match(INDEX, /export const inject = \[[\s\S]*?'uiSession:sessionStatus',[\s\S]*?\]/u,
+    'the associated service key must be injected with the colon form — an un-injected associated get throws in cordis')
+  assert.match(INDEX, /'uiSession', 'uiSession:sessionStatus',/u, 'the parent service stays injected beside the associated one')
   assert.match(INDEX, /const sessionStatus: SessionStatusFace = ctx\.uiSession\.sessionStatus/u,
-    'the producer reads the nested member through the one documented face (no inline cast)')
+    'the producer reads the associated member through the documented `ctx.uiSession.sessionStatus` property access (no inline cast)')
   assert.match(INDEX, /completionFailed === true/u, 'the producer reads the alpha.1 failure bit')
   assert.match(INDEX, /completionUnread === true/u, 'the completion bit stays the runtime channel source')
   assert.match(INDEX,
@@ -79,8 +79,8 @@ seeIt('the face mirrors the pinned vendor status service', () => {
   assert.match(FACE, /readonly readingReady/u, 'the face carries readingReady (the seat gates on it)')
   assert.match(status, /async mark\(sessionId: SessionId, unread: boolean\): Promise<void>/u, 'vendor mark signature')
   assert.match(FACE, /mark\(sessionId: string, unread: boolean\): Promise<void>/u, 'the face carries the same mark shape')
-  const nested = readFileSync(VENDOR_SESSION_STATUS + 'client/index.ts', 'utf8')
-  assert.match(nested, /export const inject = \[.*'uiSession'.*\]/u, 'vendor declares the parent uiSession dependency')
+  const vendorIndex = readFileSync(VENDOR_SESSION_STATUS + 'client/index.ts', 'utf8')
+  assert.match(vendorIndex, /export const inject = \[.*'uiSession'.*\]/u, 'vendor declares the parent uiSession dependency')
 })
 
 test('the reading seat publishes readiness per source and retires on teardown', () => {
@@ -196,10 +196,16 @@ seeIt('the optional sidebar entries and document preview are owned by their upst
   const sidechat = upstream('dsh-client-ui-sidechat/src/client/mount.ts')
   assert.match(sidechat, /name: 'sidebar\.right\.tab\.guide\.entry'/u)
   const preview = 'dsh-client-ui-sidebar-documentpreview/src/'
-  assert.match(upstream(preview + 'index.ts'), /newFilePreview: z\.boolean\(\)\.default\(false\)/u)
-  const body = upstream(preview + 'client/source/index.ts')
-  assert.match(body, /newFilePreview\.get\(\) === true/u)
-  assert.match(body, /whileEnabled\(\(\) => ctx\.slots\.inject\('sidebar\.right\.tab\.document'/u)
+  assert.match(upstream(preview + 'index.ts'), /newFilePreview: z\.boolean\(\)\.default\(false\)/u,
+    'the config field stays accepted for profile compatibility')
+  assert.ok(!existsSync(fileURLToPath(new URL(
+    '../../../../vendor/harness-packages/@deepseek-ai/dsh-client-ui-sidebar-documentpreview/src/client/source/index.ts',
+    import.meta.url))), 'the legacy client/source body is removed (newFilePreview no longer selects a body)')
+  const body = upstream(preview + 'client/code/CodeBody.tsx')
+  assert.match(body, /renderFactorySlot\('code\.viewer'/u, 'code previews always delegate to the code.viewer factory')
+  assert.match(body, /fallback: <TextBody \{\.\.\.props\} \/>/u, 'an absent/failed viewer falls back to plain text')
+  assert.match(body, /if \(failed\) return <TextBody \{\.\.\.props\} \/>/u, 'a load/mount failure falls back to plain text')
+  assert.doesNotMatch(body, /newFilePreview/u, 'the code body no longer reads the retired newFilePreview switch')
 })
 
 seeIt('the trailing factory and pin store match the pinned sidebar', () => {

@@ -175,7 +175,7 @@ export function createSessionOpenGate(ctx: object, sourceId: string, local: bool
         const reflect = (ctx as { reflect?: { get(key: string, strict: false): unknown } }).reflect
         source = {
           sessions: reflect?.get('sessions', false) as SessionCatalog,
-          attention: reflect?.get('uiSession.sessionStatus', false) as Observable<Attention>,
+          attention: reflect?.get('uiSession:sessionStatus', false) as Observable<Attention>,
         }
       } catch {
         return

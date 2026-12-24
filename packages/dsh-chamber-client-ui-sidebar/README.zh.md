@@ -207,8 +207,8 @@ pre-create 位置意图账本（`packages/dsh-chamber-client-core/src/workspace-
   被冻结的推送工作区成员位，于是新 id 最多只能作为未归属散落行出现——而官方临时
   blank 行不允许这样渲染。因此成功创建同时发布一条单向事实
   （`packages/dsh-chamber-client-core/src/session-mutations.ts`：侧栏「+」/fork/archive 与 Git 插件的会话创建），
-  App 把**宿主 id** 记入渲染端账本并把它并入所属工作区（`withSessionEcho`：先按
-  宿主 workspaceId、再按 canonical path），随后请求该来源的官方 session-list 刷新
+  App 把**宿主 id** 记入渲染端账本并把它并入所属工作区（`withSessionEcho`：只按宿主
+  `workspaceId`/`sessionIds` 归属；path 仅用于展示、blank 复用资格与 checkout 去重，不作归属回退），随后请求该来源的官方 session-list 刷新
   （仅挂载壳有这条 seam），并在权威成员位命名该 id 时立刻退休（挂载 push，或未挂载
   来源的兜底拉取）——**例外 = 带 checkout 放置意图（`workingDirectory`）的条目**：它要等
   该会话行自身投影出 `workingDirectory` 才退休（`enter` 是第二次 unary，承载成员位的

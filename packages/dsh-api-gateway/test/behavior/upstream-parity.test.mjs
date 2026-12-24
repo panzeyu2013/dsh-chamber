@@ -78,7 +78,7 @@ function journalFixture(Session, Stream, events, { afterOpening, beforePage } = 
         for (const frame of await afterOpening?.(attempt) ?? []) yield frame
         if (!signal.aborted) await new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }))
       },
-      async page(request, signal) {
+      async events(request, signal) {
         reads.push(request.throughSeq)
         const value = read(request, request.throughSeq)
         readSizes.push(value.records.length)
@@ -517,7 +517,7 @@ test('ending an event generation cancels an unresolved plugin without blocking i
 // Follow the production error path through the upstream browser RPC, Chamber's
 // generated Remote methods, and the pinned SessionEventStream. A host can repeat
 // the same text or details without gaining the local transport's retry right.
-test('only proven proxy loss of session/page can reopen a gap, once across repeated failures', async t => {
+test('only proven proxy loss of session/events can reopen a gap, once across repeated failures', async t => {
   const { apply } = await import('../../src/client/index.ts')
   const { createFakeContext } = await import('../support/client-service-context.ts')
   const { createWebConnectionRpc } = await import('../../../dsh-client-connection/src/client/rpc.ts')
@@ -531,7 +531,7 @@ test('only proven proxy loss of session/page can reopen a gap, once across repea
         const { rpcId } = JSON.parse(init.body)
         const details = { phase: 'after-body', dshSessionPageResponseLost: true }
         if (scenario === 'host') {
-          const error = { code: 'gateway/internal', message: 'the host did not answer /api/session/page', details }
+          const error = { code: 'gateway/internal', message: 'the host did not answer /api/session/events', details }
           return Response.json({ type: 'server-response', rpcId, result: { ok: false, error } })
         }
         const code = scenario === 'reset' || scenario === 'mismatched' ? 'upstream_failed' : 'upstream_timeout'
@@ -542,8 +542,8 @@ test('only proven proxy loss of session/page can reopen a gap, once across repea
       rpc, ...connection, registerGenerationSource: () => () => {}, start: () => ({ stop() {} }), isLoopback: true,
     })
     apply(ctx)
-    await ctx.remote.$mount({ package: '@fixture/page', descriptors: [{
-      id: '@fixture/page#session/page', service: 'session', namespace: 'session', method: 'page',
+    await ctx.remote.$mount({ package: '@fixture/events', descriptors: [{
+      id: '@fixture/events#session/events', service: 'session', namespace: 'session', method: 'events',
       invocation: { kind: 'direct' }, parameters: [], cancellation: { parameter: 'signal' },
       result: { mode: 'strict', typeSymbol: 'result', create: () => ({ parse: v => v }) },
     }] })
@@ -558,14 +558,14 @@ test('only proven proxy loss of session/page can reopen a gap, once across repea
       },
       async beforePage(_attempt, signal) {
         if (repeated) log.length = 6 // next generation repeats the old opening and gap
-        const result = await ctx.remote.session.page(signal)
+        const result = await ctx.remote.session.events(signal)
         if (!result.ok) throw result.error
       },
     })
     t.after(async () => { await chamber.journal.dispose(); await ctx.disposeAll() })
     await chamber.journal.open({ maxMessages: 12 })
     await flush()
-    assert.deepEqual(calls, Array(repeated ? 2 : 1).fill('/api/i/local/api/session/page'), scenario)
+    assert.deepEqual(calls, Array(repeated ? 2 : 1).fill('/api/i/local/api/session/events'), scenario)
     assert.equal(chamber.requests.length, recoverable || repeated ? 2 : 1, scenario)
     assert.deepEqual(chamber.failures.map(error => error.code), recoverable ? [] : ['gateway/internal'], scenario)
     assert.deepEqual(chamber.changes.at(-1).entries, pageRecords(log.slice(0, recoverable ? 9 : 6)), scenario)

@@ -70,12 +70,12 @@ test('an oversized error body is never buffered to find the marker', async () =>
 })
 
 
-test('the local response-loss marker is exclusive to the exact read-only session/page route', async () => {
+test('the local response-loss marker is exclusive to the exact read-only session/events route', async () => {
   for (const [channel, endpoint, expected] of [
-    ['/api', 'session/page', true],
+    ['/api', 'session/events', true],
     ['/api', 'session/rename', false],
-    ['/api', 'session/page/child', false],
-    ['/other', 'session/page', false],
+    ['/api', 'session/events/child', false],
+    ['/other', 'session/events', false],
   ] as const) {
     const rpc = clientWith(Response.json({ code: 'upstream_timeout', details: { phase: 'after-body' } }, { status: 504 }))
     await assert.rejects(rpc.call(channel, endpoint, {}), (error: unknown) => {
@@ -95,5 +95,5 @@ test('caller abort wins over a racing proxy timeout for a page read', async () =
       return Response.json({ code: 'upstream_timeout', details: { phase: 'after-body' } }, { status: 504 })
     },
   })
-  await assert.rejects(rpc.call('/api', 'session/page', {}, controller.signal), error => error === controller.signal.reason)
+  await assert.rejects(rpc.call('/api', 'session/events', {}, controller.signal), error => error === controller.signal.reason)
 })

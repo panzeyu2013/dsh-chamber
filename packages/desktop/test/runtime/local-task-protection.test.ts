@@ -9,6 +9,7 @@ import { test } from 'node:test'
 import { setImmediate as tick } from 'node:timers/promises'
 import type { PlaneHandle } from '@dsh-chamber/control-plane'
 import {
+  isLocalTaskFacts,
   LOCAL_HOST_SHUTDOWN_TIMEOUT_MS,
   LOCAL_TASK_DRAIN_TIMEOUT_MS,
   type LocalTaskAction,
@@ -44,6 +45,13 @@ import {
   localDragResource,
   type LocalFileDragResourceChannel,
 } from '../../../dsh-chamber-seed-client-graph/src/local-file-drag-resource.ts'
+
+test('wire task facts reject the upstream update-task tri-state', () => {
+  assert.equal(isLocalTaskFacts({ activeTasks: true, scheduledTasks: false }), true)
+  assert.equal(isLocalTaskFacts({ activeTasks: 'session', scheduledTasks: false }), false)
+  assert.equal(isLocalTaskFacts({ activeTasks: 'background', scheduledTasks: false }), false)
+  assert.equal(isLocalTaskFacts({ activeTasks: null, scheduledTasks: false }), false)
+})
 
 function fixture(beforeReply: (action: LocalTaskAction) => void = () => {}) {
   const events: Array<LocalTaskAction | 'stop' | 'start'> = []

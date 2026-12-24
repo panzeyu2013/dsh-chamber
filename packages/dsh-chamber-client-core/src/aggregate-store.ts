@@ -76,9 +76,9 @@ export interface ChamberServerAggregate {
   pinnedSessionIds?: readonly string[]
   /** 出处门：true 才可把 `pinnedSessionIds` 当权威集合（与 `archiveSetKnown` 同规矩）。 */
   pinSetKnown?: boolean
-  /** True when the per-instance aggregate has actually landed (workspace groups
-   *  derive from session cwd facts since workspace.list was deleted upstream);
-   *  git-derived rows must not render before it. Absent = not ready. */
+  /** True when the per-instance aggregate has landed. Mounted snapshots take groups
+   *  from the authoritative baseline (projectInstanceSnapshot, no cwd synthesis);
+   *  unary-fallback synthetic cwd groups are display-only. Git rows wait. Absent = not ready. */
   aggregateReady?: boolean
   /** Snapshot-fetch error text from the last per-instance pull; absent = ok/not-connected. */
   aggregateError?: string

@@ -1,25 +1,32 @@
 /* Containment for the upstream plugin manager page inside a Settings section
    (design 05 §5): the settings options area owns the scroll and the side/bottom
    insets, and the settings dialog owns the top chrome. The page keeps its own
-   header, intro row, toolbar, page tabs, groups, and detail/more chrome. */
+   h1 + toolbar + page-tabs header, groups, and detail chrome. */
 
-/* Section body, not main panel: the options area already scrolls and pads. */
+/* Section body, not main panel: the options area already scrolls and pads.
+   The target page derives its root inline padding and its pageBody bleed margins
+   from --plugin-page-inset; neutralizing the inset keeps the page's content inside
+   the settings column without a horizontal overflow into the options area. */
 .embedded > [data-plugin-panel] {
+  --plugin-page-inset: 0px;
   height: auto;
   overflow: visible;
   padding: 0;
 }
 
 /* The settings dialog's own header replaces the page's 28px main-panel inset;
-   the page head, the more view head, and every nested detail head share it. */
+   the page head and every nested detail head share this drag-row rule. */
 .embedded > [data-plugin-panel] [data-window-drag] {
   padding-top: 0;
 }
 
-/* A future plugins.bundle.activation occupant joins the page column through the
-   display:contents slot anchor; the page's own `> *` width cap cannot reach it. */
-.embedded > [data-plugin-panel] > [data-slot] > * {
+/* plugins.bundle.activation now renders inside the MyPluginsWorkspace detail
+   content through a display:contents slot anchor; the page's `.content > *`
+   width cap cannot reach the occupant, so the containment restores its column
+   width and centering. */
+.embedded > [data-plugin-panel] [data-slot='plugins.bundle.activation'] > * {
   width: 100%;
   min-width: 0;
   max-width: 960px;
+  margin-inline: auto;
 }

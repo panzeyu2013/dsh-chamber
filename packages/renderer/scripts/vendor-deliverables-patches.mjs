@@ -122,9 +122,10 @@ export const deliveryViewPatches = NO_RETIRE_FORM_ENTRY_BASE_API => [
       'the delivery-card file-action owner route (api/present.open) is document-relative, so the official open-in consumer fetches the control-plane page origin in the N-ctx shell: the delivery-card menu cannot list applications; the same owner forwards the Session path for native artifact export',
     edits: Object.freeze([
       Object.freeze({
-        expect: "& Pick<GlobalStandardProps, 'useSessions' | 'useContextMenu'> & InjectFace<DeliverablesInjected>",
+        expect:
+          "& Pick<GlobalStandardProps, 'useContextMenu'> & InjectFace<DeliverablesInjected> & PropsRenderSlots<'deliverables.file.actions'>)",
         replace:
-          "& Pick<GlobalStandardProps, 'useSessions' | 'useContextMenu'> & {\n" +
+          "& Pick<GlobalStandardProps, 'useContextMenu'> & {\n" +
           '  /**\n' +
           "   * chamber patch: this entry's API base path (`/api/i/<id>`, no trailing\n" +
           '   * slash), absent when the chamber fact is absent. An owner action route must\n' +
@@ -132,7 +133,7 @@ export const deliveryViewPatches = NO_RETIRE_FORM_ENTRY_BASE_API => [
           '   * the N-ctx shell the page origin is the control plane.\n' +
           '   */\n' +
           '  chamberFileApiBase?: string | undefined\n' +
-          '} & InjectFace<DeliverablesInjected>',
+          "} & InjectFace<DeliverablesInjected> & PropsRenderSlots<'deliverables.file.actions'>)",
       }),
       Object.freeze({
         expect:
@@ -177,10 +178,10 @@ export const deliveryViewPatches = NO_RETIRE_FORM_ENTRY_BASE_API => [
       }),
       Object.freeze({
         expect:
-          '  loadChangesSummary, loadChangesDiff, reloadPresentedHost, openChanged, t, renderSlot,\n' +
+          '  usePresentedOpen, usePresentedHost, loadChangesSummary, loadChangesDiff, reloadPresentedHost, openChanged, t, renderSlot,\n' +
           '}: ReviewTabProps): ReactNode {',
         replace:
-          '  loadChangesSummary, loadChangesDiff, reloadPresentedHost, openChanged, t, renderSlot,\n' +
+          '  usePresentedOpen, usePresentedHost, loadChangesSummary, loadChangesDiff, reloadPresentedHost, openChanged, t, renderSlot,\n' +
           '  chamberFileApiBase,\n' +
           '}: ReviewTabProps): ReactNode {',
       }),

@@ -46,7 +46,8 @@ export interface PendingSession {
   sessionId: string
   /** Host workspace id the session was created under, when known. */
   workspaceId?: string
-  /** Canonical path of that workspace, when known (synthetic-group matching). */
+  /** Canonical path of that workspace, when known (display/title hint and
+   *  creation-seed comparison only; never identity attribution). */
   path?: string
   /** Display-title hint (fork children); absent = the id ladder. */
   title?: string
@@ -299,9 +300,8 @@ export function forgetPendingSessions(ledger: SessionEchoLedger, retired: Readon
  *
  * The merge contributes BOTH halves a session row needs: the row itself (for an
  * id the aggregate does not list yet) and its workspace MEMBERSHIP (the only
- * route into a workspace group), matched by host workspace id first and by
- * canonical path second (cwd-derived synthetic groups carry no host id). An entry
- * matching neither renders in the trailing ungrouped bucket.
+ * route into a workspace group), matched by host workspace id only. An entry
+ * without a matching workspace renders in the trailing ungrouped bucket.
  *
  * It also carries the placement intent onto a row the aggregate ALREADY lists:
  * while the entry lives, a row whose `workingDirectory` is absent (or still the
@@ -320,12 +320,9 @@ export function withSessionEcho(
   if (aggregate.state !== 'ok') return aggregate
   const accounted = new Set<string>()
   const byId = new Map<string, WorkspaceRow>()
-  const byPath = new Map<string, WorkspaceRow>()
   for (const workspace of aggregate.workspaces) {
     for (const sessionId of workspace.sessionIds) accounted.add(sessionId)
     byId.set(workspace.workspaceId, workspace)
-    const key = canonicalPathKey(workspace.path)
-    if (!byPath.has(key)) byPath.set(key, workspace)
   }
   const listed = new Set(aggregate.sessions.map(session => session.sessionId))
   const membership = new Map<string, string[]>()
@@ -333,9 +330,7 @@ export function withSessionEcho(
   /** sessionId -> placement intent plus the creation seed it may temporarily replace. */
   const intents = new Map<string, { intent: string; seed: string | undefined }>()
   for (const entry of pending) {
-    const target =
-      (entry.workspaceId === undefined ? undefined : byId.get(entry.workspaceId)) ??
-      (entry.path === undefined ? undefined : byPath.get(canonicalPathKey(entry.path)))
+    const target = entry.workspaceId === undefined ? undefined : byId.get(entry.workspaceId)
     // The host projects `workingDirectory = header.cwd` from creation on, so the intent may
     // patch ONLY that creation seed (or a missing value); any other host value wins.
     if (entry.workingDirectory !== undefined) {
@@ -349,10 +344,10 @@ export function withSessionEcho(
     if (extra === undefined) membership.set(target.workspaceId, [entry.sessionId])
     else extra.push(entry.sessionId)
   }
-  // The entry's own path/target may be unresolved (an unmounted source lists the session under a
-  // synthetic cwd group, so the fact's host workspace id has no aggregate row). Resolve the seed
-  // from the ACCOUNTING workspace before patching: reconcilePendingSessions already holds this
-  // entry on that same seed, so the projection must honour it too.
+  // The entry's target may be unresolved (an unmounted source or an entry without a host
+  // workspace id has no aggregate row). Resolve the seed from the ACCOUNTING workspace before
+  // patching: reconcilePendingSessions already holds this entry on that same seed, so the
+  // projection must honour it too.
   if (intents.size > 0) {
     for (const workspace of aggregate.workspaces) {
       for (const sessionId of workspace.sessionIds) {

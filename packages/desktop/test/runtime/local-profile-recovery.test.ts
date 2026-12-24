@@ -20,6 +20,14 @@ import type { PlaneHandle } from '@dsh-chamber/control-plane'
 const manifest = '{"name":"web","dependencies":{"@test/third-party":"1.0.0"},"dsh":{"profile":{"bundles":["@test/third-party"],"custom":true}}}\n'
 const patch = '# local overrides\n'
 
+/** The seed re-exports the upstream update-task control; read its idle grace so the mocked timer tracks the pin. */
+function readIdleGraceMs(): number {
+  const source = readFileSync(new URL('../../../../vendor/harness-checkout/apps/desktop-host/src/update-tasks.ts', import.meta.url), 'utf8')
+  const match = source.match(/\bconst IDLE_GRACE_MS = (\d+)\b/u)
+  if (match === null) throw new Error('update-tasks.ts no longer declares IDLE_GRACE_MS')
+  return Number(match[1])
+}
+
 function fixture(t: TestContext) {
   const root = mkdtempSync(join(tmpdir(), 'chamber-profile-recovery-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
@@ -353,6 +361,7 @@ function launcherFixture(t: TestContext) {
 
 test('the installed launcher acknowledges only a locked, completed profile shutdown', { timeout: 10_000 }, async t => {
   const { cli, dsh, launcher, home } = launcherFixture(t)
+  const idleGraceMs = readIdleGraceMs()
   const seed = new URL('../../../dsh-chamber-seed-client-graph/src/local-host-lifecycle.mjs?seed', import.meta.url)
   writeFileSync(join(dsh, 'profile.js'), `
     import { mock } from 'node:test'
@@ -383,6 +392,16 @@ test('the installed launcher acknowledges only a locked, completed profile shutd
         on(event) { if (event === 'plugin-manager/operation') process.send('ready') },
       }
       if (mode !== 'safe') installLocalHostLifecycle({ ...ctx, get: () => ({ list: () => [] }) })
+      // The upstream update-task lock waits one idle grace before replying. Read
+      // that grace from vendor/harness-checkout/apps/desktop-host/src/update-tasks.ts:25
+      // (IDLE_GRACE_MS) instead of hardcoding it, so a pin change updates the tick
+      // or fails loudly in readIdleGraceMs. These profile fixtures use mocked
+      // timers to model shutdown deadlines, so tick that grace after every message
+      // listener has run: the seed listener creates the timer synchronously, then
+      // this microtask advances it (including the launcher-installed safe-mode seed).
+      process.on('message', message => {
+        if (message?.action === 'lock' || message?.action === 'lock-quit') queueMicrotask(() => mock.timers.tick(${idleGraceMs}))
+      })
       return { ctx, shutdown: { async shutdown(code) {
         // dsh starts its five-second force-exit timer on entry to shutdown().
         const cutoff = setTimeout(() => process.exit(0), 5000)
@@ -500,4 +519,45 @@ test('G-08: sidecar --recover-local-profile uses fresh-worker sidecar flavor and
   assert.match(block, /flavor:\s*'sidecar'/u)
   assert.match(block, /writerProven:\s*true/u)
   assert.match(block, /recoverLocalProfile\(args\.userDataDir, dshPath, undefined,/u)
+})
+
+test('the seed folds the target update-task tri-state to boolean over the parent channel', { timeout: 10_000 }, async t => {
+  const root = mkdtempSync(join(tmpdir(), 'chamber-seed-task-protection-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const script = join(root, 'host.mjs')
+  const seed = new URL('../../../dsh-chamber-seed-client-graph/src/local-task-protection.ts', import.meta.url)
+  writeFileSync(script, `
+    import { installLocalTaskProtection } from ${JSON.stringify(seed.href)}
+    const liveAgents = [{ id: 'session-1', status: 'running', inbox: { nextTurn: [], nextStep: [] } }]
+    const ctx = {
+      effect(setup) { setup() },
+      on() {},
+      get(name) {
+        if (name === 'agents') return { list: () => liveAgents }
+        if (name === 'jobs') return { list: () => [] }
+        return undefined
+      },
+    }
+    installLocalTaskProtection(ctx, () => async () => {})
+    process.send({ ready: true })
+  `)
+  const child = fork(script, [], { silent: true })
+  t.after(() => { if (child.connected) child.kill() })
+  await once(child, 'message', { signal: t.signal })
+
+  const request = async (id: string, action: 'inspect' | 'lock') => {
+    const reply = once(child, 'message', { signal: t.signal })
+    child.send({ type: LOCAL_TASK_PROTECTION, id, action, ...(action === 'lock' ? { lease: 'active' } : {}) })
+    const [message] = await reply as [{
+      type?: unknown; id?: unknown; canShutdown?: unknown; facts?: { activeTasks?: unknown; scheduledTasks?: unknown }
+    }]
+    assert.equal(message.type, LOCAL_TASK_PROTECTION)
+    assert.equal(message.id, id)
+    assert.equal(message.canShutdown, true)
+    assert.equal(typeof message.facts?.activeTasks, 'boolean')
+    assert.equal(message.facts?.activeTasks, true)
+    assert.equal(message.facts?.scheduledTasks, false)
+  }
+  await request('inspect-session', 'inspect')
+  await request('lock-session', 'lock')
 })

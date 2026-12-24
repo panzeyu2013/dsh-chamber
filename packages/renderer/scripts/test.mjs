@@ -121,7 +121,7 @@ export const GROUPS = {
     // provide, a second provider is rejected, and every import answers the ONE identity.
     { file: 'test/lifecycle/react-provides-system.test.mjs', nodeArgs: ['--experimental-transform-types'] },
     // 0.2.3-alpha.4 M06-B: per-source directory-picker routing contract (composition-root
-    // Factory + three-hole occupants + covered dedupe + bounded occupancy diagnostic).
+    // Factory + four-hole occupants + covered dedupe + bounded occupancy diagnostic).
     'test/lifecycle/directory-picker-routing.test.ts',
     // M05 contract on the REAL Cordis/SlotRegistry: late hole declaration → occupants,
     // collapse withdraws them, redeclare reruns, and two per-instance roots stay isolated.

@@ -1,7 +1,7 @@
 /**
  * M05 contract against the REAL Cordis Context + vendored SlotRegistry (design 09 §3.5).
  *
- * `directory-picker-routing.ts` registers one unified Factory plus three hole occupants on
+ * `directory-picker-routing.ts` registers one unified Factory plus four hole occupants on
  * the calling fiber. The source-text test in `directory-picker-routing.test.ts` pins the
  * vendor contract; this file executes the lifecycle behaviour the N-ctx boot depends on:
  * a hole declared AFTER the routing is registered still gets its occupant (late injection),

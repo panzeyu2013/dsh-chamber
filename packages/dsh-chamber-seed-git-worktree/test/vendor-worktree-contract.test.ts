@@ -12,7 +12,6 @@ import { stripComments } from '../../../scripts/dev/test-support/source-text.ts'
 
 const VENDOR = fileURLToPath(new URL('../../../vendor/harness-packages/@deepseek-ai/', import.meta.url))
 const WORKTREE = VENDOR + 'dsh-experimental-worktree/src/'
-const FORGE = VENDOR + 'dsh-experimental-client-ui-forge/src/'
 const SANDBOX = VENDOR + 'dsh-sandbox-policy-git/src/index.ts'
 const LINKED_WORKTREE = VENDOR + 'dsh-sandbox-policy-git/src/linked-worktree.ts'
 const RUNTIME_LOCK = fileURLToPath(new URL('../../../packages/desktop/vendor/dsh/pnpm-lock.yaml', import.meta.url))
@@ -57,11 +56,14 @@ seeIt('archive cleanup uses owned created[0], keeps the checkout non-force and p
   assert.doesNotMatch(archive, /'branch'\s*,\s*'-D'/u)
 })
 
-seeIt('forge projection consumes only created records and restore needs a created checkout', () => {
-  const forge = vendor(FORGE + 'worktree.ts')
-  assert.match(forge, /record\?\.type === CREATED_RECORD/u)
-  assert.match(forge, /created: ForgeSessionWorktree/u)
-  assert.match(forge, /createdWorktreeSchema/u)
+seeIt('session worktree projection consumes only created records and validates their payloads', () => {
+  const sessionWorktree = worktree('session-worktree.ts')
+  assert.match(sessionWorktree, /record\?\.type === CREATED_RECORD/u)
+  assert.match(sessionWorktree, /createdWorktreeSchema\.safeParse\(record\.data\)/u)
+  const projection = worktree('projection.ts')
+  assert.match(projection, /CREATED_RECORD = 'plugin:worktree\/created'/u)
+  assert.match(projection, /createdWorktreeSchema: z\.ZodType<CreatedWorktree> = z\.object\(/u)
+  assert.match(projection, /worktree: createdWorktreeSchema,/u)
 })
 
 seeIt('the pinned upstream projection still accepts the entered record shape', () => {

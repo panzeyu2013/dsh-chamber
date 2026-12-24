@@ -27,6 +27,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { workspaceFactsFromRegistry } from '../src/core-validation.ts'
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
 const DIST = join(ROOT, 'dist/index.js')
@@ -193,4 +194,29 @@ test('the payload module stays vendor-free and the seed never writes the created
     assert.doesNotMatch(read(file), /plugin:worktree\/created/u,
       file + ' must never write created: upstream archive cleanup may reclaim created checkouts (design 08 §1 第 5 条)')
   }
+})
+
+test('the gateway adapter reads target workspace environments and never the removed workspace path', () => {
+  const registry = {
+    list: () => [{ id: 'w1', defaultEnvironmentId: 'env-1', sessionIds: ['s1'] }],
+    environments: {
+      mainDirectory(id: string) {
+        if (id !== 'env-1') throw new Error(`no environment '${id}'`)
+        return '/repo/main'
+      },
+    },
+  }
+  assert.deepEqual(workspaceFactsFromRegistry(registry), [
+    { workspaceId: 'w1', path: '/repo/main', sessionIds: ['s1'] },
+  ])
+  assert.throws(() => workspaceFactsFromRegistry({
+    list: () => [{ id: 'w1', defaultEnvironmentId: 'missing', sessionIds: [] }],
+    environments: registry.environments,
+  }), /no environment 'missing'/u)
+
+  const index = read('index.ts')
+  assert.doesNotMatch(index, /workspace\.path/u, 'the target Workspace has no path field')
+  assert.match(index, /workspaceFactsFromRegistry\(host\.workspaceRegistry\)/u)
+  const source = read('core-validation.ts')
+  assert.match(source, /environments\.mainDirectory\(workspace\.defaultEnvironmentId\)/u)
 })

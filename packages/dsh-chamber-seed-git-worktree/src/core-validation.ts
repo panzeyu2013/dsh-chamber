@@ -3,7 +3,14 @@
  */
 import { GitWorktreeError } from './core-errors.ts'
 import { GIT_DIR_POINTER_MAX_BYTES } from './core-constants.ts'
-import type { BranchesInput, CreateInput, PreviewCreateInput, RemoveInput, WorktreeFileSystem } from './core-types.ts'
+import type {
+  BranchesInput,
+  CreateInput,
+  PreviewCreateInput,
+  RemoveInput,
+  WorkspaceFact,
+  WorktreeFileSystem,
+} from './core-types.ts'
 import { createHash } from 'node:crypto'
 import { access, lstat, mkdir, open, opendir, realpath, writeFile } from 'node:fs/promises'
 import { isAbsolute, resolve } from 'node:path'
@@ -42,6 +49,31 @@ export const nodeFileSystem: WorktreeFileSystem = {
   writeFile: async (path, content) => {
     await writeFile(path, content, { encoding: 'utf8', flag: 'wx' })
   },
+}
+
+/** Structural host view of the workspace registry consumed by the seed gateway. */
+export interface WorkspaceRegistryHostView {
+  list(): ReadonlyArray<{
+    readonly id: unknown
+    readonly defaultEnvironmentId: string
+    readonly sessionIds: readonly unknown[]
+  }>
+  readonly environments: {
+    mainDirectory(id: string): string
+  }
+}
+
+/**
+ * Map the target workspace/environment registry into the immutable core facts.
+ * @param registry - host workspace registry view with environment directory reads.
+ * @returns the workspace facts consumed by the worktree core.
+ */
+export function workspaceFactsFromRegistry(registry: WorkspaceRegistryHostView): readonly WorkspaceFact[] {
+  return registry.list().map(workspace => ({
+    workspaceId: String(workspace.id),
+    path: registry.environments.mainDirectory(workspace.defaultEnvironmentId),
+    sessionIds: workspace.sessionIds.map(String),
+  }))
 }
 
 export function fail(code: string, message: string): never {

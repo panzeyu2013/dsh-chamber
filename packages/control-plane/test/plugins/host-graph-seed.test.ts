@@ -51,6 +51,7 @@ import { createLocalConnection } from '../../src/local-connection.ts'
 import { prepareLocalHostGraphOverlay, resolveLocalHostGraphOverlay } from '../../src/local-host-seeding.ts'
 import { WEB_APP_SKILL_OFFICE_ROW } from '../../src/bundle-row-disables.ts'
 import type { SpawnedDsh } from '../../src/local-connection.ts'
+import { FORGE_BUNDLE_PACKAGE_NAME as FORGE_BUNDLE_NAME, FORGE_PATCH, forgeRow } from './forge-bundle-fixture.ts'
 
 const silentLogger = { log() {}, warn() {}, error() {} }
 
@@ -748,26 +749,11 @@ test('resolveLocalHostGraphOverlay: a user-owned open-in row still gets the offi
 // any bundle row that Chamber declares as a disable target.
 // ---------------------------------------------------------------------------
 
-const FORGE_BUNDLE_NAME = '@deepseek-ai/dsh-experimental-forge-bundle'
-const GITLAB_USER_DISABLE_ROW = `- id: forge-gitlab
-  name: '@deepseek-ai/dsh-forge-gitlab'
+const FORGE_GITLAB = forgeRow('forge-gitlab')
+const FORGE_WORKTREE = forgeRow('worktree')
+const GITLAB_USER_DISABLE_ROW = `- id: ${FORGE_GITLAB.id}
+  name: '${FORGE_GITLAB.name}'
   disabled: true
-`
-const FORGE_PATCH = `- insert:
-    - id: worktree
-      name: '@deepseek-ai/dsh-experimental-worktree'
-    - id: tool-worktree
-      name: '@deepseek-ai/dsh-experimental-tool-worktree'
-    - id: forge
-      name: '@deepseek-ai/dsh-experimental-forge'
-    - id: forge-github
-      name: '@deepseek-ai/dsh-experimental-forge-github'
-    - id: forge-gitlab
-      name: '@deepseek-ai/dsh-forge-gitlab'
-    - id: forge-session
-      name: '@deepseek-ai/dsh-experimental-forge-session'
-    - id: forge-panel
-      name: '@deepseek-ai/dsh-experimental-client-ui-forge'
 `
 
 /** Enable the forge bundle in the managed profile (manifest layer + installed package). */
@@ -826,7 +812,7 @@ test('resolveLocalHostGraphOverlay: a RENAMED row id (same package) in an ENABLE
       stateDir: dir,
       dshHome,
       entries: [{ insert: HOST_GRAPH_INSERT, kind: 'host', source: 'packaged', sourceDir, probeDomains: [] }],
-      bundleRowDisables: [{ bundle: FORGE_BUNDLE_NAME, id: 'forge-gilab', name: '@deepseek-ai/dsh-forge-gitlab' }],
+      bundleRowDisables: [{ bundle: FORGE_BUNDLE_NAME, id: 'forge-gilab', name: FORGE_GITLAB.name }],
       log() {},
       warn() {},
     }),
@@ -847,16 +833,16 @@ test('resolveLocalHostGraphOverlay: a panel row id is addressable after the rc.2
     entries: [{ insert: HOST_GRAPH_INSERT, kind: 'host', source: 'packaged', sourceDir, probeDomains: [] }],
     bundleRowDisables: [{
       bundle: FORGE_BUNDLE_NAME,
-      id: 'worktree',
-      name: '@deepseek-ai/dsh-experimental-worktree',
+      id: FORGE_WORKTREE.id,
+      name: FORGE_WORKTREE.name,
     }],
     log() {},
     warn() {},
   })
   assert.equal(
     readFileSync(overlay as string, 'utf8'),
-    EXPECTED_OVERLAY + `- id: worktree
-  name: '@deepseek-ai/dsh-experimental-worktree'
+    EXPECTED_OVERLAY + `- id: ${FORGE_WORKTREE.id}
+  name: '${FORGE_WORKTREE.name}'
   disabled: true
 `,
   )
@@ -874,7 +860,7 @@ test('resolveLocalHostGraphOverlay: an enabled bundle disable rides a disable-on
     stateDir: dir,
     dshHome,
     entries: [{ insert: HOST_GRAPH_INSERT, kind: 'host', source: 'packaged', sourceDir, probeDomains: [] }],
-    bundleRowDisables: [{ bundle: FORGE_BUNDLE_NAME, id: 'forge-gitlab', name: '@deepseek-ai/dsh-forge-gitlab' }],
+    bundleRowDisables: [{ bundle: FORGE_BUNDLE_NAME, id: FORGE_GITLAB.id, name: FORGE_GITLAB.name }],
     log() {},
     warn() {},
   })

@@ -15,6 +15,9 @@ export interface WorkspaceRow {
   sessionIds: string[]
   createdAt: string
   updatedAt: string
+  /** Target `WorkspaceView.defaultEnvironmentId`; absent on synthetic/unary fallback rows.
+   *  Retained for the D5 workspace/environment-identity model (no production consumer yet). */
+  defaultEnvironmentId?: string
   /**
    * True ONLY for the fallback's cwd-derived groups (`__cwd__:<path>`), which
    * carry no host workspace identity: every workspace-scoped mutation on them

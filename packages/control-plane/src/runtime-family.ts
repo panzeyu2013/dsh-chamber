@@ -28,7 +28,9 @@ export const RUNTIME_FAMILY_OPT_IN_NAMES: readonly string[] = [
   '@deepseek-ai/dsh-client-ui-office-frame-forwarding',
   '@deepseek-ai/dsh-client-ui-read-aloud',
   '@deepseek-ai/dsh-client-ui-slot-inspector',
+  '@deepseek-ai/dsh-client-ui-worktree',
   '@deepseek-ai/dsh-exec-host',
+  '@deepseek-ai/dsh-exec-host-policy',
   '@deepseek-ai/dsh-exec-host-ssh',
   '@deepseek-ai/dsh-exec-host-ssh-config',
   '@deepseek-ai/dsh-forge-gitlab',
@@ -44,8 +46,6 @@ export const RUNTIME_FAMILY_OPT_IN_NAMES: readonly string[] = [
   '@deepseek-ai/dsh-text-to-speech',
   '@deepseek-ai/dsh-text-to-speech-deepseek',
   '@deepseek-ai/dsh-timeline',
-  '@deepseek-ai/dsh-tool-exec-host',
-  '@deepseek-ai/dsh-tool-ralph',
   '@deepseek-ai/dsh-tool-session-query',
   '@deepseek-ai/dsh-tool-terminal',
 ]
@@ -56,7 +56,7 @@ export const RUNTIME_FAMILY_OPT_IN_NAMES: readonly string[] = [
  *
  * 事实来源：运行时根包 `@deepseek-ai/dsh` 把 opt-in 能力声明为自己的运行时依赖
  * （voice-input / speech-to-text / auto-review / inspector / worktree / terminal /
- * session-search / session-titles / translation / ralph / badge-skill 家族；其余名字由这些依赖边
+ * session-search / session-titles / translation / badge-skill 家族；其余名字由这些依赖边
  * 引入），上游同时把它们登记进 `OPTIONAL_BUNDLES`——语义是「运行时依赖 + 不被任何
  * shipped 模板选中 + 由插件管理器提供开关」。因此它们**确实是运行时线提供的模块**，
  * 按 F 的语义（运行时提供 ⇒ 受保护）应当在场：experimental 名字不再等于「取错了来源」。
@@ -71,7 +71,9 @@ export const RUNTIME_FAMILY_OPT_IN_ALLOWED: readonly string[] = [
   '@deepseek-ai/dsh-client-ui-office-frame-forwarding',
   '@deepseek-ai/dsh-client-ui-read-aloud',
   '@deepseek-ai/dsh-client-ui-slot-inspector',
+  '@deepseek-ai/dsh-client-ui-worktree',
   '@deepseek-ai/dsh-exec-host',
+  '@deepseek-ai/dsh-exec-host-policy',
   '@deepseek-ai/dsh-exec-host-ssh',
   '@deepseek-ai/dsh-exec-host-ssh-config',
   '@deepseek-ai/dsh-experimental-api-speech-to-text',
@@ -91,7 +93,6 @@ export const RUNTIME_FAMILY_OPT_IN_ALLOWED: readonly string[] = [
   '@deepseek-ai/dsh-experimental-liveshare',
   '@deepseek-ai/dsh-experimental-liveshare-protocol',
   '@deepseek-ai/dsh-experimental-plugin-market-bundle',
-  '@deepseek-ai/dsh-experimental-ralph-bundle',
   '@deepseek-ai/dsh-experimental-session-inspector',
   '@deepseek-ai/dsh-experimental-session-search',
   '@deepseek-ai/dsh-experimental-session-titles-bundle',
@@ -115,8 +116,6 @@ export const RUNTIME_FAMILY_OPT_IN_ALLOWED: readonly string[] = [
   '@deepseek-ai/dsh-text-to-speech',
   '@deepseek-ai/dsh-text-to-speech-deepseek',
   '@deepseek-ai/dsh-timeline',
-  '@deepseek-ai/dsh-tool-exec-host',
-  '@deepseek-ai/dsh-tool-ralph',
   '@deepseek-ai/dsh-tool-session-query',
   '@deepseek-ai/dsh-tool-terminal',
 ]

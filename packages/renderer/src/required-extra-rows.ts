@@ -175,7 +175,6 @@ export const DEFERRED_EXTRA_ROW_IDS: readonly string[] = [
   // ui-tool declares the `tool.call.toolview` slot the extra row ui-cordis injects into.
   '@deepseek-ai/dsh-client-ui-tool',
   '@deepseek-ai/dsh-client-ui-trajectory',
-  '@deepseek-ai/dsh-client-ui-workflow-run',
   '@deepseek-ai/dsh-client-ui-deliverables',
   '@deepseek-ai/dsh-client-ui-file-actions',
   '@deepseek-ai/dsh-client-ui-subagent',
@@ -255,11 +254,11 @@ export const KNOWN_SERVICE_PROVIDERS: Readonly<Record<string, string>> = {
   // 0.2.2-alpha.3: ui-workspace injects `contextMenus`; the provider is the context-menu hub, another
   // covered first-screen factory — a probe hit means the composite factory never ran, not a missing row.
   contextMenus: '@deepseek-ai/dsh-client-ui-context-menu',
-  // alpha.1: the nested Session-status service (ui-session-status) the covered conversation/workspace
-  // families and the chamber sidebar inject. Provider = a covered first-screen factory (same rule as
-  // fileDrag/contextMenus): a probe hit means the composite factory never ran; a host graph without the
-  // (now its own) row still activates it.
-  'uiSession.sessionStatus': '@deepseek-ai/dsh-client-ui-session-status',
+  // alpha.1: the associated Session-status service key `uiSession:sessionStatus` (ui-session-status)
+  // the covered conversation/workspace families and the chamber sidebar inject. Provider = a covered
+  // first-screen factory (same rule as fileDrag/contextMenus): a probe hit means the composite factory
+  // never ran; a host graph without the (now its own) row still activates it.
+  'uiSession:sessionStatus': '@deepseek-ai/dsh-client-ui-session-status',
   // alpha.3: ui-conversation / ui-model-selection / ui-agent-preset / ui-settings-account
   // inject this root standard prop; the provider is the covered first-screen factory
   // (mounted service in chamber-entry.ts), so a probe hit means that mount never ran.

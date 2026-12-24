@@ -23,7 +23,7 @@ export function registerRemoteFileOpen(
 ): void {
   if (adapter.source.transport !== 'ssh' || !hasDesktopOpenInCarrier(window as Window & ArtifactCarrierWindow)) return
 
-  ctx.inject(['contextMenus', 'remote', 'remote.workspaceFiles'], (child: Context) => {
+  ctx.inject(['contextMenus', 'remote', 'remote:workspaceFiles'], (child: Context) => {
     const lifetime = new AbortController()
     child.effect(() => () => lifetime.abort(), 'remote file open: lifetime')
     const launch: OpenInInjected['launch'] = async (entry, path, _target, sessionId) => {

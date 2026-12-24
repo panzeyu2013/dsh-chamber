@@ -365,7 +365,7 @@ export function texturePluginAdapter(instanceId: string, bridge?: TextureBridge)
     const plugin = module as ClientPlugin
     if (typeof plugin?.apply !== 'function' || !Array.isArray(plugin.inject)) return module
     const inject = [...plugin.inject]
-    if (cast && bridge) inject.push('remote.frameForwarding')
+    if (cast && bridge) inject.push('remote:frameForwarding')
     if (cast) inject.push('uiSession')
     return {
       ...plugin,

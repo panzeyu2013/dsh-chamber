@@ -15,8 +15,9 @@
  * the catalog cannot answer. TWO GATES, any failure renders null (never a dead
  * button): ≥1 usable entry, and a directory for THIS header’s session — the
  * session's CURRENT directory projection (`workingDirectory`: the checkout when
- * the session works in one; upstream `selectSessionDirectory`), NOT the
- * workspace root. The Files seat keeps its owner `absolutePath`.
+ * the session works in one; chamber fork of the removed upstream
+ * `selectSessionDirectory`; alpha.1 target uses `listedWorkingDirectory`), NOT
+ * the workspace root. The Files seat keeps its owner `absolutePath`.
  */
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import {
@@ -202,8 +203,9 @@ export function OpenInButton({
   // Hooks run unconditionally (before any gate's early return); the framework
   // delivers the workspace AND sessions selectors to every slot component in every scope.
   const workspaces = useWorkspaces(ws => ws.items)
-  // The session's CURRENT directory projection (upstream `selectSessionDirectory`):
-  // a session moved into a worktree opens the worktree, not the workspace root.
+  // The session's CURRENT directory projection (chamber baseline selector fork;
+  // alpha.1 target uses `listedWorkingDirectory`): a session moved into a worktree
+  // opens the worktree, not the workspace root.
   const sessionDirectory = useSessions(state => selectSessionDirectory(state, sessionId))
 
   // Gate 1: the merged view-model decides what this source may use (fail-closed); an empty set renders null.

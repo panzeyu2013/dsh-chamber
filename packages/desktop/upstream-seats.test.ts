@@ -20,6 +20,10 @@ const REPO_ROOT = join(DESKTOP, '..', '..')
 const read = (file: string): string => stripComments(readFileSync(file, 'utf8'))
 const preload = read(join(DESKTOP, 'electron', 'preload.cts'))
 const shim = read(join(REPO_ROOT, 'macos', 'Sources', 'DSHChamber', 'Resources', 'bridge-shim.js'))
+const upstreamPreload = (name: string): string => read(join(REPO_ROOT, 'vendor', 'harness-checkout', 'apps', 'desktop', 'src', name))
+const preloadCaption = upstreamPreload('preload-caption.ts')
+const preloadWindows = upstreamPreload('preload-windows.ts')
+const preloadMenu = upstreamPreload('preload-menu.ts')
 
 test('S-52: both flavors expose the upstream dshDesktop carrier', () => {
   const arms: [string, string][] = [['preload', preload], ['shim', shim]]
@@ -110,10 +114,29 @@ test('S-52: both flavors expose the chamber fileActions.reveal compatibility ext
   assert.match(shim, /reveal: artifactTransfer\.reveal/)
 })
 
-test('Windows caption seat: preload marker + hidden-titlebar window branch', () => {
-  // Upstream preload-windows.ts + preload-menu.ts + windows-layout.ts: the shared
-  // Web UI's Windows branch keys off html[data-windows-titlebar] and the height
-  // variable; the caption menubar/appearance observer runs only on win32.
+test('Windows caption seat: upstream preload-caption mark + hidden-titlebar window branch', () => {
+  // Upstream division (alpha.1): preload-caption.ts owns the titlebar mark, the
+  // root.lang observer that refreshes the caption menu labels, installCaptionMenu()
+  // and the syncWindowsAppearance() call; preload-windows.ts owns only the
+  // two-value palette push; preload-menu.ts owns the shadow-DOM caption menubar;
+  // windows-layout.ts owns the height. The shared Web UI's Windows branch keys off
+  // html[data-windows-titlebar] and the height variable.
+  assert.match(preloadCaption, /export function installWorkspaceCaption\(\): void \{/)
+  assert.match(preloadCaption, /import \{ syncWindowsAppearance \} from '\.\/preload-windows\.ts'/)
+  assert.match(preloadCaption, /import \{ installCaptionMenu \} from '\.\/preload-menu\.ts'/)
+  assert.match(preloadCaption, /root\.dataset\.windowsTitlebar = ''/)
+  assert.match(preloadCaption, /--dsh-windows-titlebar-height/)
+  assert.match(preloadCaption, /installCaptionMenu\(\)/)
+  assert.match(preloadCaption, /menu\.update\(\)/)
+  assert.match(preloadCaption, /\.observe\(document\.documentElement, \{ attributes: true, attributeFilter: \['lang'\] \}\)/)
+  assert.match(preloadCaption, /syncWindowsAppearance\(\)/)
+  assert.match(preloadCaption, /window\.addEventListener\('pagehide'[\s\S]*?disconnect\(\)[\s\S]*?menu\.dispose\(\)/)
+  assert.match(preloadWindows, /export function syncWindowsAppearance\(\): void \{/)
+  assert.match(preloadWindows, /ipcRenderer\.send\(DESKTOP_IPC\.windowsAppearance, \.\.\.\w+\)/,
+    'preload-windows pushes the measured palette to windowsAppearance')
+  assert.doesNotMatch(preloadWindows, /root\.lang|menu\.update\(\)|installCaptionMenu\(\)/,
+    'the palette-only preload-windows.ts does not own language or caption-menu updates')
+  assert.match(preloadMenu, /export function installCaptionMenu\(\)/)
   assert.match(preload, /process\.platform !== 'win32'\) return/, 'the mark is win32-only')
   assert.match(preload, /root\.dataset\.windowsTitlebar = ''/)
   assert.match(preload, /root\.style\.setProperty\('--dsh-windows-titlebar-height', WINDOWS_TITLEBAR_HEIGHT \+ 'px'\)/)
@@ -134,9 +157,11 @@ test('Windows caption seat: preload marker + hidden-titlebar window branch', () 
   assert.match(preload, /markWindowsTitlebar\(\);?$/m, 'bootstrap installs the mark')
 })
 
-test('Windows caption appearance/menu/locale seat: upstream preload-windows + preload-menu inlined', () => {
+test('Windows caption appearance/menu/locale seat: upstream preload-caption + preload-windows + preload-menu split inlined', () => {
   // Electron-internal channels (not A-bridge manifest members; desktop-carrier-surface
-  // pins the preload literals equal to main's windows-ui-channels.ts).
+  // pins the preload literals equal to main's windows-ui-channels.ts). preload.cts
+  // inlines the three upstream sources into one self-contained CJS runtime; this
+  // lock asserts behavior, not the inlined helper/variable names.
   assert.match(preload, /APPEARANCE: 'dsh-desktop:windows-appearance'/)
   assert.match(preload, /MENU: 'dsh-desktop:windows-menu'/)
   assert.match(preload, /LOCALE_CHANGED: 'dsh-desktop:locale-changed'/)
@@ -155,16 +180,22 @@ test('Windows caption appearance/menu/locale seat: upstream preload-windows + pr
   assert.match(preload, /document\.addEventListener\('focusout', rememberEditor, true\)/)
   assert.match(preload, /restoreEditor\(\)/)
   // Palette probe + appearance/locale pushes: CSS tokens measured through a 1x1 canvas,
-  // observers on root lang / body attributes / head, pagehide cleanup.
+  // root.lang observation refreshes the caption menu + sends localeChanged separately
+  // from the two-value appearance push; body attributes / head observers and pagehide cleanup.
   assert.match(preload, /--dsw-specific-sidebar-fill\);color:var\(--dsw-alias-label-primary\)/)
   assert.match(preload, /canvas\.getContext\('2d', \{ willReadFrequently: true \}\)/)
-  assert.match(preload, /observer\.observe\(root, \{ attributes: true, attributeFilter: \['lang'\] \}\)/)
+  assert.match(preload, /root\.lang/)
+  assert.match(preload, /\.observe\(root, \{ attributes: true, attributeFilter: \['lang'\] \}\)/)
+  assert.match(preload, /menu\.update\(\)/)
+  assert.match(preload, /'pagehide'[\s\S]*?disconnect\(\)[\s\S]*?menu\.dispose\(\)/)
   assert.match(preload, /attributeFilter: \['data-ds-dark-theme', 'style'\]/)
-  assert.match(preload, /observer\.observe\(document\.head, \{ childList: true, subtree: true, characterData: true \}\)/)
-  assert.match(preload, /ipcRenderer\.send\(DESKTOP_WINDOWS_CHANNELS\.LOCALE_CHANGED, lang\)/)
-  assert.match(preload, /ipcRenderer\.send\(DESKTOP_WINDOWS_CHANNELS\.APPEARANCE, lang, color, symbolColor\)/)
+  assert.match(preload, /\.observe\(document\.head, \{ childList: true, subtree: true, characterData: true \}\)/)
+  assert.match(preload, /ipcRenderer\.send\(DESKTOP_WINDOWS_CHANNELS\.LOCALE_CHANGED, [^)]+\)/)
+  assert.match(preload, /ipcRenderer\.send\(DESKTOP_WINDOWS_CHANNELS\.APPEARANCE, [^,)]+, [^,)]+\)/)
+  assert.doesNotMatch(preload, /DESKTOP_WINDOWS_CHANNELS\.APPEARANCE,[^)]*,[^)]*,/,
+    'appearance stays a two-value push; language is carried by localeChanged only')
   assert.match(preload, /window\.addEventListener\(\s*'pagehide'/)
-  assert.match(preload, /document\.head\.addEventListener\('load', send, true\)/)
+  assert.match(preload, /document\.head\.addEventListener\('load', [^,]+, true\)/)
 })
 
 test('Windows shared-texture seat: preload exposes dshDesktop.textures only on the Electron arm', () => {

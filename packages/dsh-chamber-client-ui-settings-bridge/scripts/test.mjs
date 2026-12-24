@@ -39,10 +39,7 @@ const GROUPS = {
   ],
   // update: 设计 11 更新按钮门与模块级 restart 单飞 store；P05/P02/P20-B 的呈现
   // 纯门（技术详情折叠 / 触发行指示器 / 全屏准备超时映射）是真值表 + 源码文本锚。
-  update: [
-    'test/update/update-gate.test.ts',
-    'test/update/update-store.test.ts',
-  ],
+  update: ['test/update/update-gate.test.ts', 'test/update/update-store.test.ts'],
   // shell: SettingsShell 面板面——视觉锁、交互辅助、跨包 prop 镜像
   shell: [
     'test/shell/escape-owner.test.ts',
@@ -51,7 +48,7 @@ const GROUPS = {
     // [ackPlan, pendingAck, navigation]（源锁，不经过 React 壳）。
     'test/shell/settings-ack-wiring.test.ts',
     // section seam lock: the embedded plugin page is a settings.section; its own
-    // h1 + div.pageIntro stay visible, and the containment hides/re-tracks nothing.
+    // h1 + toolbar + tabs stay visible, and the containment hides/re-tracks nothing.
     'test/shell/embedded-plugin-page-seam.test.ts',
     // 侧栏「更多」菜单、账号入口与宽栏更新指示器；
     // 行为面在 update 组的纯门真值表里。

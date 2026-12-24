@@ -77,7 +77,7 @@ function vendorHoles(): string[] {
   return [...source.matchAll(/ctx\.slots\.inject\('([^']+)'/gu)].map(match => match[1]!).sort()
 }
 
-test('one instance registers the unified Factory + three hole occupants with the vendored components', () => {
+test('one instance registers the unified Factory + four hole occupants with the vendored components', () => {
   const instance = recordingContext()
   const flow = { flow: true }
   const outlet = { outlet: true }
@@ -108,7 +108,7 @@ test('N-ctx: two instances own independent routing surfaces (no shared page stat
   assert.deepEqual(local.injections.map(item => item.hole), remote.injections.map(item => item.hole))
   assert.notEqual(local.injections[0], remote.injections[0], 'each ctx keeps its own hole waiters')
   for (const injection of local.injections) injection.fire()
-  assert.equal(local.occupants.size, 3)
+  assert.equal(local.occupants.size, 4)
   assert.equal(remote.occupants.size, 0, 'one instance teardown/registration never leaks into another')
   // The routing leaf owns no page-global mutable fact: a per-page backend advertisement
   // is exactly the contract M06-B deletes.
