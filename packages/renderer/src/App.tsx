@@ -55,8 +55,6 @@ import { useConnectionRecovery } from './app-hooks/use-connection-recovery.ts'
 import { useRemoteRefresh } from './app-hooks/use-remote-refresh.ts'
 import { useRosterCommit } from './app-hooks/use-roster-commit.ts'
 import { useViewSelection } from './app-hooks/use-view-selection.ts'
-import { newSessionDraft } from './composer/new-session-draft.ts'
-import { NewSessionComposer } from './composer/NewSessionComposer.tsx'
 import { useSessionNavigation } from './app-hooks/use-session-navigation.ts'
 import { useDeepLinkDelivery, type PendingDeepLinkDelivery } from './app-hooks/use-deep-link-delivery.ts'
 import {
@@ -573,7 +571,6 @@ export default function App() {
       if (settingsTargetRef.current !== undefined && retired.has(settingsTargetRef.current))
         settingsTargetRef.current = undefined
       sourceLifecyclesRef.current!.retire(retired, { evict: true })
-      newSessionDraft.retire(retired)
       for (const sourceId of retired) releaseInstanceClient(sourceId)
       const selection = getSessionSelection()
       if (selection !== undefined && retired.has(selection.sourceId)) cancelSessionNavigation(selection.signal)
@@ -1312,7 +1309,6 @@ export default function App() {
     <ErrorBoundary>
       <div className="app">
         <SidebarNavigationHost sourceId={paintedView} />
-        <NewSessionComposer locale={locale} />
         {auth && !controlUnreachable && activeShellError === null && (
           <AuthenticationRetryNotice
             message={t('sourceAuth.rejected', { source: servers.find(s => s.id === activeView)?.label ?? activeView })}

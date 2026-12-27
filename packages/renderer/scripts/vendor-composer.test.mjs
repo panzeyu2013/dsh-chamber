@@ -4,8 +4,6 @@ import { createRequire } from 'node:module'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { ModelWrites, orderSerializedPrompt, capturePrompt } from '../src/composer/model-order.ts'
-import { watchTargetEditor } from '../src/composer/target-editor.ts'
-import { NewSessionDraft } from '../src/composer/new-session-draft.ts'
 import { applyVendorPatches } from './vendor-patches.mjs'
 import { CHAMBER_SOURCE_ALIASES, resolveVendorSource } from './vendor-source-resolution.mjs'
 
@@ -254,66 +252,6 @@ test('attachments and slash messages keep their original transaction and clear o
   }
 })
 
-test('only the matching open can initialize a new session, including text composed across the handoff', async () => {
-  const store = new NewSessionDraft()
-  const creation = new AbortController()
-  const open = new AbortController()
-  const target = { sourceId: 'ssh', fingerprint: 'a', label: 'work', navigation: creation.signal }
-  store.begin(target)
-  store.edit('你', true, store.snapshot().editorId)
-  creation.abort()
-  store.opening(creation.signal, 'ssh', 'a', open.signal)
-  await Promise.resolve()
-  store.opened(open.signal, 'host-returned')
-  assert.equal(
-    store.transfer(() => assert.fail('composition pending')),
-    false,
-  )
-  store.edit('你好', false, store.snapshot().editorId)
-  const calls = []
-  assert.equal(
-    store.transfer((owner, id, text) => {
-      calls.push([owner.sourceId, owner.fingerprint, id, text])
-      return true
-    }),
-    true,
-  )
-  assert.deepEqual(calls, [['ssh', 'a', 'host-returned', '你好']])
-  assert.equal(store.snapshot(), null)
-  assert.equal(
-    store.transfer(() => assert.fail('duplicate transfer')),
-    false,
-  )
-})
-
-test('switch, replacement, failed open and occupied editor keep a copy and cannot route it elsewhere', async () => {
-  for (const cause of ['switch', 'replaced', 'failed', 'occupied']) {
-    const store = new NewSessionDraft()
-    const creation = new AbortController()
-    const open = new AbortController()
-    const initial = { sourceId: 'ssh', fingerprint: 'a', label: 'work', navigation: creation.signal }
-    store.begin(initial)
-    store.edit('keep', false, store.snapshot().editorId)
-    creation.abort()
-    if (cause !== 'switch') store.opening(creation.signal, 'ssh', cause === 'replaced' ? 'b' : 'a', open.signal)
-    if (cause === 'failed') open.abort()
-    await Promise.resolve()
-    store.opened(open.signal, 'real')
-    assert.equal(
-      store.transfer(() => {
-        assert.equal(cause, 'occupied')
-        return false
-      }),
-      false,
-    )
-    assert.equal(store.snapshot().phase, 'preserved')
-    store.begin({ ...initial, sourceId: 'other', navigation: new AbortController().signal })
-    assert.equal(store.snapshot().sourceId, 'ssh')
-    store.dismiss()
-    assert.equal(store.snapshot(), null)
-  }
-})
-
 test('slow reference serialization and empty resume cannot outlive a refused or invalidated selection', async t => {
   for (const cause of ['reference', 'empty', 'reset-after-ack']) {
     const empty = cause === 'empty'
@@ -378,46 +316,6 @@ test('Lexical key-command commit happens before the next draft, without waiting 
   assert.equal(shell.snapshot.draft, 'second')
 })
 
-test('a dispatch is not a usable editor: require a visible, interactive target with matching session', async t => {
-  const { Window } = await import('happy-dom')
-  const win = new Window()
-  const previous = globalThis.MutationObserver
-  globalThis.MutationObserver = win.MutationObserver
-  t.after(() => {
-    globalThis.MutationObserver = previous
-    win.close()
-  })
-  const root = win.document.createElement('div')
-  win.document.body.append(root)
-  root.innerHTML =
-    '<main data-conversation-content data-conversation-variant="main" data-conversation-session="old"><div data-composer-seat><div contenteditable="true" data-composer-input></div></div></main>'
-  const ready = []
-  const stop = watchTargetEditor(
-    root,
-    'new',
-    editor => ready.push(editor),
-    () => assert.fail('timeout'),
-  )
-  t.after(stop)
-  const flush = () => win.happyDOM.waitUntilComplete()
-  const body = root.firstElementChild
-  root.setAttribute('data-chamber-shell-ready', '')
-  await flush()
-  assert.deepEqual(ready, [])
-  body.setAttribute('inert', '')
-  body.setAttribute('data-conversation-session', 'new')
-  await flush()
-  assert.deepEqual(ready, [])
-  body.removeAttribute('inert')
-  await flush()
-  assert.equal(ready.length, 1)
-  assert.equal(ready[0], body.querySelector('[data-composer-input]'))
-  body.setAttribute('hidden', '')
-  body.removeAttribute('hidden')
-  await flush()
-  assert.equal(ready.length, 1)
-})
-
 test('a reset after successful serialization still stops the actual wire send across the paint yield', async () => {
   const writes = new ModelWrites()
   const { session, calls } = binding()
@@ -477,47 +375,6 @@ test('loss releases a model waiter immediately, and a late ACK cannot authorize 
   result.resolve({ ok: true })
   await change
   assert.deepEqual(calls, ['echo draft', 'abandon'])
-})
-
-test('only the same live creation adopts typing, stale composition and dismiss callbacks do nothing', () => {
-  const store = new NewSessionDraft()
-  const first = new AbortController()
-  const target = { sourceId: 'ssh', fingerprint: 'same', operation: Symbol(), label: 'workspace' }
-  store.begin({ ...target, navigation: first.signal })
-  const { editorId } = store.snapshot()
-  store.edit('work', true, editorId)
-  first.abort()
-  const next = new AbortController()
-  store.begin({ ...target, navigation: next.signal })
-  assert.equal(store.snapshot().editorId, editorId)
-  store.edit('workspace', false, editorId)
-  store.retire(new Set(['ssh']))
-  assert.equal(store.snapshot().preservedText, 'workspace')
-  store.dismiss()
-  const replacement = new AbortController()
-  store.begin({ ...target, navigation: replacement.signal, operation: Symbol() })
-  store.edit('old', false, editorId)
-  store.dismiss(editorId)
-  assert.notEqual(store.snapshot().editorId, editorId)
-  store.end(replacement.signal)
-  assert.equal(store.snapshot(), null)
-})
-
-test('a workspace receipt and then a repeated session click retain the same editor', () => {
-  const store = new NewSessionDraft()
-  const first = new AbortController()
-  const workspace = { sourceId: 'a', fingerprint: 'f', label: 'a', navigation: first.signal, operation: Symbol() }
-  store.begin(workspace)
-  const { editorId } = store.snapshot()
-  store.edit('new workspace', false, editorId)
-  const session = { ...workspace, operation: Symbol() }
-  store.begin(session)
-  first.abort()
-  const navigation = new AbortController().signal
-  store.begin({ ...session, navigation })
-  store.opened(navigation, 'server-id')
-  assert.equal(store.snapshot().editorId, editorId)
-  assert.ok(store.transfer((_, id, text) => id === 'server-id' && text === 'new workspace'))
 })
 
 test('model writes serialize per binding, skip superseded queued choices and order a dependent prompt', async () => {

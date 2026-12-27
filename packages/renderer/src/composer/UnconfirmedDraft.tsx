@@ -2,9 +2,9 @@ import { frameText, readDocumentLocale } from '../locales.ts'
 import type { Recovery } from './outgoing-draft.ts'
 
 /** Copyable, never automatically resent: a timeout can also mean a lost receipt. */
-export function UnconfirmedDraft({ draft, message }: { draft: Recovery; message?: string }) {
+export function UnconfirmedDraft({ draft }: { draft: Recovery }) {
   const locale = readDocumentLocale()
-  const label = message ?? frameText(locale, 'composer.unconfirmed')
+  const label = frameText(locale, 'composer.unconfirmed')
   return (
     <div className="chamber-unconfirmed" role="status">
       <details>

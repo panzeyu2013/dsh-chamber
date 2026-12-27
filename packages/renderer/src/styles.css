@@ -672,28 +672,6 @@ html[data-chamber-phase='background'] *::after {
   contain: paint;
 }
 
-/* Page-owned text stays outside the previous session during a remote workspace claim. */
-.chamber-new-session {
-  position: fixed;
-  z-index: 6;
-  right: 24px;
-  bottom: 24px;
-  box-sizing: border-box;
-  width: min(540px, calc(100% - 48px));
-  padding: 14px 16px;
-  border: 0.5px solid var(--dsw-alias-border-l2, var(--border));
-  border-radius: 16px;
-  background: var(--dsw-alias-bg-base, var(--bg));
-  color: var(--dsw-alias-label-primary, var(--text));
-  box-shadow: 0 8px 30px rgba(0, 0, 0, .18);
-}
-
-.chamber-new-session.chamber-preserved {
-  top: 48px;
-  bottom: auto;
-}
-
-.chamber-new-session > div,
 .chamber-unconfirmed {
   display: flex;
   gap: 8px;
@@ -701,25 +679,16 @@ html[data-chamber-phase='background'] *::after {
   justify-content: space-between;
 }
 
-.chamber-new-session strong {
-  display: block;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
 .chamber-unconfirmed details {
   flex: 1;
   min-width: 0;
 }
 
-.chamber-new-session span,
 .chamber-unconfirmed summary {
   font-size: 13px;
   color: var(--dsw-alias-label-secondary, var(--muted));
 }
 
-.chamber-new-session button,
 .chamber-unconfirmed button {
   cursor: pointer;
   color: inherit;
@@ -728,7 +697,6 @@ html[data-chamber-phase='background'] *::after {
   font-size: 18px;
 }
 
-.chamber-new-session textarea,
 .chamber-unconfirmed textarea {
   width: 100%;
   margin-top: 8px;

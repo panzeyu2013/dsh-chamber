@@ -15,7 +15,6 @@ import {
   forkSessionForSource,
   pinSessionForSource,
   sessionCreateStarted,
-  sessionCreateEnded,
   unarchiveSessionForSource,
   unpinSessionForSource,
 } from '@dsh-chamber/dsh-chamber-client-core/session-mutations'
@@ -31,7 +30,6 @@ import type { RunAction } from './sidebar-root-actions.ts'
 interface PendingSession {
   navigation: AbortSignal
   lifetime: AbortSignal
-  operation: symbol
   result: Promise<string>
   reusable: string | undefined
   finish: () => void
@@ -76,10 +74,9 @@ export function startSidebarWorkspaceSession(
         lifetime.removeEventListener('abort', finish)
         if (pendingSessions.get(key) !== claim) return
         pendingSessions.delete(key)
-        sessionCreateEnded.emit(claim.navigation)
         pendingSessionsChanged.emit()
       }
-      const claim = { navigation, lifetime, operation: Symbol(), result, reusable, finish }
+      const claim = { navigation, lifetime, result, reusable, finish }
       pendingSessions.set(key, claim)
       lifetime.addEventListener('abort', finish, { once: true })
       return claim
@@ -87,7 +84,7 @@ export function startSidebarWorkspaceSession(
     const pending = joining ? existing : start()
     pending.navigation = navigation
     const owns = () => pendingSessions.get(key) === pending && pending.navigation === navigation
-    sessionCreateStarted.emit(sourceId, navigation, workspace?.title ?? workspaceId, fingerprint, pending.operation)
+    sessionCreateStarted.emit(sourceId, fingerprint)
     if (!joining) pendingSessionsChanged.emit()
     try {
       const sessionId = await pending.result
@@ -97,7 +94,7 @@ export function startSidebarWorkspaceSession(
       chamberBridge.requestRefresh(sourceId, 'session-create')
       if (!owns() || navigation.aborted) return
       const fromSource = getPaintedSource()
-      chamberBridge.requestOpenSession(sourceId, sessionId, navigation)
+      chamberBridge.requestOpenSession(sourceId, sessionId)
       if (!lifetime.aborted) rememberCrossSourceBlankEntrance(fromSource, sourceId, sessionId)
     } catch (error) {
       // Only the sidebar that last adopted this request may report failure.

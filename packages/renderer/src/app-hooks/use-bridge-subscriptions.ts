@@ -193,12 +193,7 @@ export interface BridgeSubscriptionsDeps {
   // 回调（App 侧既有实现）
   acknowledgeDeepLink: (delivery: RendererDeliveryCoordinates) => Promise<void>
   emitSessionNotification: (request: BridgeNotificationRequest) => boolean
-  openSession: (
-    instanceId: string,
-    sessionId: string,
-    fromSidebar?: boolean,
-    creation?: AbortSignal,
-  ) => Promise<unknown>
+  openSession: (instanceId: string, sessionId: string, fromSidebar?: boolean) => Promise<unknown>
   /** 完成点步进（官方位 ∪ 修正臂的唯一入口，见 client-core completion-arm.ts）。 */
   stepCompletionArmFor: (sourceId: string) => void
   /**
@@ -336,8 +331,8 @@ export function useBridgeSubscriptions(deps: BridgeSubscriptionsDeps): void {
   // The request owner reports the outcome while it can still check navigation ownership.
   useEffect(
     () =>
-      chamberBridge.onOpenSession(({ sourceId, sessionId }, creation) => {
-        void openSession(sourceId, sessionId, true, creation).catch(error => {
+      chamberBridge.onOpenSession(({ sourceId, sessionId }) => {
+        void openSession(sourceId, sessionId, true).catch(error => {
           console.error(`[renderer] openSession failed (${sourceId}/${sessionId}):`, error)
         })
       }),

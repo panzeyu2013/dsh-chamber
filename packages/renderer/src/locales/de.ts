@@ -51,8 +51,6 @@ export const de = {
   'composer.modelUnconfirmed': 'Modellwechsel unbestätigt. Prüfen Sie vor dem Senden das Modell.',
   'composer.unconfirmed': 'Nachricht unbestätigt. Zum Kopieren aufklappen.',
   'composer.discard': 'Entwurf verwerfen',
-  'composer.preparing': 'Schreiben Sie schon, während sich der Chat öffnet',
-  'composer.preserved': 'Entwurf nicht übertragen. Vor dem Schließen kopieren.',
   'sessionOpen.switching': 'Ausgewählte Unterhaltung wird geöffnet…',
   'sessionOpen.waiting': 'Die Unterhaltung wird geladen. Sie können weiter auf den Host warten.',
   'sessionOpen.failed':

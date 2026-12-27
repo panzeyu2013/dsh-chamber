@@ -1,13 +1,12 @@
 import { chamberBridge } from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
 import type { getInstanceClient } from '@dsh-chamber/dsh-chamber-client-core/instance-api'
-import { sessionCreateStarted, sessionCreateEnded } from '@dsh-chamber/dsh-chamber-client-core/session-mutations'
+import { sessionCreateStarted } from '@dsh-chamber/dsh-chamber-client-core/session-mutations'
 import { createWorkspaceForSource } from '@dsh-chamber/dsh-chamber-client-core/workspace-mutations'
 
 type Client = ReturnType<typeof getInstanceClient>
 type OpenWorkspace = (sourceId: string, workspaceId: string, navigation: AbortSignal) => void
 interface Creation {
   navigation: AbortSignal
-  operation: symbol
   result: ReturnType<typeof createWorkspaceForSource>
 }
 
@@ -30,12 +29,11 @@ export async function addWorkspaceSession(
   // previous sidebar may have unmounted, including when the request rejects.
   const request = {
     navigation,
-    operation: existing?.operation ?? Symbol(),
     result: existing?.result ?? createWorkspaceForSource(sourceId, path, { expectedFingerprint: fingerprint }),
   }
   creating.set(client, paths)
   paths.set(path, request)
-  sessionCreateStarted.emit(sourceId, navigation, path, fingerprint, request.operation)
+  sessionCreateStarted.emit(sourceId, fingerprint)
   try {
     const { workspaceId } = await request.result
     if (paths.get(path) !== request) return
@@ -48,7 +46,6 @@ export async function addWorkspaceSession(
     open(sourceId, workspaceId, request.navigation)
   } catch (error) {
     if (paths.get(path) !== request) return
-    sessionCreateEnded.emit(navigation)
     if (!navigation.aborted) throw error
   } finally {
     if (paths.get(path) === request) paths.delete(path)

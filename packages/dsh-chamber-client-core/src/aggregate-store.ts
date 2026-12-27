@@ -44,7 +44,7 @@ export function isValidProducerSourceFingerprint(sourceId: string, value: unknow
 const event = <Args extends unknown[]>(name: string) =>
   createChannel<Args>(() => `[dsh-chamber] ${name} listener threw`)
 const serversChannel = createChannel<[]>(() => '[dsh-chamber] bridge subscriber threw')
-const openChannel = event<[request: OpenSessionRequest, creation?: AbortSignal]>('open-session')
+const openChannel = event<[request: OpenSessionRequest]>('open-session')
 const openOutcomeChannel = event<[outcome: OpenSessionOutcome]>('open-outcome')
 const intentPrewarmChannel = event<[request: { sourceId: string }]>('intent-prewarm')
 const refreshChannel = event<[sourceId: string, reason?: 'session-create']>('refresh')
@@ -94,9 +94,9 @@ export const chamberBridge = {
   },
 
   /** Ask the App layer to switch to the source shell and open the session. */
-  requestOpenSession(sourceId: string, sessionId: string, creation?: AbortSignal): void {
+  requestOpenSession(sourceId: string, sessionId: string): void {
     cancelPreparedSessionNavigation()
-    openChannel.emit({ sourceId, sessionId }, creation)
+    openChannel.emit({ sourceId, sessionId })
   },
 
   /** App-layer subscription to open-session requests; returns the unsubscribe. */

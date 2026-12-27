@@ -21,7 +21,6 @@ import {
   archiveSessionForSource,
   createSessionForSource,
   sessionCreateStarted,
-  sessionCreateEnded,
   forkSessionForSource,
   pinSessionForSource,
   unarchiveSessionForSource,
@@ -867,9 +866,8 @@ test('picker starts preparation before workspace reply, coalesces a repeated pat
   const client = getInstanceClient(source.id)
   const workspace = deferredCreate()
   const events: string[] = []
-  const starts = sessionCreateStarted.subscribe((id, navigation, path) => {
-    assert.equal(navigation.aborted, false)
-    if (id === source.id) events.push('prepare ' + path)
+  const starts = sessionCreateStarted.subscribe((id, fingerprint) => {
+    if (id === source.id && fingerprint === client.fingerprint) events.push('prepare')
   })
   t.after(() => { starts(); releaseInstanceClient(source.id); cancelSessionNavigation() })
   client.workspace.create = () => { events.push('wire'); return workspace.promise }
@@ -880,7 +878,7 @@ test('picker starts preparation before workspace reply, coalesces a repeated pat
   const earlier = addWorkspaceSession(client, '/work', beginSessionNavigation(), () => assert.fail('obsolete picker'))
   const latest = beginSessionNavigation()
   const later = addWorkspaceSession(client, '/work', latest, open)
-  assert.deepEqual(events, ['wire', 'prepare /work', 'prepare /work'])
+  assert.deepEqual(events, ['wire', 'prepare', 'prepare'])
   workspace.resolve({ ok: true, value: { workspace: { workspaceId: 'real', path: '/canonical/work' }, created: true } })
   await Promise.all([earlier, later])
   assert.deepEqual(events.slice(3), [source.id + '/real'])
@@ -892,15 +890,12 @@ test('a retired workspace client can never start a session on a replacement with
   const client = getInstanceClient(id)
   const response = deferredCreate()
   const owner = beginSessionNavigation()
-  const ended: AbortSignal[] = []
-  const off = sessionCreateEnded.subscribe(signal => ended.push(signal))
-  t.after(() => { off(); releaseInstanceClient(id); cancelSessionNavigation() })
+  t.after(() => { releaseInstanceClient(id); cancelSessionNavigation() })
   client.workspace.create = () => response.promise
   const pending = addWorkspaceSession(client, '/before', owner, () => assert.fail('stale owner'))
   bindInstanceClient(id, 'b'.repeat(64))
   response.resolve({ ok: true, value: { workspace: { workspaceId: 'old-id', path: '/before' }, created: true } })
   await assert.rejects(pending, { name: 'AbortError' })
-  assert.deepEqual(ended, [owner])
 })
 
 test('retiring and reattaching the same fingerprint immediately frees the create slot', async t => {

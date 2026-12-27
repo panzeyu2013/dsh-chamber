@@ -50,8 +50,6 @@ export const pt = {
   'composer.modelUnconfirmed': 'Troca de modelo não confirmada. Verifique o modelo antes de enviar.',
   'composer.unconfirmed': 'Mensagem não confirmada. Expanda para copiar.',
   'composer.discard': 'Descartar rascunho',
-  'composer.preparing': 'Escreva enquanto a nova conversa é aberta',
-  'composer.preserved': 'Rascunho não transferido. Copie antes de fechar.',
   'sessionOpen.switching': 'Abrindo a conversa selecionada…',
   'sessionOpen.waiting': 'A conversa ainda está carregando. Você pode aguardar o host.',
   'sessionOpen.failed':
