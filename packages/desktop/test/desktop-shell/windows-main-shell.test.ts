@@ -258,12 +258,25 @@ test('P2 main wiring: visible-parent dialogs, host-root lock conflict, startupPl
   // Main-frame did-fail-load/preload-error share the renderer recovery budget.
   assert.match(rendererRecovery, /win\.webContents\.on\('did-fail-load', \(_event, errorCode, description, validatedURL, isMainFrame\) => \{[\s\S]*?if \(!isMainFrame\) return;?\s*if \(!shouldRecoverMainFrameLoadFailure\(errorCode, isQuitting\(\), win\.isDestroyed\(\)\)\) return;?\s*rendererFailure = \{[\s\S]*?loadFailure: createMainFrameLoadFailure\(errorCode, description, validatedURL, isMainFrame\),[\s\S]*?if \(startupLoadPending\) return;?[\s\S]*?reload\(\);?$/m)
   assert.match(rendererRecovery, /win\.webContents\.on\('preload-error', \(_event, preloadPath, error\) => \{[\s\S]*?preloadFailure: createPreloadFailure\(preloadPath, errorText\),[\s\S]*?reload\(\);?$/m)
-  assert.match(winSource, /installRendererRecovery\(win, fatalOnLoadFailure\);?$/m)
   assert.match(rendererRecovery, /win\.webContents\.on\('did-finish-load', \(\) => \{\s*loadedOnce = true;?\s*startupLoadPending = false;?\s*recoveryGaveUp = false;?\s*rendererFailure = \{\};?$/m, 'bounded recovery coordination: initial load settles on finish')
   // P2-1: exhausted reload attaches the bounded last failure context to the fatal detail/report.
   assert.match(rendererRecovery, /const failureContext = formatRendererFailureContext\(rendererFailure\);?[\s\S]*?const origin: CrashReportOrigin =\s+rendererFailure\.preloadFailure !== undefined[\s\S]*?reportFatalStartupFailure\(\{ title: copy\.rendererCrashedTitle, detail \}, 'startup', origin, 'running'\);?$/m,
     'fatal recovery must include the bounded last did-fail-load/preload-error context')
   assert.match(winSource, /loadErrorCode\.errno === -3 \|\| loadErrorCode\.code === 'ERR_ABORTED'/, 'a superseded initial loadURL rejection is not a false startup fatal')
+})
+
+test('Windows renderer recovery reads live quit state and applies the shared reload policy', () => {
+  const install = balancedBlock(main, main.indexOf('installRendererRecovery(win, fatalOnLoadFailure)'))
+  assert.match(install, /attachRendererRecovery\(win, fatalOnLoadFailure,/)
+  assert.match(install, /isQuitting: \(\) => quit\.requested/)
+  const reload = balancedBlock(rendererRecovery, rendererRecovery.indexOf('const reload ='))
+  assert.match(reload, /noteRendererReload\(reloadBudget, Date\.now\(\)\)/)
+  const crash = balancedBlock(rendererRecovery, rendererRecovery.indexOf("win.webContents.on('render-process-gone'"))
+  assert.match(crash, /if \(!shouldReloadAfterCrash\(details\.reason, isQuitting\(\)\)\) return/)
+  assert.match(crash, /reload\(\);?\s*}, RENDERER_CRASH_RELOAD_DELAY_MS\)/)
+  const hang = balancedBlock(rendererRecovery, rendererRecovery.indexOf("win.webContents.on('unresponsive'"))
+  assert.match(hang, /if \(!shouldScheduleHangReload\(loadedOnce\)\)/)
+  assert.match(hang, /reload\(\);?\s*}, RENDERER_HANG_RELOAD_DELAY_MS\)/)
 })
 
 test('P1-1/P2-2 perf alignment: ACL tightening only in host assembly; hidden-created window shows on ready-to-show; explicit webPreferences', () => {

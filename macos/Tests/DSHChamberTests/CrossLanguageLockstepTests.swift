@@ -3,7 +3,7 @@
 //  DSHChamberTests
 //
 //  Swift 侧与 TS 侧必须逐值相等的常量锁步（读 TS 源文本；改一侧必须
-//  同步另一侧）。数值单源在 TS（main.ts / shell-core.ts / sidecar-entry.ts），
+//  同步另一侧）。数值单源在 TS（shell-core.ts / sidecar-entry.ts 等），
 //  Swift 是镜像——沿用 RendererRecoveryTests 的 #filePath 读源模式。
 //
 import XCTest
@@ -27,8 +27,7 @@ final class CrossLanguageLockstepTests: XCTestCase {
         XCTAssertEqual(
             FrameCodec.maxFrameBytes, 4 * 1024 * 1024,
             "Swift 侧上限必须仍是 4 MiB（锁步同一护栏）")
-        // 函数体按花括号/首个顶层 } 收紧（通用 functionBody 会抽到下一个
-        // 顶层 function，423 行的弱锚能被注释里的常量名满足）。
+        // 只检查写入函数体，避免匹配后续函数或注释。
         guard let start = entry.range(of: "function writeProtocolLineResult(") else {
             return XCTFail("sidecar-protocol-writer.ts 必须保留 writeProtocolLineResult")
         }
@@ -62,41 +61,8 @@ final class CrossLanguageLockstepTests: XCTestCase {
         try String(contentsOf: repoRoot().appendingPathComponent(relative), encoding: .utf8)
     }
 
-    /// 取某顶层 function 到下一个顶层 function 之间的源文本。
-    private func functionBody(_ text: String, named name: String) -> String? {
-        guard let start = text.range(of: name) else { return nil }
-        let rest = text[start.lowerBound...]
-        let searchStart = rest.index(rest.startIndex, offsetBy: name.count)
-        guard
-            let end = rest.range(
-                of: "\nfunction ",
-                range: searchStart..<rest.endIndex)
-        else {
-            return String(rest)
-        }
-        return String(rest[..<end.lowerBound])
-    }
-
-    /// 渲染恢复的预算/门判定单源在 shell-core.ts 的
-    /// 共享常量 + 纯函数（`noteRendererReload` / `shouldScheduleHangReload` /
-    /// `shouldReloadAfterCrash`；main.ts 只留计时器 glue）——文本锚在
-    /// shell-core 而不是 installRendererRecovery 体内，否则该文件假红且
-    /// Windows Electron 侧失去唯一文本钉。
-    func testRendererRecoveryPolicyMatchesMainTs() throws {
-        let mainText = try source("packages/desktop/electron/main.ts")
-        guard let body = functionBody(mainText, named: "function installRendererRecovery") else {
-            return XCTFail("main.ts 缺少 installRendererRecovery")
-        }
-        // main.ts 只允许留 glue：预算记账/门判定必须调 shell-core 共享纯函数。
-        for anchor in [
-            "noteRendererReload(reloadBudget, Date.now())",
-            "RENDERER_CRASH_RELOAD_DELAY_MS",
-            "RENDERER_HANG_RELOAD_DELAY_MS",
-            "shouldScheduleHangReload(loadedOnce)",
-            "shouldReloadAfterCrash(details.reason, quitRequested)",
-        ] {
-            XCTAssertTrue(body.contains(anchor), "installRendererRecovery 应含 glue 锚点：\(anchor)")
-        }
+    /// Swift 对照共享恢复预算。Electron 窗口事件与计时器接线由 windows-main-shell.test.ts 验证。
+    func testRendererRecoveryPolicyMatchesShellCore() throws {
         // 单源：500ms 崩溃延迟 / 15s 卡死延迟 / 60s 窗口 / ≤3 次。
         let coreText = try source("packages/desktop/shell-core.ts")
         let declarations = Set(
