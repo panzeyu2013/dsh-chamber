@@ -10,6 +10,26 @@ Release artifacts and per-release notes also live on the GitHub Releases page
 
 > 中文版: [CHANGELOG.md](../CHANGELOG.md)
 
+## [0.4.8-beta.3] - 2026-12-27
+
+### Before upgrading
+
+- **Bundled dsh updated to `0.4.0-rc.1`.** The first launch migrates workspace and scheduled task data. Older versions may be unable to read it. If you might roll back, stop the instance and back up the entire `DSH_HOME` directory and any external storage before upgrading. Restoring the snapshot overwrites changes made after the backup.
+- **The Windows installer is unsigned.** SmartScreen may flag the publisher as unknown. The macOS app remains signed and notarized.
+
+### Added
+
+- **Search conversation text by source.** The sidebar highlights matches. Select More to see additional results. Each source has its own search and cancellation controls. If an older instance cannot search message text, the sidebar tells you what it can search.
+- **Start a draft while a new session opens.** The draft moves into the corresponding session when the workspace opens. If the transfer fails, you can still copy the text.
+- **Six more desktop languages.** Japanese, Spanish, French, German, Russian and Portuguese are now available alongside Chinese and English.
+
+### Fixed
+
+- **Sending immediately after switching models on a slow connection** now waits for confirmation of the switch. If the switch is unconfirmed, the app holds the message and asks you to check the model. If delivery is uncertain, you can expand the message to review and copy the original text.
+- **Switching sources or reconnecting** keeps searches on other sources running. Only the latest query runs when the connection returns. Switching sources also closes any pending archive confirmation from the previous source.
+- **File previews and exports across hosts** now read from the host running the session. The preview pane explains when a PDF cannot be displayed or an Office document cannot be converted to PDF.
+- **Shortcuts follow the visible source.** Background sessions no longer intercept keyboard actions. Moving the pointer into and out of a long session list also causes less stutter.
+
 ## [0.4.8-beta.2] - 2026-12-18
 
 ### Added
