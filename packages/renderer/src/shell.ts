@@ -1522,9 +1522,11 @@ export function openInstanceSession(instanceId: string, sessionId: string, signa
   return task
 }
 
-export function currentSessionFace(instanceId: string): SessionsLoose | undefined {
+export function currentSessionFace(instanceId: string, fingerprint?: string): SessionsLoose | undefined {
   try {
-    return entries.get(instanceId)?.entry.runtimeCtx?.sessions as unknown as SessionsLoose | undefined
+    const ctx = entries.get(instanceId)?.entry.runtimeCtx
+    if (fingerprint !== undefined && ctx?.get('chamberSourceFingerprint', false) !== fingerprint) return undefined
+    return ctx?.sessions as unknown as SessionsLoose | undefined
   } catch {
     return undefined
   }

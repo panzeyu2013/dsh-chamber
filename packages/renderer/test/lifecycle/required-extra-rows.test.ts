@@ -237,7 +237,7 @@ function faceFromSource(id: string, file: string): unknown {
  * computed from the SOURCES and compared against this table, never copied from
  * it.
  */
-const AUDITED_FIRST_SCREEN_FACES: ReadonlyArray<readonly [id: string, members: readonly string[]]> = [
+const AUDITED_FIRST_SCREEN_FACES: ReadonlyArray<readonly [id: string, members: readonly string[] | undefined]> = [
   ['@deepseek-ai/dsh-client-connection', []],
   ['@deepseek-ai/dsh-typert-registry', []],
   ['@deepseek-ai/dsh-api-gateway', ['typert', 'connection']],
@@ -267,6 +267,9 @@ const AUDITED_FIRST_SCREEN_FACES: ReadonlyArray<readonly [id: string, members: r
   ['@deepseek-ai/dsh-client-ui-settings', ['remote', 'remote:settings']],
   ['@deepseek-ai/dsh-client-ui-conversation',
     ['slots', 'sessions', 'fileUpload', 'uiSession', 'uiSession:sessionStatus', 'uiWorkspace', 'locale', 'configForms', 'uiResponsive']],
+  // Contract-only module. The concrete UI plugin supplies the implementation.
+  ['@deepseek-ai/dsh-client-commands', undefined],
+  ['@deepseek-ai/dsh-client-input-trigger', ['sessions', 'locale']],
   ['@deepseek-ai/dsh-client-ui-commands', ['inputTriggers', 'sessions', 'remote', 'remote:commands', 'locale']],
   ['@deepseek-ai/dsh-client-ui-input-trigger', ['sessions', 'locale']],
   ['@deepseek-ai/dsh-client-ui-workspace',
@@ -374,6 +377,11 @@ test('every registered first-screen namespace still exports its audited inject f
     assert.equal(id, auditedId, `registration order changed: ${id} is not at index ${index} in the audited table`)
     const file = clientEntrySource(id)
     const face = faceFromSource(id, file)
+    if (auditedMembers === undefined) {
+      assert.equal(face, undefined)
+      assert.match(readSource(file), /export function apply\(\): void \{\s*\}/, 'the contract acquired runtime work')
+      continue
+    }
     assert.notEqual(face, undefined,
       `${id} (${file}) no longer exports an inject face — the derived roster would shrink SILENTLY `
       + '(cordis reads undefined too, so no runtime witness can catch it): restore the export or re-audit this spec')

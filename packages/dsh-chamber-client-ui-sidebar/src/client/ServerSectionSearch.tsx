@@ -3,27 +3,32 @@
  * row and the search-results tree (projection-label / running-bit / archived
  * lookups); the section owns the shared controller mirror.
  */
-import { Fragment, useEffect } from 'react'
+import { memo, useEffect, useMemo, type ReactNode } from 'react'
 import type { RefObject } from 'react'
 import clsx from 'clsx'
 import { SESSION_SEARCH_RESULT_LIMIT } from '@deepseek-ai/dsh-api-session-controller/client'
 import { IconCloseFillRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import { chamberBridge, type ChamberServerAggregate } from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
+import type { ChamberServerAggregate } from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
 import type { SearchRow } from '@dsh-chamber/dsh-chamber-client-core/instance-api'
 import { openErrorKey } from '@dsh-chamber/dsh-chamber-client-core/open-outcome'
 import {
   acknowledgeSearchFocus,
   clearSearch,
-  setSearchQuery,
+  editSearchInput,
+  getSourceSearch,
+  loadMoreSearch,
+  retrySearch,
   type SourceSearchState,
 } from '@dsh-chamber/dsh-chamber-client-core/search-state'
 import { requestSearchReveal } from '@dsh-chamber/dsh-chamber-client-core/search-reveal'
 import { SEARCH_QUERY_MAX_CODE_UNITS } from '@dsh-chamber/dsh-chamber-client-core/derive'
-import { findProjectedRow } from './server-section-model.ts'
-import { usePaintedExternalStore, useSidebarPainted } from './sidebar-painted.ts'
+import { findProjectedRow, type ProjectedRowHit } from './server-section-model.ts'
+import { SessionHover } from './SessionHover.tsx'
+import { searchExcerpt, termMatches } from './search-excerpt.ts'
+import { findConnectedSidebarSource } from './sidebar-row-menu.ts'
+import { useSidebarRowFacts, useSidebarPainted } from './sidebar-painted.ts'
 import { sessionRowPresentation } from './server-section-session-state.tsx'
-import { sidebarProjection } from './sidebar-projection-store.ts'
-import { useSidebarSection } from './sidebar-context.ts'
+import { useSidebarRow, useSidebarSection } from './sidebar-context.ts'
 import cc from './sidebar-chamber.module.css'
 
 export interface ServerSectionSearchCapsuleProps {
@@ -74,9 +79,9 @@ export function ServerSectionSearchCapsule({
         type="text"
         maxLength={SEARCH_QUERY_MAX_CODE_UNITS}
         placeholder={t('search.placeholder')}
-        value={search?.query ?? ''}
+        value={search?.input ?? ''}
         // 不用 autoFocus：断连/恢复重挂时它会抢走用户当前焦点；主动展开路径已显式 focus()。
-        onChange={event => setSearchQuery(server.id, event.target.value)}
+        onChange={event => editSearchInput(server.id, event.target.value)}
         onKeyDown={event => {
           if (event.key !== 'Escape') return
           clearSearch(server.id)
@@ -98,8 +103,8 @@ export function ServerSectionSearchCapsule({
 
 export interface ServerSectionSearchResultsProps {
   server: ChamberServerAggregate
-  merged: { items: SearchRow[]; hasMore: boolean }
-  currentRemote: Pick<SourceSearchState, 'status'>
+  merged: { items: SearchRow[]; hasMore: boolean; buffered: boolean; rows: ReadonlyMap<string, ProjectedRowHit> }
+  currentRemote: SourceSearchState
   currentId: string | undefined
 }
 
@@ -109,112 +114,23 @@ export function ServerSectionSearchResults({
   currentRemote,
   currentId,
 }: ServerSectionSearchResultsProps) {
-  const { t, rowErrors, openSession, onUnarchiveSession, showNotice } = useSidebarSection()
-  const runtime = usePaintedExternalStore(chamberBridge.subscribe, () => sidebarProjection.getSource(server)?.runtime)
-  // 标签来自来源 aggregate（可能比最新快照滞后一轮 poll）；用官方
-  // display label——host 读不到标题时渲染目录名。
-  const searchRowLabel = (sessionId: string): { title: string; workspaceLabel: string | undefined } => {
-    const row = findProjectedRow(server, sessionId)
-    // 防御：不在任何投影行内的命中仍给诚实标签——官方阶梯最后一级（id）。
-    if (row === undefined) return { title: sessionId, workspaceLabel: undefined }
-    return {
-      title: row.session.displayTitle,
-      workspaceLabel: row.workspace.ungrouped === true ? t('list.ungrouped') : row.workspace.title,
-    }
-  }
-  // 结果行的 running 位来自投影（visibleIds 过滤保证命中行在投影内，
-  // 查不到——防御——回落 false）；运行环 wire 权威，通道 running 不
-  // 参与渲染，sessionStateDot/Label 直接用此投影位。
-  const projectedRunning = (sessionId: string): boolean => findProjectedRow(server, sessionId)?.session.running === true
-  // 归档位来自投影（show/only 下归档行在投影内）；查不到 ⇒ false。
-  const projectedArchived = (sessionId: string): boolean =>
-    findProjectedRow(server, sessionId)?.session.archived === true
+  const { t, rowErrors } = useSidebarSection()
+  const terms = useMemo(() => queryPattern(currentRemote.query), [currentRemote.query])
   return (
     <>
       <div className={cc.searchResults} role="tree" aria-label={t('search.results.aria')}>
-        {merged.items.map(item => {
-          const resolved = searchRowLabel(item.sessionId)
-          const running = projectedRunning(item.sessionId)
-          const archived = projectedArchived(item.sessionId)
-          // 归档命中行的状态槽留空（上游同规则），活状态不再宣称。
-          const status = sessionRowPresentation(runtime?.sessions[item.sessionId], { running }, runtime?.stale, t)
-          const stateDot = archived ? null : status.dot
-          const stateLabel = archived ? t('row.archived') : status.label
-          const openError = rowErrors[openErrorKey(server.id, item.sessionId)]
-          return (
-            // 搜索树替换工作区树，打开失败也必须在该结果行下可见；
-            // Fragment 保持 button 可键盘激活（官方同款）。
-            <Fragment key={item.sessionId}>
-              <button
-                type="button"
-                className={clsx(cc.searchResultRow, archived && cc.sessionArchived)}
-                role="treeitem"
-                aria-selected={item.sessionId === currentId}
-                // 归档命中不可打开（上游同键）：点击就地提示。
-                aria-description={archived ? t('toast.archivedNotOpenable') : undefined}
-                onClick={event => {
-                  if (archived) {
-                    showNotice(server.id)
-                    return
-                  }
-                  const target = findProjectedRow(server, item.sessionId)
-                  if (target?.session.archived === true) {
-                    showNotice(server.id)
-                    return
-                  }
-                  if (target === undefined) {
-                    // The hit vanished between render and click: keep
-                    // the query/results (and any inline open error)
-                    // rather than clearing the only retry surface.
-                    openSession(server.id, item.sessionId)
-                    return
-                  }
-                  // request -> clear -> open, upstream WorkspaceBrowser
-                  // order. clearSearch deletes SourceSearchState, so the
-                  // reveal lives in its own page-level map.
-                  requestSearchReveal(server.id, item.sessionId, event.detail === 0)
-                  clearSearch(server.id)
-                  openSession(server.id, item.sessionId)
-                }}
-              >
-                <span className={cc.searchResultHeading}>
-                  <span
-                    className={clsx(cc.sessionStateSlot, status.pending !== undefined && cc.sessionStateSlotPending)}
-                    title={stateLabel}
-                    aria-label={stateLabel}
-                    // 空态不注册 live region：role 条件化避免 SR 噪音。
-                    role={stateDot !== null ? 'status' : undefined}
-                  >
-                    {stateDot}
-                  </span>
-                  <span className={cc.searchResultTitle}>{resolved.title}</span>
-                </span>
-                {resolved.workspaceLabel !== undefined && (
-                  <span className={cc.searchResultWorkspace}>{resolved.workspaceLabel}</span>
-                )}
-                {item.snippet !== '' && <span className={cc.searchResultSnippet}>{item.snippet}</span>}
-              </button>
-              {/* 归档命中的恢复入口：上游是行内 hover 字形钮；本仓搜索结果行是单一
-                                    button（role=treeitem），嵌套按钮非法，故以行后同级文本动作承载同一
-                                    `workspace/unarchiveSession` 出口（形态偏差见 design 06 §3.4）。 */}
-              {archived && (
-                <button
-                  type="button"
-                  className={clsx(cc.archiveNoticeAction, cc.searchResultUnarchive)}
-                  aria-label={t('action.unarchive.aria', { name: resolved.title })}
-                  onClick={() => onUnarchiveSession(server, item.sessionId)}
-                >
-                  {t('actions.unarchive')}
-                </button>
-              )}
-              {openError !== undefined && (
-                <div className={clsx(cc.rowError, cc.sessionNested)} role="alert">
-                  {openError}
-                </div>
-              )}
-            </Fragment>
-          )
-        })}
+        {merged.items.map(item => (
+          <SearchResultRow
+            key={item.sessionId}
+            item={item}
+            target={merged.rows.get(item.sessionId)}
+            server={server}
+            revision={currentRemote.revision}
+            terms={terms}
+            selected={item.sessionId === currentId}
+            openError={rowErrors[openErrorKey(server.id, item.sessionId)]}
+          />
+        ))}
         {currentRemote.status === 'loading' && (
           <div className={cc.searchStatus} role="status">
             {t('search.pending')}
@@ -226,21 +142,42 @@ export function ServerSectionSearchResults({
             )}
           </div>
         )}
-        {currentRemote.status === 'error' && (
+        {(currentRemote.status === 'error' || currentRemote.status === 'offline') && (
           <div className={cc.searchWarning} role="status">
             {t('search.unavailable')}
+            {currentRemote.status === 'error' && (
+              <button type="button" className={cc.searchMore} onClick={() => retrySearch(server.id, currentRemote)}>
+                {t('search.retry')}
+              </button>
+            )}
           </div>
         )}
         {currentRemote.status === 'disabled' && (
           <div className={cc.searchStatus} role="status">
-            {t('search.disabled')}
+            {t('search.metadataOnly')}
           </div>
         )}
-        {currentRemote.status === 'ready' && merged.items.length === 0 && (
+        {currentRemote.status === 'ready' && !currentRemote.incomplete && merged.items.length === 0 && (
           <div className={cc.empty}>{t('search.noMatches')}</div>
         )}
-        {merged.hasMore && (
+        {currentRemote.incomplete && (
+          <div className={cc.searchStatus} role="status">
+            {t('search.incomplete')}
+          </div>
+        )}
+        {currentRemote.truncated && (
           <div className={cc.searchStatus}>{t('search.hasMore', { n: SESSION_SEARCH_RESULT_LIMIT })}</div>
+        )}
+        {merged.hasMore && (merged.buffered || currentRemote.status !== 'loading') && (
+          <button
+            type="button"
+            className={cc.searchMore}
+            onClick={() => {
+              loadMoreSearch(server.id, SESSION_SEARCH_RESULT_LIMIT, merged.buffered, currentRemote)
+            }}
+          >
+            {t('search.more')}
+          </button>
         )}
       </div>
       {/* query!=='' 时也在结果下方渲染 aggregateError：结果优先，错误行在下。 */}
@@ -252,3 +189,153 @@ export function ServerSectionSearchResults({
     </>
   )
 }
+
+function queryPattern(query: string): RegExp | undefined {
+  const terms = query
+    .replace(/"/gu, ' ')
+    .split(/\s+/u)
+    .filter(Boolean)
+    .sort((a, b) => b.length - a.length)
+  return terms.length
+    ? new RegExp(terms.map(term => term.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')).join('|'), 'giu')
+    : undefined
+}
+
+function marked(text: string, ranges: ReturnType<typeof termMatches>, offset = 0): ReactNode {
+  if (!ranges.length) return text
+  const nodes: ReactNode[] = offset ? ['…'] : []
+  for (const { start, end } of ranges) {
+    if (start < offset) continue
+    nodes.push(text.slice(offset, start), <mark key={start}>{text.slice(start, end)}</mark>)
+    offset = end
+  }
+  nodes.push(text.slice(offset))
+  return nodes
+}
+
+// Streaming a batch or changing another session's runtime facts must not
+// reformat every excerpt. Each hit reads the same cell as its browse row.
+const SearchResultRow = memo(function SearchResultRow({
+  server,
+  item,
+  target,
+  terms,
+  revision,
+  selected,
+  openError,
+}: {
+  server: ChamberServerAggregate
+  item: SearchRow
+  target: ProjectedRowHit | undefined
+  terms: RegExp | undefined
+  revision: number
+  selected: boolean
+  openError: string | undefined
+}) {
+  const { t, showNotice, openSession, onUnarchiveSession } = useSidebarRow()
+  const facts = useSidebarRowFacts(server.id, server.sourceFingerprint, item.sessionId)
+  const currentSource = () =>
+    getSourceSearch(server.id)?.revision === revision
+      ? findConnectedSidebarSource(server.id, server.sourceFingerprint)
+      : undefined
+  const rawTitle = target?.session.title || item.title || target?.session.displayTitle || item.sessionId
+  const title = rawTitle.replace(/^\s*(?:#{1,6}\s+|>\s*|[-*+]\s+)/u, '').trim() || rawTitle
+  const excerpt = item.snippet && item.field !== 'title' ? searchExcerpt(item, terms) : undefined
+  const workspaceLabel = target?.workspace.ungrouped ? t('list.ungrouped') : target?.workspace.title
+  const running = target?.session.running === true
+  const archived = target?.session.archived === true
+  const status = sessionRowPresentation(facts, { running }, server.runtime?.stale, t)
+  const stateDot = archived ? null : status.dot
+  const stateLabel = archived ? t('row.archived') : status.label
+  const button = (
+    <button
+      type="button"
+      className={clsx(cc.searchResultRow, archived && cc.sessionArchived)}
+      role="treeitem"
+      aria-selected={selected}
+      // 归档命中不可打开（上游同键）：点击就地提示。
+      aria-description={archived ? t('toast.archivedNotOpenable') : undefined}
+      onClick={event => {
+        const live = currentSource()
+        if (!live) return
+        const latest = live.workspaces === server.workspaces ? target : findProjectedRow(live, item.sessionId)
+        if (latest?.session.archived === true || live.archivedSessions?.some(row => row.sessionId === item.sessionId)) {
+          showNotice(server.id)
+          return
+        }
+        if (latest === undefined) {
+          // The hit vanished between render and click: keep
+          // the query/results (and any inline open error)
+          // rather than clearing the only retry surface.
+          openSession(server.id, item.sessionId)
+          return
+        }
+        // request -> clear -> open, upstream WorkspaceBrowser
+        // order. clearSearch deletes SourceSearchState, so the
+        // reveal lives in its own page-level map.
+        requestSearchReveal(server.id, item.sessionId, event.detail === 0)
+        clearSearch(server.id)
+        openSession(server.id, item.sessionId)
+      }}
+    >
+      <span className={cc.searchResultHeading}>
+        <span
+          className={clsx(cc.sessionStateSlot, status.pending !== undefined && cc.sessionStateSlotPending)}
+          title={stateLabel}
+          aria-label={stateLabel}
+          // 空态不注册 live region：role 条件化避免 SR 噪音。
+          role={stateDot !== null ? 'status' : undefined}
+        >
+          {stateDot}
+        </span>
+        <span className={cc.searchResultTitle}>{marked(title, termMatches(title, terms))}</span>
+      </span>
+      {excerpt ? (
+        <span className={cc.searchResultSnippet}>{marked(excerpt.text, excerpt.matches, excerpt.cursor)}</span>
+      ) : (
+        workspaceLabel !== undefined && (
+          <span className={cc.searchResultWorkspace}>{marked(workspaceLabel, termMatches(workspaceLabel, terms))}</span>
+        )
+      )}
+    </button>
+  )
+  return (
+    <>
+      {target ? (
+        <SessionHover
+          anchor={button}
+          session={target.session}
+          sessionTitleText={title}
+          facts={facts}
+          sourceStale={server.runtime?.stale}
+          sourceId={server.id}
+          sourceFingerprint={server.sourceFingerprint}
+        />
+      ) : (
+        button
+      )}
+      {/* 归档命中的恢复入口：上游是行内 hover 字形钮；本仓搜索结果行是单一
+                                    button（role=treeitem），嵌套按钮非法，故以行后同级文本动作承载同一
+                                    `workspace/unarchiveSession` 出口（形态偏差见 design 06 §3.4）。 */}
+      {archived && (
+        <button
+          type="button"
+          className={clsx(cc.archiveNoticeAction, cc.searchResultUnarchive)}
+          aria-label={t('action.unarchive.aria', { name: title })}
+          onClick={() => {
+            const live = currentSource()
+            if (live?.archiveSetKnown && live.archivedSessions?.some(row => row.sessionId === item.sessionId))
+              onUnarchiveSession(server, item.sessionId)
+          }}
+        >
+          {t('actions.unarchive')}
+        </button>
+      )}
+      {openError !== undefined && (
+        <div className={clsx(cc.rowError, cc.sessionNested)} role="alert">
+          {openError}
+        </div>
+      )}
+    </>
+  )
+})

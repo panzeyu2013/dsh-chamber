@@ -45,19 +45,6 @@ export const VENDOR_PATCH_MARKERS = [
     present: /\.get\(["']chamberSettingsNavigation["'],\s*(?:!1|false)\)/u,
   },
   {
-    vendorFile: 'dsh-client-ui-settings-general/src/client/GeneralSection.tsx',
-    what: 'the General Settings cards own their final output marker',
-    present: /["']data-chamber-settings-last-output["']/u,
-  },
-  {
-    vendorFile: 'dsh-client-ui-settings-general/src/client/GeneralSection.module.css',
-    what: 'both General Settings divider selectors use the final output marker',
-    present:
-      /\[data-slot-item\]:where\(\[data-chamber-settings-last-output\]\)\s*>\s*:last-child\s*,[^{}]+\[data-slot-error\]:where\(\[data-chamber-settings-last-output\]\)\s*\{\s*border-bottom\s*:\s*none\s*;?\s*\}/u,
-    absent:
-      /\[data-slot=["']settings\.general\.group["']\][^{}]*:has\(\s*~\s*\[data-slot-error\]\s*,\s*~\s*\[data-slot-item\]\s*>\s*\*\s*\)/u,
-  },
-  {
     what: 'document theme compares the current inline color scheme',
     vendorFile: 'dsh-client-ui-layout/src/client/theme-presenter.ts',
     present: /\.getPropertyPriority\(["']color-scheme["']\)/u,
@@ -384,7 +371,7 @@ export const VENDOR_PATCH_MARKERS = [
     // it), so the marker binds the prop name to the SAME local the prefix ternary
     // reads, then the slot-name literal that owns this call site.
     present:
-      /chamberFileApiBase\s*:\s*([A-Za-z_$][\w$]*)[\s\S]{0,4000}?["']deliverables\.file\.actions["'],\s*\{\s*actionUrl:\s*\(\s*\1\s*===\s*void 0\s*\|\|\s*\1\s*===\s*(?:"{2}|'{2})\s*\?\s*(?:"{2}|'{2})\s*:\s*`\$\{\1\}\/`\s*\)\s*\+\s*[A-Za-z_$][\w$]*\([^)]{0,100}\),\s*(?:\.\.\.\{\s*)?artifactPath:\s*[\w$]+\.path/,
+      /chamberFileApiBase\s*:\s*([A-Za-z_$][\w$]*)[\s\S]{0,4000}?["']deliverables\.file\.actions["'],\s*\{\s*actionUrl:\s*\(\s*\1\s*===\s*void 0\s*\|\|\s*\1\s*===\s*(?:"{2}|'{2})\s*\?\s*(?:"{2}|'{2})\s*:\s*`\$\{\1\}\/`\s*\)\s*\+\s*[A-Za-z_$][\w$]*\([^)]{0,100}\),\s*(?:\.\.\.\{\s*)?artifactPath:\s*[\w$]+\([\w$]+,\s*[\w$]+\.path\),\s*hostId:\s*[\w$]+/,
     route: '/api/present.open',
   },
   {

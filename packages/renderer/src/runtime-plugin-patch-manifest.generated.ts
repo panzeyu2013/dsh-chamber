@@ -32,14 +32,14 @@ export const RUNTIME_PLUGIN_PATCH_MANIFEST: readonly RuntimePluginPatchManifestE
   Object.freeze({
     packageId: "@deepseek-ai/dsh-client-ui-sidebar-documentpreview",
     source: Object.freeze({ anchors: Object.freeze(["const html=createHtmlDocument(bundle);url=URL.createObjectURL(new Blob([html],{type:`text/html`}));setFrame({data,readRelated,url})", "if(frame.url===void 0)return(0,react_jsx_runtime.jsx)(`p`,{className:HtmlBody_module_css_default.status,role:`alert`,children:t(`failed`)});", "function MarkdownBody({content,resourceAddress,useResource,t}){", "markdownImageUrl(document.baseURI,absolutePath,value)"]) as readonly string[], anchorMiss: "degrade-unpatched" }),
-    payload: Object.freeze({ rawBytes: 200571, servedBytes: 200596, rawAnchorCounts: Object.freeze([1, 1, 1, 1]), servedAnchorCounts: Object.freeze([1, 1, 1, 1]), applies: true }),
+    payload: Object.freeze({ rawBytes: 201823, servedBytes: 201848, rawAnchorCounts: Object.freeze([1, 1, 1, 1]), servedAnchorCounts: Object.freeze([1, 1, 1, 1]), applies: true }),
     marker: Object.freeze({ token: "ChamberHtmlPreviewFrame", count: 2 }),
     retire: Object.freeze({ condition: "ui-sidebar-documentpreview needs the per-entry Markdown image base and a sandboxed HTML document carrier under the Swift shell CSP. Retire each rewrite when upstream exposes its corresponding seam." }),
   }),
   Object.freeze({
     packageId: "@deepseek-ai/dsh-experimental-client-ui-forge",
     source: Object.freeze({ anchors: Object.freeze(["const EMPTY_REVIEW={comments:[],records:[],body:``,event:`comment`,uncertain:null,error:null};", "const PREFIX$1=`dsh.forge-viewed.v1`;", "new ReviewQueue(`dsh.forge-review.page.v1.${JSON.stringify(id)}`)", "new ReviewQueue(`dsh.forge-review.tab.v1.${JSON.stringify([sessionId,id])}`)", "constructor(key){this.key=key;try{const raw=localStorage.getItem(key);if(raw!==null)", "this.listeners.clear();try{localStorage.removeItem(this.key)}", "new ViewedFiles(`forge-review-page`)", "new ViewedFiles(sessionId)", "constructor(session,now=Date.now){this.session=session;this.now=now;this.key=`${PREFIX$1}.${JSON.stringify(session)}`;", "const key=`${PREFIX$1}.sessions`;", "try{writeIndex(key,sessions)}", "function writeIndex(key,sessions){for(const dropped of sessions.slice(MAX_SESSIONS))localStorage.removeItem(`${PREFIX$1}.${JSON.stringify(dropped)}`)"]) as readonly string[], anchorMiss: "refuse" }),
-    payload: Object.freeze({ rawBytes: 1356727, servedBytes: 1356752, rawAnchorCounts: Object.freeze([1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]), servedAnchorCounts: Object.freeze([1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]), applies: true }),
+    payload: Object.freeze({ rawBytes: 1357264, servedBytes: 1357289, rawAnchorCounts: Object.freeze([1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]), servedAnchorCounts: Object.freeze([1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]), applies: true }),
     marker: Object.freeze({ token: "chamberForgeStoragePrefix", count: 4 }),
     retire: Object.freeze({ condition: "Retire when upstream scopes review queues and the viewed-file index per context, and keeps writes with an unknown outcome across review closures." }),
   }),

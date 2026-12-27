@@ -314,9 +314,9 @@ import { useTranscriptWindow } from '@dsh-chamber/renderer/transcript-window'`,
   const interactionSurfaceRef = useRef<HTMLDivElement>(null)`,
   },
   {
-    expect: `        data-conversation-overscroll="none" data-conversation-scroll-anchor={scroll.followingTail ? 'none' : undefined}>`,
-    replace: `        data-chamber-reading-pending={readingPending ? '' : undefined}
-        data-conversation-overscroll="none" data-conversation-scroll-anchor={scroll.followingTail || readingPending ? 'none' : undefined}>`,
+    expect: `      <div className={css.root} data-chat-following-tail={scroll.followingTail ? '' : undefined}>`,
+    replace: `      <div className={css.root} data-chat-following-tail={scroll.followingTail ? '' : undefined}
+        data-chamber-reading-pending={readingPending ? '' : undefined}>`,
   },
   {
     expect: `    <div className={css.frame}>

@@ -74,8 +74,6 @@ const FILES = {
   account: VENDOR + 'dsh-client-ui-settings-account/src/client/index.ts',
   models: VENDOR + 'dsh-client-ui-settings-models/src/client/index.ts',
   settingsEntry: VENDOR + 'dsh-client-ui-settings-general/src/client/index.ts',
-  generalSettings: VENDOR + 'dsh-client-ui-settings-general/src/client/GeneralSection.tsx',
-  generalSettingsCss: VENDOR + 'dsh-client-ui-settings-general/src/client/GeneralSection.module.css',
   layoutIndex: VENDOR + 'dsh-client-ui-layout/src/client/index.ts',
   attachmentDrop: VENDOR + 'dsh-client-ui-attachment/src/client/drop-events.ts',
   sidebarChat: VENDOR + 'dsh-client-ui-subagent/src/client/sidebar-chat/index.tsx',
@@ -145,8 +143,6 @@ const IDS = {
   accountReal: '/x/vendor/harness-checkout/packages/client/ui-settings-account/src/client/index.ts',
   modelsReal: '/x/vendor/harness-checkout/packages/client/ui-settings-models/src/client/index.ts',
   settingsEntry: '/x/vendor/harness-checkout/packages/client/ui-settings-general/src/client/index.ts',
-  generalSettings: '/x/vendor/harness-checkout/packages/client/ui-settings-general/src/client/GeneralSection.tsx',
-  generalSettingsCss: '/x/vendor/harness-checkout/packages/client/ui-settings-general/src/client/GeneralSection.module.css',
   attachmentDropReal: '/x/vendor/harness-checkout/packages/client/ui-attachment/src/client/drop-events.ts',
   sidebarChatReal: '/x/vendor/harness-checkout/packages/client/ui-subagent/src/client/sidebar-chat/index.tsx',
   attachmentComponentReal: '/x/vendor/harness-checkout/packages/client/ui-attachment/src/client/ComposerAttachments.tsx',
@@ -291,17 +287,19 @@ test('settings.open targets the owning Chamber shell and defers modal dismissal 
   const patched = applyVendorPatches(IDS.settingsEntry, source).code
   function exercise(code, connected) {
     const calls = []
-    const seat = { open: () => calls.push('chamber') }
+    let navigation
+    const seat = { open: section => calls.push(section ?? 'chamber') }
     const command = evaluateSlice(code, {
       from: 'const disposeCommand = ctx.shortcuts.register(',
       to: 'const disposeSlot =',
       binding: 'disposeCommand',
       params: {
         ctx: {
+          reflect: { provide(name, value) { assert.equal(name, 'settingsNavigation'); navigation = value } },
           shortcuts: { register: command => command },
           get: name => connected && name === 'chamberSettingsNavigation' ? seat : undefined,
         },
-        shellInstance: { actions: { open: () => calls.push('upstream') } },
+        shellInstance: { actions: { open: () => calls.push('upstream'), openSection: () => calls.push('stock') } },
         document: {},
         closeTopModal: () => calls.push('close'),
       },
@@ -310,11 +308,12 @@ test('settings.open targets the owning Chamber shell and defers modal dismissal 
     assert.equal(command.resolve({ modal: 'another' }).status, 'blocked')
     command.resolve({ modal: null }).run()
     command.resolve({ modal: 'settings' }).run()
+    navigation.open({ section: 'models' })
     return calls
   }
-  assert.deepEqual(exercise(source, true), ['upstream', 'close'])
-  assert.deepEqual(exercise(patched, false), ['upstream', 'close'])
-  assert.deepEqual(exercise(patched, true), ['chamber', 'close'])
+  assert.deepEqual(exercise(source, true), ['upstream', 'close', 'stock'])
+  assert.deepEqual(exercise(patched, false), ['upstream', 'close', 'stock'])
+  assert.deepEqual(exercise(patched, true), ['chamber', 'close', 'models'])
 })
 
 test('composer layout batches reads and uses expanded model demand without unfolding the live row', () => {
@@ -736,7 +735,7 @@ test('the chat view file images resolve from the per-entry base path (executed m
   assert.notEqual(patched, undefined)
   assert.deepEqual(patched.applied, ['dsh-client-ui-chat/src/client/chat/ChatView.tsx'])
   assert.ok(patched.code.includes('useInteractionIds, dispatchInteraction, t, fileDrag, chamberFileApiBase,'), 'the prop is destructured out of the composed props')
-  assert.ok(patched.code.includes('}), [chamberFileApiBase, directory, t, fileDrag, sessionId])'),
+  assert.ok(patched.code.includes('}), [chamberFileApiBase, directory, hostId, t, fileDrag, sessionId])'),
     'the memo depends on the base path (and keeps upstream\'s resolveWorkingDirectory dependency)')
 
   // Behaviour: evaluate the patched memo with a recording resolver; the base it
@@ -748,7 +747,7 @@ test('the chat view file images resolve from the per-entry base path (executed m
     assert.notEqual(start, -1)
     assert.notEqual(end, -1)
     const js = esbuild.transformSync(code.slice(start, end) + NL + '  ' + deps + NL + 'return fileImages', { loader: 'tsx' }).code
-    const makeFileImages = new Function('useMemo', 'fileMediaUrl', 'resolveWorkspacePath', 'sessionFileAddress', 'document', 'directory', 't', 'chamberFileApiBase', 'fileDrag', 'sessionId', js)
+    const makeFileImages = new Function('useMemo', 'fileMediaUrl', 'resolveWorkspacePath', 'sessionFileAddress', 'document', 'directory', 't', 'chamberFileApiBase', 'fileDrag', 'sessionId', 'hostId', js)
     let seen
     const images = makeFileImages(
       (factory) => factory(),
@@ -766,13 +765,13 @@ test('the chat view file images resolve from the per-entry base path (executed m
     return seen
   }
   // Upstream fallback: absent OR empty base keeps the document itself.
-  assert.equal(baseFor(patched.code, '}), [chamberFileApiBase, directory, t, fileDrag, sessionId])', undefined), 'http://127.0.0.1:30800/|/tmp/a.png')
-  assert.equal(baseFor(patched.code, '}), [chamberFileApiBase, directory, t, fileDrag, sessionId])', ''), 'http://127.0.0.1:30800/|/tmp/a.png',
+  assert.equal(baseFor(patched.code, '}), [chamberFileApiBase, directory, hostId, t, fileDrag, sessionId])', undefined), 'http://127.0.0.1:30800/|/tmp/a.png')
+  assert.equal(baseFor(patched.code, '}), [chamberFileApiBase, directory, hostId, t, fileDrag, sessionId])', ''), 'http://127.0.0.1:30800/|/tmp/a.png',
     'an empty chamber fact stays document-relative, not origin-root')
   // Chamber: the per-entry prefix becomes the resolver's directory.
-  assert.equal(baseFor(patched.code, '}), [chamberFileApiBase, directory, t, fileDrag, sessionId])', '/api/i/local'), 'http://127.0.0.1:30800/api/i/local/|/tmp/a.png')
+  assert.equal(baseFor(patched.code, '}), [chamberFileApiBase, directory, hostId, t, fileDrag, sessionId])', '/api/i/local'), 'http://127.0.0.1:30800/api/i/local/|/tmp/a.png')
   // Negative control: the unpatched memo ignores the prop entirely.
-  assert.equal(baseFor(source, '}), [directory, t, fileDrag, sessionId])', '/api/i/local'), 'http://127.0.0.1:30800/|/tmp/a.png')
+  assert.equal(baseFor(source, '}), [directory, hostId, t, fileDrag, sessionId])', '/api/i/local'), 'http://127.0.0.1:30800/|/tmp/a.png')
 })
 
 
@@ -2541,6 +2540,7 @@ test('the live registry declares a retirement form per patch and no orphan artif
   // TextShimmer and the intrinsic check became engine-independent. A
   // retire-candidate moves here and deletes its patch + marker in the same change.
   assert.deepEqual(RETIRED_PATCHES.map((entry) => entry.vendorFile), [
+    'dsh-client-ui-settings-general/src/client/GeneralSection.module.css',
     'dsh-api-session-controller/src/client/sessions/session.ts',
     'dsh-client-ui-primitives/src/client/TextShimmer.module.css',
     'dsh-util-values/src/index.ts',
@@ -2715,7 +2715,7 @@ test('the delivery-card file actions carry the per-entry base path (executed pat
   assert.notEqual(patched, undefined)
   assert.deepEqual(patched.applied, ['dsh-client-ui-deliverables/src/client/Deliverables.tsx'])
 
-  const render = (code, basePath) => {
+  const render = (code, basePath, execHost) => {
     const slots = []
     const React = { createElement: (type, props) => ({ type, props }), Fragment: Symbol('fragment') }
     const Deliverables = evaluateSlice(code, {
@@ -2737,16 +2737,17 @@ test('the delivery-card file actions carry the per-entry base path (executed pat
         presentedFileUrl: (sessionId, seq, index) => 'api/present.open?sessionId=' + sessionId + '&seq=' + seq + '&index=' + index,
         changesSummaryUrl: (sessionId, seq) => 'api/changes.summary?sessionId=' + sessionId + '&seq=' + seq,
         // 0.4.0-alpha.1: relative paths resolve from the Session's current working directory.
+        resolveWorkspacePath: (cwd, path) => path.startsWith('/') ? path : cwd + '/' + path,
         resolveWorkingDirectory: (workingDirectory, cwd) => workingDirectory ?? cwd,
       },
       binding: 'Deliverables',
     })
     Deliverables({
-      matched: { changes: null, presented: [{ seq: 1, index: 0, path: '/w/a.txt' }] },
+      matched: { changes: null, presented: [{ seq: 1, index: 0, path: 'a.txt' }] },
       sessionId: 'local',
       openFile: () => {}, openPresented: () => {}, openChangesReview: () => {},
       loadChangesSummary: () => {}, loadChangesDiff: () => {}, reloadPresentedHost: () => {},
-      useChangesDiff: () => undefined, useChangesSummary: () => undefined, useSession: (selector) => selector({ cwd: '/w' }), useProjection: () => undefined,
+      useChangesDiff: () => undefined, useChangesSummary: () => undefined, useSession: (selector) => selector({ cwd: '/w' }), useProjection: key => key === 'workingDirectoryHost' ? execHost : undefined,
       usePresentedHost: (selector) => selector({ available: true }), usePresentedOpen: (selector) => selector({}),
       useShowCodeDiff: (selector) => selector(false), t: (key) => key,
       // 0.2.2-alpha.3: the delivery card opens the context-menu bindings at render.
@@ -2760,6 +2761,11 @@ test('the delivery-card file actions carry the per-entry base path (executed pat
   const chamber = render(patched.code, '/api/i/local')
   assert.equal(chamber[0].name, 'deliverables.file.actions')
   assert.equal(chamber[0].owner.artifactPath, '/w/a.txt')
+  assert.equal(chamber[0].owner.hostId, undefined)
+  const remote = render(patched.code, '/api/i/local', { id: 'worker', cwd: '/nested' })[0].owner
+  assert.equal(remote.artifactPath, '/nested/a.txt')
+  assert.equal(remote.hostId, 'worker')
+  assert.equal(remote.available, false)
   assert.equal(chamber[0].owner.actionUrl, '/api/i/local/api/present.open?sessionId=local&seq=1&index=0')
   // An official-layout caller without the prop keeps the upstream relative route.
   assert.equal(render(patched.code, undefined)[0].owner.actionUrl, 'api/present.open?sessionId=local&seq=1&index=0')
@@ -2803,6 +2809,7 @@ test('the review file actions carry the per-entry base path (executed patched co
         changedFileUrl: changedUrl,
         fileAddressFor: () => '/w/a.txt',
         // 0.4.0-alpha.1: current-working-directory resolution + workspace-relative resolution.
+        resolveWorkspacePath: (cwd, path) => path.startsWith('/') ? path : cwd + '/' + path,
         resolveWorkingDirectory: (workingDirectory, cwd) => workingDirectory ?? cwd,
         resolveWorkspacePath: (_cwd, path) => path,
         GROUPED: { format: (value) => String(value) },
@@ -3124,8 +3131,6 @@ test('each patch artifact marker matches its own bundled source, and no other (f
     { vendorFile: 'dsh-client-ui-settings-account/src/client/index.ts', key: 'account', real: IDS.accountReal, loader: 'ts', route: '' },
     { vendorFile: 'dsh-client-ui-settings-models/src/client/index.ts', key: 'models', real: IDS.modelsReal, loader: 'ts', route: '' },
     { vendorFile: 'dsh-client-ui-settings-general/src/client/index.ts', key: 'settingsEntry', real: IDS.settingsEntry, loader: 'ts', route: '' },
-    { vendorFile: 'dsh-client-ui-settings-general/src/client/GeneralSection.tsx', key: 'generalSettings', real: IDS.generalSettings, loader: 'tsx', route: '' },
-    { vendorFile: 'dsh-client-ui-settings-general/src/client/GeneralSection.module.css', key: 'generalSettingsCss', real: IDS.generalSettingsCss, loader: 'css', route: '' },
     { vendorFile: 'dsh-client-ui-chat/src/client/chat/AssistantNodeView.tsx', key: 'nodeView', real: IDS.nodeView, loader: 'tsx', route: '' },
     { vendorFile: 'dsh-client-ui-chat/src/client/chat/ChatView.tsx', key: 'chatView', real: IDS.chatViewReal, loader: 'tsx', route: '' },
     { vendorFile: 'dsh-client-ui-chat/src/client/chat/use-chat-reading.ts', key: 'reading', real: IDS.readingReal, loader: 'ts', route: '' },
@@ -5143,6 +5148,7 @@ function markdownDeferredConsumer(code, props) {
       fileMentions: undefined,
       pathImages: undefined,
       omitHtml: false,
+      textInteractionSource: true,
       ...props,
     },
     binding: 'children',

@@ -21,7 +21,10 @@ test('the transferred leading seat renders before the row title', () => {
   assert.ok(seat !== -1, 'the leading seat call site must exist')
   assert.ok(title !== -1, 'the row title span must exist')
   assert.ok(seat < title, 'the leading seat must precede the title (upstream .slot order)')
-  assert.match(rows, /renderSessionSeat\(\s*'sidebar\.session\.row\.hover'/, 'the hover seat must stay inside the card content')
+  const hover = readFileSync(new URL('../../src/client/SessionHover.tsx', import.meta.url), 'utf8')
+  const search = readFileSync(new URL('../../src/client/ServerSectionSearch.tsx', import.meta.url), 'utf8')
+  for (const tree of [rows, search]) assert.match(tree, /<SessionHover\s/u)
+  assert.match(hover, /sourceId === chamberInstanceId &&\s+sourceFingerprint === chamberSourceFingerprint &&\s+renderSessionSeat\(\s*'sidebar\.session\.row\.hover'/, 'the hover seat must stay inside the card content')
 })
 
 test('the leading seat carries the upstream blank-row guard', () => {

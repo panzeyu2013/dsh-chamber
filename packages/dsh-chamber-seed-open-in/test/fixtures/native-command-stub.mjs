@@ -25,6 +25,10 @@ export function runNativeCommand() {
   throw new Error(MESSAGE)
 }
 
+export function launchDetached() {
+  throw new Error(MESSAGE)
+}
+
 /** Real Windows/macOS/Linux open-verb path (upstream `path-opener.ts`). */
 export function openNativePath() {
   throw new Error(MESSAGE)

@@ -1,13 +1,7 @@
 {
-  "extends": "../../tsconfig.json",
+  "extends": ["../../tsconfig.json", "../../scripts/dev/typecheck/tsconfig.sdk-paths.json"],
   "compilerOptions": {
-    "allowJs": true,
-    "paths": {
-      "@deepseek-ai/dsh-client-modules/client": ["../../vendor/harness-packages/@deepseek-ai/dsh-client-modules/src/client/index.ts"],
-      "@deepseek-ai/dsh-client-store": ["../../vendor/harness-packages/@deepseek-ai/dsh-client-store/src/index.ts"],
-      "@deepseek-ai/dsh-client-ui-renderer/client": ["../../vendor/harness-packages/@deepseek-ai/dsh-client-ui-renderer/src/client/index.ts"],
-      "@deepseek-ai/*": ["../../vendor/harness-packages/@deepseek-ai/*/src/index.ts"]
-    }
+    "allowJs": true
   },
   "include": [
     "src",

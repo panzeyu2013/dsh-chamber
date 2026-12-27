@@ -43,7 +43,6 @@ function SourceSection({ server }: { server: ChamberServerAggregate }) {
     prewarmIntent,
     sessionDisclosure,
     query,
-    currentRemote,
     merged,
     sourceFolded,
     serverOpenFailures,
@@ -171,7 +170,7 @@ function SourceSection({ server }: { server: ChamberServerAggregate }) {
                         <span className={cc.archiveNoticeText}>{t(noticeLocaleKey(notice))}</span>
                       </div>
                     )}
-                    {merged !== undefined ? (
+                    {merged !== undefined && search !== undefined ? (
                       // An active query (query !== '', the only branch that builds
                       // 'merged') replaces the whole workspace list (header/status
                       // stay; fold and add-workspace hidden). Results outrank the
@@ -182,7 +181,7 @@ function SourceSection({ server }: { server: ChamberServerAggregate }) {
                         <ServerSectionSearchResults
                           server={server}
                           merged={merged}
-                          currentRemote={currentRemote}
+                          currentRemote={search}
                           currentId={currentId}
                         />
                       </div>

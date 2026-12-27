@@ -26,7 +26,7 @@ test('click order is request -> clear -> open; keyboard activates focus', () => 
   assert.ok(request !== -1 && clear > request && open > clear,
     'search result click must request reveal, clear the shared state, then open')
   assert.match(SEARCH, /event\.detail === 0/)
-  assert.match(SEARCH, /if \(target === undefined\) \{[\s\S]*?openSession\(server.id, item.sessionId\)\n\s*return/)
+  assert.match(SEARCH, /if \(latest === undefined\) \{[\s\S]*?openSession\(server.id, item.sessionId\)\n\s*return/)
 })
 
 test('reveal is painted+owning gated and expands folds without immediate ack', () => {

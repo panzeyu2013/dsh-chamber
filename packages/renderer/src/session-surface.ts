@@ -48,7 +48,6 @@ export const SESSION_PRESENTATION_ATTRIBUTES = [
   'hidden',
   'contenteditable',
   'data-conversation-variant',
-  'data-conversation-composer-overlay',
   'data-chat-flow-key',
   'data-submission-echo',
 ] as const
@@ -101,7 +100,10 @@ const VISIBLE_ROW =
 // A submitted prompt can be visible before the first durable turn arrives.
 const READABLE_ROW = ':is([data-chat-flow-key], [data-submission-echo])' + VISIBLE_ROW
 const CACHED_ROW = '[data-chat-flow-key]:not([data-submission-echo], :has([data-submission-echo]))' + VISIBLE_ROW
-const OVERLAY_VIEW = '[data-slot="conversation.view"] [data-conversation-composer-overlay]:not([hidden], [hidden] *)'
+// The composite shares one plugin name across views. Require the rendered Trajectory
+// toolbar inside the selected view, so an empty slot or a Chat message cannot reveal it.
+const TRAJECTORY_SEARCH =
+  '[data-slot="conversation.view"] > [data-slot-item] > * > [role="toolbar"] input[type="search"]:not([hidden], [hidden] *)'
 
 export type SessionPresentation = 'unbound' | 'pending' | 'preparing' | 'ready'
 export type SessionRevealMode = 'live' | 'cached' | 'wait'
@@ -133,11 +135,13 @@ export function readSessionPresentation(
   const phase = body.getAttribute('data-content-phase')
   if (mode === 'cached') {
     if (phase !== 'active' || body.closest('[data-chamber-history-loading]') !== null) return 'pending'
-    return body.querySelector(CACHED_ROW) !== null || body.querySelector(OVERLAY_VIEW) !== null ? 'ready' : 'pending'
+    return body.querySelector(CACHED_ROW) !== null || body.querySelector(TRAJECTORY_SEARCH) !== null
+      ? 'ready'
+      : 'pending'
   }
   if (phase === 'hero') return body.querySelector(EDITABLE_COMPOSER) !== null ? 'ready' : 'pending'
   if (phase !== 'active') return 'pending'
-  if (body.querySelector(READABLE_ROW) !== null || body.querySelector(OVERLAY_VIEW) !== null) return 'ready'
+  if (body.querySelector(READABLE_ROW) !== null || body.querySelector(TRAJECTORY_SEARCH) !== null) return 'ready'
   if (body.querySelector(EDITABLE_COMPOSER) === null) return 'pending'
   if (body.closest('[data-chamber-history-loading]') !== null) return 'ready'
   return body.querySelector('[data-chamber-markdown-pending], [data-chamber-reading-pending]') !== null

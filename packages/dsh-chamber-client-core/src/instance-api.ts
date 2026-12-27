@@ -665,34 +665,13 @@ export async function readSessionWorkingDirectory(
   return workingDirectoryOf(value.values)
 }
 
-/** One session.search result row (SessionSearchItem wire shape). */
-export interface SearchRow {
-  sessionId: string
-  snippet: string
-}
-
-/**
- * session/search wrapper: the signal passes through to the unary call (the UI
- * merges debounce + 30s timeout); transport/errors fold the same way.
- */
-export async function searchSessions(
-  client: InstanceApiClient,
-  query: string,
-  signal: AbortSignal,
-): Promise<{ items: SearchRow[]; hasMore: boolean }> {
-  const { value } = await callAndThrow<{ items?: readonly unknown[]; hasMore?: unknown }>(() =>
-    client.session.search({ query }, signal),
-  )
-  const items = value?.items ?? []
-  return {
-    items: items.flatMap(item =>
-      isRecord(item) && typeof item.sessionId === 'string' && item.sessionId !== ''
-        ? [{ sessionId: item.sessionId, snippet: typeof item.snippet === 'string' ? item.snippet : '' }]
-        : [],
-    ),
-    hasMore: value?.hasMore === true,
-  }
-}
+export {
+  searchSessions,
+  type SearchRow,
+  type SearchRequest,
+  type SearchPage,
+  type SearchResult,
+} from './instance-search.ts'
 
 /**
  * workspace.insertSessionBefore wrapper. The anchor key is omitted when

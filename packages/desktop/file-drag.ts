@@ -68,6 +68,8 @@ export type DragResourceHostResolver = (address: string, signal: AbortSignal) =>
 export function parseDragResourceAddress(address: string): DragResourceAddress | undefined {
   if (typeof address !== 'string' || !address.startsWith('dsh-resource://file/')) return undefined
   const end = address.search(/[?#]/u)
+  // A named execution host can never lend a file from this machine, even at the same path.
+  if (address[end] === '?' && new URLSearchParams(address.slice(end + 1).split('#', 1)[0]).has('host')) return undefined
   const payload = address.slice('dsh-resource://file/'.length, end === -1 ? undefined : end)
   const [scope, sessionRaw, ...segments] = payload.split('/')
   if (scope !== 'session' || sessionRaw === undefined || sessionRaw === '' || segments.length === 0) return undefined

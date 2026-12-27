@@ -245,6 +245,8 @@ export async function stopSessionsForPurge(
      *  the viewed session, and cancelling a tree the host will protect would
      *  abort a live turn for nothing. Gates the CANCELS only, never the purge. */
     readonly requireCompleteExcludeChain?: boolean
+    /** The view that the cancel plan protected can change during a network wait. */
+    readonly planCurrent?: () => boolean
   } = {},
 ): Promise<StopSessionsResult> {
   const fetchRunning = deps.fetchRunning ?? fetchSessionRunningLineage
@@ -284,7 +286,14 @@ export async function stopSessionsForPurge(
   const wanted = kept.length ? sessionPurgeClosure(kept, snapshot) : []
   // Bounded fan-out, input-ordered accounting: a big archived tree otherwise
   // pays N sequential round trips before the purge can start.
+  // Invalidate once. An obsolete plan cannot resume when the view changes back.
+  let obsolete = false
+  const planCurrent = () => {
+    if (!obsolete && deps.planCurrent && !deps.planCurrent()) obsolete = true
+    return !obsolete
+  }
   const outcomes = await mapBounded(wanted, CANCEL_CONCURRENCY, async sessionId => {
+    if (!planCurrent()) return
     try {
       await cancel(client, sessionId)
       return { sessionId, error: null as unknown }
@@ -292,7 +301,9 @@ export async function stopSessionsForPurge(
       return { sessionId, error }
     }
   })
-  for (const { sessionId, error } of outcomes) {
+  for (const outcome of outcomes) {
+    if (!outcome) continue
+    const { sessionId, error } = outcome
     if (error === null) {
       // Only an observed-running member is a real "stopped a turn" fact.
       if (observedRunning.has(sessionId)) cancelled.push(sessionId)
@@ -306,20 +317,22 @@ export async function stopSessionsForPurge(
       failures.push({ sessionId, message: error instanceof Error ? error.message : String(error) })
     }
   }
-  if (cancelled.length > 0) {
+  if (cancelled.length > 0 && planCurrent()) {
     const settled = await pollUntil<ReadonlySet<string>>({
       attempts,
       intervalMs,
       waitFirst: true,
       sleep: delay,
-      probe: async () => (await fetchRunning(client)).running,
+      probe: async () => (planCurrent() ? (await fetchRunning(client)).running : running),
       // A failed probe ends the settle wait: report the observed set, never a
       // fabricated one.
       onProbeError: () => ({ kind: 'stop' }),
       // The last allowed round returns what it observed, so `stillRunning`
       // stays fresh.
       classify: (next, info) =>
-        wanted.every(id => !next.has(id)) || info.last ? { kind: 'done', value: next } : { kind: 'retry' },
+        !planCurrent() || wanted.every(id => !next.has(id)) || info.last
+          ? { kind: 'done', value: next }
+          : { kind: 'retry' },
     })
     if (settled !== undefined) running = settled
   }

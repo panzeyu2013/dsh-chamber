@@ -6,7 +6,7 @@ import { replaceOnce, reviewedEntry } from './packaged-module.mjs'
 
 const helper = 'profile-startup-inputs.mjs'
 const bootDigest = '301398a745bafd73cae5137f0b580c6dfe484f281da67ebc3845a1c89ebc589e'
-const hmrDigest = 'f021dd78f59b9eac4e69636a4efacd8007caecd06dee8e21ebf3cecba391aa66'
+const hmrDigest = '202f01a3cace98b7e1e74c05984cd99be6fb3f6139187b4bbd0bee0e270609d9'
 
 function adaptBoot(source) {
   let code = replaceOnce(

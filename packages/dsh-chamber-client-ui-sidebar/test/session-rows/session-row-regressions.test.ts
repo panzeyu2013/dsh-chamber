@@ -23,6 +23,7 @@ const SECTION = readServerSection(read)
 const ORDER = read('../../src/client/server-section-order.ts')
 const REVEAL = read('../../src/client/use-server-section-reveal.ts')
 const ROWS = read('../../src/client/ServerSectionRows.tsx')
+const HOVER = read('../../src/client/SessionHover.tsx')
 const SEARCH = read('../../src/client/ServerSectionSearch.tsx')
 const DRAG = read('../../src/client/sidebar-root-drag.ts')
 const PROJ = read('../../src/client/sidebar-root-projection.ts')
@@ -80,8 +81,10 @@ test('session rows route explicit drops to the drag owner and keep normal activa
 test('archived rows are unopenable, not merely styled', () => {
   assert.match(ROWS, /const activate = \(\): void => \{\s*if \(session\.archived === true\) \{\s*showNotice\(sourceId\)\s*return/u,
     'the shared pointer and keyboard activation guard returns before the open path')
-  assert.ok(/if \(archived\) \{\s+showNotice\(server\.id\)\s+return\s+\}/u.test(SEARCH),
-    'the search hit guard must return before openSession')
+  const click = SEARCH.slice(SEARCH.indexOf('const live = currentSource()'))
+  const beforeOpen = click.slice(0, click.indexOf('openSession('))
+  assert.match(beforeOpen, /if \(latest\?\.session\.archived === true \|\| live\.archivedSessions\?\.some\(row => row\.sessionId === item\.sessionId\)\) \{\s+showNotice\(server\.id\)\s+return\s+\}/u,
+    'both the live projected row and archive set guard search hits before the first open')
 })
 
 test('the plain warning is an alert and is never created for a disconnected source', () => {
@@ -124,7 +127,7 @@ test('archived hover cards keep live statuses, suppress unread and idle, and app
     { state: 'ongoing', label: 'status.running' },
   ])
   assert.deepEqual(sessionHoverStatuses(undefined, { archived: true }, undefined, t), [])
-  assert.match(ROWS, /session\.archived === true && \(\s*<div className=\{clsx\(cc\.hoverStatus, cc\.hoverArchived\)\}>\s*<IconArchiveOutlineRegular size=\{14\} \/>\s*<span>\{workspaceT\('row\.archived'\)\}<\/span>/u)
+  assert.match(HOVER, /session\.archived === true && \(\s*<div className=\{clsx\(cc\.hoverStatus, cc\.hoverArchived\)\}>\s*<IconArchiveOutlineRegular size=\{14\} \/>\s*<span>\{workspaceT\('row\.archived'\)\}<\/span>/u)
 })
 
 test('updated-mode bookkeeping survives a filter-hidden window (no re-promotion on re-exposure)', () => {
@@ -231,7 +234,7 @@ test('the row-card hover dwell has one named effective value, not bare literals'
   // dwell longer, and that effective value must be a single reviewable constant so the
   // two call sites cannot drift apart unnoticed (design 06 §7).
   assert.match(TIMING, /export const ROW_CARD_OPEN_DELAY_MS = 800/)
-  for (const [name, source] of [['ServerSection', SECTION], ['ServerSectionRows', ROWS]] as const) {
+  for (const [name, source] of [['ServerSection', SECTION], ['SessionHover', HOVER]] as const) {
     assert.ok(source.includes('openDelayMs={ROW_CARD_OPEN_DELAY_MS}'), name + ' must consume the named constant')
     assert.equal(source.includes('openDelayMs={800}'), false, name + ' must not keep a bare effective value')
   }

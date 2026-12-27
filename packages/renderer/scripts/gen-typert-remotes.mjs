@@ -282,16 +282,10 @@ async function main() {
     },
   })
 
-  // 2. Bundle a tiny generator face: the analyzer + emitter.
-  const analyzerPath = join(VENDOR, 'dsh-typert-generator/src/analyzer.ts')
-  const emitterPath = join(VENDOR, 'dsh-typert-generator/src/emitter.ts')
+  // Import the public generator face. Its compiler and emitter directories are private.
+  const generator = join(VENDOR, 'dsh-typert-generator/src/index.ts')
   const entryPath = join(CACHE, 'typert-entry.ts')
-  writeFileSync(
-    entryPath,
-    `import { WorkspaceAnalyzer } from ${JSON.stringify(analyzerPath)}\n` +
-      `import { FaceModelEmitter } from ${JSON.stringify(emitterPath)}\n` +
-      `export { WorkspaceAnalyzer, FaceModelEmitter }\n`,
-  )
+  writeFileSync(entryPath, `export { WorkspaceAnalyzer, FaceModelEmitter } from ${JSON.stringify(generator)}\n`)
   const resolveDep = spec => {
     try {
       return requireFromRenderer.resolve(spec)

@@ -47,7 +47,7 @@ test('the add-workspace dialog uses the public factory with the selected sourceâ
 
 test('sidebar.workspaces is declared for registrant compatibility but never rendered', () => {
   assert.match(slots, /'sidebar\.workspaces': \{/, 'the declaration must stay: revoking it silently drops the official registrant')
-  assert.match(slots, /owner: \{ wide: boolean; expandSidebar: \(\) => void \}/, 'the owner type stays wire-compatible with the official declaration')
+  assert.match(slots, /owner: \{ collapsed: boolean; wide: boolean; expandSidebar: \(\) => void \}/, 'the owner type stays wire-compatible with the official declaration')
   assert.match(runtime, /'sidebar\.workspaces': \{ kind: 'single', scope: 'root' \}/,
     'the RUNTIME children table must keep the hole too (the registrant inside resolves against it)')
   assert.doesNotMatch(shell, /'sidebar\.workspaces'/, 'the chamber shell must never call the hole (its own multi-source list owns the region)')

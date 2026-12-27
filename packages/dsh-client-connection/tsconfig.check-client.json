@@ -1,19 +1,4 @@
 {
-  "extends": "./tsconfig.check-base.json",
-  "include": ["test/**/*.ts"],
-  "files": [
-    "src/api-path.ts",
-    "src/client/api.ts",
-    "src/client/socket.ts",
-    "src/connect-protocol.ts",
-    "src/client/carrier-assembly.ts",
-    "src/client/connection.ts",
-    "src/client/index.ts",
-    "src/client/liveness-triggers.ts",
-    "src/client/rpc.ts",
-    "src/loopback-hostname.ts",
-    "src/recovery-config.ts",
-    "src/rpc.ts",
-    "src/types.ts"
-  ]
+  "extends": ["./tsconfig.client.json", "../../scripts/dev/typecheck/tsconfig.sdk-check.json"],
+  "include": ["test/**/*.ts"]
 }

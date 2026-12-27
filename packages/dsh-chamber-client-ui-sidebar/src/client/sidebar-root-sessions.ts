@@ -165,10 +165,12 @@ export function useSidebarSessionActions({
     const key = `${server.id}/session/${sessionId}/archive`
     if (archiveActionRef.current.has(key)) return
     const task = runAction(key, async () => {
+      const lifetime = getInstanceClient(server.id, server.sourceFingerprint).signal
       // 唯一出口：归档同时撤下该会话的待定回声，创建后立即归档不留幽灵行。
       try {
         await archiveSessionForSource(server.id, sessionId, {}, server.sourceFingerprint)
       } catch (error) {
+        if (lifetime.aborted) return
         const attempt = classifyArchiveFailure(error)
         // 非拒绝、或 details 不可解码：保持行级失败上报（绝不弹空/残缺列表）。
         if (attempt.kind === 'reject') throw error
@@ -180,6 +182,8 @@ export function useSidebarSessionActions({
           !openArchiveConfirm({
             sourceId: server.id,
             sourceFingerprint: server.sourceFingerprint,
+            lifetime,
+            linkEpoch: server.linkEpoch ?? 0,
             sessionId,
             displayTitle: title,
             activity: attempt.activity,
@@ -225,7 +229,7 @@ export function useSidebarSessionActions({
     const key = `${server.id}/session/${sessionId}/unarchive`
     if (unarchiveActionRef.current.has(key)) return
     const task = runAction(key, async () => {
-      await unarchiveSessionForSource(server.id, sessionId)
+      await unarchiveSessionForSource(server.id, sessionId, server.sourceFingerprint)
       chamberBridge.requestRefresh(server.id)
     })
     unarchiveActionRef.current.set(key, task)

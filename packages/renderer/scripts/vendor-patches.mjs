@@ -380,10 +380,10 @@ export const VENDOR_PATCHES = Object.freeze([
       Object.freeze({
         expect:
           '  node, groupPart, useDisclosure, useGroupAction, useTurnData, turnProcess, openFile, loadImage, fileMentions,\n' +
-          '  usePresentation, renderSlot, t, sessionId, useContextMenu, resolveFilePath,\n}: AssistantNodeViewProps) {',
+          '  usePresentation, renderSlot, t, sessionId, useContextMenu, resolveFilePath, resolveFileHost,\n}: AssistantNodeViewProps) {',
         replace:
           '  node, groupPart, useDisclosure, useGroupAction, useTurnData, turnProcess, openFile, loadImage, fileMentions,\n' +
-          '  usePresentation, renderSlot, t, sessionId, useContextMenu, resolveFilePath,\n' +
+          '  usePresentation, renderSlot, t, sessionId, useContextMenu, resolveFilePath, resolveFileHost,\n' +
           '  chamberFileApiBase,\n}: AssistantNodeViewProps & {\n' +
           '  /** chamber patch: per-entry API base prefix. */\n' +
           '  chamberFileApiBase?: string | undefined\n' +
@@ -544,31 +544,24 @@ export const VENDOR_PATCHES = Object.freeze([
           '}) {',
       }),
       Object.freeze({
-        // current pin re-anchor: upstream now resolves relative targets from the Session's current
-        // working directory (resolveWorkingDirectory/useProjection), not the workspace root `cwd`.
         expect: '    resolve: (path: string) => fileMediaUrl(document.baseURI, resolveWorkspacePath(directory, path)),',
         replace:
           "    resolve: (path: string) => fileMediaUrl(chamberFileApiBase === undefined || chamberFileApiBase === '' ? document.baseURI : new URL(`${chamberFileApiBase}/`, document.baseURI).href, resolveWorkspacePath(directory, path)),",
       }),
       Object.freeze({
-        // The labels block is upstream text the resolver edit leaves alone: binding it
-        // keeps this deps anchor from moving onto a sibling memo that shares the same
-        // `cwd` / `t` dependencies.
-        // current pin re-anchor: the memo's directory dependency follows upstream's
-        // resolveWorkingDirectory/useProjection shape (the labels block itself is unchanged
-        // and keeps this anchor off the sibling memo that shares the same deps).
+        // The file-image memo must invalidate on both source and execution host changes.
         expect:
           '    labels: {\n' +
           "      open: t('image.open'), loading: t('image.loading'), failed: t('image.failed'),\n" +
           "      dialog: t('image.dialog'), close: t('image.close'),\n" +
           '    },\n' +
-          '  }), [directory, t, fileDrag, sessionId])',
+          '  }), [directory, hostId, t, fileDrag, sessionId])',
         replace:
           '    labels: {\n' +
           "      open: t('image.open'), loading: t('image.loading'), failed: t('image.failed'),\n" +
           "      dialog: t('image.dialog'), close: t('image.close'),\n" +
           '    },\n' +
-          '  }), [chamberFileApiBase, directory, t, fileDrag, sessionId])',
+          '  }), [chamberFileApiBase, directory, hostId, t, fileDrag, sessionId])',
       }),
     ]),
   }),
@@ -1254,6 +1247,13 @@ export function vendorPatchRegistryProblems(patches = VENDOR_PATCHES) {
  * @type {readonly RetiredVendorPatch[]}
  */
 export const RETIRED_PATCHES = Object.freeze([
+  Object.freeze({
+    vendorFile: 'dsh-client-ui-settings-general/src/client/GeneralSection.module.css',
+    reason:
+      'Upstream draws the divider above a nonempty following row without a relational :has() selector. No DOM observer is needed.',
+    ensure:
+      ".card > [data-slot='settings.general.group'] > [data-slot-item] > [data-slot] > :is([data-slot-item]:not(:empty), [data-slot-error]) ~ [data-slot-item]:not(:empty)::before,",
+  }),
   Object.freeze({
     vendorFile: 'dsh-api-session-controller/src/client/sessions/session.ts',
     reason:

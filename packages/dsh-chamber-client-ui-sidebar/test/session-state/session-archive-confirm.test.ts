@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { InstanceRpcError } from '@dsh-chamber/dsh-chamber-client-core/instance-api'
 import { stripComments } from '../../../../scripts/dev/test-support/source-text.ts'
-import { archiveActivityLines, classifyArchiveFailure } from '../../src/client/session-archive-confirm.ts'
+import { archiveActivityLines, classifyArchiveFailure, createArchiveConfirmation, type ArchiveConfirmation } from '../../src/client/session-archive-confirm.ts'
 
 const read = (relative: string): string => readFileSync(new URL(relative, import.meta.url), 'utf8')
 
@@ -52,9 +52,10 @@ test('wiring lock: the confirm phase resends with stopActivity; only a decodable
   // SHAPE-only lock discipline as leading-seat-wiring.test.ts (comment-stripped
   // source, so a comment cannot satisfy the lock).
   const dialogs = stripComments(read('../../src/client/sidebar-root-dialogs.tsx'))
+  const confirm = stripComments(read('../../src/client/use-session-archive-confirmation.ts'))
   const sessions = stripComments(read('../../src/client/sidebar-root-sessions.ts'))
   // The second call (after the user confirms) carries the additive field.
-  assert.ok(/archiveSessionForSource\(\s*target\.sourceId,\s+target\.sessionId,\s+\{ stopActivity: true \},\s+target\.sourceFingerprint,?\s*\)/u.test(dialogs))
+  assert.ok(/archiveSessionForSource\(\s*target\.sourceId,\s+target\.sessionId,\s+\{ stopActivity: true \},\s+target\.sourceFingerprint,?\s*\)/u.test(confirm))
   // The first call stays plain: no field, no explicit false anywhere in the hook.
   assert.ok(sessions.includes('await archiveSessionForSource(server.id, sessionId, {}, server.sourceFingerprint)'))
   assert.ok(!sessions.includes('stopActivity'), 'the first phase must not pre-send the field')
@@ -73,18 +74,63 @@ test('wiring lock: the confirm phase resends with stopActivity; only a decodable
   assert.ok(layers !== null, 'the layer gate must be one synchronous ref')
   assert.doesNotMatch(layers[1], /:\s*true/u)
   assert.ok(dialogs.includes('const open = openLayersRef.current'))
-  assert.ok(dialogs.includes('open.sessionArchive = true'))
-  assert.ok(dialogs.includes('openLayersRef.current.sessionArchive = false'))
-  // 跨行换靶保护：另一行的拒绝落在同一次 unary 往返窗内时，第二次武装必须被拒——否则已武装
-  // 目标被静默覆盖（连同它的 pending/error），被覆盖那行的拒绝既无行错误也无提示。
-  assert.ok(dialogs.includes('open.archiveTarget !== null && open.archiveTarget !== request.sessionId'))
-  assert.ok(dialogs.includes('open.archiveTarget === request.sessionId && open.archivePending'))
-  assert.ok(dialogs.includes('open.archiveTarget = request.sessionId'))
-  // 兜底对齐（每次提交后把四个「层在屏」布尔对齐 state）**不得整体替换 ref**：
-  // `archiveTarget`/`archivePending` 是打开方在同一 tick 声明的同步权威、不由 state 派生，
-  // 整体替换会把已武装目标与「第二段在飞」标记一起清成 undefined，跨行换靶与重复点击
-  // 两道保护随即静默失效（TS 也会因缺字段报错）。只允许属性级改写。
+  assert.ok(dialogs.includes("!otherChamberDialogOpen('sessionArchive') && sessionArchive.open(request)"))
+  assert.ok(dialogs.includes("self !== 'sessionArchive' && sessionArchive.isOpen()"))
   assert.doesNotMatch(dialogs, /openLayersRef\.current\s*=\s*\{/u)
-  assert.ok(dialogs.includes('const open = openLayersRef.current'))
+  assert.ok(sessions.includes('const lifetime = getInstanceClient(server.id, server.sourceFingerprint).signal'))
+  assert.ok(confirm.includes('target.lifetime.aborted'))
+  assert.ok(confirm.includes('(source.linkEpoch ?? 0) === target.linkEpoch'))
+  assert.ok(confirm.includes('gate.begin(view)'))
 })
 
+test('a second host with the same session id cannot retarget a confirmation or inherit its result', () => {
+  const snapshots: (ArchiveConfirmation | null)[] = []
+  const gate = createArchiveConfirmation(view => snapshots.push(view))
+  const owner = new AbortController()
+  const first = {
+    sourceId: 'one', sourceFingerprint: 'a', sessionId: 'same', lifetime: owner.signal,
+    displayTitle: 'one', activity: [], linkEpoch: 1,
+  }
+  const second = { ...first, sourceId: 'two', sourceFingerprint: 'b', lifetime: new AbortController().signal }
+  assert.ok(gate.open(first))
+  const displayed = snapshots.at(-1)!
+  assert.equal(gate.open(second), false)
+  const finish = gate.begin(displayed)!
+  assert.ok(finish)
+  assert.equal(gate.begin(displayed), undefined, 'second click in the same tick')
+  assert.equal(gate.cancel(displayed), false, 'Escape while the first commit has not painted')
+  assert.equal(gate.open(second), false)
+  owner.abort()
+  assert.ok(gate.dismiss(first))
+  assert.ok(gate.open(second))
+  assert.equal(finish('late failure'), false)
+  assert.equal(gate.dismiss(first), false)
+  assert.equal(snapshots.at(-1)?.request, second)
+  assert.equal(snapshots.at(-1)?.error, null)
+  assert.ok(gate.cancel(snapshots.at(-1)!))
+  assert.equal(gate.open(first), false, 'old refusal after same-address replacement')
+})
+
+test('an archive retry belongs to its exact error and cannot be completed by an earlier attempt', () => {
+  const snapshots: (ArchiveConfirmation | null)[] = []
+  const gate = createArchiveConfirmation(view => snapshots.push(view))
+  const owner = new AbortController()
+  const request = {
+    sourceId: 'one', sourceFingerprint: 'a', sessionId: 's', lifetime: owner.signal,
+    displayTitle: 'one', activity: [], linkEpoch: 1,
+  }
+  assert.ok(gate.open(request))
+  const first = snapshots.at(-1)!
+  const settle = gate.begin(first)!
+  assert.ok(settle('timeout'))
+  assert.equal(snapshots.at(-1)?.error, 'timeout')
+  assert.equal(gate.begin(first), undefined)
+  const retry = gate.begin(snapshots.at(-1)!)!
+  assert.equal(settle(null), false)
+  assert.ok(snapshots.at(-1)?.pending)
+  assert.ok(retry(null))
+  assert.equal(gate.isOpen(), false)
+  assert.ok(gate.open(request))
+  owner.abort()
+  assert.equal(gate.begin(snapshots.at(-1)!), undefined)
+})

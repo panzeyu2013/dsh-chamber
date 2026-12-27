@@ -42,11 +42,9 @@
     "noUnusedLocals": false,
     "noUnusedParameters": false,
     "paths": {
-      // alpha.1+ vendor client-modules imports two subpaths that the wildcard
-      // below cannot resolve (rc3 did not have them). Explicit before the wildcard.
-      "@deepseek-ai/dsh-client-config/types": ["../../vendor/harness-packages/@deepseek-ai/dsh-client-config/src/types.ts"],
-      "@deepseek-ai/dsh-client-script-realm/client": ["../../vendor/harness-packages/@deepseek-ai/dsh-client-script-realm/src/client/index.ts"],
-      "@deepseek-ai/dsh-session/types": ["../../vendor/harness-packages/@deepseek-ai/dsh-session/src/types.ts"],
+      // A /types import must reach the shared declarations before the root
+      // fallback. The host and browser entry points augment different Contexts.
+      "@deepseek-ai/*/types": ["../../vendor/harness-packages/@deepseek-ai/*/src/types.ts"],
       "@deepseek-ai/*": ["../../vendor/harness-packages/@deepseek-ai/*/src/index.ts"],
       // @standard-schema/spec (cordis/schemastery dependency, used type-only
       // via `import type`) is not installed as a dependency of the vendor

@@ -10,10 +10,14 @@ import assert from 'node:assert/strict'
 import {
   acknowledgeSearchFocus,
   clearSearch,
+  editSearchInput,
+  loadMoreSearch,
+  retrySearch,
   collapseSearch,
   expandSearch,
   getSearchStates,
   getSourceSearch,
+  type SearchFetcher,
   setSearchFetcher,
   setSearchQuery,
   subscribeSearch,
@@ -24,6 +28,7 @@ import {
   bindInstanceClient, getInstanceClient, InstanceRpcError, releaseInstanceClient,
 } from '@dsh-chamber/dsh-chamber-client-core/instance-api'
 import { clearSearchReveal, getSearchReveal, requestSearchReveal } from '@dsh-chamber/dsh-chamber-client-core/search-reveal'
+import { updateViewPrefs } from '@dsh-chamber/dsh-chamber-client-core/view-prefs'
 import { resetEvidenceLogForTests } from '../../../dsh-chamber-client-core/src/evidence-log.ts'
 
 function server(id: string, connected: boolean): ChamberServerAggregate {
@@ -172,7 +177,7 @@ function searchClock(t: TestContext) {
   }
 }
 
-test('search-state: a replacement before debounce settles as an error without querying the new host', async t => {
+test('search-state: a replacement before debounce retires the search without querying the new host', async t => {
   const advance = searchClock(t)
   const id = 'dsh-search-fixture'
   const original = server(id, true)
@@ -196,7 +201,7 @@ test('search-state: a replacement before debounce settles as an error without qu
   setSearchQuery(id, 'old source query')
   bindInstanceClient(id, replacement.sourceFingerprint)
   await advance()
-  assert.equal(getSourceSearch(id)?.status, 'error')
+  assert.equal(getSourceSearch(id), undefined)
   assert.deepEqual(queries, [])
 
   chamberBridge.publish([replacement])
@@ -373,4 +378,295 @@ test('search-state: a disconnect aborts the in-flight job and drops the state', 
   assert.equal(getSearchStates().get('a'), undefined) // state dropped (clean reconnect)
 
   chamberBridge.publish([server('a', true)])
+})
+
+test('streaming is source-local across pagination, archive filters and a late producer', async t => {
+  const tick = searchClock(t)
+  const pending: Array<{
+    args: Parameters<SearchFetcher>
+    resolve: (value: Awaited<ReturnType<SearchFetcher>>) => void
+  }> = []
+  setSearchFetcher((...args) => new Promise(resolve => pending.push({ args, resolve })))
+  chamberBridge.publish([server('a', true), server('b', true)])
+  for (const id of ['a', 'b']) {
+    expandSearch(id)
+    editSearchInput(id, 'hello ')
+    assert.equal(getSourceSearch(id)?.input, 'hello ')
+    editSearchInput(id, 'hello world')
+  }
+  t.after(() => chamberBridge.publish([]))
+  await tick()
+  assert.equal(pending.length, 2)
+  const a = pending[0]!,
+    b = pending[1]!
+  const first = [{ sessionId: 'a1', snippet: 'hello' }]
+  const second = [{ sessionId: 'a2', snippet: 'world' }]
+  a.args[4].onMatches(first)
+  assert.equal(getSourceSearch('a')?.status, 'loading')
+  assert.deepEqual(getSourceSearch('a')?.items, first)
+  assert.deepEqual(getSourceSearch('b')?.items, [])
+  a.resolve({ items: first, hasMore: true })
+  await tick(0)
+  const rendered = getSourceSearch('a')!
+  loadMoreSearch('a', 20, true, rendered)
+  loadMoreSearch('a', 20, true, rendered)
+  assert.equal(getSourceSearch('a')?.limit, 40)
+  assert.equal(pending.length, 2)
+  loadMoreSearch('a', 20, false, getSourceSearch('a')!)
+  loadMoreSearch('a', 20, false, getSourceSearch('a')!)
+  await tick(0)
+  assert.equal(pending.length, 3)
+  const more = pending[2]!
+  assert.deepEqual(more.args[4].seen, ['a1'])
+  more.args[4].onMatches(second)
+  assert.deepEqual(getSourceSearch('a')?.items, [...first, ...second])
+  chamberBridge.publish([{ ...server('a', true), archiveSetKnown: true }, server('b', true)])
+  updateViewPrefs(prev => ({ ...prev, archivedFilter: { a: 'only' } }))
+  t.after(() => updateViewPrefs(prev => ({ ...prev, archivedFilter: {} })))
+  assert.ok(more.args[2].aborted)
+  assert.equal(b.args[2].aborted, false)
+  more.args[4].onMatches(first)
+  more.resolve({ items: second, hasMore: false })
+  b.resolve({ items: [], hasMore: false, unavailable: true })
+  await tick()
+  assert.equal(pending[3]?.args[4].archived, 'only')
+  assert.deepEqual(getSourceSearch('a')?.items, [])
+  assert.equal(getSourceSearch('b')?.status, 'disabled')
+  chamberBridge.publish([server('a', false), server('b', true)])
+  assert.ok(pending[3]?.args[2].aborted)
+  assert.equal(getSourceSearch('a'), undefined)
+  assert.equal(getSourceSearch('b')?.status, 'disabled')
+})
+
+test('indexing backs off per source, stops on replacement, and the deadline fences an uncooperative stream', async t => {
+  const tick = searchClock(t)
+  chamberBridge.publish([server('a', true)])
+  t.after(() => chamberBridge.publish([]))
+  const runs: Parameters<SearchFetcher>[] = []
+  setSearchFetcher(async (...args) => {
+    runs.push(args)
+    if (args[1] === 'hung') return new Promise(() => {})
+    return { items: [{ sessionId: 'found', snippet: 'ok' }], hasMore: false, incomplete: true, indexing: true }
+  })
+  expandSearch('a')
+  setSearchQuery('a', 'wait')
+  await tick()
+  await tick(1999)
+  assert.equal(runs.length, 1)
+  await tick(1)
+  assert.equal(runs[1]?.[4].refresh, true)
+  assert.equal(getSourceSearch('a')?.items.length, 1)
+  await tick(3999)
+  assert.equal(runs.length, 2)
+  setSearchQuery('a', 'hung')
+  await tick()
+  await tick(30001)
+  assert.equal(runs.length, 3)
+  assert.ok(runs[2]?.[2].aborted)
+  runs[2]?.[4].onMatches([{ sessionId: 'late', snippet: 'old' }])
+  assert.equal(getSourceSearch('a')?.status, 'error')
+  assert.deepEqual(getSourceSearch('a')?.items, [])
+})
+
+test('a late source binding starts the waiting query once and index refreshes keep established positions', async t => {
+  const tick = searchClock(t)
+  chamberBridge.publish([])
+  t.after(() => chamberBridge.publish([]))
+  const id = 'late'
+  const row = (sessionId: string, snippet = '') => ({ sessionId, snippet })
+  const calls: string[] = []
+  setSearchFetcher(async (_, query, _signal, _fingerprint, page) => {
+    calls.push(query)
+    if (!page.refresh) return { items: [row('b'), row('a'), row('gone')], hasMore: false, indexing: true }
+    return { items: [row('new'), row('a'), row('b', 'updated')], hasMore: false }
+  })
+  expandSearch(id)
+  setSearchQuery(id, 'late query')
+  await tick()
+  assert.deepEqual(calls, [])
+  chamberBridge.publish([server(id, true)])
+  chamberBridge.publish([server(id, true)])
+  await tick()
+  assert.deepEqual(calls, ['late query'])
+  await tick(2000)
+  assert.deepEqual(calls, ['late query', 'late query'])
+  assert.deepEqual(getSourceSearch(id)?.items, [row('b', 'updated'), row('a'), row('new')])
+})
+
+test('search lifetime ends at roster retirement even when the same fingerprint rejoins before paint', async t => {
+  const advance = searchClock(t)
+  const source = server('dsh-readded', true)
+  const id = source.id
+  t.after(() => { chamberBridge.publish([]); releaseInstanceClient(id) })
+  bindInstanceClient(id, source.sourceFingerprint)
+  chamberBridge.publish([source])
+  const sent: string[] = []
+  setSearchFetcher(async (_id, query) => {
+    sent.push(query)
+    return { items: [], hasMore: false, unavailable: true }
+  })
+  expandSearch(id)
+  editSearchInput(id, 'private')
+  releaseInstanceClient(id)
+  bindInstanceClient(id, source.sourceFingerprint)
+  chamberBridge.publish([{ ...source }])
+  await advance()
+  assert.deepEqual(sent, [])
+  assert.equal(getSourceSearch(id), undefined)
+  expandSearch(id)
+  editSearchInput(id, 'fresh')
+  await advance()
+  assert.equal(getSourceSearch(id)?.status, 'disabled')
+  releaseInstanceClient(id)
+  assert.equal(getSourceSearch(id), undefined, 'retirement clears a cached capability too')
+})
+
+test('a down link cancels only its own job, keeps input local and resumes the latest query once', async t => {
+  const tick = searchClock(t)
+  const a = server('a', true), b = server('b', true)
+  chamberBridge.publish([a, b])
+  t.after(() => chamberBridge.publish([]))
+  const runs: Parameters<SearchFetcher>[] = []
+  setSearchFetcher(async (...args) => {
+    runs.push(args)
+    return new Promise(() => {})
+  })
+  for (const id of ['a', 'b']) {
+    expandSearch(id)
+    editSearchInput(id, 'first')
+  }
+  await tick()
+  const down = { ...a, linkUp: false, linkState: 'down' as const }
+  chamberBridge.publish([down, b])
+  assert.ok(runs[0]![2].aborted)
+  assert.equal(runs[1]![2].aborted, false)
+  editSearchInput('a', 'next')
+  editSearchInput('a', 'latest ')
+  await tick(31000)
+  assert.equal(runs.length, 2, 'no request or retry on the unavailable link')
+  assert.equal(getSourceSearch('a')?.input, 'latest ')
+  chamberBridge.publish([{ ...a, linkUp: true }, b])
+  chamberBridge.publish([{ ...a, linkUp: true }, b])
+  await tick()
+  assert.deepEqual(runs.map(args => args[1]), ['first', 'first', 'latest'])
+  runs[0]![4].onMatches([{ sessionId: 'obsolete', snippet: '' }])
+  assert.deepEqual(getSourceSearch('a')?.items, [])
+})
+
+test('archive membership drives the host search, independent of painted shells, row labels and order', async t => {
+  const tick = searchClock(t)
+  const id = 'search-archive'
+  const source = { ...server(id, true), archiveSetKnown: true }
+  const publish = (...ids: string[]) => chamberBridge.publish([{
+    ...source, archivedSessions: ids.map(sessionId => ({ sessionId, updatedAt: Date.now() })),
+  }])
+  const filter = (value: 'default' | 'only' | 'show') => updateViewPrefs(prev => ({
+    ...prev, archivedFilter: { ...prev.archivedFilter, [id]: value },
+  }))
+  t.after(() => { chamberBridge.publish([]); filter('default') })
+  publish('x', 'y')
+  const runs: Parameters<SearchFetcher>[] = []
+  setSearchFetcher(async (...args) => {
+    runs.push(args)
+    return new Promise(() => {})
+  })
+  expandSearch(id)
+  editSearchInput(id, 'word ')
+  await tick()
+  publish('y', 'x')
+  await tick()
+  assert.equal(runs.length, 1)
+  publish('y', 'z')
+  assert.ok(runs[0]![2].aborted, 'membership changed with the same count')
+  await tick()
+  filter('only')
+  editSearchInput(id, 'updated ')
+  await tick()
+  assert.equal(getSourceSearch(id)?.input, 'updated ')
+  assert.deepEqual(runs.map(run => run[4].archived), ['exclude', 'exclude', 'only'])
+  filter('show')
+  await tick()
+  publish('z')
+  await tick()
+  assert.equal(runs.length, 4)
+  assert.equal(runs[3]![4].archived, 'include')
+  assert.equal(runs[3]![2].aborted, false)
+})
+
+test('late gestures cannot acknowledge or restart a reopened search with identical text', async t => {
+  const tick = searchClock(t)
+  const id = 'reopened'
+  chamberBridge.publish([server(id, true)])
+  t.after(() => chamberBridge.publish([]))
+  let calls = 0
+  setSearchFetcher(async () => {
+    if (++calls < 3) throw new Error('lost')
+    return { items: [], hasMore: false }
+  })
+  const open = async () => {
+    expandSearch(id, { focus: true })
+    editSearchInput(id, 'query')
+    await tick()
+    return getSourceSearch(id)!
+  }
+  const first = await open()
+  collapseSearch(id)
+  const latest = await open()
+  assert.notEqual(first.revision, latest.revision)
+  acknowledgeSearchFocus(id, first.focusRequest!)
+  retrySearch(id, first)
+  assert.equal(getSourceSearch(id), latest)
+  retrySearch(id, latest)
+  retrySearch(id, latest)
+  await tick()
+  assert.equal(calls, 3)
+  assert.equal(getSourceSearch(id)?.status, 'ready')
+})
+
+test('buffered metadata pages stay available while a slow content stream is pending', async t => {
+  const tick = searchClock(t)
+  const id = 'metadata'
+  chamberBridge.publish([server(id, true)])
+  t.after(() => chamberBridge.publish([]))
+  let finish!: (value: Awaited<ReturnType<SearchFetcher>>) => void
+  setSearchFetcher(() => new Promise(resolve => { finish = resolve }))
+  expandSearch(id)
+  editSearchInput(id, 'query')
+  await tick()
+  const first = getSourceSearch(id)!
+  loadMoreSearch(id, 20, true, first)
+  loadMoreSearch(id, 20, true, first)
+  assert.equal(getSourceSearch(id)?.limit, 40)
+  finish({ items: [], hasMore: false })
+  await tick(0)
+  assert.equal(getSourceSearch(id)?.limit, 40)
+})
+
+test('a fast reconnect with no published down state retires the old search exactly once', async t => {
+  const tick = searchClock(t)
+  const a = { ...server('a', true), linkEpoch: 1 }
+  const b = { ...server('b', true), linkEpoch: 7 }
+  chamberBridge.publish([a, b])
+  t.after(() => chamberBridge.publish([]))
+  const calls: Parameters<SearchFetcher>[] = []
+  setSearchFetcher(async (...args) => {
+    calls.push(args)
+    return new Promise(() => {})
+  })
+  for (const id of ['a', 'b']) {
+    expandSearch(id)
+    editSearchInput(id, 'query')
+  }
+  await tick()
+  chamberBridge.publish([{...a, linkState:'suspect'}, b])
+  await tick()
+  assert.equal(calls.length, 2, 'suspect still forwards')
+  chamberBridge.publish([{...a, linkEpoch:2}, b])
+  chamberBridge.publish([{...a, linkEpoch:2}, b])
+  await tick()
+  assert.equal(calls[0]![2].aborted, true)
+  assert.equal(calls[1]![2].aborted, false)
+  assert.deepEqual(calls.map(args => args[0]), ['a','b','a'])
+  calls[0]![4].onMatches([{ sessionId: 'old', snippet: '' }])
+  assert.deepEqual(getSourceSearch('a')?.items, [])
 })

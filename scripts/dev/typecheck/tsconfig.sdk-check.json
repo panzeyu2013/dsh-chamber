@@ -1,5 +1,5 @@
 {
-  "extends": "../../vendor/harness-checkout/tsconfig.base.json",
+  "extends": ["../../../vendor/harness-checkout/tsconfig.base.json", "./tsconfig.sdk-paths.json"],
   "compilerOptions": {
     "composite": false,
     "incremental": false,
@@ -7,10 +7,8 @@
     "declarationMap": false,
     "sourceMap": false,
     "noEmit": true,
-    "rootDir": "../..",
-    "types": [
-      "node"
-    ],
+    "rootDir": "../../..",
+    "types": ["node"],
     "exactOptionalPropertyTypes": true,
     "noUncheckedIndexedAccess": false,
     "noImplicitOverride": false,

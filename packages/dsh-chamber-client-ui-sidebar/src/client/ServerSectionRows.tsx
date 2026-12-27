@@ -21,7 +21,6 @@ import {
   IconPinOutlineRegular,
   IconUnarchiveOutlineRegular,
   MarqueeText,
-  StateDot,
   Tooltip,
   isBehindModal,
   useHoverMarquee,
@@ -33,7 +32,6 @@ import type {
   ChamberServerAggregate,
   ChamberServerWorkspace,
 } from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
-import { relativeTimeBucket } from '@dsh-chamber/dsh-chamber-client-core/derive'
 import {
   getSessionSelection,
   subscribeSessionSelection,
@@ -47,14 +45,13 @@ import {
 } from '@dsh-chamber/dsh-chamber-client-core/pending-click'
 import { acknowledgeSearchReveal } from '@dsh-chamber/dsh-chamber-client-core/search-reveal'
 import { HOVER_GATE_ATTR } from './hover-motion-gate.ts'
-import { RowHoverCard } from './RowHoverCard.tsx'
+import { SessionHover } from './SessionHover.tsx'
 import { SidebarRowMenuButton } from './SidebarRowMenuButton.tsx'
 import { readingReadyOf } from './reading-seat.ts'
 import { usePaintedExternalStore, useSidebarRowFacts } from './sidebar-painted.ts'
 import { findConnectedSidebarSource, sidebarRowMenu } from './sidebar-row-menu.ts'
 import { allowSessionDrop } from './session-drop.ts'
-import { sessionHoverStatuses } from './session-hover-status.ts'
-import { ROW_CARD_OPEN_DELAY_MS, findProjectedRow, rowHalf } from './server-section-model.ts'
+import { findProjectedRow, rowHalf } from './server-section-model.ts'
 import { sessionRowPresentation } from './server-section-session-state.tsx'
 import { useSidebarRow } from './sidebar-context.ts'
 import { useNativeHoverLeave } from './use-native-hover-leave.ts'
@@ -160,8 +157,6 @@ const SessionRow = memo(function SessionRow({
     t,
     onRenameSession,
     sessionDrag,
-    workspaceDrag,
-    serverDrag,
     beginSidebarDrag,
     hoverSidebarDrag,
     dropSidebarDrag,
@@ -173,7 +168,6 @@ const SessionRow = memo(function SessionRow({
     showNotice,
     useContextMenu,
     rowMenuOpener,
-    workspaceT,
     renderSessionSeat,
     chamberInstanceId,
     chamberSourceFingerprint,
@@ -227,11 +221,6 @@ const SessionRow = memo(function SessionRow({
   const facts = useSidebarRowFacts(sourceId, sourceFingerprint, session.id)
   const status = sessionRowPresentation(facts, session, sourceStale, t)
   const liveSource = () => findConnectedSidebarSource(sourceId, sourceFingerprint)
-  /** 悬停卡片的本地化相对时间（"刚刚"/"5分钟前"），在卡片打开时采样。 */
-  const hoverTimeLabel = (updatedAt: number, now: number): string => {
-    const { unit, n } = relativeTimeBucket(updatedAt, now)
-    return unit === 'now' ? t('time.now') : t('time.ago', { t: t(`time.${unit}`, { n }) })
-  }
 
   const canRename = session.blank !== true
   const requestRename = (target: SidebarSession): void => {
@@ -640,37 +629,15 @@ const SessionRow = memo(function SessionRow({
   )
   return (
     <Fragment>
-      <RowHoverCard
+      <SessionHover
         anchor={sessionRow}
-        content={(now: number) => (
-          <div className={cc.hoverContent}>
-            <div className={cc.hoverTitle}>{session.blank === true ? t('session.new') : sessionTitleText}</div>
-            {session.blank !== true && session.updatedAt !== undefined && session.updatedAt > 0 && (
-              <div className={cc.hoverTime}>{hoverTimeLabel(session.updatedAt, now)}</div>
-            )}
-            {/* 座席转移（补丁 13）：上游把座席放在状态行**之前**（状态行保持尾行，Rows.tsx:442）；
-                  只对本实例的行求值（外来源行没有本实例 occupant 的事实面）。 */}
-            {sourceId === chamberInstanceId &&
-              renderSessionSeat('sidebar.session.row.hover', { sessionId: session.id })}
-            {sessionHoverStatuses(facts, session, sourceStale, workspaceT).map(status => (
-              <div className={cc.hoverStatus} key={status.label}>
-                <StateDot state={status.state} />
-                <span>{status.label}</span>
-              </div>
-            ))}
-            {session.archived === true && (
-              <div className={clsx(cc.hoverStatus, cc.hoverArchived)}>
-                <IconArchiveOutlineRegular size={14} />
-                <span>{workspaceT('row.archived')}</span>
-              </div>
-            )}
-          </div>
-        )}
-        openDelayMs={ROW_CARD_OPEN_DELAY_MS}
-        disabled={menuOpenRow || sessionDrag !== null || workspaceDrag !== null || serverDrag !== null}
-        copyText={session.blank === true ? undefined : sessionTitleText}
-        copyLabel={t('action.copy')}
-        copiedLabel={t('hover.copied')}
+        session={session}
+        sessionTitleText={sessionTitleText}
+        facts={facts}
+        sourceStale={sourceStale}
+        sourceId={sourceId}
+        sourceFingerprint={sourceFingerprint}
+        menuOpenRow={menuOpenRow}
       />
       {sessionDragError !== undefined && (
         <div

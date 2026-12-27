@@ -3,6 +3,11 @@
  * Swift keeps the original Blob URL for drag and provides the Office preview.
  */
 import { test } from 'node:test'
+import { createArtifactTransfer } from '../../src/client/artifact-transfer.ts'
+import { fileActionsForSource } from '../../src/client/file-action.ts'
+import { chamberBridge, type ChamberServerAggregate } from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
+import { setPaintedSource } from '@dsh-chamber/dsh-chamber-client-core/painted-source'
+import { bindInstanceClient, releaseInstanceClient } from '@dsh-chamber/dsh-chamber-client-core/instance-api'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { stripComments } from '../../../../scripts/dev/test-support/source-text.ts'
@@ -130,6 +135,16 @@ test('Windows carrier: drag prefers bytes DesktopFileSource and keeps the prepar
   assert.deepEqual(started, ['win-handle'])
   await bridge.dragRelease('win-handle')
   assert.deepEqual(released, ['win-handle'])
+
+  const copy = deferred<ArrayBuffer>()
+  const data = new Blob(['old'])
+  data.arrayBuffer = () => copy.promise
+  let active = true
+  const obsolete = bridge.dragPrepare({ request: 'stale', blob: data, name: 'old' }, () => active)
+  active = false
+  copy.resolve(new ArrayBuffer(3))
+  await assert.rejects(obsolete, { name: 'AbortError' })
+  assert.equal(prepared.length, 1, 'no late IPC after a save supersedes the drag while copying')
 
   const unavailable = resolveArtifactBridge({
     dshDesktop: {
@@ -364,7 +379,7 @@ test('desktop open-in seat registers for native shells only', () => {
 })
 
 test('source lock: artifact export/remote-file-open use the adapter and never read artifactTransfer directly', () => {
-  const exportSource = source('../../src/client/ArtifactExport.tsx')
+  const exportSource = source('../../src/client/ArtifactExport.tsx') + source('../../src/client/artifact-transfer.ts')
   assert.match(
     exportSource,
     /resolveArtifactBridge\(/,
@@ -373,7 +388,7 @@ test('source lock: artifact export/remote-file-open use the adapter and never re
   assert.match(exportSource, /resolveOfficePreviewBridge\(/, 'Office preview is resolved separately from save/drag')
   assert.match(
     exportSource,
-    /bridge\.dragPrepare\(\{ request: job\.request, blob, name \}\)/u,
+    /bridge\.dragPrepare\(\{ request: job\.request, blob, name \}, isCurrent\)/u,
     'drag preparation hands the Blob to the adapter (no page-level object URL)',
   )
   assert.match(
@@ -393,7 +408,7 @@ test('source lock: artifact export/remote-file-open use the adapter and never re
   )
   assert.match(
     exportSource,
-    /if \(office !== undefined\) registerOfficePreview\(child, office, read, notify, t\)/u,
+    /if \(office !== undefined\) registerOfficePreview\(child, office, read, notify, t, begin\)/u,
     'preview registration is skipped when no Quick Look carrier exists',
   )
   assert.match(
@@ -446,4 +461,100 @@ test('renderer global.d.ts mirrors the upstream dshDesktop fileActions/fileDrag 
     types,
     /export type DesktopFileSource = \{[\s\S]*?kind: 'bytes'; readonly bytes: Uint8Array[\s\S]*?kind: 'resource'; readonly address: string/u,
   )
+})
+
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>(done => { resolve = done })
+  return { promise, resolve }
+}
+
+function transferHarness(begin = () => new AbortController() as AbortController | undefined) {
+  const log: string[] = []
+  const bytes = deferred<Blob>()
+  const preparing = deferred<string>()
+  const starting = deferred<boolean>()
+  const state = createArtifactTransfer(begin, async signal => {
+    log.push('read')
+    signal.addEventListener('abort', () => log.push('abort'))
+    return bytes.promise
+  }, {
+    async save({blob}) {
+      assert.equal(blob, BLOB)
+      log.push('save')
+      return { status: 'saved', path: 'test' }
+    },
+    async dragPrepare() { log.push('prepare'); return preparing.promise },
+    async dragCancel() { log.push('cancel') },
+    async dragStart(handle) { log.push('start:' + handle); return starting.promise },
+    async dragRelease(handle) { log.push('release:' + handle) },
+  }, 'file.pdf', phase => log.push('phase:' + phase), result => log.push(result))
+  return { state, log, bytes, preparing, starting }
+}
+
+const flush = () => new Promise<void>(resolve => setImmediate(resolve))
+
+test('pointer-down and successive save clicks take over one pending source read', async () => {
+  const {state, log, bytes} = transferHarness()
+  const ready = state.prepare()
+  await flush()
+  const saving = state.save()
+  void state.save()
+  state.leave()
+  bytes.resolve(BLOB)
+  await Promise.all([ready, saving])
+  assert.deepEqual(log, ['phase:pending', 'read', 'phase:saving', 'save', 'saved', 'phase:idle', 'abort'])
+})
+
+test('the late handle of a superseded drag is released once without becoming ready', async () => {
+  const {state, log, bytes, preparing} = transferHarness()
+  bytes.resolve(BLOB)
+  const pending = state.prepare()
+  await flush()
+  await state.save()
+  preparing.resolve('late')
+  await pending
+  assert.deepEqual(log.filter(row => !row.startsWith('phase:')), ['read','prepare','cancel','save','saved','abort','release:late'])
+  assert.equal(log.includes('phase:ready'), false)
+})
+
+test('a started drag owns its native handle until the response even after a source switch', async () => {
+  const {state, log, bytes, preparing, starting} = transferHarness()
+  bytes.resolve(BLOB)
+  preparing.resolve('one')
+  await state.prepare()
+  const pending = state.start()
+  void state.start()
+  state.dispose()
+  assert.ok(!log.includes('release:one'))
+  starting.resolve(false)
+  await pending
+  assert.deepEqual(log.filter(row => /^(start:|release:|dragError)/u.test(row)), ['start:one', 'release:one'])
+})
+
+test('a stale read cannot save after losing paint, the link, the boot, or the exact instance client', async t => {
+  const id = 'dsh-transfer'
+  const proof = 'a'.repeat(64)
+  const source = {id, sourceFingerprint: proof, connected: true} as ChamberServerAggregate
+  t.after(() => { releaseInstanceClient(id); setPaintedSource(undefined); chamberBridge.publish([]) })
+  for (const edge of ['paint','link','epoch','boot','retire']) {
+    bindInstanceClient(id, proof)
+    setPaintedSource(id)
+    chamberBridge.publish([source])
+    const lifetime = new AbortController()
+    const begin = fileActionsForSource(id, proof, lifetime.signal)
+    const { state, log, bytes } = transferHarness(begin)
+    const pending = state.save()
+    await flush()
+    switch (edge) {
+      case 'paint': setPaintedSource('elsewhere'); setPaintedSource(id); break
+      case 'link': chamberBridge.publish([{...source,linkUp:false}]); chamberBridge.publish([source]); break
+      case 'epoch': chamberBridge.publish([{...source,linkEpoch: 1}]); break
+      case 'boot': lifetime.abort(); break
+      case 'retire': releaseInstanceClient(id); bindInstanceClient(id, proof); break
+    }
+    bytes.resolve(BLOB)
+    await pending
+    assert.deepEqual(log, ['phase:saving','read','phase:idle','abort'], edge)
+  }
 })

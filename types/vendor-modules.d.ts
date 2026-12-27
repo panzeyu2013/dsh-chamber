@@ -15,6 +15,7 @@
 // cordis: union of the former loose Context faces. The declared members are what
 // chamber code reads; the index signature is the escape hatch four copies carried.
 declare module '@deepseek-ai/cordis' {
+  export type { Volatile, VolatileSnapshot } from '@deepseek-ai/cosmokit/src/volatile.ts'
   export interface Context {
     plugin(...args: any[]): this
     inject(...args: any[]): this
@@ -44,8 +45,11 @@ declare module '@deepseek-ai/cordis' {
       bind(ns: string): (key: string) => string
       subscribe(listener: () => void): () => void
     }
-    /** Per-instance sessions runtime face (rc.2 ISessions); retain = caller owns the reference. */
+    /** Per-instance sessions runtime. A binding can expose projections excluded from the list. */
     sessions: {
+      binding(
+        target: string,
+      ): { session: { projections: { faceOf(name: 'workingDirectoryHost'): { getSnapshot(): unknown } } } } | undefined
       retain(target: string, options: { source: string }): { readonly sessionId: string; release(): void }
       list: { getSnapshot(): { byId?: Record<string, unknown> } }
     }
@@ -616,6 +620,8 @@ declare module '@deepseek-ai/dsh-client-ui-approval/client'
 declare module '@deepseek-ai/dsh-client-ui-attachment/client'
 declare module '@deepseek-ai/dsh-client-ui-brand-official/client'
 declare module '@deepseek-ai/dsh-client-ui-chat/client'
+declare module '@deepseek-ai/dsh-client-commands/client'
+declare module '@deepseek-ai/dsh-client-input-trigger/client'
 declare module '@deepseek-ai/dsh-client-ui-commands/client'
 declare module '@deepseek-ai/dsh-client-ui-conversation/client'
 declare module '@deepseek-ai/dsh-client-ui-deliverables/client'
@@ -650,10 +656,7 @@ declare module '@deepseek-ai/dsh-client-ui-session-status/client'
 declare module '@deepseek-ai/dsh-client-ui-skill/client'
 declare module '@deepseek-ai/dsh-client-ui-subagent/client'
 declare module '@deepseek-ai/dsh-client-ui-theme/client'
-// alpha.1: browser-synced plugin Config types (per-field volatile references) and the
 // HMR client's self-mounted `pluginEvents` Remote face.
-declare module '@deepseek-ai/dsh-client-config'
-declare module '@deepseek-ai/dsh-client-config/types'
 declare module '@deepseek-ai/dsh-client-hmr/remote'
 declare module '@deepseek-ai/dsh-client-ui-tool/client'
 declare module '@deepseek-ai/dsh-client-ui-trajectory/client'
@@ -661,6 +664,8 @@ declare module '@deepseek-ai/dsh-client-ui-user-questions/client'
 declare module '@deepseek-ai/dsh-client-ui-workspace/client'
 
 declare module '@deepseek-ai/dsh-util-workspace-path/src/index.ts' {
+  export function resolveWorkspacePath(cwd: string | undefined, path: string): string
+  export function isAbsoluteWorkspacePath(path: string): boolean
   export function listedWorkingDirectory<Id extends string>(
     list: { readonly byId: Readonly<Partial<Record<Id, { cwd?: string; projectionValues?: { workingDirectory?: unknown } }>>> },
     id: Id,

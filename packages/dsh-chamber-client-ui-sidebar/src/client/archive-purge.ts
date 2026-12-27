@@ -33,7 +33,11 @@ export interface PurgeNote {
   readonly lines: readonly PurgeNoteLine[]
 }
 
+type ArchivedRows = readonly { readonly sessionId: string }[]
+
 export interface ArchivePurgeFlowDeps {
+  /** A restored root is no longer eligible for an advisory cancellation. */
+  readonly readArchived?: () => ArchivedRows | undefined
   /** Override seam; defaults to the real wire implementation. */
   readonly stop?: typeof stopSessionsForPurge
   /** Override seam; defaults to the real wire implementation. */
@@ -43,8 +47,6 @@ export interface ArchivePurgeFlowDeps {
 export interface ArchivePurgeFlowResult {
   /** The roots actually sent to the host (deduplicated selection). */
   readonly roots: readonly string[]
-  /** The id this run protected, absent when the client could not name one. */
-  readonly protectedSessionId?: string
   /** The stop pass outcome, or null when the pass threw (the purge still ran). */
   readonly stop: StopSessionsResult | null
   /** The purge outcome; always present — this flow has no refusal path. */
@@ -64,13 +66,28 @@ export interface ArchivePurgeFlowResult {
 export async function runArchivePurge(
   client: PurgeClient,
   selection: readonly string[],
-  viewedSessionId: string | undefined,
+  readViewed: () => string | undefined,
   deps: ArchivePurgeFlowDeps = {},
 ): Promise<ArchivePurgeFlowResult> {
   const stopPass = deps.stop ?? stopSessionsForPurge
   const purge = deps.purge ?? purgeArchivedSessions
   const roots = [...new Set(selection)]
-  const protect = viewedSessionId === undefined ? [] : [viewedSessionId]
+  const viewedSessionId = readViewed()
+  // Once the viewed session moves, the advisory plan no longer proves which
+  // trees are safe to stop. Let the host decide their liveness at purge time.
+  let lastRows: ArchivedRows | undefined
+  const planCurrent = () => {
+    if (readViewed() !== viewedSessionId) return false
+    if (!deps.readArchived) return true
+    const rows = deps.readArchived()
+    if (!rows) return false
+    if (rows !== lastRows) {
+      const archived = new Set(rows.map(row => row.sessionId))
+      if (!roots.every(id => archived.has(id))) return false
+      lastRows = rows
+    }
+    return true
+  }
 
   // The pass never throws (a failed read is its own `unavailable` outcome), so a
   // throw is a contract violation — and a violation must not block the deletion
@@ -80,14 +97,17 @@ export async function runArchivePurge(
     stop = await stopPass(client, roots, {
       ...(viewedSessionId === undefined ? {} : { exclude: [viewedSessionId] }),
       requireCompleteExcludeChain: viewedSessionId !== undefined,
+      planCurrent,
     })
   } catch (error) {
     console.warn('[chamber] archive purge stop pass threw (advisory — purge continues):', error)
   }
+  const current = readViewed()
+  const protect = viewedSessionId === undefined ? [] : [viewedSessionId]
+  if (current !== undefined && current !== viewedSessionId) protect.push(current)
   const result = await purge(client, roots, protect)
   return {
     roots,
-    ...(viewedSessionId === undefined ? {} : { protectedSessionId: viewedSessionId }),
     stop,
     purge: result,
   }

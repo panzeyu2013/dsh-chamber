@@ -148,7 +148,7 @@ export const deliveryViewPatches = NO_RETIRE_FORM_ENTRY_BASE_API => [
         expect: '            actionUrl: presentedFileUrl(sessionId, file.seq, file.index),',
         replace:
           "            actionUrl: (chamberFileApiBase === undefined || chamberFileApiBase === '' ? '' : `${chamberFileApiBase}/`) + presentedFileUrl(sessionId, file.seq, file.index),\n" +
-          '            ...{ artifactPath: file.path },',
+          '            ...{ artifactPath: resolveWorkspacePath(cwd, file.path), hostId },',
       }),
     ]),
   }),

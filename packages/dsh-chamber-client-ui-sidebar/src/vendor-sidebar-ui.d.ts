@@ -56,3 +56,26 @@ declare module '@deepseek-ai/dsh-client-ui-workspace/src/client/session-actions/
     t: Translate
   }): ReactNode
 }
+
+declare module '@deepseek-ai/dsh-client-ui-workspace/src/client/tree.ts' {
+  interface SearchSummary {
+    readonly id: string
+    readonly title: string
+    readonly updatedAt: number
+    readonly retainedBy: { readonly mainView?: number }
+    readonly blank: boolean
+  }
+  interface SidebarIndex { readonly visible: ReadonlySet<string> }
+  export function sessionSearchIndex(
+    list: { ids: readonly string[]; byId: Readonly<Record<string, SearchSummary>> },
+    workspaces: readonly { title: string; sessionIds: readonly string[] }[],
+    archived: readonly string[],
+    filter: 'default' | 'show' | 'only',
+    previous?: SidebarIndex,
+  ): SidebarIndex
+  export function matchSessionMetadata(index: SidebarIndex, query: string): {
+    literal: readonly SearchSummary[]
+    partial: readonly SearchSummary[]
+    fuzzy: readonly SearchSummary[]
+  } | undefined
+}

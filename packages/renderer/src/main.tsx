@@ -1,5 +1,6 @@
 import React from 'react'
 import { createRoot } from 'react-dom/client'
+import { installSessionSearch } from './session-search.ts'
 import App from './App.tsx'
 import { frameText, readDocumentLocale } from './locales.ts'
 import { installPageLanguageOwner } from './page-language.ts'
@@ -29,6 +30,7 @@ if (bootHint !== null) bootHint.textContent = frameText(readDocumentLocale(), 'b
 // page-language owner takes it over BEFORE any shell boots; from then on only the on-screen
 // source's settled language may change it (page-language.ts).
 installPageLanguageOwner()
+installSessionSearch()
 
 // SVG resource ids (`url(#id)`) resolve DOCUMENT-wide and upstream icon components hard-code
 // theirs, so N shells in one document define the same id per mounted copy and a hidden/pending

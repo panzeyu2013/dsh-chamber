@@ -231,7 +231,9 @@ test('createHostDirectory 与 searchSessions 的坏形状不字符串化', async
     { sessionId: ['s2'], snippet: 'hit' },
     { sessionId: 's3', snippet: 'hit' },
   ], hasMore: false } }) } }
-  const rows = await searchSessions(search as never, 'q', new AbortController().signal)
+  const rows = await searchSessions(search as never, 'q', new AbortController().signal,
+    { archived: 'exclude', seen: [], refresh: false, onMatches: () => assert.fail() },
+    async function* () { throw { code: 'gateway/invocation-unavailable', details: { endpoint: 'session/searchStream' } } })
   assert.deepEqual(rows.items, [{ sessionId: 's3', snippet: 'hit' }, { sessionId: 's1', snippet: '' }].sort((a, b) => a.sessionId.localeCompare(b.sessionId)),
     '非字符串 sessionId 行丢弃、非字符串 snippet 落空串')
 })
@@ -1341,4 +1343,80 @@ test('an abort listener sees the new client and may replace it again without los
   bindInstanceClient(id, 'b'.repeat(64))
   assert.equal(seen, 'b'.repeat(64))
   assert.equal(getInstanceClient(id).fingerprint, 'c'.repeat(64))
+})
+
+test('streaming search preserves host order, validated spans and continuation scope', async () => {
+  const published: string[][] = []
+  const client = { session: { search: () => assert.fail('no downgrade') } }
+  const page = {
+    archived: 'include' as const,
+    seen: ['seen'],
+    refresh: false,
+    onMatches: (rows: { sessionId: string }[]) => published.push(rows.map(r => r.sessionId)),
+  }
+  const result = await searchSessions(client, 'abc', new AbortController().signal, page, async function* (request) {
+    assert.deepEqual(request, { query: 'abc', archived: 'include', seen: ['seen'], expanded: true, continuation: true })
+    yield { type: 'matches', items: [{ sessionId: 'seen' }, { sessionId: 'x', snippet: 'na' }] }
+    yield {
+      type: 'matches',
+      items: [
+        { sessionId: 'y', snippet: 'b' },
+        {
+          sessionId: 'x',
+          snippet: 'abc',
+          title: 'new',
+          field: 'response',
+          highlights: [
+            { start: -1, end: 1 },
+            { start: 0, end: 2 },
+            { start: 1, end: 3 },
+            { start: 2, end: 9 },
+          ],
+        },
+      ],
+    }
+    yield { type: 'done', complete: false, hasMore: true, available: true, progress: { state: 'indexing' } }
+  })
+  assert.deepEqual(published, [['x'], ['x', 'y']])
+  assert.deepEqual(result.items[0], {
+    sessionId: 'x',
+    snippet: 'abc',
+    title: 'new',
+    field: 'response',
+    highlights: [{ start: 0, end: 2 }],
+  })
+  assert.equal(result.indexing, true)
+  assert.equal(result.hasMore, true)
+})
+
+test('an authorization error, transport loss or incomplete stream never replays a query as unary', async () => {
+  let calls = 0
+  const client = {
+    session: {
+      search: async () => {
+        calls++
+        return { ok: true as const, value: { items: [] } }
+      },
+    },
+  }
+  const page = { archived: 'exclude' as const, seen: [], refresh: false, onMatches: () => {} }
+  for (const error of [
+    new Error('offline'),
+    { code: 'gateway/unauthorized' },
+    { code: 'gateway/invocation-unavailable', details: { endpoint: 'other' } },
+  ]) {
+    await assert.rejects(
+      searchSessions(client, 'q', new AbortController().signal, page, async function* () {
+        throw error
+      }),
+      e => e === error,
+    )
+  }
+  await assert.rejects(
+    searchSessions(client, 'q', new AbortController().signal, page, async function* () {
+      yield { type: 'matches', items: [] }
+    }),
+    /terminal/,
+  )
+  assert.equal(calls, 0)
 })

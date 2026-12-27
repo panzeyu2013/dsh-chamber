@@ -218,7 +218,7 @@ test('six faces derive from the single sessionRowState source (goal gate include
   assert.doesNotMatch(HOOK, /facts\?\.completed === true/)
   // goal 门生效时行上出现可选验收属性（v5 §4）；搜索面消费同一批读者。
   assert.match(SECTION, /data-chamber-goal-active=\{status\.marker\.goalActive \? '' : undefined\}/)
-  assert.match(SECTION, /sessionRowPresentation\(runtime\?\.sessions\[item\.sessionId\], \{ running \}, runtime\?\.stale, t\)/)
+  assert.match(SECTION, /sessionRowPresentation\(facts, \{ running \}, server\.runtime\?\.stale, t\)/)
 })
 
 test('subagentActivityFromLineage: I-12 三档单源（判定面 completion-observation 与呈现面 facts overlay 同用）', () => {

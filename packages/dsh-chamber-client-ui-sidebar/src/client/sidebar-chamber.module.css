@@ -173,7 +173,25 @@
   min-width: 0;
 }
 
+.searchResultRow mark {
+  color: inherit;
+  background: color-mix(in srgb, currentColor 14%, transparent);
+  font-weight: 600;
+}
+.searchMore {
+  padding: 6px 12px;
+  border: none;
+  background: transparent;
+  color: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.searchMore:hover {
+  text-decoration: underline;
+}
+
 .searchResultRow {
+  width: 100%;
   display: flex;
   flex-direction: column;
   gap: 1px;
@@ -221,9 +239,12 @@
 
 .searchResultWorkspace,
 .searchResultSnippet {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  white-space: normal;
   font-size: 12px;
   line-height: 16px;
   color: var(--dsw-alias-label-tertiary);
@@ -593,6 +614,28 @@
 .hoverArchived svg {
   flex-shrink: 0;
   margin: 0 -4px;
+}
+
+/* The navigation moves between sources. Only the two scrollports follow
+   the current column's pointer marker. */
+:global([data-chamber-sidebar-column]:not([data-chamber-sidebar-pointed])) :is(.chamberList, .todoRows) {
+  --dsh-scrollbar-thumb: transparent;
+  --dsh-scrollbar-thumb-hover: transparent;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :global([data-chamber-sidebar-column="wide"]:not([data-chamber-sidebar-pointed])) :is(.chamberList, .todoRows) {
+    /* Delay hiding across brief exits without recalculating inherited colours
+       on every animation frame. Re-entry cancels the delay immediately. */
+    transition-property: --dsh-scrollbar-thumb, --dsh-scrollbar-thumb-hover;
+    transition-delay: 500ms;
+  }
+}
+
+/* Keep row colours stable even when the owning scrollport hides its thumb. */
+:is(.chamberList, .todoRows) > * {
+  --dsh-scrollbar-thumb: var(--dsw-alias-scrollbar-bg-l2);
+  --dsh-scrollbar-thumb-hover: var(--dsw-alias-scrollbar-hover-l2);
 }
 
 .chamberList {

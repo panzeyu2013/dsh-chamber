@@ -1,0 +1,18 @@
+{
+  "compilerOptions": {
+    "lib": ["ES2024", "DOM", "DOM.Iterable"],
+    "paths": {
+      "@deepseek-ai/dsh-client-connection/client": ["../../../packages/dsh-client-connection/src/client/index.ts"],
+      "@deepseek-ai/dsh-llm/assistant-stream": ["../../../vendor/harness-packages/@deepseek-ai/dsh-llm/src/assistant-stream.ts"],
+      "@deepseek-ai/dsh-llm/message": ["../../../vendor/harness-packages/@deepseek-ai/dsh-llm/src/message.ts"],
+      "@deepseek-ai/dsh-tools/presentation": ["../../../vendor/harness-packages/@deepseek-ai/dsh-tools/src/presentation.ts"],
+      "@deepseek-ai/*/brand": ["../../../vendor/harness-packages/@deepseek-ai/*/src/brand.ts"],
+      "@deepseek-ai/*/types": ["../../../vendor/harness-packages/@deepseek-ai/*/src/types.ts"],
+      "@deepseek-ai/*/client": [
+        "../../../vendor/harness-packages/@deepseek-ai/*/src/client/index.ts",
+        "../../../vendor/harness-packages/@deepseek-ai/*/src/client.ts"
+      ],
+      "@deepseek-ai/*": ["../../../vendor/harness-packages/@deepseek-ai/*/src/index.ts"]
+    }
+  }
+}

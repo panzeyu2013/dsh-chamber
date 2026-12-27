@@ -140,3 +140,14 @@ test('the launcher and remote-login gates match their full input truth tables', 
         JSON.stringify({ remoteReady, onboardingInActiveView }),
       );
 });
+
+test('segment interaction styles only target the radio and its own label', () => {
+  const control = readClient('SegmentedControl.tsx');
+  const styles = readClient('SegmentedControl.module.css');
+  assert.match(control, /<input\s+className=\{css\.radio\}\s+type="radio"/u);
+  assert.match(control, /<span className=\{css\.optionLabel\}>\{option\.label\}<\/span>/u);
+  assert.doesNotMatch(styles, /:hover\s+(?:>\s*)?span\b/u);
+  for (const state of ['hover', 'focus-visible', 'checked', 'disabled']) {
+    assert.ok(styles.includes(':' + state + ' + .optionLabel'), state);
+  }
+});

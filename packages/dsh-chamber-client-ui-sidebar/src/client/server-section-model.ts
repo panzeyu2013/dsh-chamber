@@ -1,11 +1,10 @@
 /**
  * Pure per-source helpers of the chamber sidebar ServerSection subtree: the
  * connection-status kind/label mapping, the public header title/activation
- * contract and the projection-local-search-snapshot rebuild.
+ * contract and projected row lookup.
  */
 import { MANAGED_RUNTIME_TRANSIENT_STATES } from '@dsh-chamber/dsh-chamber-client-core/managed-runtime'
 import type { ChamberServerAggregate } from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
-import type { InstanceSnapshot } from '@dsh-chamber/dsh-chamber-client-core/instance-api'
 import type { SidebarRootComponentProps } from './contract/slots.ts'
 import type { SidebarKey } from './locales.ts'
 
@@ -47,44 +46,7 @@ export function hasCreationFact(createdAt: number | undefined): createdAt is num
   return typeof createdAt === 'number' && Number.isFinite(createdAt)
 }
 
-/** Rebuild an InstanceSnapshot-shaped view of ONE source aggregate for the LOCAL search
- * matcher from already-post-filter VISIBLE rows. `archivedSessionIds` is rebuilt from the
- * rows carrying the sparse `archived` bit (the raw set is not on the aggregate): the
- * 'only' leg of deriveLocalSearchMatches classifies hits by membership, so an empty set
- * would make every local hit invisible there; wire paths/createdAt are irrelevant. */
-export function projectionToLocalSearchSnapshot(server: ChamberServerAggregate): InstanceSnapshot {
-  return {
-    workspaces: server.workspaces.map(workspace => ({
-      workspaceId: workspace.id,
-      path: '',
-      title: workspace.title,
-      sessionIds: workspace.sessions.map(session => session.id),
-      createdAt: '',
-      updatedAt: '',
-    })),
-    sessions: server.workspaces.flatMap(workspace =>
-      workspace.sessions.map(session => ({
-        sessionId: session.id,
-        running: session.running === true,
-        blank: session.blank === true,
-        ...(session.updatedAt === undefined ? {} : { updatedAt: session.updatedAt }),
-        ...(session.title === '' ? {} : { title: session.title }),
-        // 用户看到的标题就是搜索命中的标签：目录命名的行必须能按用户看到的名字
-        // 搜到，故 resolved display title 进入本地快照。
-        displayTitle: session.displayTitle,
-      })),
-    ),
-    // 归档行在 show/only 下进投影：把它们的 id 带回快照，搜索的 only 腿才可分类命中。
-    archivedSessionIds: server.workspaces.flatMap(workspace =>
-      workspace.sessions.filter(session => session.archived === true).map(session => session.id),
-    ),
-  }
-}
-
-/** Is a session id present in the source's VISIBLE projection (the same row set
- * {@link projectionToLocalSearchSnapshot} rebuilds)? The open-failure placement asks it
- * (a failure whose row is not rendered surfaces above the list); the search leg keeps its
- * own visibleIds Set, so this stays a predicate over the browse path. */
+/** The browse path checks for a failed row without building a search index. */
 export function projectionHasSession(server: ChamberServerAggregate, sessionId: string): boolean {
   for (const workspace of server.workspaces) {
     for (const session of workspace.sessions) {

@@ -210,7 +210,7 @@ test('the aligned launch semantics are unchanged (250ms busy dress, 2s error, in
   const chooseAt = pick[0].indexOf('choose(id)')
   const inFlightAt = pick[0].indexOf('if (inFlight.current) return')
   assert.ok(inFlightAt !== -1 && chooseAt > inFlightAt, 'a pick during an in-flight launch is still ignored whole')
-  assert.ok(button.includes('if (result.ok)'), 'the launch result gate stays')
+  assert.ok(button.includes('if (!result || result.ok)'), 'a superseded launch returns to idle without reporting failure')
 })
 
 /**

@@ -15,14 +15,11 @@ import { assertSingletonModule } from './singleton.ts'
 import type { ArchivedSessionMetaRow } from './aggregate-types.ts'
 import type { ProjectionSessionBaseline, ProjectionWorkspaceBaseline } from './instance-projection-input.ts'
 import {
-  archivedRowAdmitted,
   basenameOf,
-  byRecency,
   compareRecency,
   isHiddenSessionOrigin,
   sessionDisplayTitle,
   workingDirectoryOf,
-  type ArchivedFilter,
 } from './session-display.ts'
 import { UNGROUPED_WORKSPACE_ID } from './workspace-projection.ts'
 export { deriveServerWorkspaces, findReusableBlankSession, UNGROUPED_WORKSPACE_ID } from './workspace-projection.ts'
@@ -899,56 +896,9 @@ export function orderUngroupedSessions<T extends { id: string; updatedAt?: numbe
 }
 
 /**
- * Local-metadata search hits (the official deriveSearchResults local segment):
- * a session matches when its title OR the title of a workspace it belongs to
- * contains the query substring (case-insensitive). Blank / subagent-origin rows
- * never match; archived rows follow `archivedFilter`; a missing session title
- * can still hit via a workspace title. Hits are recency-ordered with an empty snippet (the
- * remote merge overlays the content snippet).
- */
-export function deriveLocalSearchMatches(
-  snapshot: InstanceSnapshot,
-  query: string,
-  archivedFilter: ArchivedFilter = 'default',
-): SearchRow[] {
-  const q = query.trim().toLowerCase()
-  if (q === '') return []
-  const archived = new Set(snapshot.archivedSessionIds)
-  const workspaceTitleBySession = new Map<string, string>()
-  for (const workspace of snapshot.workspaces) {
-    for (const sessionId of workspace.sessionIds) {
-      if (!workspaceTitleBySession.has(sessionId)) workspaceTitleBySession.set(sessionId, workspace.title)
-    }
-  }
-  const matches: { sessionId: string; updatedAt?: number }[] = []
-  for (const session of snapshot.sessions) {
-    if (isHiddenSessionOrigin(session.origin) || session.blank) continue
-    if (!archivedRowAdmitted(archivedFilter, archived.has(session.sessionId))) continue
-    // The DISPLAY label is what the user reads, so search matches it: a row
-    // labeled by its project directory must be findable by that directory,
-    // not only by its durable title.
-    const title = sessionDisplayTitle({
-      displayTitle: session.displayTitle,
-      title: session.title,
-      ...(session.cwd === undefined ? {} : { cwdBasename: basenameOf(session.cwd) }),
-      sessionId: session.sessionId,
-    })
-    const workspaceTitle = workspaceTitleBySession.get(session.sessionId)
-    const titleHit = title.toLowerCase().includes(q)
-    const workspaceHit = workspaceTitle !== undefined && workspaceTitle.toLowerCase().includes(q)
-    if (!titleHit && !workspaceHit) continue
-    matches.push(session)
-  }
-  matches.sort(byRecency)
-  return matches.map(session => ({ sessionId: session.sessionId, snippet: '' }))
-}
-
-/**
- * Merge local metadata hits with the remote content-search page: local rows
- * lead in their recency order, then remote rows not already covered by a local
- * hit keep the backend order; duplicate sessionIds collapse to one row, and a
- * locally-hit session that also matched remotely carries the remote snippet.
- * hasMore = remote hasMore OR the merged result exceeds the limit.
+ * Exact metadata matches lead, followed by ranked Host hits and weaker
+ * metadata matches. Prefer the Host excerpt for a duplicate, regardless of
+ * where it ranks. Stop once the visible window has one extra row.
  *
  * Remote items are filtered against the caller's visible-session set first:
  * when the projection is READY that set is authoritative and an empty set
@@ -962,26 +912,28 @@ export function mergeSearchResults(
   limit: number,
   visibleIds: ReadonlySet<string>,
   projectionReady: boolean,
+  trailing: readonly SearchRow[] = [],
 ): { items: SearchRow[]; hasMore: boolean } {
   // 投影 READY 后可见集是权威：空集 = 合法空；未就绪时降级为不过滤（避免临时缺位清空全部命中）。
   const filterRemote = projectionReady
-  const remoteBySession = new Map<string, string>()
+  const remoteBySession = new Map<string, SearchRow>()
   for (const item of remote.items) {
     if (filterRemote && !visibleIds.has(item.sessionId)) continue
-    if (!remoteBySession.has(item.sessionId)) remoteBySession.set(item.sessionId, item.snippet)
+    if (!remoteBySession.has(item.sessionId)) remoteBySession.set(item.sessionId, item)
   }
   const ordered: SearchRow[] = []
   const included = new Set<string>()
   const include = (row: SearchRow): void => {
     if (included.has(row.sessionId)) return
     included.add(row.sessionId)
-    const snippet = remoteBySession.get(row.sessionId)
-    ordered.push(snippet === undefined ? row : { sessionId: row.sessionId, snippet })
+    ordered.push(remoteBySession.get(row.sessionId) ?? row)
   }
-  for (const row of local) include(row)
-  for (const row of remote.items) {
-    if (filterRemote && !visibleIds.has(row.sessionId)) continue
-    include(row)
+  for (const group of [local, remoteBySession.values(), trailing]) {
+    if (ordered.length > limit) break
+    for (const row of group) {
+      include(row)
+      if (ordered.length > limit) break
+    }
   }
   return {
     items: ordered.slice(0, limit),

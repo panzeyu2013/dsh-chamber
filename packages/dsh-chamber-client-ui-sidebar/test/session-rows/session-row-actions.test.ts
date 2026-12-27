@@ -31,7 +31,7 @@ import { InstanceUnavailableError } from '../../../dsh-chamber-client-core/src/w
 /** Source locks must see code, not comments: a commented-out line must not satisfy them. */
 const read = (rel: string): string => stripComments(readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8'))
 const readCss = (rel: string): string => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8').replace(/\/\*[\s\S]*?\*\//gu, '')
-const ROWS = read('../../src/client/ServerSectionRows.tsx')
+const ROWS = read('../../src/client/ServerSectionRows.tsx') + read('../../src/client/SessionHover.tsx')
 const CSS = readCss('../../src/client/sidebar-chamber.module.css')
 
 /** The blank-row gate line that hides the whole action cluster (official `!row.blank`). */
@@ -228,13 +228,13 @@ test('the archived row is the upstream form: grayed, unopenable, unpinnable, arc
   assert.ok(ROWS.includes('{session.archived !== true && ('))
   // 恢复漏斗：与归档同一条 keyed 行动作。
   assert.ok(SESSIONS.includes('const key = `${server.id}/session/${sessionId}/unarchive`'))
-  assert.ok(SESSIONS.includes('await unarchiveSessionForSource(server.id, sessionId)'))
+  assert.ok(SESSIONS.includes('await unarchiveSessionForSource(server.id, sessionId, server.sourceFingerprint)'))
   // 来源警示的本地化 owner 已迁到 noticeLocaleKey；字面量由通知模型测试锁定。
   assert.ok(SECTION.includes('noticeLocaleKey(notice)'),
     'the source notice renders through the shared notice-locale table')
   assert.ok(SECTION.includes("t('empty.noneArchived')") && SECTION.includes("t('empty.viewOthers')"), 'the only-mode empty state')
   // 搜索结果命中行跟随（归档行不可开 + 行后恢复入口）。
-  assert.ok(SEARCH.includes('const archived = projectedArchived(item.sessionId)'))
+  assert.ok(SEARCH.includes('const archived = target?.session.archived === true'))
   assert.ok(SEARCH.includes('showNotice(server.id)'))
   assert.ok(SEARCH.includes('onUnarchiveSession(server, item.sessionId)'))
 })

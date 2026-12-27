@@ -11,6 +11,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
+import { workspaceFile } from '../../src/client/workspace-file.ts'
 import {
   resolveOpenInPath,
   selectSessionDirectory,
@@ -102,4 +103,14 @@ test('header seat: the session current directory (checkout) wins over the worksp
     FEAT,
     'a projected directory needs no session lookup to reach gate 2',
   )
+})
+
+test('execution-host files preserve their scope and never borrow the listed cwd', () => {
+  const forbidden = () => assert.fail('foreign host must not consult a source-local session list')
+  const remote = { path: '/same/report.docx', hostId: 'worker' }
+  assert.deepEqual(workspaceFile(remote, 's', forbidden), remote)
+  assert.equal(workspaceFile({ path: 'report.docx', hostId: 'worker' }, 's', forbidden), undefined)
+  assert.deepEqual(workspaceFile({path: 'C:\\data\\报告.xlsx'}, 's', forbidden), {path:'C:\\data\\报告.xlsx'})
+  assert.deepEqual(workspaceFile({path:'report.docx'},'s',()=>({byId:{s:{cwd:'/same'}}})), {path:remote.path})
+  assert.equal(workspaceFile({path:'report.docx'},'s',()=>({})),undefined)
 })

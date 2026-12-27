@@ -46,7 +46,7 @@ test('capsule consumes a one-shot shared focus request and acknowledges it', () 
   assert.match(SEARCH, /input\.focus\(\)/u)
   assert.match(STATE, /focusRequest\?: number/u)
   assert.match(STATE, /focusRequestAcknowledged\?: number/u)
-  assert.match(STATE, /focusRequest: \(prev\.focusRequest \?\? 0\) \+ 1/u)
+  // Monotonic focus and duplicate acknowledgements run against the store in search-state.test.ts.
 })
 
 test('bridge reads the winner inject face and acks add; contract exposes optional ready', () => {

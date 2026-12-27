@@ -29,6 +29,8 @@ export interface ChamberServerAggregate {
   phase: string
   /** Transport link facts (design 27 §3.1/§3.3 page consumption; transport-only — the managed-dsh fold stays in `phase`/`managedRuntimeDown`): `linkUp` = new work may be issued on this transport now (ready && link not down; local = serving health, the page-channel selector's same reading); `linkState` = the ready-period sub-state (null = local / no projection / not ready). Absent = old producer (fail open). `linkUp` is the published fact (bridge signature/UI); the aggregate decision gate reads the SAME `linkReady` reading (design 06 §4.8 four gates) — the derived field and the decision reading must not fork. */
   linkUp?: boolean
+  /** Changes on transport replacement even when consecutive publications are both ready. */
+  linkEpoch?: number
   linkState?: 'healthy' | 'suspect' | 'down' | null
   /**
    * Gateway only: the managed dsh was probed into a terminal-down state while the

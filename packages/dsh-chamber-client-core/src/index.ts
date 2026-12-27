@@ -74,7 +74,6 @@ export {
   basenameOf,
   canonicalPathKey,
   deriveArchivedSessions,
-  deriveLocalSearchMatches,
   deriveServerWorkspaces,
   factAtSignatureBucket,
   gapSignature,

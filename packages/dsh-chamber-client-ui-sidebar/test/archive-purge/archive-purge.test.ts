@@ -60,7 +60,7 @@ test('a same-id retarget between the advisory read and force-purge cannot reach 
   const owner = getInstanceClient(id)
   bindInstanceClient(id, oldProof)
   assert.equal(getInstanceClient(id), owner, 'same-endpoint reconnect keeps the captured client')
-  const run = runArchivePurge(owner, ['archived-on-old'], undefined)
+  const run = runArchivePurge(owner, ['archived-on-old'], () => undefined)
   await started
   bindInstanceClient(id, newProof)
   completeRead()
@@ -88,9 +88,11 @@ test('only a new roster binding can revive a source after the proxy refused its 
 test('runArchivePurge: a known viewed session is protected and force is always on', async () => {
   const stopCalls: unknown[] = []
   const purgeCalls: unknown[] = []
-  const run = await runArchivePurge({} as never, ['root-a', 'root-a', 'root-b'], 'session-viewed', {
+  const run = await runArchivePurge({} as never, ['root-a', 'root-a', 'root-b'], () => 'session-viewed', {
     stop: async (_client, ids, deps) => {
-      stopCalls.push([ids, deps])
+      const { planCurrent, ...protection } = deps!
+      assert.equal(planCurrent?.(), true)
+      stopCalls.push([ids, protection])
       return stopResult({ cancelled: ['root-a'] })
     },
     purge: async (_client, ids, protect) => {
@@ -100,16 +102,17 @@ test('runArchivePurge: a known viewed session is protected and force is always o
   })
   assert.deepEqual(stopCalls, [[['root-a', 'root-b'], { exclude: ['session-viewed'], requireCompleteExcludeChain: true }]])
   assert.deepEqual(purgeCalls, [[['root-a', 'root-b'], ['session-viewed']]])
-  assert.equal(run.protectedSessionId, 'session-viewed')
   assert.equal(run.purge.deletedSessions, 2)
 })
 
 test('runArchivePurge: an UNKNOWN viewed session still purges and protects nothing (2026-09 dead-end regression)', async () => {
   const purgeCalls: unknown[] = []
   const stopCalls: unknown[] = []
-  const run = await runArchivePurge({} as never, ['root-a'], undefined, {
+  const run = await runArchivePurge({} as never, ['root-a'], () => undefined, {
     stop: async (_client, ids, deps) => {
-      stopCalls.push([ids, deps])
+      const { planCurrent, ...protection } = deps!
+      assert.equal(planCurrent?.(), true)
+      stopCalls.push([ids, protection])
       return stopResult()
     },
     purge: async (_client, ids, protect) => {
@@ -121,12 +124,11 @@ test('runArchivePurge: an UNKNOWN viewed session still purges and protects nothi
   // run (they are what makes a running archived tree deletable).
   assert.deepEqual(stopCalls, [[['root-a'], { requireCompleteExcludeChain: false }]])
   assert.deepEqual(purgeCalls, [[['root-a'], []]], 'the purge runs WITHOUT protection instead of refusing')
-  assert.equal(run.protectedSessionId, undefined)
   assert.equal(run.purge.deletedSessions, 1)
 })
 
 test('runArchivePurge: an unreadable lineage never refuses the run — the stop pass is advisory', async () => {
-  const run = await runArchivePurge({} as never, ['root-a'], 'session-viewed', {
+  const run = await runArchivePurge({} as never, ['root-a'], () => 'session-viewed', {
     stop: async () => stopResult({ unavailable: true }),
     purge: async () => purgeResult({ deletedSessions: 1, skippedRunning: 1 }),
   })
@@ -138,7 +140,7 @@ test('runArchivePurge: an unreadable lineage never refuses the run — the stop 
 })
 
 test('runArchivePurge: a THROWING stop pass is logged and never blocks the purge (advisory-never-fatal)', async () => {
-  const run = await runArchivePurge({} as never, ['root-a'], 'session-viewed', {
+  const run = await runArchivePurge({} as never, ['root-a'], () => 'session-viewed', {
     stop: async () => { throw new Error('contract violation: the pass must never throw') },
     purge: async () => purgeResult({ deletedSessions: 1 }),
   })
@@ -148,7 +150,7 @@ test('runArchivePurge: a THROWING stop pass is logged and never blocks the purge
 })
 
 test('runArchivePurge: protection skips are whatever the HOST reports (the client refuses no root itself)', async () => {
-  const run = await runArchivePurge({} as never, ['root-a', 'root-b'], 'session-viewed', {
+  const run = await runArchivePurge({} as never, ['root-a', 'root-b'], () => 'session-viewed', {
     stop: async () => stopResult(),
     purge: async () => purgeResult({ deletedSessions: 1, skippedProtected: 1 }),
   })
@@ -188,7 +190,7 @@ test('runArchivePurge: a complete viewed-session chain cancels the closure (minu
     sessionRow({ sessionId: 'child', parentSessionId: 'root', origin: 'subagent', running: !cancels.includes('child') }),
     sessionRow({ sessionId: 'viewed' }),
   ]
-  const run = await runArchivePurge(lineageClient(rows, cancels) as never, ['root', 'viewed'], 'viewed', {
+  const run = await runArchivePurge(lineageClient(rows, cancels) as never, ['root', 'viewed'], () => 'viewed', {
     purge: async (_client, ids, protect) => {
       purgeCalls.push([ids, protect])
       return purgeResult({ deletedSessions: 1, skippedProtected: 1 })
@@ -211,7 +213,7 @@ test('runArchivePurge: an INCOMPLETE viewed-session chain cancels nothing — an
     sessionRow({ sessionId: 'mid', parentSessionId: 'missing', origin: 'subagent' }),
     sessionRow({ sessionId: 'viewed', parentSessionId: 'mid', origin: 'subagent' }),
   ]
-  const run = await runArchivePurge(lineageClient(rows, cancels) as never, ['root'], 'viewed', {
+  const run = await runArchivePurge(lineageClient(rows, cancels) as never, ['root'], () => 'viewed', {
     purge: async (_client, ids, protect) => {
       purgeCalls.push([ids, protect])
       return purgeResult({ deletedSessions: 0, skippedRunning: 1 })
@@ -226,7 +228,6 @@ test('runArchivePurge: an INCOMPLETE viewed-session chain cancels nothing — an
 test('archivePurgeNote renders the stop / protected / deleted / skip lines in order', () => {
   const note = archivePurgeNote({
     roots: ['a', 'b'],
-    protectedSessionId: 'viewed',
     stop: stopResult({ cancelled: ['a'], stillRunning: ['b'], failures: [{ sessionId: 'b', message: 'boom' }] }),
     purge: purgeResult({
       deletedSessions: 1, deletedSubagents: 2, forcedLoaded: 1, skippedRunning: 1,
@@ -248,7 +249,6 @@ test('archivePurgeNote renders the stop / protected / deleted / skip lines in or
 test('archivePurgeNote: a protection-only run is never silent (the actionable fact is the viewed session)', () => {
   const note = archivePurgeNote({
     roots: ['a'],
-    protectedSessionId: 'viewed',
     stop: stopResult(),
     purge: purgeResult({ skippedProtected: 1 }),
   })
@@ -332,4 +332,40 @@ test('archivePurgeNote: an absent viewed id and an unreadable stop pass stay out
     purge: purgeResult({ deletedSessions: 1 }),
   })
   assert.deepEqual(keysOf(note.lines), ['archive.purge.note.deleted'])
+})
+
+test('a changed view during lineage lookup stops the obsolete cancel plan and protects both sessions', async () => {
+  let viewed = 'before'
+  const cancels: string[] = []
+  const rows = () => {
+    viewed = 'after'
+    return [sessionRow({ sessionId: 'before' }), sessionRow({ sessionId: 'after' })]
+  }
+  const run = await runArchivePurge(lineageClient(rows, cancels) as never, ['after'], () => viewed, {
+    purge: async (_client, roots, protect) => {
+      assert.deepEqual(roots, ['after'])
+      assert.deepEqual(protect, ['before', 'after'])
+      return purgeResult({ skippedProtected: 1 })
+    },
+  })
+  assert.deepEqual(cancels, [])
+  assert.deepEqual(run.stop?.cancelled, [])
+})
+
+test('a restore during the slow lineage read revokes the stop plan before cancellation', async () => {
+  const cancels: string[] = []
+  let archived = [{ sessionId: 'restored' }]
+  const rows = () => {
+    archived = []
+    return [sessionRow({ sessionId: 'restored' })]
+  }
+  const run = await runArchivePurge(lineageClient(rows, cancels) as never, ['restored'], () => undefined, {
+    readArchived: () => archived,
+    purge: async (_client, roots) => {
+      assert.deepEqual(roots, ['restored'], 'purge still intersects its explicit selection with the host archive')
+      return purgeResult()
+    },
+  })
+  assert.deepEqual(cancels, [])
+  assert.equal(purgeRemovedContent(run), false)
 })

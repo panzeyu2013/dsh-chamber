@@ -1,3 +1,4 @@
+import { bindSidebarColumn } from '../../src/client/sidebar-column-events.ts'
 import { readServerSection } from '../support/server-section-source.ts'
 /** Source wiring for row-granular rendering and painted sidebar subscriptions. */
 import { test } from 'node:test'
@@ -7,7 +8,7 @@ import { fileURLToPath } from 'node:url'
 import { stripComments } from '../../../../scripts/dev/test-support/source-text.ts'
 
 const read = (rel: string): string => stripComments(readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8'))
-const ROWS = read('../../src/client/ServerSectionRows.tsx')
+const ROWS = read('../../src/client/ServerSectionRows.tsx') + read('../../src/client/SessionHover.tsx')
 const SECTION = readServerSection(read)
 const REVEAL = read('../../src/client/use-server-section-reveal.ts')
 const ROOT = read('../../src/client/SidebarRoot.tsx')
@@ -45,7 +46,7 @@ test('a row reads one runtime cell and derives its resting presentation once', (
   assert.match(ROWS.slice(cardContent), /sessionHoverStatuses\(facts, session, sourceStale, workspaceT\)/)
   assert.match(ROWS, /useSidebarRow\(\)/)
   assert.match(NAVIGATION, /<SidebarRowContext\.Provider value=\{rowContext\}>/)
-  assert.doesNotMatch(ROWS.slice(ROWS.indexOf('const SessionRow ='), cardContent), /server\.runtime/)
+  assert.doesNotMatch(ROWS.slice(ROWS.indexOf('const SessionRow ='), ROWS.indexOf('export function ServerSectionSessionRows')), /server\.runtime/)
 })
 
 test('row menu actions are built when the upstream overlay resolves the captured row', () => {
@@ -91,14 +92,11 @@ test('the source section itself is memo-wrapped', () => {
 })
 
 test('empty query and empty rowErrors short-circuit at the call site', () => {
-  // 空 query：整投影快照 + 可见集只在非空分支里构建，结果树以 merged 判空。
-  const guardAt = SECTION.indexOf("if (query !== '') {")
-  assert.notEqual(guardAt, -1, 'the empty-query short circuit must be at the call site')
-  assert.ok(SECTION.indexOf('const visibleIds = new Set<string>()') > guardAt,
-    'the visible-id set is built only inside the non-empty-query branch')
-  assert.ok(SECTION.indexOf('projectionToLocalSearchSnapshot(server)') > guardAt,
-    'the projection snapshot is built only inside the non-empty-query branch')
-  assert.match(SECTION, /\{merged !== undefined \? \(/)
+  assert.match(SECTION, /searchActive \? indexSearchRows\(workspaces, archivedFilter, previousIndex\.current\) : undefined/,
+    'no index is built while browsing')
+  assert.match(SECTION, /matchSearchRows\(indexed\.index, query\),\s*\[indexed, query\]/,
+    'streaming batches reuse the local ranking')
+  assert.match(SECTION, /\{merged !== undefined && search !== undefined \? \(/)
   // 空 rowErrors：先判空再扫全表（rowErrors 是 shell 级账本，绝大多数渲染为空）。
   const emptyAt = SECTION.indexOf('if (hasRowErrors) {')
   const scanAt = SECTION.indexOf('for (const [key, message] of Object.entries(rowErrors))')
@@ -139,8 +137,6 @@ test('the sidebar projection freezes behind the page-level painted source (read-
   assert.doesNotMatch(PROJ, /serversStore\.set/, 'the projection must not schedule a second render on reveal')
   assert.doesNotMatch(PROJ, /const \[serversStore\]/, 'the frozen store is replaced by the snapshot rule')
   assert.match(ROOT, /useSidebarProjection\(chamberInstanceId\)/, 'the shell must hand its own instance id to the gate')
-  assert.match(ROOT, /useSidebarCollapse\(collapsed, width, painted, drawer\)/,
-    'the outgoing shell must detach its scrollbar pointer tracking')
   assert.match(ROOT, /const modalDrawer = painted && drawer && !collapsed/)
   assert.match(ROOT, /useModalLayer\(column, modalDrawer, toggleSidebar\)/,
     'a hidden drawer must not intercept Escape or block commands on the new source')
@@ -229,4 +225,59 @@ test('paintedSnapshot: an `undefined` snapshot is a valid frozen value (boxed, n
   assert.equal(paintedSnapshot(false, last, () => live), undefined,
     'the hidden shell keeps the frozen undefined (a publish must not leak through)')
   assert.equal(paintedSnapshot(true, last, () => live), 'published', 'reveal reads the live value')
+})
+
+test('each search result observes one runtime cell and retains its excerpt across sibling batches', () => {
+  const search = read('../../src/client/ServerSectionSearch.tsx')
+  assert.match(search, /const SearchResultRow = memo\(function SearchResultRow\(/u)
+  assert.match(search, /useSidebarRowFacts\(server\.id, server\.sourceFingerprint, item\.sessionId\)/u)
+  assert.doesNotMatch(search, /chamberBridge\.subscribe/u)
+})
+
+test('scrollbar visibility belongs to the current DOM column and ends at the scrollport', () => {
+  const collapse = read('../../src/client/sidebar-root-collapse.ts')
+  const css = read('../../src/client/sidebar-chamber.module.css')
+  assert.doesNotMatch(collapse, /pointer|ResizeObserver|getBoundingClientRect/i)
+  assert.doesNotMatch(ROOT, /pointerInside|quietBars/)
+  assert.match(ROOT, /data-chamber-sidebar-column=\{collapsed \? 'rail' : 'wide'\}/)
+  assert.match(ROOT, /if \(!painted \|\| element === null\) return\s+const unbind = bindSidebarColumn\(element,/)
+  assert.doesNotMatch(css, /data-chamber-sidebar-column[^{]*:hover/)
+  assert.match(css, /\[data-chamber-sidebar-column\]:not\(\[data-chamber-sidebar-pointed\]\)\) :is\(\.chamberList, \.todoRows\) \{\s*--dsh-scrollbar-thumb: transparent/)
+  assert.match(css, /transition-property: --dsh-scrollbar-thumb, --dsh-scrollbar-thumb-hover;\s*transition-delay: 500ms;/)
+  assert.match(css, /:is\(\.chamberList, \.todoRows\) > \* \{\s*--dsh-scrollbar-thumb: var\(--dsw-alias-scrollbar-bg-l2\);\s*--dsh-scrollbar-thumb-hover: var\(--dsw-alias-scrollbar-hover-l2\);/)
+})
+
+test('revealing a source samples the stationary pointer and unbinds the previous column', () => {
+  class Column extends EventTarget {
+    pointed = false
+    hovered = false
+    matches(selector: string) {
+      assert.equal(selector, ':hover')
+      return this.hovered
+    }
+    toggleAttribute(name: string, force: boolean) {
+      assert.equal(name, 'data-chamber-sidebar-pointed')
+      return (this.pointed = force)
+    }
+  }
+  const first = new Column()
+  const second = new Column()
+  let focused = 0
+  const bind = (column: Column) => bindSidebarColumn(column as unknown as HTMLElement, () => { focused++ })
+  const release = bind(first)
+  assert.equal(first.pointed, false)
+  first.dispatchEvent(new Event('pointerenter'))
+  first.dispatchEvent(new Event('focusin'))
+  assert.equal(first.pointed, true)
+  release()
+  second.hovered = true
+  const close = bind(second)
+  first.dispatchEvent(new Event('pointerenter'))
+  first.dispatchEvent(new Event('focusin'))
+  assert.equal(first.pointed, false)
+  assert.equal(focused, 1)
+  assert.equal(second.pointed, true)
+  second.dispatchEvent(new Event('pointerleave'))
+  assert.equal(second.pointed, false)
+  close()
 })

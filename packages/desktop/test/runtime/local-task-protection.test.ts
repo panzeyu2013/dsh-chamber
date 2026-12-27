@@ -661,6 +661,7 @@ interface SeedFixtureOptions {
   readonly content?: Buffer
   readonly servicesMissing?: boolean
   readonly sessionMissing?: boolean
+  readonly remoteOnly?: boolean
   readonly lstat?: () => Promise<unknown>
   readonly processPathFromHostPath?: (hostPath: string) => string | undefined
   readonly resolve?: (call: number, path: string) => Promise<{ targetKey: string }>
@@ -709,7 +710,7 @@ function seedFixture(options: SeedFixtureOptions = {}) {
   const workspaceFiles = {
     async scopeOf(_sessionId: string, signal?: AbortSignal) {
       signal?.throwIfAborted()
-      return options.sessionMissing === true ? undefined : { workspaceRoot: '/workspace' }
+      return options.sessionMissing === true ? undefined : { roots: [{ host: { kind: options.remoteOnly ? 'exec-host' : 'local' }, rootDir: '/workspace' }] }
     },
   }
   const effects: Array<() => void> = []
@@ -745,7 +746,7 @@ function fileDragChannel() {
   }
 }
 
-const SEED_DRAG_ADDRESS = 'dsh-resource://file/session/s1/report.pdf'
+const SEED_DRAG_ADDRESS = 'dsh-resource://file/session/s1//workspace/report.pdf'
 const SEED_DRAG_REQUEST = {
   type: WIRE_LOCAL_FILE_DRAG_RESOURCE, id: 'seed-request-1', address: SEED_DRAG_ADDRESS, sourceId: 'local',
 } as const
@@ -759,8 +760,8 @@ test('seed localDragResource authorizes a session file, hashes bounded reads and
     sha256: createHash('sha256').update(bytes).digest('hex'),
     size: bytes.length,
   })
-  assert.deepEqual(fixture.lstatCalls, [{ path: 'report.pdf', cwd: '/workspace' }])
-  assert.deepEqual(fixture.resolveCalls, ['report.pdf', '/workspace/report.pdf'])
+  assert.deepEqual(fixture.lstatCalls, [{ path: '/workspace/report.pdf' }])
+  assert.deepEqual(fixture.resolveCalls, ['/workspace/report.pdf', '/workspace/report.pdf'])
   assert.deepEqual(fixture.readCalls, [
     { offset: 0, length: 65_536 },
     { offset: 65_536, length: 4_464 },
@@ -905,4 +906,20 @@ test('seed installLocalFileDragResource answers local requests generically, canc
   for (const effect of failing.effects) effect()
   assert.equal(failureChannel.endpoint.listenerCount('message'), 0)
   assert.equal(failureChannel.endpoint.listenerCount('disconnect'), 0)
+})
+
+test('a drag borrow never interprets a nonlocal or relative Session resource as a local file', async () => {
+  const fixture = seedFixture({ remoteOnly: true })
+  for (const suffix of ['?host=linux', '?download=1&host=box#frag', '?host=', '?%68ost=box']) {
+    const address = SEED_DRAG_ADDRESS + suffix
+    assert.equal(parseDragResourceAddress(address), undefined)
+    assert.equal(parseLocalFileDragAddress(address), undefined)
+  }
+  assert.equal(await localDragResource(fixture.ctx, SEED_DRAG_ADDRESS), null)
+  assert.deepEqual(fixture.lstatCalls, [])
+  const local = seedFixture()
+  for (const path of ['report.pdf', 'C:report.pdf', '%5Creport.pdf']) {
+    assert.equal(await localDragResource(local.ctx, 'dsh-resource://file/session/s1/' + path), null)
+  }
+  assert.deepEqual(local.lstatCalls, [])
 })

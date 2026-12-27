@@ -9,6 +9,7 @@
  */
 import { createHash } from 'node:crypto'
 import process from 'node:process'
+import { isAbsolute } from 'node:path'
 import {
   isLocalFileDragResourceCancel,
   isLocalFileDragResourceRequest,
@@ -46,7 +47,10 @@ interface HostFileSystem {
   ): Promise<Uint8Array>
 }
 interface HostWorkspaceFiles {
-  scopeOf(sessionId: string, signal?: AbortSignal): Promise<{ readonly workspaceRoot: string } | undefined>
+  scopeOf(
+    sessionId: string,
+    signal?: AbortSignal,
+  ): Promise<{ readonly roots: readonly { host: { kind: string } }[] } | undefined>
 }
 
 function hostService<T>(ctx: unknown, name: string): T | undefined {
@@ -68,6 +72,9 @@ export async function localDragResource(
 ): Promise<LocalFileDragResource | null> {
   const parsed = parseLocalFileDragAddress(address)
   if (parsed === undefined) throw new Error('File drag requires a Session resource')
+  // Windows treats a single leading backslash as rooted on the current
+  // drive. A workspace file address must identify its drive or UNC share.
+  if (!isAbsolute(parsed.path) || /^\\(?!\\)/u.test(parsed.path)) return null
   const fs = hostService<HostFileSystem>(ctx, 'fs')
   const workspaceFiles = hostService<HostWorkspaceFiles>(ctx, 'workspaceFiles')
   if (fs === undefined || workspaceFiles === undefined) throw new Error('File drag resource services unavailable')
@@ -76,10 +83,10 @@ export async function localDragResource(
   signal.throwIfAborted()
   const scope = await workspaceFiles.scopeOf(parsed.sessionId, signal)
   if (scope === undefined) throw new Error('File drag Session unavailable')
-  const cwd = scope.workspaceRoot
-  const entry = await fs.lstat(parsed.path, { cwd }, signal)
+  if (!scope.roots.some(root => root.host.kind === 'local')) return null
+  const entry = await fs.lstat(parsed.path, undefined, signal)
   if (entry?.type !== 'file') return null
-  const target = await fs.resolve(parsed.path, { cwd, signal })
+  const target = await fs.resolve(parsed.path, { signal })
   const path = fs.processPath(target)
   const mapped = fs.processPathFromHostPath(path)
   if (mapped === undefined) return null

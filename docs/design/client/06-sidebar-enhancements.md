@@ -8,23 +8,30 @@
 
 ### 1.1 Wire 契约（零新增）
 
-- `sessions.search { query }` → `{ items: SessionSearchItem[], hasMore }`；`SessionSearchItem = { sessionId, snippet }`（≤240 码点）；query 需 trim、非空、≤500 字符、无 `\0`（schema 校验）；结果 ≤20 条（`SESSION_SEARCH_RESULT_LIMIT`，经 `dsh-client-connection/client` api.ts 再导出）；`hasMore` 提示用户缩小范围；AbortSignal 必传（30s 超时合并）。
-- 标题/workspace 标签**不上 wire**——由客户端从该来源聚合快照解析（投影已带 per-session title；workspace 标题或未分组标签兜底）。
-- **本地元数据匹配**：本地腿对投影**可见集**做标题/所属 workspace 标题**子串匹配**（大小写不敏感；subagent 行不进投影，blank 行由 `deriveLocalSearchMatches` 显式跳过，故都不可能命中；archived 行按 `archivedFilter` 三态进出投影，故 show/only 下归档命中可现，见 §3.4），命中按 recency 排序（纯函数 `deriveLocalSearchMatches`）；远程腿 = wire `sessions.search` 内容命中，**按投影可见集过滤**（对齐官方 deriveSearchResults）。合并（`mergeSearchResults`）：本地优先（recency 序）→ 远程未覆盖行按后端序追加，跨腿/腿内去重；同会话双命中补远程 snippet（本地行 snippet 为空）。
-- 生成的 unary client 已含 `client.sessions.search({query}, signal)`（dsh-host-apiproxy fetch/client.ts），无需发明 wire。
+渲染器按来源和指纹选择搜索通道。已挂载的实例复用 `sessions.searchStream`。未挂载时只为这次查询打开该来源的 `remote.mux`，结束或取消就关闭，不启动另一套 UI。只有旧宿主明确报告 `session/searchStream` 未提供且尚未返回任何批次时，才回退到一次 `session/search`。断流、超时和其他错误保留本地结果并显示提示。
+
+- `query` 去掉 NUL，限制在 500 个 UTF-16 码元并去首尾空白。输入框单独保留用户正在输入的空格。`archived` 随来源的归档筛选取 `exclude`、`include` 或 `only`。
+- `matches` 分批送达。结果以会话 ID 去重，投影就绪后只接受可见集内的会话。同一来源按上游规则建立标题、工作区和 ID 索引，投影变更时复用已处理的词条。短语和完整词排在最前，随后按宿主顺序显示正文命中，最后列出局部和模糊匹配。正文命中保留两行摘要，优先显示相邻的命中词。工具参数中的 JSON 转义和连续空白按显示文本重算 UTF-16 高亮范围。空会话和子代理不进入本地候选集。
+- `done` 给出可用性、覆盖范围和是否还有结果。首屏大小取 `SESSION_SEARCH_RESULT_LIMIT`。「更多」先展开已收到的结果，再用 `expanded`、`seen`、`continuation` 取下一批。仅在索引仍在建立时逐步延长复查间隔，从 2 秒增至最多 30 秒。正文不可用时显示仅搜元数据的范围，30 秒内复用该来源的判断。
 
 ### 1.2 UI 设计
 
-- **位置**：每来源分组头内搜索图标按钮（`sourceHeader` 内、状态徽标旁），点击在头下展开新行（胶囊 input + 清除按钮），wide 态专属（rail 不做）。
-- **状态（共享控制器）**：每来源搜索状态与防抖 job 整体移入 `packages/dsh-chamber-client-core/src/search-state.ts` 共享单例（vite shared chunk，所有 ctx 同一实例）——`expandSearch`/`collapseSearch`/`setSearchQuery`/`clearSearch`/`getSearchStates`/`subscribeSearch`；页面快捷键的焦点请求用 `focusRequest` + `focusRequestAcknowledged` 一次性消费（`acknowledgeSearchFocus`），hidden 快照或胶囊重挂不会重放；组件只镜像渲染 + 持 DOM ref（outside-click 包含判定与 focus）。视图切换后搜索仍存活（可见侧边栏换 shell，共享状态不换）；job 单一所有者，杜绝 N shell 对同一查询重复发起/互相中止（单来源击键不打扰其他来源在途搜索，30s 超时与「被替换」区分）。
-- **流程**：输入 → sanitize（去 `\0`、500 UTF-16 截断、trim）→ 空则回 idle；非空建 `AbortController` → 250ms 防抖 → `searchSessions(client, query, signal)` → 未中止则提交 ready/error。Escape 清空并收起；outside-click 仅在 query 为空时收起（官方语义）。断连来源的搜索状态被裁剪（重连从干净收起态开始）。
-- **结果渲染**：query 非空时该来源的 `workspaceList` 整体替换为结果列表（来源头与状态保留；折叠入口隐藏）。行 = 标题（聚合解析：官方链 `durable title → cwd 目录名 → 会话 id`，**永不为空**，见 05 §2.1）+ 所属 workspace 标签（本地命中行）+ snippet 行（远程内容命中携带，同会话双命中时补入）。**点击顺序 = `requestSearchReveal` → `clearSearch` → `chamberBridge.requestOpenSession`**：reveal 是独立于 `SourceSearchState` 的页面级 map（`search-reveal.ts`，collapse 不删它），只在导航已放进屏上来源且 `server.id === chamberInstanceId` 时消费；导航展开 source/workspace/worktree 或 checkout family main/tree 祖先，把目标下标并入单调窗口水位（不受 200 行窗口/50 自动上限约束），目标行 `scrollIntoView({ block: 'nearest' })`，仅键盘/AT 激活（`event.detail === 0`）再把焦点交给行（`tabIndex=-1`，会话行 Tab 可达另项），最后 ack。目标在投影中缺失时不立即 ack（`aggregateReady` 可能是 unary 兜底；120s 定时器兜底），点击侧在目标已从投影消失时只 open、不 request reveal，保留搜索与 inline 错误；打开失败清 reveal、不恢复 query；归档命中只提示。状态行：loading → `search.pending`；error → `search.unavailable` 横幅（**本地命中仍显示**——内容搜索失败不吞本地元数据命中；文案为「仅显示名称匹配」）；空 → `search.noMatches`；`hasMore` → `search.hasMore`（n=20 取常量）。**结果树可访问名**：`role="tree"` + `search.results.aria`（浏览树同批补名，§7 a11y）；命中行不渲染 chamber 自有 schedule 标记（活动 schedule 标记只在 owning 行首座席由上游 occupant 渲染，§4.3）。
-- **取舍**：聚合拉取失败（`aggregateError`）的来源隐藏搜索入口（标题无法解析，与"错误行替换列表"一致）；已挂载来源标题随 store 事件即时更新；仅未挂载或 reconnect baseline 不完整的来源可能在 30s 兜底窗口内暂显兜底名。
-- **正文入口**：宿主缺少 `sessionQuery` 或明确返回索引 `openAt: never` 时，胶囊显示当前来源仅支持名称匹配。该来源后续输入在 30 秒内复用这一观察，期限届满后由该来源的下一次新输入触发正文查询。收起重开、断连和来源换代清除观察。宿主的其余失败显示暂不可用，下一条查询照常派发。来源换代撤销旧查询，迟到的结果或错误随该请求丢弃。
+宽侧栏中每个来源有自己的搜索框、结果列表和取消操作。键入立即更新本地匹配，停顿 250 毫秒才发送查询，单次请求限时 30 秒。清除、Escape 或空查询失焦点击外部会收起。搜索结果沿用普通会话行的悬停详情，工作树信息仅在悬停时按所属来源读取。归档命中只能提示或恢复。
+
+页面按来源保存输入、结果和当前查询。切换可见壳保留其他来源的在途结果。更改查询或归档筛选只取消本来源的旧任务。排除归档或只看归档时，归档成员增减也会更新查询。仅顺序、标题或时间戳变化时复用结果。快捷键聚焦请求由可见壳通过 `focusRequestAcknowledged` 消费一次。
+
+来源仍连接但链路暂时不可用时，搜索框保留输入，继续匹配本地索引，暂停远端请求。链路恢复或连接代次变化后，只发送最新查询。两次发布之间完成重连也会更新代次。来源退出、原实例客户端失效或收起搜索时，清理该来源的结果、计时器与能力判断。旧批次、结束帧、错误和过期的操作都不能影响后续查询。
+
+「更多」可以立即展开已缓冲的命中，包括首批仍在到达时的结果。重试只针对当前失败的查询。未挂载来源的临时连接在收到结束帧后异步关闭，显示结果和旧宿主回退都无需等待网络关闭握手。
+
+打开顺序为 `requestSearchReveal` → `clearSearch` → `chamberBridge.requestOpenSession`。定位请求独立于查询。所属壳可见后展开来源、工作区和工作树祖先，把目标纳入窗口并滚入视野。只有键盘或辅助技术激活时才转移焦点。投影暂缺时最多等待 120 秒。点击时目标已消失则保留搜索与行内错误。新查询或打开失败取消待处理的定位。
 
 ### 1.3 代码落点
 
-- 代码落点：`packages/dsh-chamber-client-core/src/instance-api.ts`（`searchSessions` 包装，信号透传）、`SidebarRoot.tsx` + `sidebar-chamber.module.css` + `locales.ts`（`search.*` zh/en）、各包 `src/vendor-modules.d.ts`（ambient 镜像补新导出）。
+- [搜索控制器](../../../packages/dsh-chamber-client-core/src/search-state.ts)跟踪来源生命周期，[分页任务](../../../packages/dsh-chamber-client-core/src/search-task.ts)负责防抖、超时和索引复查，[协议适配](../../../packages/dsh-chamber-client-core/src/instance-search.ts)负责校验批次和旧宿主兼容，[渲染器](../../../packages/renderer/src/session-search.ts)选择连接。
+- [搜索列表](../../../packages/dsh-chamber-client-ui-sidebar/src/client/ServerSectionSearch.tsx)显示命中、覆盖提示与更多结果。
+
+**被否方案**。由每个壳分别发起相同查询会增加弱网流量，还可能在切壳时丢掉在途结果。共用一个全局取消信号会让一个来源的输入打断另一个来源。只比较来源 ID 和指纹会漏掉删除后原样添加的实例，也无法识别两次就绪通知之间的重连。
 
 ## 2. 拖拽排序（来源内）
 
@@ -79,11 +86,11 @@
 - Renderer 的 view store 经 [`painted-source.ts`](../../../packages/dsh-chamber-client-core/src/painted-source.ts) 发布唯一的屏上来源事实。壳 id 或页面事实未知时视为可见。[`usePaintedExternalStore`](../../../packages/dsh-chamber-client-ui-sidebar/src/client/sidebar-painted.ts) 在隐藏期保留最后一次可见快照并解除订阅，在 reveal 的同一次 render 读取实时快照，随后恢复订阅。
 - 各壳的拖放、对话框和排序写回读取可见性门控下的投影与偏好。共享导航的列表在同次揭示读取页面快照。页面只渲染一份会话选择、搜索、面板轴、待办与 reading seat 的导航订阅。Git 布局版本在隐藏期读 `-1`。跨来源新建空白会话的行高动画见 §7。
 - 搜索状态按来源通知。分组订阅自身的快照，排序菜单只比较其来源的胶囊是否展开。仅在可见侧栏有空搜索胶囊时处理外部点击。跨壳双击的 document 点击守卫与行位移的指针跟踪各在页面上注册一次。指针移动只解除已经门控的分组。
-- 滚动条的指针跟踪只绑定可见侧栏。停靠态在布局后的尺寸通知或合并的帧回调中更新几何，抽屉随指针移动每帧最多更新一次。
+- 仅可见侧栏监听本列的指针进入、离开和焦点事件。揭示时以当前悬停状态初始化标记，隐藏时清除。共享导航跟随所在列的标记，只有会话列表和待办列表改变滚动条颜色。指针移出后延迟 500 毫秒隐藏，移回即取消，折叠时或系统要求减少动态效果时立即隐藏。列表内容重新绑定主题色，行内控件不继承滚动条的显隐变化。
 
 #### Rejected alternatives（导航共享）
 
-沿用目标来源的冻结快照会在揭示时短暂缩短列表，触发旧行卸载和浏览器滚动钳位。切换时重建列表或单个菜单触发元素会丢失原节点上的焦点与属性。逐座席跨 React 根传送会为每个挂载点注册事件监听，切换成本会随插槽数量增长。跨来源直接共用插件 ctx 会把同名注册和状态混在一起。
+沿用目标来源的冻结快照会在揭示时短暂缩短列表，触发旧行卸载和浏览器滚动钳位。切换时重建列表或单个菜单触发元素会丢失原节点上的焦点与属性。逐座席跨 React 根传送会为每个挂载点注册事件监听，切换成本会随插槽数量增长。跨来源直接共用插件 ctx 会把同名注册和状态混在一起。用每个壳的 React 状态追踪悬停需要在切换时撤销计时器和几何监听，修改整栏的继承色还会使所有分组参与样式重算。把 `:hover` 写在整列的祖先选择器上或让设置按钮的悬停样式匹配任意 `span`，都会使浏览器检查无关的会话行。滚动条的颜色插值会让滚动容器逐帧重算样式，单次延迟隐藏能保留短暂移出时的视觉连续性。
 
 ### 2.6 侧栏投影与会话行订阅
 
@@ -143,7 +150,7 @@
 **比较单元**：单一来源的浏览面 = 上游单主机浏览器。三轴（`groupBy` / `orderBy` / `archivedFilter`）逐条对齐上游 `ViewOptionsMenu`，per-source 是本仓把上游「整页一份」的视图状态**实例化**到每个来源 section 的方式——**不计为与上游的偏差**。
 
 - **菜单**（`ServerSectionHeader.tsx`，上游 `rows/WorkspaceBrowser.tsx` 的 `ViewOptionsMenu` 形态副本）：分组方式（按工作区 / 按工作区树 / 单列表）→ 排序方式（手动排序 / 最近更新）→ 筛选会话（隐藏已归档 / 全部对话（显示已归档）/ 仅显示已归档）；label + separator + icon + `selectedIds` 三轴齐备，密度保持本仓 `compact`（§7，不随上游 dense）；触发钮用上游 sliders 字形 + `viewOptions.label` tooltip/aria。**降级**：`archiveSetKnown !== true` 时筛选轴**三项整体禁用**（默认项若可点会把存储值写回 `default`）、选中按实际渲染态（隐藏已归档）呈现，存储值保留，集合恢复已知后自动生效。
-- **归档筛选三态**（`client-core/workspace-projection.ts sessionVisible` 的逐分支移植）：default 隐藏归档行 / show 回原槽位混入并打稀疏 `archived` 标记 / only 仅归档行且丢弃无可见成员的 workspace；**列表与搜索同规则**（`deriveLocalSearchMatches` 同一参数）。投影输入链：renderer `deriveServers(..., archivedFilters)` 按来源解析 + 进按来源缓存键；App 只订阅**筛选映射签名**（其他 view-prefs 写不触发 App 重渲染）；发布签名带 `archived` 位。
+- **归档筛选三态**（`client-core/workspace-projection.ts sessionVisible` 的逐分支移植）：default 隐藏归档行 / show 回原槽位混入并打稀疏 `archived` 标记 / only 仅归档行且丢弃无可见成员的 workspace；**列表与搜索同规则**（`sessionSearchIndex` 使用同一筛选条件）。投影输入链：renderer `deriveServers(..., archivedFilters)` 按来源解析 + 进按来源缓存键；App 只订阅**筛选映射签名**（其他 view-prefs 写不触发 App 重渲染）；发布签名带 `archived` 位。
 - **归档行形态**（上游 `Rows.tsx` 归档分支 + `ArchiveSession.tsx` 的 unarchive 半支）：置灰、不可开（点击就地提示 `toast.archivedNotOpenable`）、不可拖（仍是合法落点）、状态槽留空、pin 两入口缺席、归档钮/菜单项翻转为「恢复」（官方 `workspace/unarchiveSession`，失败落 `/unarchive` 行错误键）；**搜索命中行**同为归档形态，恢复入口以行后文本动作承载（搜索行是单一 button 的 a11y 结构，嵌套按钮非法——形态差异登记在 checklist §4.6 该行，行为面与上游一致）。**同一排除贯穿可见呈现面**：归档行状态槽留空 + 待办区排除（§8.1）+ Dock 角标不计入（[19](./19-notifications.md) §3.7「归档行排除」）——归档行不可打开，任何一面单独宣称「完成未读」都会留下无法通过查看清除的幻影提醒。**诊断面同源**：`data-chamber-session-state`/`data-chamber-state-source` 与行 `title`/`aria-label` 走同一派生（`sessionRowState` 显式吃 `archived`），归档行的仪表、可访问名与状态槽一起沉默。**被否**：由行组件分别门控这三处输出——三份条件，新增任一读者就会再次漏出。
 - **来源普通警示**（上游 `RowActionToast` 的 section 内实例化）：同一 per-source 通道承载三组——① 点击归档行不可打开（`toast.archivedNotOpenable`）；② SessionId 菜单（§4）复制反馈（`toast.sessionIdCopied` / `toast.sessionIdCopyFailed`）；③ alpha.4 `workspace/archiveAllSessions` 的 workspace 菜单三态（`toast.workspaceSessionsArchived` / `workspaceSessionsActive` / `workspaceSessionsArchiveFailed`；成功、活跃拒绝、失败），加本仓按丢回答分类增补的 `workspaceSessionsArchiveUnknown`（上游把丢回答归入失败）。均落**触发来源**的 section 内、折叠门内、per-shell 单条覆盖，3s 自动消失（上游 Toast 默认 hold；`sidebar-root-notices.ts`）。上游 archived / stoppedAndArchived 两态的就地提示条（带撤销 / 筛选动作）**仍不存在**：批量归档只给无动作来源警示，不恢复上游那条提示；恢复入口留在视图选项「全部对话（显示已归档）」与行/管理器上，**但归档集未知的降级来源上三者都不可用**（筛选轴整轴禁用、管理器只报 degraded），刚归档的行要等该来源挂载、基线到达才可恢复——被移除的 6s「撤销」按钮正是覆盖这一窗口的入口，按已知代价接受。**Rejected alternatives**：① 原样保留两态提示条——用户否掉的就是这一行；② 只去掉「撤销 / 筛选」动作、保留「会话已归档」文案——仍是同一条多余提示；③ 迁移到上游 `shell.overlay` 顶部横幅——N-ctx 下无法归属触发来源（section 内实例化的存在理由），且与「不要这条提示」的诉求相反。
 - **工作区归档所有会话**。真实工作区菜单向[所属来源](../../../packages/dsh-chamber-client-ui-sidebar/src/client/workspace-archive.ts)查询能力。该来源须已挂载、连接可用、声明支持该方法的发行版本，具备 `workspace/archiveAllSessions` 权限，且工作区列表已就绪。没有未归档会话时入口禁用。确认框列明来源、工作区与未归档总数，包含当前筛选隐藏的成员。提交前复核实例、权限和成员集合，变化时须重开确认。客户端仅发一次工作区命令。宿主收到的是工作区 ID，最终范围取决于宿主执行时的成员，确认发出后的并发变化仍可能生效。

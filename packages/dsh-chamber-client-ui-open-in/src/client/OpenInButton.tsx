@@ -49,7 +49,7 @@ export interface OpenInInjected {
    *  catalog is re-probed here and by each entry’s boot.) */
   refresh(): Promise<void>
   /** Launch one entry through its channel; rejects on failure. */
-  launch(entry: OpenInViewEntry, path: string, target?: 'file', sessionId?: string): Promise<OpenInResult>
+  launch(entry: OpenInViewEntry, path: string, target?: 'file', sessionId?: string): Promise<OpenInResult | undefined>
   target?: 'file'
   /** The persisted app choice for THIS source ('' before the first pick). */
   getChoice(): string
@@ -84,6 +84,8 @@ export interface OpenInProps extends OpenInInjected {
    * the header seat, which resolves its own session's workspace instead.
    */
   absolutePath?: string
+  hostId?: string
+  useProjection: (key: 'workingDirectoryHost') => { id: string } | null | undefined
 }
 
 /** One workspace row as the framework selector publishes it. */
@@ -161,7 +163,9 @@ export function OpenInButton({
   sessionId,
   useWorkspaces,
   useSessions,
+  useProjection,
   absolutePath,
+  hostId,
   target,
   getViewModel,
   subscribe,
@@ -208,6 +212,8 @@ export function OpenInButton({
   const sessionDirectory = useSessions(state => selectSessionDirectory(state, sessionId))
 
   // Gate 1: the merged view-model decides what this source may use (fail-closed); an empty set renders null.
+  const executionHost = useProjection('workingDirectoryHost')
+  if (hostId !== undefined || (absolutePath === undefined && executionHost != null)) return null
   const entries = model.entries
   if (entries.length === 0) return null
 
@@ -236,7 +242,7 @@ export function OpenInButton({
       .then(result => {
         inFlight.current = false
         clearTimeout(busyTimer.current)
-        if (result.ok) {
+        if (!result || result.ok) {
           setPhase('idle')
           setFailureReason(null)
           return

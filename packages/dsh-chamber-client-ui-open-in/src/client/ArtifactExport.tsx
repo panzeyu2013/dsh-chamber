@@ -1,6 +1,6 @@
 /** A session delivery's own file transfer control. The source RPC resolves the
  * original before any bytes are handed to the native window. */
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Button, IconDownloadOutlineRegular, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { getPaintedSource, subscribePaintedSource } from '@dsh-chamber/dsh-chamber-client-core/painted-source'
 import type { Context } from '@deepseek-ai/cordis'
@@ -12,114 +12,66 @@ import {
   type ArtifactCarrierWindow,
 } from './artifact-bridge.ts'
 import { registerOfficePreview, type Notify, type ReadOriginal } from './office-preview.tsx'
+import { createArtifactTransfer, type TransferPhase } from './artifact-transfer.ts'
+import { fileActionsForSource, type BeginFileAction } from './file-action.ts'
 import css from './ArtifactExport.module.css'
 
-type Preparation = {
-  request: string
-  abort: AbortController
-  handle?: string
-  starting?: Promise<boolean>
-}
-
 interface ArtifactExportProps {
-  sourceId: string | undefined
+  sourceId: string
+  begin: BeginFileAction
   sessionId: string
   artifactPath?: string
+  hostId?: string
   bridge: ArtifactBridge
   read: ReadOriginal
   notify: Notify
   t: Translate
 }
 
-function ArtifactExport({ sourceId, sessionId, artifactPath: path, bridge, read, notify, t }: ArtifactExportProps) {
-  const mounted = useRef(false)
-  const transfer = useRef<Preparation | null>(null)
-  const saveRead = useRef<AbortController | null>(null)
+function ArtifactExport({
+  sourceId,
+  begin,
+  sessionId,
+  artifactPath: path,
+  hostId,
+  bridge,
+  read,
+  notify,
+  t,
+}: ArtifactExportProps) {
+  const transfer = useRef<ReturnType<typeof createArtifactTransfer> | null>(null)
   const dragged = useRef(false)
   const hover = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
-  const [phase, setPhase] = useState<'idle' | 'pending' | 'ready'>('idle')
-  const [saving, setSaving] = useState(false)
-  const tooltipEnabled = useSyncExternalStore(subscribePaintedSource, () => {
-    const painted = getPaintedSource()
-    return sourceId === undefined || painted === undefined || painted === sourceId
-  })
-  const name = path?.split(/[\\/]/u).pop() || 'download'
+  const [phase, setPhase] = useState<TransferPhase>('idle')
+  const tooltipEnabled = useSyncExternalStore(subscribePaintedSource, () => getPaintedSource() === sourceId)
 
-  const release = useCallback((): void => {
-    clearTimeout(hover.current)
-    const job = transfer.current
-    transfer.current = null
-    if (job !== null) {
-      job.abort.abort()
-      if (job.handle === undefined) void bridge.dragCancel(job.request).catch(() => {})
-      else {
-        const handle = job.handle
-        const drop = () => bridge.dragRelease(handle).catch(() => {})
-        if (job.starting === undefined) void drop()
-        else void job.starting.then(drop, drop)
-      }
-    }
-    if (mounted.current) setPhase('idle')
-  }, [bridge])
-
-  useEffect(() => {
-    mounted.current = true
-    setPhase('idle')
-    setSaving(false)
+  // One occurrence is identified by its boot, session, host and path. Dispose
+  // before painting a new occurrence, including a same-path host switch.
+  useLayoutEffect(() => {
+    if (path === undefined) return
+    const name = path.split(/[\\/]/u).pop() || 'download'
+    const state = createArtifactTransfer(
+      begin,
+      signal => read(sessionId, { path, hostId }, signal),
+      bridge,
+      name,
+      setPhase,
+      result => notify(t(`artifact.${result}`), result === 'saved' || result === 'preparing'),
+    )
+    transfer.current = state
     dragged.current = false
-    window.addEventListener('blur', release)
-    return () => {
-      mounted.current = false
-      window.removeEventListener('blur', release)
-      saveRead.current?.abort()
-      saveRead.current = null
-      release()
+    const leave = () => {
+      clearTimeout(hover.current)
+      state.leave()
     }
-  }, [release, sourceId, sessionId, path])
-
-  const prepare = (): void => {
-    clearTimeout(hover.current)
-    if (path === undefined || transfer.current !== null || saveRead.current !== null) return
-    const job: Preparation = { request: crypto.randomUUID(), abort: new AbortController() }
-    transfer.current = job
-    setPhase('pending')
-    void (async () => {
-      const blob = await read(sessionId, path, job.abort.signal)
-      job.abort.signal.throwIfAborted()
-      const handle = await bridge.dragPrepare({ request: job.request, blob, name })
-      if (transfer.current !== job) await bridge.dragRelease(handle)
-      else {
-        job.handle = handle
-        setPhase('ready')
-      }
-    })().catch(() => {
-      if (transfer.current !== job) return
-      release()
-      if (dragged.current) notify(t('artifact.dragError'), false)
-    })
-  }
-
-  const save = (): void => {
-    if (path === undefined || saveRead.current !== null) return
-    release()
-    const owner = new AbortController()
-    saveRead.current = owner
-    setSaving(true)
-    void (async () => {
-      const blob = await read(sessionId, path, owner.signal)
-      owner.signal.throwIfAborted()
-      const result = await bridge.save({ blob, name, mode: 'saveAs' })
-      if (!owner.signal.aborted && result.status === 'saved') notify(t('artifact.saved'), true)
-    })()
-      .catch(() => {
-        if (!owner.signal.aborted) notify(t('artifact.saveError'), false)
-      })
-      .finally(() => {
-        if (saveRead.current !== owner) return
-        saveRead.current = null
-        if (mounted.current) setSaving(false)
-      })
-  }
+    window.addEventListener('blur', leave)
+    return () => {
+      window.removeEventListener('blur', leave)
+      clearTimeout(hover.current)
+      transfer.current = null
+      state.dispose()
+    }
+  }, [sourceId, sessionId, path, hostId, begin, bridge, read, notify, t])
 
   if (path === undefined) return null
   const label = phase === 'pending' ? t('artifact.preparing') : t('artifact.export')
@@ -131,47 +83,36 @@ function ArtifactExport({ sourceId, sessionId, artifactPath: path, bridge, read,
         variant="outline"
         size="sm"
         className={css.button}
-        disabled={saving}
+        disabled={phase === 'saving' || phase === 'dragging'}
         draggable
         aria-label={label}
         data-chamber-artifact-export=""
         data-drag-phase={phase}
         icon={<IconDownloadOutlineRegular size={13} />}
         onPointerEnter={() => {
-          hover.current = setTimeout(prepare, 160)
+          clearTimeout(hover.current)
+          hover.current = setTimeout(() => void transfer.current?.prepare(), 160)
         }}
         onPointerLeave={event => {
-          if (event.buttons !== 1) release()
+          clearTimeout(hover.current)
+          if (event.buttons !== 1) transfer.current?.leave()
         }}
         onPointerDown={event => {
           if (event.button === 0) {
             dragged.current = false
-            prepare()
+            clearTimeout(hover.current)
+            void transfer.current?.prepare()
           }
         }}
         onDragStart={event => {
           event.preventDefault()
           if (!event.nativeEvent.isTrusted) return
           dragged.current = true
-          const job = transfer.current
-          if (job?.handle === undefined) {
-            prepare()
-            notify(t('artifact.preparing'), true)
-            return
-          }
-          job.starting = bridge.dragStart(job.handle)
-          void job.starting.then(
-            started => {
-              if (!started) notify(t('artifact.dragError'), false)
-            },
-            () => {
-              notify(t('artifact.dragError'), false)
-            },
-          )
-          release()
+          void transfer.current?.start()
         }}
         onClick={event => {
-          if (event.detail === 0 || !dragged.current) save()
+          clearTimeout(hover.current)
+          if (event.detail === 0 || !dragged.current) void transfer.current?.save()
           dragged.current = false
         }}
       />
@@ -186,17 +127,25 @@ export function registerArtifactExport(ctx: Context, t: Translate): void {
   const bridge = resolveArtifactBridge(carriers)
   const office = resolveOfficePreviewBridge(carriers)
   if (bridge === undefined && office === undefined) return
-  const sourceId = (ctx as { chamberInstanceId?: string }).chamberInstanceId
+  const { chamberInstanceId: sourceId, chamberSourceFingerprint: fingerprint } = ctx as {
+    chamberInstanceId?: string
+    chamberSourceFingerprint?: string
+  }
+  if (!sourceId || !fingerprint) return
   ctx.inject(['contextMenus', 'remote', 'remote:workspaceFiles'], (child: Context) => {
-    const read: ReadOriginal = async (sessionId, path, signal) => {
-      const result = await child.remote.workspaceFiles.readBytes(sessionId, path, {}, signal)
+    const lifetime = new AbortController()
+    child.effect(() => () => lifetime.abort(), 'artifact transfer: lifetime')
+    const begin = fileActionsForSource(sourceId, fingerprint, lifetime.signal)
+    const read: ReadOriginal = async (sessionId, location, signal) => {
+      const result = await child.remote.workspaceFiles.readBytes(sessionId, location, {}, signal)
+      signal.throwIfAborted()
       if (!result.ok) throw new Error('Original file unavailable')
       return new Blob([new Uint8Array(result.value.data)])
     }
     const notify: Notify = (text, success) => child.contextMenus.notify(text, success)
     // Office Quick Look has only the Swift artifactTransfer carrier; Electron
     // has no upstream dshDesktop equivalent, so no preview entry registers there.
-    if (office !== undefined) registerOfficePreview(child, office, read, notify, t)
+    if (office !== undefined) registerOfficePreview(child, office, read, notify, t, begin)
     if (bridge !== undefined) {
       child.slots.inject(DELIVERY_FILE_SLOT, () =>
         child.slots.register(
@@ -204,7 +153,7 @@ export function registerArtifactExport(ctx: Context, t: Translate): void {
             name: DELIVERY_FILE_SLOT,
             id: 'chamber-artifact-export',
             label: () => t('artifact.export'),
-            inject: () => ({ sourceId, bridge, read, notify, t }),
+            inject: () => ({ sourceId, bridge, read, notify, t, begin }),
           },
           ArtifactExport,
         ),

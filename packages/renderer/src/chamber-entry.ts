@@ -136,10 +136,10 @@ import * as UiSession from '@deepseek-ai/dsh-client-ui-session/client'
 import * as UiSessionStatus from '@deepseek-ai/dsh-client-ui-session-status/client'
 import * as UiChat from '@deepseek-ai/dsh-client-ui-chat/client'
 import * as UiApproval from '@deepseek-ai/dsh-client-ui-approval/client'
-// commands + input-trigger are FIRST-SCREEN: ui-model-selection's root inject carries
-// `commandUi`, provided only by ui-commands, so the whole model-selection apply (incl.
-// the composer model seat) is gated on it; commands itself root-injects `inputTriggers`,
-// provided only by input-trigger. The two move together.
+// Model selection needs commandUi from ui-commands, which depends on the
+// input-trigger service. Register the contracts and both UI providers at boot.
+import * as Commands from '@deepseek-ai/dsh-client-commands/client'
+import * as InputTrigger from '@deepseek-ai/dsh-client-input-trigger/client'
 import * as UiCommands from '@deepseek-ai/dsh-client-ui-commands/client'
 import * as UiInputTrigger from '@deepseek-ai/dsh-client-ui-input-trigger/client'
 import * as UiWorkspace from '@deepseek-ai/dsh-client-ui-workspace/client'
@@ -598,7 +598,8 @@ export function apply(ctx: Context): void {
   register('@dsh-chamber/dsh-chamber-client-ui-open-in', UiOpenIn)
   register('@deepseek-ai/dsh-client-ui-settings', UiSettings)
   register('@deepseek-ai/dsh-client-ui-conversation', UiConversation)
-  // First-screen: model-selection root-injects `commandUi`, commands root-injects `inputTriggers`.
+  register('@deepseek-ai/dsh-client-commands', Commands)
+  register('@deepseek-ai/dsh-client-input-trigger', InputTrigger)
   register('@deepseek-ai/dsh-client-ui-commands', UiCommands)
   register('@deepseek-ai/dsh-client-ui-input-trigger', UiInputTrigger)
   register('@deepseek-ai/dsh-client-ui-workspace', UiWorkspace)
@@ -825,6 +826,8 @@ const COVERED_FACTORIES: ReadonlyArray<readonly [id: string, factory: ClientPlug
   ['@dsh-chamber/dsh-chamber-client-ui-open-in', coveredFactory(UiOpenIn)],
   ['@deepseek-ai/dsh-client-ui-settings', coveredFactory(UiSettings)],
   ['@deepseek-ai/dsh-client-ui-conversation', coveredFactory(UiConversation)],
+  ['@deepseek-ai/dsh-client-commands', coveredFactory(Commands)],
+  ['@deepseek-ai/dsh-client-input-trigger', coveredFactory(InputTrigger)],
   ['@deepseek-ai/dsh-client-ui-commands', coveredFactory(UiCommands)],
   ['@deepseek-ai/dsh-client-ui-input-trigger', coveredFactory(UiInputTrigger)],
   ['@deepseek-ai/dsh-client-ui-workspace', coveredFactory(UiWorkspace)],

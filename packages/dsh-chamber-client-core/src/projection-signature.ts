@@ -232,6 +232,7 @@ function serverProjection(server: ChamberServerAggregate) {
     // Render-relevant: the source dot/label and the deferred-boot overlay branch on the link
     // facts; a link-only flip must re-publish or a ready-but-down source keeps its green face.
     linkUp: server.linkUp ?? null,
+    linkEpoch: server.linkEpoch ?? 0,
     linkState: server.linkState ?? null,
     // Render-relevant: the source header's managed-down note branches on it.
     managedRuntimeDown: server.managedRuntimeDown === true,

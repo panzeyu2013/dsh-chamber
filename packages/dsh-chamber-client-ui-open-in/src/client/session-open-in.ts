@@ -42,7 +42,13 @@ export function registerSessionOpenInMenus(ctx: Context, adapter: OpenInSourceAd
             }
           },
           resolve(sessionId, current) {
-            const directory = () => selectSessionDirectory(sessions.getSnapshot(), sessionId)
+            // workingDirectoryHost lives only on the open binding, never in the
+            // list summary. Re-read on activation as the host can change under a menu.
+            const directory = () => {
+              const session = scope.sessions.binding(sessionId)?.session
+              if (session?.projections.faceOf('workingDirectoryHost').getSnapshot() != null) return
+              return selectSessionDirectory(sessions.getSnapshot(), sessionId)
+            }
             const entries = adapter.getViewModel().entries
             if (!directory() || entries.length === 0) return undefined
             return {

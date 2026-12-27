@@ -53,7 +53,7 @@ test('add-workspace errors stay under the Server header when its browse region i
 })
 
 test('only the browse branch is wrapped; search and aggregate keep a plain list', () => {
-  const browse = SECTION.indexOf('{merged !== undefined ? (')
+  const browse = SECTION.indexOf('{merged !== undefined && search !== undefined ? (')
   const searchList = SECTION.indexOf('<div className={cc.workspaceList}>', browse)
   const aggregateList = SECTION.indexOf('<div className={cc.workspaceList}>', searchList + 1)
   const wrapper = SECTION.indexOf('<AnimatedRowsMotion')

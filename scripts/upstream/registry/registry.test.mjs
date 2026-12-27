@@ -73,20 +73,12 @@ test('registry 值锁：分类桶形状 + 符号锚字符串（防"同计数下�
     [...(entry.classify.ownPrefix ?? [])],
     [...(entry.classify.dropped ?? [])],
   ])
-  // 值锁：api-gateway 桶按合并后的 registry 重算（载波重试纯函数 / 页面事实 / 静默看门狗策略 /
-  // 生命周期取证事实 / journal 补丁 / 仓内测试清单）；形状变化必须同批改本哈希。
-  // locale 面按目录前缀登记：一个 "locale/" 覆盖该目录下全部语言文件（C1/C3 的 dropped 接受
-  // 尾斜杠前缀，见 verify-upstream-touchpoints 的 within()），上游再加语言不再逐文件追加。
-  // 有 locale 目录的五个 fork/seed（connection、api-gateway、seed-open-in、layout、ui-sidebar）因此
-  // 各少一条 dropped 记录；client-web 的镜像里从来没有 locale 目录（其 dropped 计数不变）。
-  // seed-open-in / client-web 的 own 含 scripts/test.mjs（测试清单统一委托共享 runner）；
-  // client-web 的 extra-chunk-owners.ts 属于 own，platform.ts 逐字沿用上游。
-  // layout（chamber-named 副本）的 frame 面按深引 vendor 源、不镜像；死 tsdown.config.ts 由 P6 删除后归
-  // dropped；ui-sidebar 的 PanelIcon 和 panel-pins 逐字复用。
-  // 计数以本文件下方 verifierForks 的 deepEqual 为唯一来源，注释不重复计数。
+  // 三个 SDK 共用源码映射。connection 和 api-gateway 各自的 check-base 已退役，
+  // client-web 保留单一程序，两个上游分面工程均列入 dropped。
+  // 每次分类迁移同时核对下面的摘要和 verifierForks 的逐桶计数。
   assert.equal(
     createHash('sha256').update(JSON.stringify(shape)).digest('hex').slice(0, 16),
-    '8d9133a382c7f71d',
+    '0e25c3d38baeae6c',
     '分类桶形状变了（桶间搬家或增删文件）——必须同批改本断言的哈希；当前形状：' + JSON.stringify(shape),
   )
   assert.deepEqual(
@@ -177,7 +169,7 @@ test('verifierForks 与迁移前内嵌 FORKS 同形：顺序、路径、分类�
   ])
   assert.deepEqual(
     forks.map((fork) => [Object.keys(fork.patched).length, Object.keys(fork.own).length, fork.ownPrefix.length, fork.dropped.length]),
-    [[10, 4, 4, 4], [11, 4, 1, 5], [10, 8, 1, 10], [5, 4, 1, 9], [4, 2, 4, 14], [5, 9, 1, 13], [13, 1, 3, 6]],
+    [[10, 3, 4, 4], [11, 4, 1, 7], [10, 7, 1, 10], [5, 4, 1, 9], [4, 2, 4, 14], [5, 9, 1, 13], [13, 1, 3, 6]],
   )
   assert.equal(forks[3].versionAnchor, 'chamber')
   assert.equal(forks[4].versionAnchor, 'chamber')

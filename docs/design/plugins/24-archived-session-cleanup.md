@@ -15,6 +15,8 @@
 - **超时 ≠ 失败**：purge 是长任务，客户端超时不取消宿主删除；结果不透明时以「可能仍在进行，可稍后重新预览/重试（幂等）」诚实呈现（§5）。
 
 ## 2. 契约边界与例外动议
+宿主内部的 `workspaceRegistry.deleteSession` 可删除整棵会话树，并向 `workspace/session-stop` 传递 `sessionIds`。它没有公开删除 RPC，也不要求已归档或核对客户端正在显示的受保护会话。直接改用该方法会扩大可删除范围，仍保留本节的归档、运行与保护集约束。
+
 相关红线原文与它们真正约束的对象：
 
 | 红线 | 约束对象 | 本方案如何不触碰 |
@@ -142,12 +144,14 @@ archiveCleanup/purge({sessionIds?, force?, protectSessionIds?}) → 同上
 - **桥契约（05 §3 `ChamberServerAggregate`）**：投影字段 `archivedSessions`（+ 归档集权威性标记 `archiveSetKnown`）：已归档行的**元数据**（id/title/cwd/updatedAt）随实例快照投递（官方会话投影本就携带归档行），管理器 UI 由此列示已归档会话而**零新增宿主读取面**； unary 兜底视图归档集未知（KNOWN DEGRADATION）， `archiveSetKnown:false` 防「无已归档会话」误报；`serversProjectionSignature` 纳入 `archivedSessions` 与 `archiveSetKnown`，保证 purge 后 bridge 重发布、对话框列表随刷新收敛（选中集按幸存行修剪；签名只取 id+updatedAt——归档行标题/目录无 UI 变更面）。
 - **「先停止、再删除」编排（force 路径）**：管理器删除前用官方 `session/cancel` 停止选中项中运行中的会话（`agent.cancel({kind:'user'}, {keepInbox:true})`；对 idle agent 是 no-op），等 `session/list` 的 running 集合清空（有界），再 `purge({sessionIds, force:true, protectSessionIds})`。
 - **闭包 = 选中根 + 全部 subagent-origin 传递后代**：血统只沿 `session/list` 行上 `origin === 'subagent'` 的边；其他来源关系均在该边停止，包括侧边对话和撤回后接替原会话的 `rewind`。无血统事实时闭包退化为「仅根」，绝不猜测父链。`stopSessionsForPurge` 从**同一次** `session/list` 读取「运行位 + `parentSessionId` 父子边」（`fetchSessionRunningLineage`），对**冻结选中集合**的**闭包内每个成员**发 cancel——不只 observed-running 的：维护相位（compaction/schedule）对观察者报 `idle`（vendor agent loop 只有 running/maintenance 两相）却仍在追加写日志，cancel 是客户端唯一能中止它的手段——再等待闭包内不再有运行成员；`stillRunning` 报闭包内仍在运行者。`instance-session-stop.ts` 沿受保护会话的父链一次标出关联根。严格模式遇到缺行、环或相互矛盾的父边会跳过整次取消。其余根按选中顺序和父子边顺序广度优先去重，每趟至多构建一次子表。`sessionClosure` 也供工作树归档使用，两条路径各自决定采纳哪些边。
-- **保护代替拒绝（保护修正）**：**运行期无"整体拒绝"腿**。客户端把**活** `runtime.current`（vendor `SessionListSnapshot.current`）作为 `protectSessionIds` 交给宿主，宿主在**全量语料**上闭包判定并整棵跳过（`skippedProtected`）；该 id **在请求时**从 bridge 活投影解析（`chamberBridge.getServers()`，不是渲染快照——`current` 可在上一次 publish 与点击之间移动），缺失时回退渲染 prop。已知 viewed 整棵树绝不触碰；**未知 viewed**（未选中/壳被回收/瞬时列表缺口）**照删**，只是没有 protect——是**保护降级**，不是能力丧失。**不做 sticky 记忆**： vendor 快照**无法区分**"掩码"与"清空"（两者都是 `list.current === undefined`， `service.js` 的 `persisted` 分支；请求态 selection 与 `watched` 私有），而 `ui-workspace.clearArchivedCurrent()` 恰在**当前会话被归档**时调 `sessions.clear()`，故"记住最近一次 current"会把**用户刚归档的会话**保护到切换会话或重启——正是本节要消灭的死端。掩码窗口登记为残余（§13⑭）；归档后短暂窗口内首次删除可能收到 `skippedProtected`（通常一次 store 更新即自愈），文案已写明"切换会话后重试，或稍后重试"。
+- **保护代替拒绝（保护修正）**：**运行期无"整体拒绝"腿**。客户端把**活** `runtime.current`（vendor `SessionListSnapshot.current`）作为 `protectSessionIds` 交给宿主，宿主在**全量语料**上闭包判定并整棵跳过（`skippedProtected`）；确认时和发出清理请求前分别从 `chamberBridge.getServers()` 读取当前会话，合并这两次已知的 ID。来源暂缺时回退到对话框快照。已知 viewed 整棵树绝不触碰；**未知 viewed**（未选中/壳被回收/瞬时列表缺口）**照删**，只是没有 protect——是**保护降级**，不是能力丧失。**不做 sticky 记忆**： vendor 快照**无法区分**"掩码"与"清空"（两者都是 `list.current === undefined`， `service.js` 的 `persisted` 分支；请求态 selection 与 `watched` 私有），而 `ui-workspace.clearArchivedCurrent()` 恰在**当前会话被归档**时调 `sessions.clear()`，故"记住最近一次 current"会把**用户刚归档的会话**保护到切换会话或重启——正是本节要消灭的死端。掩码窗口登记为残余（§13⑭）；归档后短暂窗口内首次删除可能收到 `skippedProtected`（通常一次 store 更新即自愈），文案已写明"切换会话后重试，或稍后重试"。
+- **操作归属**。清理和恢复共用一个执行入口，绑定打开对话框时的实例客户端。替换来源后，旧操作不能转发给新客户端。停止回合期间，若当前会话变化、归档集合失去权威性或选中项已恢复，放弃尚未发送的取消请求。已发送的请求无法收回。宿主仍以实际归档集合、保护集合和运行状态裁定清理范围。
 - **血统只服务"停回合范围"，不再服务拒绝**：vendor 列表会跳过无 cwd 的冷记录（`list.ts` 过滤 `record.header.cwd === undefined`），中间层祖先行可能缺失。客户端因此只用血统决定**取消范围**：`exclude`（viewed）里的 id 永不取消； `upwardChainComplete` 不成立时**整趟停回合都不执行**（无法证明哪些选中根含 viewed，取消一棵"宿主根本不会删"的树会白杀活回合），随后**照常 purge**。
 - **读失败 → 只跳过停止，不拒绝删除**：初始 `session/list` 读失败 → `unavailable: true`，不发任何 cancel，直接进入 purge；宿主 running 守卫是安全网（真在跑的树被跳过并如实计数）。
 - **扇出与记账**：cancel 按**有界并发**（4）扇出、按**输入序**记账（远程大树付 N/4 次往返，文案计数仍确定），扇出被完整 await，返回时**每个 cancel RPC 都已 resolve**（维护相位的确认就是它的 resolve），随后才发 purge。用户可见计数只算**观察到的 running** 成员；**失败**则对 observed-running **与** listed 成员都上报（listed 者可能正处维护相位，其取消失败不可吞），无列表行（cold）成员的机会性 cancel 是文档化 no-op（`session/not-found`）。
 - **工作区归档**。用户确认后由该来源的 `uiWorkspace.archiveAllSessions` 调用一次 `workspace/archiveAllSessions`。宿主重新枚举工作区中所有未归档成员。任一成员有活跃工作时，整组返回 `workspace/sessions-active`，不停止任务，也不写入归档集。成功时宿主一次写入归档集并取消这些成员的置顶，客户端按回执中的 `newlyArchivedSessionIds` 更新。该操作保留工作区和会话内容。工作树的可选归档只涉及其目录内的会话与普通分叉，仍按[工作树设计](08-git-worktree-plugin.md)逐条执行。
 - **单条归档**。首调 `workspace.archiveSession { sessionId }`；宿主对仍有活跃工作的会话以 `workspace/session-active` 拒绝，details 的 `activity` 列出将被停止的工作（回合 / 子代理后代 / 后台任务 / 定时提醒），确认后第二调带 `stopActivity: true`；宿主在同一次操作里先写归档集、再由**它自己的** provider 停这些工作（客户端不再有补偿停止腿，旧 `stopArchivedSubtree` 已删）。归档会清空"正在查看"的选中（vendor `clearArchivedCurrent`），卡在提问/权限的回合永远等不到回答——不终止就是永久 running 的僵尸，之后任何删除都被 running 守卫整树跳过。拒绝本身不写行错误（只有可解码的 `activity` 进确认；解不出或其它失败照旧行进级 rowErrors）；删除侧仍在 purge 前停一次兜底（别的客户端归档的会话也走这条）。**旧宿主（无该准入）**上第二调原样上抛，归档不再伴随客户端停止——该降级见本设计 §5（旧宿主降级），不保留旧客户端停止腿。
+- **确认归属**。单条会话的活动拒绝绑定首次请求的客户端、来源指纹和连接代次。切出操作所在的壳、来源失效或重连时关闭旧确认。弹窗只接受当前显示内容的一次提交，失败后可以重试。两个来源可能有相同会话 ID，单凭 ID 判断会让后到的拒绝覆盖用户正在确认的目标。
 - **Rejected alternatives（归档准入）**：① 保留客户端补偿停止腿（旧 `stopArchivedSubtree`：归档成功后自己按活动家族发 cancel）——它必须复制宿主的活动模型，且在上游两段式准入的宿主上首调就被拒绝、归档根本不会发生；② 只认拒绝码不看 `details` （解不出就按家族猜或显示空列表）——会让确认框谎报将被停止的工作，宁可回退原始错误； ③ 兼容旧宿主的分支（`dshVersion` 门、或失败后去掉 `stopActivity` 重试）——能力自证（只有会拒绝的宿主才收到第二调），探测只会把「宿主是否准入」复制成客户端的版本表； ④ 客户端先停后归档（先 cancel 再 archive）——把宿主一次原子写的「归档集 + 停止」拆成两段，竞态窗口里归档会被再次拒绝，且停止失败会留下已停却未归档的会话。
 - **停止未生效 / 子代理仍在跑** → 宿主照旧整树跳过（fail-closed），note 提示可稍后重试。
 - **版本歪斜：不做兼容回退**：客户端**恒发** `{sessionIds, force:true, protectSessionIds}`，**没有**"去掉新字段重试一次"的旧宿主腿（回退的代价见 §8）。`session/cancel` 是官方 wire，不受本域版本影响。
@@ -279,6 +283,7 @@ vendor 树（pinned submodule，pin 见 `harness.commit`）核对结论；bindin
 
 - 对每个选中根重新遍历子树会反复访问重叠后代。仅在发送取消请求时跳过受保护会话仍会中断同树成员，因此先找出整棵受保护的树，再计算取消范围。
 
+- 只在确认时检查当前会话，会在弱网等待期间漏掉新打开的会话。每次按来源 ID 重新查找客户端，可能把之前确认的清理转交给另一台主机。
 - 按归档写入顺序逐棵规划会在先归档子会话时产生重复删除，还可能在同一轮重试刚被拒绝的子树。仅在删完后去重计数无法阻止重复操作。
 - 用单条归档循环模拟工作区归档会留下部分成功的状态，还可能触发停止任务的确认。工作区操作只使用宿主提供的批量归档。反过来，批量归档既不清除内容，也不移除归档成员，无法替代清理域。
 - **archiveCleanup 契约继续两端手抄 + 宽容解码**：否决——客户端对缺失计数字段静默取 0（「已删除 0 个」的静默错误），且方法名/入参键/结果字段没有跨包锁步；改为中立契约包 `@dsh-chamber/dsh-chamber-wire`（唯一声明；seed esbuild 内联；行为锁步测试解析真实 `purge(` 签名比对键序），必需计数（6 项）缺失或非法即 loud，可选计数缺省 = 合法旧宿主。

@@ -264,11 +264,12 @@ test('session row and header open the target checkout and reject stale menu call
   const source = { id: 'local', sourceFingerprint: 'local', connected: true } as ChamberServerAggregate
   chamberBridge.publish([source])
   let path = '/checkout'
+  let host: {id:string} | null = null
   const subscribe = () => () => {}
   const scope = {
     effect: (start: () => () => void) => stops.push(start()),
     locale: { subscribe },
-    sessions: { list: { subscribe, getSnapshot: () => ({ byId: { target: { cwd: '/root', projectionValues: { workingDirectory: path } } } }) } },
+    sessions: { binding: () => ({ session: { projections: { faceOf: () => ({ getSnapshot: () => host }) } } }), list: { subscribe, getSnapshot: () => ({ byId: { target: { cwd: '/root', projectionValues: { workingDirectory: path } } } }) } },
     contextMenus: {
       register: ({ target, resolve }: { target: string; resolve: NonNullable<ReturnType<typeof menus.get>> }) => {
         menus.set(target, resolve)
@@ -284,6 +285,11 @@ test('session row and header open the target checkout and reject stale menu call
     const [header] = menus.get('sessionHeader')!({ sessionId: 'target' })
     const [row] = sessionOpenInMenu('local', 'local', 'target')
     assert.equal(header.children.length, 1)
+    host = { id: 'build' }
+    assert.deepEqual(sessionOpenInMenu('local', 'local', 'target'), [])
+    await header.children[0].run()
+    assert.deepEqual(calls.launches, [], 'a menu opened before the host switch cannot launch a matching machine path')
+    host = null
     const states: boolean[] = []
     const resolveRow = () => sessionOpenInMenu('local', 'local', 'target')[0]
     stops.push(observeSessionOpenIn('local').subscribe(() => { states.push(resolveRow().disabled) }))

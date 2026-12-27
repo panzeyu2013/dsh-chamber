@@ -185,3 +185,15 @@ test('publish signature: the link facts move the chamberBridge gate', () => {
     'a link-only flip must re-publish or the sidebar dot keeps its green face',
   )
 })
+
+test('a fast ready-to-ready transport replacement invalidates both cache and publication signature', () => {
+  const cache = createServerProjectionCache()
+  const rows = (linkEpoch: number) => derive({
+    cache, remoteStatus: { r1: { ...readyStatus, link: { state: 'healthy', linkEpoch } } },
+  })
+  const first = rows(7)
+  const next = rows(8)
+  assert.equal(first.find(server => server.id === REMOTE)?.linkEpoch, 7)
+  assert.equal(next.find(server => server.id === REMOTE)?.linkEpoch, 8)
+  assert.notEqual(serversProjectionSignature(first), serversProjectionSignature(next))
+})

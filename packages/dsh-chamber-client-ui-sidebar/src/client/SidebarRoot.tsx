@@ -8,7 +8,7 @@
  * runtime producer merged by the App) and single-selection — only the source owning the
  * visible ctx renders it; fold state + ungrouped order live in ONE shared live store
  * (cross-ctx live sync); drag commits go through the wire with an optimistic override that
- * self-heals on the next pull; search is a debounced per-source unary content search (one
+ * self-heals on the next pull; search streams independently for each source (one
  * 30s-aborted job per query); the pinned 待办区 is a pure projection over the SAME merged facts. */
 import { useCallback, useId, useLayoutEffect, useMemo, useRef, useSyncExternalStore, type ReactNode } from 'react'
 import clsx from 'clsx'
@@ -18,12 +18,11 @@ import {
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { ShortcutsHook, SidebarRootComponentProps, SidebarWorkspaceGitContext } from './contract/slots.ts'
 import { chamberBridge } from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
-import { getInstanceClient, searchSessions } from '@dsh-chamber/dsh-chamber-client-core/instance-api'
-import { setSearchFetcher } from '@dsh-chamber/dsh-chamber-client-core/search-state'
 import { SharedSidebarNavigation, SidebarNavigation, type SidebarNavigationProps } from './SidebarNavigation.tsx'
 import { useSidebarNavigation } from './navigation-host.tsx'
 import { ChamberListBoundary, PanelMoreMenu, PanelRow, type PanelsHook } from './sidebar-root-chrome.tsx'
 import { visiblePanelEntries } from './panel-source.ts'
+import { bindSidebarColumn } from './sidebar-column-events.ts'
 import { useSidebarCollapse } from './sidebar-root-collapse.ts'
 import { useSidebarProjection } from './sidebar-root-projection.ts'
 import { useSidebarActions } from './sidebar-root-actions.ts'
@@ -37,11 +36,6 @@ import { SidebarRootDialogs, useSidebarDialogs } from './sidebar-root-dialogs.ts
 import type { ShortcutBridgeReady } from './shortcut-bridge.ts'
 import { useSidebarShortcutRequests } from './use-sidebar-shortcut-requests.ts'
 import css from './SidebarRoot.module.css'
-
-// 在模块作用域把共享 search controller 的 wire fetch 接一次（controller 保持纯的、
-// 可用 plain node 测试的状态机；instance-api 的 unary client 仅限浏览器/vite）。
-setSearchFetcher((sourceId, query, signal, sourceFingerprint) =>
-  searchSessions(getInstanceClient(sourceId, sourceFingerprint), query, signal))
 
 /**
  * Stable handler identities for the ONE context value. The shell recreates every
@@ -146,8 +140,8 @@ export function SidebarRoot({
     servers, viewPrefs, painted, setWorkspaceFold, toggleSourceFold, setOrderBy, setGroupBy, setArchivedFilter,
     sessionOrderOverride, setSessionOrderOverride, workspaceOrderOverride, setWorkspaceOrderOverride,
   } = useSidebarProjection(chamberInstanceId)
-  const { wide, column, lastWideWidth, pointerInside } =
-    useSidebarCollapse(collapsed, width, painted, drawer)
+  const column = useRef<HTMLDivElement>(null)
+  const { wide, lastWideWidth } = useSidebarCollapse(collapsed, width)
   const rowMenuOpener = useRowMenuOpener((opener: string | null) => opener)
   useLayoutEffect(() => {
     if (rowMenuOpener === null) return
@@ -161,13 +155,11 @@ export function SidebarRoot({
   useLayoutEffect(() => {
     const element = column.current
     if (!painted || element === null) return
-    // The navigation has its own React tree and is a physical child of this column.
-    const focus = (event: FocusEvent): void => {
+    const unbind = bindSidebarColumn(element, event => {
       if (event.target instanceof Element) sidebarFocus.current = new WeakRef(event.target)
-    }
-    element.addEventListener('focusin', focus)
+    })
     return () => {
-      element.removeEventListener('focusin', focus)
+      unbind()
       sidebarFocus.current = undefined
     }
   }, [column, painted])
@@ -381,6 +373,7 @@ export function SidebarRoot({
   return (
     <div
       ref={column}
+      data-chamber-sidebar-column={collapsed ? 'rail' : 'wide'}
       role={drawer ? 'dialog' : undefined}
       data-shortcut-modal={drawer ? 'sidebar' : undefined}
       aria-modal={modalDrawer || undefined}
@@ -388,7 +381,7 @@ export function SidebarRoot({
       tabIndex={drawer ? -1 : undefined}
       className={clsx(
         css.root, !wide && css.collapsed,
-        collapsed && wide && css.fading, !pointerInside && css.quietBars,
+        collapsed && wide && css.fading,
       )}
       style={wide ? { width: collapsed ? lastWideWidth.current : width } : undefined}
     >
@@ -495,7 +488,6 @@ export function SidebarRoot({
       <SidebarRootDialogs
         dialogs={dialogs}
         showNotice={showNotice}
-        servers={servers}
         t={t}
         renderFactorySlot={renderFactorySlot}
         workspaceT={workspaceT}

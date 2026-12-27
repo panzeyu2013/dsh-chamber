@@ -112,6 +112,8 @@ export const CHAMBER_COVERED_IDS: readonly string[] = [
   // are deferred (ids stay covered).
   '@deepseek-ai/dsh-client-ui-settings',
   '@deepseek-ai/dsh-client-ui-conversation',
+  '@deepseek-ai/dsh-client-commands',
+  '@deepseek-ai/dsh-client-input-trigger',
   '@deepseek-ai/dsh-client-ui-commands',
   '@deepseek-ai/dsh-client-ui-input-trigger',
   '@deepseek-ai/dsh-client-ui-jobs',
@@ -296,9 +298,10 @@ export const CHAMBER_COVERED_FACTORY_IDS: readonly string[] = [
   // connections have NO static factory (see CHAMBER_COVERED_IDS).
   '@deepseek-ai/dsh-client-ui-settings',
   '@deepseek-ai/dsh-client-ui-conversation',
-  // commands + input-trigger are first-screen covered factories: model-selection
-  // needs commandUi from commands, commands needs inputTriggers from
-  // input-trigger — the three move as one.
+  // The commands contract, trigger service and both UI plugins are needed
+  // before the model picker can bind to commandUi.
+  '@deepseek-ai/dsh-client-commands',
+  '@deepseek-ai/dsh-client-input-trigger',
   '@deepseek-ai/dsh-client-ui-commands',
   '@deepseek-ai/dsh-client-ui-input-trigger',
   '@deepseek-ai/dsh-client-ui-workspace',

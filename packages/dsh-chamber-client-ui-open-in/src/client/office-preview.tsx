@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
+import { workspaceFile, type WorkspaceFile } from './workspace-file.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import { Button, IconEyeOutlineRegular, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import { getPaintedSource, subscribePaintedSource } from '@dsh-chamber/dsh-chamber-client-core/painted-source'
+import type { BeginFileAction } from './file-action.ts'
 import type { Translate } from '../shared/coordinator.ts'
 
 const DOCUMENT_ACTIONS = 'sidebar.right.tab.document.actions'
@@ -13,9 +14,9 @@ export interface OfficePreviewBridge {
   closeOfficePreview(request: string): Promise<void>
 }
 
-export type ReadOriginal = (sessionId: string, path: string, signal: AbortSignal) => Promise<Blob>
+export type ReadOriginal = (sessionId: string, location: WorkspaceFile, signal: AbortSignal) => Promise<Blob>
 export type Notify = (message: string, success: boolean) => void
-type Preview = (sessionId: string, path: string, lifetime?: AbortSignal) => Promise<void>
+type Preview = (sessionId: string, location: WorkspaceFile, lifetime?: AbortSignal) => Promise<void>
 
 function officeName(path: string): string | undefined {
   const name = path.split(/[\\/]/u).pop()
@@ -26,24 +27,26 @@ function officeName(path: string): string | undefined {
 
 function OfficePreviewAction({
   absolutePath,
+  hostId,
   sessionId,
   preview,
   t,
 }: {
   absolutePath: string
+  hostId?: string
   sessionId: string
   preview: Preview
   t: Translate
 }) {
   const opened = useRef<AbortController | null>(null)
   const [busy, setBusy] = useState(false)
-  useEffect(() => {
+  useLayoutEffect(() => {
     setBusy(false)
     return () => {
       opened.current?.abort()
       opened.current = null
     }
-  }, [absolutePath, sessionId, preview])
+  }, [absolutePath, hostId, sessionId, preview])
 
   if (officeName(absolutePath) === undefined) return null
   const label = t('office.preview')
@@ -62,7 +65,7 @@ function OfficePreviewAction({
           const owner = new AbortController()
           opened.current = owner
           setBusy(true)
-          void preview(sessionId, absolutePath, owner.signal).finally(() => {
+          void preview(sessionId, { path: absolutePath, hostId }, owner.signal).finally(() => {
             if (opened.current === owner) setBusy(false)
           })
         }}
@@ -77,46 +80,43 @@ export function registerOfficePreview(
   read: ReadOriginal,
   notify: Notify,
   t: Translate,
+  begin: BeginFileAction,
 ): void {
   const { previewOffice, closeOfficePreview } = bridge
-  const sourceId = (ctx as { chamberInstanceId?: string }).chamberInstanceId
   // Quick Look is a Swift-only artifactTransfer surface; Electron has no
   // upstream dshDesktop preview equivalent, so the entry stays unregistered.
-  if (sourceId === undefined || typeof previewOffice !== 'function' || typeof closeOfficePreview !== 'function') return
+  if (typeof previewOffice !== 'function' || typeof closeOfficePreview !== 'function') return
 
-  const lifetime = new AbortController()
-  ctx.effect(() => () => lifetime.abort(), 'office preview: lifetime')
   let active: AbortController | undefined
-  const preview: Preview = async (sessionId, path, occurrence) => {
-    const name = officeName(path)
-    if (name === undefined || getPaintedSource() !== sourceId || lifetime.signal.aborted || occurrence?.aborted) return
+  const preview: Preview = async (sessionId, file, occurrence) => {
+    const name = officeName(file.path)
+    if (name === undefined) return
+    const owner = begin(occurrence)
+    if (!owner) return
     active?.abort()
-    const owner = new AbortController()
     active = owner
-    const signal = AbortSignal.any([owner.signal, lifetime.signal, ...(occurrence === undefined ? [] : [occurrence])])
-    const unsubscribe = subscribePaintedSource(() => {
-      if (getPaintedSource() !== sourceId) owner.abort()
-    })
+    const { signal } = owner
     let request: string | undefined
     let presented = false
     signal.addEventListener(
       'abort',
       () => {
-        unsubscribe()
         if (active === owner) active = undefined
         if (request !== undefined) void closeOfficePreview(request).catch(() => {})
       },
       { once: true },
     )
     try {
-      const metadata = await ctx.remote.workspaceFiles.stat(sessionId, path, signal)
+      const location = workspaceFile(file, sessionId, () => ctx.sessions.list.getSnapshot())
+      if (!location) throw new Error('Original file unavailable')
+      const metadata = await ctx.remote.workspaceFiles.stat(sessionId, location, signal)
       signal.throwIfAborted()
       if (!metadata.ok) throw new Error('Original file unavailable')
       if (metadata.value.bytes > MAX_PREVIEW_BYTES) {
         notify(t('office.tooLarge'), false)
         return
       }
-      const blob = await read(sessionId, path, signal)
+      const blob = await read(sessionId, location, signal)
       signal.throwIfAborted()
       if (blob.size > MAX_PREVIEW_BYTES) {
         notify(t('office.tooLarge'), false)
@@ -155,7 +155,7 @@ export function registerOfficePreview(
         id: 'chamber.office-preview',
         target: 'file',
         order: 175,
-        resolve: ({ sessionId, path }: { sessionId?: string; path: string }) =>
+        resolve: ({ sessionId, path, hostId }: WorkspaceFile & { sessionId?: string }) =>
           sessionId === undefined || officeName(path) === undefined
             ? []
             : [
@@ -163,7 +163,7 @@ export function registerOfficePreview(
                   id: 'chamber.office-preview',
                   label: t('office.preview'),
                   run: () => {
-                    void preview(sessionId, path)
+                    void preview(sessionId, { path, hostId })
                   },
                 },
               ],

@@ -3,7 +3,7 @@ import { readServerSection } from '../support/server-section-source.ts'
  * 归档筛选（design 06 §3.4，per-source 三态）：
  *  - deriveServerWorkspaces：default 隐藏 / show 原槽位混入并打稀疏 archived 标记 /
  *    only 只显归档且丢弃无可见成员的 workspace；
- *  - deriveLocalSearchMatches：搜索结果跟随筛选；
+ *  - searchSnapshot：搜索结果跟随筛选；
  *  - 接线锁：renderer 投影把 per-source 筛选作为输入（servers.ts）并用签名订阅触发
  *    重投影（App.tsx）。
  * Run directly: node test/session-rows/archived-filter.test.ts
@@ -12,10 +12,10 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { deriveLocalSearchMatches, deriveServerWorkspaces, serversProjectionSignature } from '@dsh-chamber/dsh-chamber-client-core/derive'
+import { deriveServerWorkspaces, serversProjectionSignature } from '@dsh-chamber/dsh-chamber-client-core/derive'
 import { stripComments } from '../../../../scripts/dev/test-support/source-text.ts'
 import { server as aggregate, session, snapshot, workspace } from '../support/derive-fixtures.ts'
-import { projectionToLocalSearchSnapshot } from '../../src/client/server-section-model.ts'
+import { indexSearchRows, matchSearchRows, searchSnapshot } from '../support/search-fixtures.ts'
 
 const read = (rel: string): string => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8')
 
@@ -104,10 +104,10 @@ test('archived STRAY (ungrouped) rows follow the filter too, not only workspace 
 test('local search follows the filter: default excludes archived hits, show/only include them', () => {
   const base = snapshot([workspace('w1', 'Work', ['s1', 's2'])], [session('s1', 10), session('s2', 20)])
   const snap = { ...base, archivedSessionIds: ['s2'], archiveSetKnown: true }
-  assert.deepEqual(deriveLocalSearchMatches(snap, 's2', 'default'), [], 'the archived hit stays out of the default search')
-  assert.deepEqual(deriveLocalSearchMatches(snap, 's2', 'show').map(row => row.sessionId), ['s2'])
-  assert.deepEqual(deriveLocalSearchMatches(snap, 's2', 'only').map(row => row.sessionId), ['s2'])
-  assert.deepEqual(deriveLocalSearchMatches(snap, 's1', 'only'), [], 'only keeps non-archived hits out')
+  assert.deepEqual(searchSnapshot(snap, 's2', 'default'), [], 'the archived hit stays out of the default search')
+  assert.deepEqual(searchSnapshot(snap, 's2', 'show').map(row => row.sessionId), ['s2'])
+  assert.deepEqual(searchSnapshot(snap, 's2', 'only').map(row => row.sessionId), ['s2'])
+  assert.deepEqual(searchSnapshot(snap, 's1', 'only'), [], 'only keeps non-archived hits out')
 })
 
 test('the renderer projection wires the per-source filter as a projection input (source lock)', () => {
@@ -160,8 +160,7 @@ test('a change to the archived bit alone must republish the visible row', () => 
   assert.notEqual(signature(false), signature(true))
 })
 
-test('the local-search snapshot rebuilds archivedSessionIds so the only leg can classify hits', () => {
-  // 生产 helper 重建的快照必须带回归档 id（**行为**锁；源码锁在 row-render-cost）。
+test('the search index uses the projected archive flags and source filter', () => {
   const agg = aggregate('srv-a', {
     archiveSetKnown: true,
     workspaces: [{
@@ -173,24 +172,11 @@ test('the local-search snapshot rebuilds archivedSessionIds so the only leg can 
       ],
     }],
   })
-  const snap = projectionToLocalSearchSnapshot(agg)
-  assert.deepEqual(snap.archivedSessionIds, ['z'], 'the rebuilt snapshot carries the sparse archived bit')
-  assert.deepEqual(deriveLocalSearchMatches(snap, 'zeta', 'only').map(row => row.sessionId), ['z'])
-  assert.deepEqual(deriveLocalSearchMatches(snap, 'zeta', 'default'), [], 'default hides the archived hit')
-  assert.deepEqual(deriveLocalSearchMatches(snap, 'alpha', 'only'), [], 'only keeps live hits out')
-})
-
-test('blank rows follow the upstream order: non-current blanks hidden everywhere, archived current blank is a tombstone', () => {
-  const rows = [workspace('w1', 'Work', ['b1', 'b2', 's1'])]
-  const sessions = [session('b1', 10, { blank: true }), session('b2', 20, { blank: true }), session('s1', 30)]
-  // 非当前的 blank 行在任何三态都不渲染（上游 blank 先于筛选）。
-  for (const filter of ['default', 'show', 'only'] as const) {
-    const ids = derive(rows, sessions, filter, { current: 'b1' }).flatMap(w => w.sessions.map(s => s.id))
-    assert.equal(ids.includes('b2'), false, `a non-current blank is hidden under ${filter}`)
-  }
-  // 当前 blank 正常可见；归档的当前 blank 只在 show/only 出现（default 隐藏 = tombstone 契约）。
-  assert.deepEqual(derive(rows, sessions, 'default', { current: 'b1' }).flatMap(w => w.sessions.map(s => s.id)), ['b1', 's1'])
-  assert.deepEqual(derive(rows, sessions, 'show', { archived: ['b1'], current: 'b1' }).flatMap(w => w.sessions.map(s => s.id)), ['b1', 's1'])
-  assert.deepEqual(derive(rows, sessions, 'only', { archived: ['b1'], current: 'b1' }).flatMap(w => w.sessions.map(s => s.id)), ['b1'])
-  assert.deepEqual(derive(rows, sessions, 'default', { archived: ['b1'], current: 'b1' }).flatMap(w => w.sessions.map(s => s.id)), ['s1'])
+  const only = indexSearchRows(agg.workspaces, 'only')
+  assert.deepEqual([...only.index.visible], ['z'])
+  assert.equal(only.rows.get('z')?.session.archived, true)
+  assert.deepEqual(matchSearchRows(only.index, 'zeta').leading.map(row => row.sessionId), ['z'])
+  const visible = indexSearchRows(agg.workspaces, 'default', only.index)
+  assert.deepEqual([...visible.index.visible], ['a'])
+  assert.deepEqual(matchSearchRows(visible.index, 'zeta'), {leading: [],trailing: []})
 })

@@ -311,13 +311,14 @@ session-echo ledger (`packages/dsh-chamber-client-core/src/session-echo.ts`) and
 
 ## Chamber third round (design 06)
 
-- Per-source session search (wide only): the source header opens a capsule
-  input; queries run over that source's unary `sessions.search` after a
-  250 ms debounce with a 30 s caller timeout (a changed query supersedes the
-  in-flight job; Escape / the clear button / outside-click with an empty
-  query collapse the capsule — a non-empty query survives blur by design,
-  official semantics) — result rows (title + snippet) replace the workspace
-  list while a query is active. A result click requests a page-level reveal,
+- **Per-source session search** in the wide sidebar matches local titles, workspaces
+  and session IDs immediately. After 250 ms of idle time the source streams content
+  matches over `session/searchStream` with a 30 s deadline. Only older hosts without
+  the endpoint fall back to `session/search`. Results highlight matches, show session
+  details on hover and offer **More**. A notice explains limited index coverage.
+  Editing or clearing one source leaves all others running. Escape or a click outside
+  an empty input closes it. Disconnecting or replacing the source discards its search.
+  A result click requests a page-level reveal,
   clears the query, and opens the session; the painted owning shell unfolds
   the target's source/workspace/checkout/tree ancestors, scrolls the row into
   view (focus only for keyboard/AT activation), then acknowledges. A click whose

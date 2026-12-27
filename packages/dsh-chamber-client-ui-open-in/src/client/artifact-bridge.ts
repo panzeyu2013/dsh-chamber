@@ -69,7 +69,8 @@ export interface ArtifactCarrierWindow {
  *  stays inside the carrier adapter, never in the component. */
 export interface ArtifactBridge {
   save(request: { blob: Blob; name: string; mode: 'saveAs' }): Promise<FileSaveResult>
-  dragPrepare(request: { request: string; blob: Blob; name: string }): Promise<string>
+  /** The Windows adapter rechecks ownership after the asynchronous byte copy. */
+  dragPrepare(request: { request: string; blob: Blob; name: string }, isCurrent?: () => boolean): Promise<string>
   dragCancel(request: string): Promise<void>
   dragStart(handle: string): Promise<boolean>
   dragRelease(handle: string): Promise<void>
@@ -151,8 +152,9 @@ function resolveDrag(win: ArtifactCarrierWindow): DragOperations | undefined {
     const start = fileDrag.start
     const release = fileDrag.release
     return {
-      dragPrepare: async ({ request, blob, name }) => {
+      dragPrepare: async ({ request, blob, name }, isCurrent) => {
         const bytes = new Uint8Array(await blob.arrayBuffer())
+        if (isCurrent && !isCurrent()) throw new DOMException('Drag superseded', 'AbortError')
         const handle = await prepare({ kind: 'bytes', bytes, name, mediaType: blob.type }, request)
         if (handle === undefined) throw new Error('File preparation unavailable')
         return handle

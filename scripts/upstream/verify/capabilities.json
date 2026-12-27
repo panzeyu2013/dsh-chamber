@@ -159,7 +159,7 @@
     },
     {
       "id": "sessions.delete(sessionId)",
-      "note": "上游尚无删除单条会话内容（含子代理级联）的 wire：chamber 的 archiveCleanup 宿主域是有界例外（design 24）。源码里的 wire 是类级 namespace + 方法级 @Remote（id 形状只在生成物里），故探针同时取 id 形状与会话删除动词族，根放宽到整棵源树（门跳过测试目录/文件），避开客户端 Map.delete 这类同形调用。",
+      "note": "workspaceRegistry.deleteSession 是宿主内部能力，未导出 Remote，也不检查归档状态或受保护的会话。保留 archiveCleanup 的约束（design 24）。探测路由与带 @Remote 声明的删除方法，避免把内部方法或生成的宿主 API 目录误判为公开 wire。",
       "probe": {
         "roots": [
           "packages"
@@ -167,8 +167,8 @@
         "patterns": [
           "session/delete(?![A-Za-z])",
           "sessions/delete(?![A-Za-z])",
-          "\\bdeleteSession\\b",
-          "\\bdeleteSessions\\b"
+          "(?:workspace|session|sessions)/deleteSessions?\\b",
+          "@Remote\\b(?:\\([^)]*\\))?\\s+(?:(?:public|async|override)\\s+)*deleteSessions?\\s*\\("
         ],
         "expect": "absent"
       },

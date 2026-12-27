@@ -230,11 +230,12 @@ vite shared 单例纪律，因为目标实例自己的 ctx 也要读它）及其
 
 ## 第三轮（设计 06）
 
-- **每来源会话搜索**（wide 专属）：来源分组头展开胶囊输入框；输入经
-  250ms 防抖 + 30s 调用方超时后走该来源的 unary `sessions.search`（查询
-  变更替换在途 job；Escape / 清除按钮 / 空 query 的 outside-click 收起
-  胶囊——非空 query 按官方语义不因 blur 丢弃）——query 非空时结果行
-  （标题 + snippet）替换该来源的 workspace 列表。点击结果会请求页面级
+- **每来源会话搜索**。宽侧栏即时匹配本地标题、工作区和会话 ID。输入停顿
+  250 毫秒后，所属来源通过 `session/searchStream` 分批返回正文命中，单次请求
+  限时 30 秒。仅缺少该入口的旧宿主回退到 `session/search`。结果支持高亮、
+  悬停详情与「更多」。索引不完整或只支持元数据匹配时显示提示。编辑或清除
+  只影响当前来源。Escape 或在空输入框外点击会收起，断开或换源会清理搜索。
+  点击结果会请求页面级
   reveal、清 query 并打开会话；painted 的 owning 壳展开目标的 source/
   workspace/checkout/tree 祖先，把目标行滚入视野（仅键盘/AT 激活时聚焦），
   然后 ack。点击时目标已消失则只 open、不请求 reveal；消费侧目标暂不在投影中

@@ -18,7 +18,6 @@ import {
   advanceRunIdentities,
   basenameOf,
   deriveArchivedSessions,
-  deriveLocalSearchMatches,
   deriveServerWorkspaces,
   groupArchivedRows,
   instanceSnapshotSignature,
@@ -50,6 +49,8 @@ import {
 } from '../../../dsh-chamber-client-core/src/derive.ts'
 import type { InstanceRuntimeReport } from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
 import type { InstanceSnapshot, SearchRow, SessionRow, WorkspaceRow } from '@dsh-chamber/dsh-chamber-client-core/instance-api'
+import { searchExcerpt } from '../../src/client/search-excerpt.ts'
+import { indexSearchRows, matchSearchRows, searchSnapshot } from '../support/search-fixtures.ts'
 import { server, session, snapshot, workspace } from '../support/derive-fixtures.ts'
 
 /** Workspace-store projection fixture (idle/ready) for the projectInstanceSnapshot cases. */
@@ -842,14 +843,14 @@ test('nextUpdatedOrder promotes fresh activity and preserves the stored order ot
   assert.equal(promoted.changed, true)
 })
 
-test('deriveLocalSearchMatches matches the display label and excludes hidden rows', () => {
+test('searchSnapshot matches the display label and excludes hidden rows', () => {
   const rows = snapshot(
     [workspace('w1', 'Alpha Project', ['a'])],
     [session('a', 10, { cwd: '/Users/me/dsh-chamber', displayTitle: 'dsh-chamber' }), session('b', 20, { title: 'other', origin: 'subagent' })],
   )
-  assert.deepEqual(deriveLocalSearchMatches(rows, 'dsh-chamber'), [{ sessionId: 'a', snippet: '' }])
-  assert.deepEqual(deriveLocalSearchMatches(rows, '   '), [])
-  assert.deepEqual(deriveLocalSearchMatches(rows, 'zzz'), [])
+  assert.deepEqual(searchSnapshot(rows, 'dsh-chamber'), [{ sessionId: 'a', snippet: '' }])
+  assert.deepEqual(searchSnapshot(rows, '   '), [])
+  assert.deepEqual(searchSnapshot(rows, 'zzz'), [])
 })
 
 // ---- search merge / archive projection / archive-set signatures ----
@@ -1173,16 +1174,16 @@ test('round-3 restore: nextUpdatedOrder membership changes, missing timestamps a
   assert.equal(decreased.changed, true, 'a timestamp decrease refreshes the baseline')
 })
 
-test('round-3 restore: deriveLocalSearchMatches title/workspace legs, hidden rows and recency', () => {
+test('round-3 restore: searchSnapshot title/workspace legs, hidden rows and recency', () => {
   const search = (query: string, ws: Parameters<typeof snapshot>[0], rows: Parameters<typeof snapshot>[1]) =>
-    deriveLocalSearchMatches(snapshot(ws, rows), query)
+    searchSnapshot(snapshot(ws, rows), query)
   assert.deepEqual(search('deepseek', [workspace('w1', 'Work', ['a', 'b'])], [session('a', 10, { title: 'DeepSeek R1' }), session('b', 20, { title: 'other' })]),
     [{ sessionId: 'a', snippet: '' }], 'session titles match case-insensitively')
   assert.deepEqual(search('alpha', [workspace('w1', 'Alpha Project', ['a']), workspace('w2', 'Other', ['b'])], [session('a', 10), session('b', 20, { title: 'Other' })]),
     [{ sessionId: 'a', snippet: '' }], 'a workspace-title hit needs no session title')
   assert.deepEqual(search('docs', [workspace('w1', 'Work', ['a']), workspace('w2', 'Docs', ['b'])], [session('a', 10, { title: 'Notes' }), session('b', 20, { title: 'no-match' })]),
     [{ sessionId: 'b', snippet: '' }], 'either leg matches independently')
-  const hidden = deriveLocalSearchMatches({
+  const hidden = searchSnapshot({
     workspaces: [workspace('w1', 'Match', ['hit', 'blank-hit', 'archived-hit', 'sub-hit'])],
     sessions: [
       session('hit', 10, { title: 'match me' }), session('blank-hit', 20, { title: 'match me', blank: true }),
@@ -1380,4 +1381,77 @@ test('round-3 restore: InstanceRuntimeReport declares the optional judgment fact
   const store = stripComments(readFileSync(fileURLToPath(new URL('../../../dsh-chamber-client-core/src/aggregate-contracts.ts', import.meta.url)), 'utf8'))
   assert.match(store, /listComplete\?: boolean/, 'listComplete is an optional additive field')
   assert.match(store, /stale\?: boolean/, 'the stale marker is optional')
+})
+
+test('search ranks exact words before Host content and partial or fuzzy titles after it', () => {
+  const rows = snapshot(
+    [workspace('w', 'Repo', ['a', 'b', 'c', 'd'])],
+    [
+      session('a', 10, { title: 'Über view' }),
+      session('b', 20, { title: 'Uberland' }),
+      session('c', 30, { title: 'Umbrella editor release' }),
+      session('d', 1, { title: 'Other' }),
+    ],
+  )
+  const { index } = indexSearchRows(deriveServerWorkspaces(rows, 'srv-a', ''), 'default')
+  const { leading, trailing } = matchSearchRows(index, 'uber')
+  assert.deepEqual(
+    leading.map(row => row.sessionId),
+    ['a'],
+  )
+  assert.deepEqual(
+    trailing.map(row => row.sessionId),
+    ['b', 'c'],
+  )
+  const host = {
+    items: [
+      { sessionId: 'd', snippet: 'uber' },
+      { sessionId: 'a', snippet: 'excerpt' },
+    ],
+    hasMore: false,
+  }
+  const merged = mergeSearchResults(leading, host, 20, index.visible, true, trailing)
+  assert.deepEqual(
+    merged.items.map(row => row.sessionId),
+    ['a', 'd', 'b', 'c'],
+  )
+  assert.equal(merged.items[0]?.snippet, 'excerpt')
+})
+
+test('search excerpts preserve UTF-16 marks through JSON escapes, whitespace, and long leads', () => {
+  const snippet = 'prefix  \\n\\titem\\u4e2d  索引'
+  const start = snippet.indexOf('item')
+  const end = snippet.indexOf('  索引')
+  const row = {
+    sessionId: 'a',
+    snippet,
+    highlights: [
+      { start, end },
+      { start: end + 2, end: snippet.length },
+    ],
+  }
+  const tool = searchExcerpt({ ...row, field: 'tool-call' })
+  assert.equal(tool.text, 'prefix item中 索引')
+  assert.deepEqual(
+    tool.matches.map(range => tool.text.slice(range.start, range.end)),
+    ['item中', '索引'],
+  )
+  const plain = searchExcerpt(row)
+  assert.equal(plain.text, 'prefix \\n\\titem\\u4e2d 索引')
+  assert.equal(plain.text.slice(plain.matches[0]!.start, plain.matches[0]!.end), 'item\\u4e2d')
+  const long = 'a lone first word then 🦊123456789012345main, term'
+  const pos = long.indexOf('main')
+  const { cursor } = searchExcerpt({ sessionId: 'a', snippet: long }, /first|main|term/gu)
+  assert.equal(cursor, pos - 17)
+  assert.equal(long.slice(cursor, cursor + 2), '🦊')
+  const escape = searchExcerpt({
+    sessionId: 'a',
+    field: 'tool-call',
+    snippet: 'abc\\u0061z',
+    highlights: [
+      { start: 4, end: 5 },
+      { start: 7, end: 8 },
+    ],
+  })
+  assert.deepEqual(escape, { text: 'abcaz', cursor: 0, matches: [{ start: 3, end: 4 }] })
 })

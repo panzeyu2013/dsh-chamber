@@ -53,9 +53,8 @@
 | `tsconfig.client.json` | [patch-mod] | chamber 构面：extends ../../tsconfig.json + vendor paths + files 列表（与上游 files 增量同步维护） |
 | `tsconfig.host.json` | [patch-mod] | chamber 构面：extends ../../tsconfig.json + vendor paths + files 列表（src/peer.ts、src/client/rpc.ts、src/authentication.ts、src/types.ts；上游删除的 browser-auth.ts 不再列入） |
 | `scripts/test.mjs` | [own] | chamber 自有测试清单（按域分组的显式 manifest；verify:test-wiring 校验可达性） |
-| `tsconfig.check-base.json` | [own] | chamber erasable-only 校验构面 |
-| `tsconfig.check-client.json` | [own] | chamber erasable-only 校验构面（files 与 client 同步） |
-| `tsconfig.check-host.json` | [own] | chamber erasable-only 校验构面（files 与 host 同步） |
+| `tsconfig.check-client.json` | [own] | 继承 client 源文件清单和共享 SDK 检查配置，含包内测试 |
+| `tsconfig.check-host.json` | [own] | 继承 host 源文件清单和共享 SDK 检查配置 |
 | `src/client/carrier-assembly.ts` | [own] | chamber 载波装配纯策略（basePath 扇出） |
 | `src/client/liveness-triggers.ts` | [own] | 远程来源浏览器网络门与唤醒通知，复核离线等待（design 14 §D4） |
 | `src/client/recovery-policy.ts` | [own] | chamber 每来源恢复时序策略（远端 45s/5s，本地保持上游默认） |
@@ -83,7 +82,7 @@
 | `src/seed.ts` | [patch-mod] | seed 与本代 pin 对齐为 3 个 staticLinked 词（cordis/zod/client-store）；React/ReactDOM/jsx-runtime/react-dom-client/@tanstack/react-virtual 不再静态 seed，由 ui-react immediate 行的 provides 供给（renderer react-provides.ts 三方锁）；compiledModule 在 vendor 源码消费形态下缺 __$dsh_client_module_manifest 导出时用本仓 platform(id, exports) 等价包装（manifest 存在则按上游严格校验、损坏即 throw；seed-manifest.test.ts 钉住） |
 | `src/window-drag/recall.ts` | [patch-doc] | 仅注释差异：同上；说明本仓两出货壳均不安装 recall watcher（Swift 走 ShellWindowDrag，Windows Electron 走自有 titlebar/AppFrame），运行时逻辑与上游一致 |
 | `src/window-drag/regions.ts` | [patch-doc] | 仅注释差异：上游注释以 macOS desktop shell Electron 为默认；本仓 Electron 仅 Windows，Swift 壳走 ShellWindowDrag/AppFrame，更新说明以免残留 macOS Electron 口径（运行时逻辑与上游一致） |
-| `tsconfig.json` | [patch-mod] | chamber 构面（vendor paths/检查面） |
+| `tsconfig.json` | [patch-mod] | Chamber 用一份无输出配置检查客户端内核、platform 与测试，按 vendor 源码解析依赖 |
 | `scripts/test.mjs` | [own] | chamber 测试清单委托共享 runner（scripts/lib/test-manifest.mjs）：3 文件表 + configure-context 的 vendor register 参数 |
 | `src/boot-rows.ts` | [own] | chamber 每实例 boot-rows（design 09 module D） |
 | `src/boot-tolerance.ts` | [own] | chamber boot 容忍/恢复（design 09） |
@@ -93,6 +92,8 @@
 | `src/boot-client.ts` | [dropped] | 上游当前代抽出的 bootClient/assertEntriesActive 组合；chamber kernel 在 src/boot.ts 内联 boot 建 entry+await+audit 半边并叠加 extraRows 合并 + boot-tolerance 容忍；entries.start/sync 协调半边在 chamber 无消费者（其唯一消费者 HMR 行被覆盖集 skip，见 chamber-covered.ts） |
 | `src/mount.ts` | [dropped] | 上游当前代抽出的 mountClient；chamber kernel 的 mountApp 已含同一 uiRenderer inject 挂载并附 15s 超时兜底 |
 | `tests/` | [dropped] | chamber 无 tsdown / 不镜像上游测试（dropped 噪声面：变化只报不计失败，见 preflight 的 isDroppedNoise） |
+| `tsconfig.client.json` | [dropped] | 上游引用 monorepo 子工程并产出客户端声明，本仓 tsconfig.json 直接检查 src 与 test，由 renderer 打包 |
+| `tsconfig.host.json` | [dropped] | 上游为 platform 和 apply-injections 生成宿主声明，本仓仅保留 platform，已纳入同一 tsconfig.json |
 | `tsdown.config.ts` | [dropped] | chamber 无 tsdown / 不镜像上游打包配置（dropped 噪声面） |
 <!-- GENERATED:registry:touchpoints.fork-mirror.client-web:end -->
 
@@ -119,8 +120,7 @@
 | `src/client/stream-carrier-fact.ts` | [own] | chamber 载波故障页面事实（有界计数 + dsh-chamber:stream-carrier-failed；零 import，可注入 dispatch 单测） |
 | `src/client/stream-forensics.ts` | [own] | chamber 流生命周期取证事实（有界计数 + dsh-chamber:stream-forensics：socket lost/reconnect/disposed/silent、opening-timeout、generation ready/lost（detail 带 endpoint、streamId、waitedMs、best-effort sessionId）；零 import，可注入 dispatch 单测） |
 | `src/client/stream-stall-policy.ts` | [own] | chamber 静默看门狗纯决策（静默期限、退避、冷却合成下一次可探测时刻及 probe/wait；零 import，可脱离 vendor 图行为单测） |
-| `tsconfig.check-base.json` | [own] | chamber erasable-only 校验构面（files 与 client 同步） |
-| `tsconfig.check-client.json` | [own] | chamber erasable-only 校验构面（files 与 client 同步） |
+| `tsconfig.check-client.json` | [own] | 继承 client 源文件清单和共享 SDK 检查配置，含包内测试 |
 | `test/` | [own] | chamber 自有测试（退避真值表 + 可中止等待 + 载波事实契约 + patch 源文本锁 + 载波自救行为用例 test/behavior/mux-self-heal.test.ts + Remote 命名空间生命周期用例 test/behavior/client-namespace-teardown.test.ts） |
 | `README.i18n.yaml` | [dropped] | 上游 README 不携带上游镜像；chamber 自有 README.md 以 [own-divergent] 登记，fork 描述仍在 package.json |
 | `README.zh.md` | [dropped] | 上游 README 不携带上游镜像；chamber 自有 README.md 以 [own-divergent] 登记，fork 描述仍在 package.json |
@@ -231,7 +231,7 @@ host 插件入口/半、上游 `tests/`、`tsdown.config.ts`、上游 README 的
 | `locale/` | [dropped] | 上游 fork 文案目录整体不镜像（chamber 侧文案与多来源界面自有实现，该 fork 无 locale 消费面）——按目录前缀登记，免逐语言追加；该目录只承载发布面文案数据，若上游把代码/类型放进此目录需重裁。 |
 | `src/client/HeaderLeadingControls.module.css` | [dropped] | 该组件的内部样式；上游文件不镜像、也不被消费——同一 shell.leading 席位由本包 SidebarLeadingControls.module.css（上游同形 clone）实现 |
 | `src/client/HeaderLeadingControls.tsx` | [dropped] | 上游组件不镜像、不被源码路径消费；同一 shell.leading 席位由本包 SidebarLeadingControls.tsx 注册占座（src/client/index.ts；vendor-modules.d.ts 只声明本包用到的类型面） |
-| `src/client/scroll-handoff.ts` | [dropped] | 上游当前 pin 的滚动交接工具（sidebar.workspaces 的 useSectionScroller/hookContext）：vendor 文件不镜像、不渲染 vendor sidebar.workspaces 座；本仓只把 drag 半边按常量移植到自建 src/client/drag-edge-scroll.ts，其余交接面不消费——登记 dropped 以免 C1/C3 判为漏裁决 |
+| `src/client/scroll-handoff.ts` | [dropped] | 本仓共享导航不渲染上游 sidebar.workspaces。拖动滚屏由 drag-edge-scroll.ts 负责，sidebar-column-events.ts 在可见列标记指针位置，会话和待办滚动区各自控制滚动条颜色 |
 | `tests/` | [dropped] | 上游测试/快照不镜像（chamber 有自建 test/） |
 | `tsdown.config.ts` | [dropped] | chamber 不构建 lib/（沿用上游模板形状但 chamber 树不产出该产物） |
 <!-- GENERATED:registry:touchpoints.fork-mirror.ui-sidebar:end -->

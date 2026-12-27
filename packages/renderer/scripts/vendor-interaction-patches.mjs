@@ -968,12 +968,13 @@ export const CHAT_VIEW_PREPEND_EDITS = Object.freeze([
   }),
   Object.freeze({
     expect:
-      "            <MarkdownDelegateProvider\n              getTriggerProps={getMarkdownTriggerProps}\n              openFile={requestOpenFile}\n              openExternalLink={openExternalLink}\n              fileImages={fileImages}\n              renderCode={renderCode}\n            >\n              {renderSlot('conversation.chat.flow', {\n                entries, pendingInputs, lastInputTurn, deferCollapse,\n                cwd, openFile: requestOpenFile, inspectCall, inspectRequest, forkAt, loadImage,\n              }, { hookContext: flowContext })}\n            </MarkdownDelegateProvider>",
+      "            <MarkdownDelegateProvider\n              selectionRef={textInteraction.selectionRef}\n              getTriggerProps={getMarkdownTriggerProps}\n              openFile={requestOpenFile}\n              openExternalLink={openExternalLink}\n              fileImages={fileImages}\n              renderCode={renderCode}\n            >\n              {renderSlot('conversation.chat.flow', {\n                entries, pendingInputs, lastInputTurn, deferCollapse,\n                cwd, openFile: requestOpenFile, inspectCall, inspectRequest, forkAt, loadImage,\n              }, { hookContext: flowContext })}\n            </MarkdownDelegateProvider>",
     replace: `            <ChatPrependAnchor sessionId={sessionId} firstSeq={firstSeq} beforePrepend={scroll.beforePrepend}
               windowLayout={chamberTranscript} beforeWindowReflow={scroll.beforeWindowReflow}>
               <MarkdownSessionContext.Provider key={sessionId} value={sessionId}>
                 <MarkdownCommitContext.Provider value={scroll.beforeMarkdownCommit}>
                   <MarkdownDelegateProvider
+                    selectionRef={textInteraction.selectionRef}
                     getTriggerProps={getMarkdownTriggerProps}
                     openFile={requestOpenFile}
                     openExternalLink={openExternalLink}
@@ -998,9 +999,10 @@ export const LONG_MARKDOWN_EDITS = Object.freeze([
       "import { memo, useDeferredValue, useLayoutEffect, useMemo, useRef } from 'react'\nimport { MARKDOWN_PLAIN_TEXT, MarkdownCommit, readOrParseSettled, usePreparedMarkdown } from '@dsh-chamber/renderer/settled-markdown'",
   }),
   Object.freeze({
-    expect: '  omitHtml: boolean,\n): ReactNode[] {\n  const root = parseGfmWithMath(text)',
+    expect:
+      '  omitHtml: boolean,\n  textInteractionSource: boolean,\n): ReactNode[] {\n  const root = parseGfmWithMath(text)',
     replace:
-      '  omitHtml: boolean,\n  prepared?: ReturnType<typeof parseGfmWithMath>,\n): ReactNode[] {\n  const root = prepared ?? readOrParseSettled(text, parseGfmWithMath)',
+      '  omitHtml: boolean,\n  textInteractionSource: boolean,\n  prepared?: ReturnType<typeof parseGfmWithMath>,\n): ReactNode[] {\n  const root = prepared ?? readOrParseSettled(text, parseGfmWithMath)',
   }),
   Object.freeze({
     expect:
@@ -1035,14 +1037,15 @@ export const LONG_MARKDOWN_EDITS = Object.freeze([
     }`,
   }),
   Object.freeze({
-    expect: '      return renderSettled(text, labels, fileMentions, pathImages, omitHtml)',
-    replace: '      return renderSettled(text, labels, fileMentions, pathImages, omitHtml, preparedTree)',
+    expect: '      return renderSettled(text, labels, fileMentions, pathImages, omitHtml, textInteractionSource)',
+    replace:
+      '      return renderSettled(text, labels, fileMentions, pathImages, omitHtml, textInteractionSource, preparedTree)',
   }),
   Object.freeze({
     expect:
-      '    return streamRef.current.render(text)\n  }, [text, streaming, labels, fileMentions, pathImages, omitHtml])',
+      '    return streamRef.current.render(text)\n  }, [text, streaming, labels, fileMentions, pathImages, omitHtml, textInteractionSource])',
     replace: `    return streamRef.current.render(displayedText)
-  }, [displayedText, streaming, labels, fileMentions, pathImages, omitHtml, preparedTree])
+  }, [displayedText, streaming, labels, fileMentions, pathImages, omitHtml, textInteractionSource, preparedTree])
   useLayoutEffect(() => {
     if (preparedTree !== null && children !== null) lastReadable.current = { text: displayedText, children }
   }, [children, displayedText, preparedTree])`,

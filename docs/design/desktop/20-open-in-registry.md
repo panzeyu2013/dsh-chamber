@@ -80,6 +80,12 @@ IPC（trustedIpc ×2）：local 通道 = 页级机器目录（实例内 host 包
 dsh-chamber:open-in-apps () → { apps: [{id, displayKind, remoteCapable, available, remoteOnly?}] }；dsh-chamber:open-in {appId, instanceId, path, sourceFingerprint, target?: "file"} → { ok: true } | { ok: false, error }
 ```
 
+**执行主机与连接来源**。同一来源中的会话可能在另一台主机上运行。预览、Office 转换和导出使用文件所属会话的 `workspaceFiles`，保留绝对路径与 `hostId`。没有显式主机的相对路径按会话工作目录解析。原生应用入口不接受指向其他执行主机的路径，本地拖出也拒绝带主机参数的资源。仅按路径交接可能打开本机或 SSH 来源中恰好同名的文件。
+
+[文件操作](../../../packages/dsh-chamber-client-ui-open-in/src/client/file-action.ts)只在有操作时监听来源和链路。切出当前壳、替换实例客户端、断链或连接代次变化都会撤销在途读取。撤销后到达的结果不能打开应用、触发保存或在新来源显示提示。已交给系统的操作可能继续完成。
+
+[导出](../../../packages/dsh-chamber-client-ui-open-in/src/client/artifact-transfer.ts)让同一控件的悬停准备、按下和另存为共享一次读取。另存为接管时撤销尚未开始的拖拽，Windows 在字节复制结束后再核对操作归属。过期的原生句柄到达即释放，已经开始拖拽的句柄由该次拖拽在结束时释放。
+
 Swift 的 SSH 文件入口先通过所属会话的 `workspaceFiles.stat` 解析真实绝对路径，再用同一份来源指纹交给桌面注册表。桌面侧在交接前复核来源代际、SSH 传输、路径形状和应用可用性。VS Code Stable 的既有工作目录调用保留意图队列；显式文件目标和 Insiders 调用只交给操作系统。Insiders 的 main 条目标记为 `remoteOnly`，因此本地目录继续使用实例内的本机目录。
 
 [主进程应用列表](../../../packages/dsh-chamber-client-ui-open-in/src/shared/coordinator.ts)由同一页面的各来源共享。订阅时复用首次读取，页面重新获得焦点时复查，已有请求或重试在途就共用该次结果。显式打开菜单可以发起新读取，旧结果失效。主进程列表和本地应用目录各自比较有序的应用能力字段，仅在内容变化时发布。目录图标和用户选择保留各自的变更通知。
@@ -172,6 +178,8 @@ Swift 的 SSH 文件入口先通过所属会话的 `workspaceFiles.stat` 解析�
 - **远程编辑器边界**：VS Code 系列需要自己的 Remote-SSH 扩展和 SSH 配置。路径按段编码，文件 URL 追加 `:1:1` 显式选择文件；带有 VS Code 会解析为行列选择的数字冒号段的文件名拒绝交接。显式非默认 SSH 端口沿用 OpenSSH 配置别名。操作系统接受 URL 只确认交接，最终 SSH 连接及文件打开结果由编辑器报告。
 
 ## 被否方案
+
+- 按文件路径跨操作缓存内容可能混淆来源、执行主机或同一路径的新版本。重复点击各自下载则会在弱网下抢占带宽。读取只在当前控件的这次操作内共享。
 
 ### 会话目录菜单
 

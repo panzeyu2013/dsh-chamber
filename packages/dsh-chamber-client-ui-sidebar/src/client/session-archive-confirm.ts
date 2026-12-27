@@ -72,7 +72,53 @@ export function archiveActivityLines(
 export interface SessionArchiveConfirmRequest {
   readonly sourceId: string
   readonly sourceFingerprint: string
+  readonly lifetime: AbortSignal
+  readonly linkEpoch: number
   readonly sessionId: string
   readonly displayTitle: string
   readonly activity: readonly SessionArchiveActivity[]
+}
+
+export interface ArchiveConfirmation {
+  request: SessionArchiveConfirmRequest
+  pending: boolean
+  error: string | null
+}
+
+/** One synchronous decision per shell. The rendered snapshot is the ticket
+ * for each action, even when another source has an identical session id. */
+export function createArchiveConfirmation(render: (view: ArchiveConfirmation | null) => void) {
+  let current: ArchiveConfirmation | null = null
+  function show(next: ArchiveConfirmation | null) {
+    current = next
+    render(next)
+  }
+  return {
+    isOpen: () => current !== null,
+    open(request: SessionArchiveConfirmRequest) {
+      if (current || request.lifetime.aborted) return false
+      show({ request, pending: false, error: null })
+      return true
+    },
+    cancel(view: ArchiveConfirmation) {
+      if (current !== view || view.pending) return false
+      show(null)
+      return true
+    },
+    dismiss(request: SessionArchiveConfirmRequest) {
+      if (current?.request !== request) return false
+      show(null)
+      return true
+    },
+    begin(view: ArchiveConfirmation) {
+      if (current !== view || view.pending || view.request.lifetime.aborted) return
+      const attempt = { ...view, pending: true, error: null }
+      show(attempt)
+      return (error: string | null) => {
+        if (current !== attempt) return false
+        show(error === null || view.request.lifetime.aborted ? null : { ...view, error })
+        return true
+      }
+    },
+  }
 }

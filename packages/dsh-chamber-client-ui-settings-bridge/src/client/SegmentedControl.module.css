@@ -40,7 +40,7 @@
   cursor: pointer;
 }
 
-.segment input {
+.radio {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -50,7 +50,7 @@
   cursor: pointer;
 }
 
-.segment span {
+.optionLabel {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -64,8 +64,9 @@
   transition: color 120ms ease, background 120ms ease;
 }
 
-/* 未选中胶囊 hover：填充反馈 + 文字转 primary。 */
-.segment:hover span {
+/* A tag selector after :hover makes Blink reconsider spans even in unrelated
+   session lists. Only the enabled radio's own label can change on hover. */
+.radio:enabled:not(:checked):hover + .optionLabel {
   color: var(--dsw-alias-label-primary);
   background: var(--dsw-alias-interactive-bg-hover);
 }
@@ -73,22 +74,22 @@
 /* 选中项：滑块上的反白文字（`--dsw-alias-label-primary-foreground` 在设计系统里
    正是"填充之上的前景"：浅色主题 #4176e6 蓝底配白字、深色主题 #679efe 浅蓝底配
    近黑字，两档对比都成立）。 */
-.segment input:checked + span {
+.radio:checked + .optionLabel {
   color: var(--dsw-alias-label-primary-foreground);
   font-weight: 500;
 }
 
 /* 禁用胶囊：绝对定位覆盖整粒的 input 自身 cursor 优先于 span，必须显式
    收回手型（span 的 cursor:default 收不到悬停）。 */
-.segment input:disabled {
+.radio:disabled {
   cursor: default;
 }
 
-.segment input:disabled + span {
+.radio:disabled + .optionLabel {
   opacity: 0.5;
 }
 
-.segment input:focus-visible + span {
+.radio:focus-visible + .optionLabel {
   outline: 2px solid var(--dsw-alias-label-primary);
   outline-offset: 1px;
 }

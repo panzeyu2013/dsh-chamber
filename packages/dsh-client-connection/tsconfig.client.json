@@ -1,26 +1,10 @@
 {
-  "extends": "../../tsconfig.json",
+  "extends": ["../../tsconfig.json", "../../scripts/dev/typecheck/tsconfig.sdk-paths.json"],
   "compilerOptions": {
     "rootDir": "../..",
     "outDir": "lib/types",
     "tsBuildInfoFile": "lib/tsconfig.client.tsbuildinfo",
-    "erasableSyntaxOnly": false,
-    "paths": {
-      "@deepseek-ai/dsh-client-config/types": ["../../vendor/harness-packages/@deepseek-ai/dsh-client-config/src/types.ts"],
-      "@deepseek-ai/dsh-commands/brand": ["../../vendor/harness-packages/@deepseek-ai/dsh-commands/src/brand.ts"],
-      "@deepseek-ai/dsh-commands/types": ["../../vendor/harness-packages/@deepseek-ai/dsh-commands/src/types.ts"],
-      "@deepseek-ai/dsh-credentials/types": ["../../vendor/harness-packages/@deepseek-ai/dsh-credentials/src/types.ts"],
-      "@deepseek-ai/dsh-host-directory-picker/types": ["../../vendor/harness-packages/@deepseek-ai/dsh-host-directory-picker/src/types.ts"],
-      "@deepseek-ai/dsh-llm/assistant-stream": ["../../vendor/harness-packages/@deepseek-ai/dsh-llm/src/assistant-stream.ts"],
-      "@deepseek-ai/dsh-llm/brand": ["../../vendor/harness-packages/@deepseek-ai/dsh-llm/src/brand.ts"],
-      "@deepseek-ai/dsh-llm/message": ["../../vendor/harness-packages/@deepseek-ai/dsh-llm/src/message.ts"],
-      "@deepseek-ai/dsh-llm/types": ["../../vendor/harness-packages/@deepseek-ai/dsh-llm/src/types.ts"],
-      "@deepseek-ai/dsh-session/types": ["../../vendor/harness-packages/@deepseek-ai/dsh-session/src/types.ts"],
-      "@deepseek-ai/dsh-settings/types": ["../../vendor/harness-packages/@deepseek-ai/dsh-settings/src/types.ts"],
-      "@deepseek-ai/dsh-tool-todo/client": ["../../vendor/harness-packages/@deepseek-ai/dsh-tool-todo/src/client.ts"],
-      "@deepseek-ai/dsh-tools/presentation": ["../../vendor/harness-packages/@deepseek-ai/dsh-tools/src/presentation.ts"],
-      "@deepseek-ai/*": ["../../vendor/harness-packages/@deepseek-ai/*/src/index.ts"]
-    }
+    "erasableSyntaxOnly": false
   },
   "include": [],
   "files": [

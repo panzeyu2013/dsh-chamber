@@ -59,7 +59,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
     'sidebar.workspaces': {
       kind: 'single'; scope: 'root'
       /** Kept for wire compatibility with the official declaration (chamber renders no occupant). */
-      owner: { wide: boolean; expandSidebar: () => void }
+      owner: { collapsed: boolean; wide: boolean; expandSidebar: () => void }
     }
     /**
      * Per-workspace Git occupant rendered inside every workspace group. The

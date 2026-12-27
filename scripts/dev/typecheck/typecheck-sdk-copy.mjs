@@ -1,6 +1,6 @@
 /**
  * Shared engine for the chamber-owned filtered typecheck gates
- * (`typecheck-connection`, `typecheck-api-gateway`, and the root
+ * (`typecheck-client-web`, `typecheck-connection`, `typecheck-api-gateway`, and the root
  * `typecheck` wrapper in typecheck-root.mjs).
  *
  * Why the gate is shaped this way: the pinned dsh workspace is source-only, so
@@ -82,9 +82,10 @@ export function parseTypecheckOutput(output) {
  * Evaluate one project's tsc result against the owned copy and the vendor roots.
  * @param result - the spawnSync result (status/error/signal/stdout/stderr).
  * @param ownedRoot - absolute path of the chamber-owned copy.
+ * @param options.requireResolvedImports - SDK programs resolve the complete vendor import graph.
  * @returns the crash/ok verdict plus the classified diagnostics.
  */
-export function evaluateProject(result, ownedRoot) {
+export function evaluateProject(result, ownedRoot, { requireResolvedImports = false } = {}) {
   // `signal` is null on a normal spawnSync result; the ?? keeps hand-built
   // results (tests) on the same path instead of misreading a missing field as a
   // crash.
@@ -100,14 +101,22 @@ export function evaluateProject(result, ownedRoot) {
   const { diagnostics, infrastructure } = parseTypecheckOutput(
     String(result.stdout ?? '') + String(result.stderr ?? ''),
   )
-  const owned = diagnostics.filter(item => item.path !== undefined && inside(item.path, ownedRoot))
-  const vendor = diagnostics.filter(
-    item => item.path !== undefined && VENDOR_ROOTS.some(root => inside(item.path, root)),
-  )
-  const unexpected = diagnostics.filter(
-    item =>
-      item.path === undefined || (!inside(item.path, ownedRoot) && !VENDOR_ROOTS.some(root => inside(item.path, root))),
-  )
+  const owned = []
+  const vendor = []
+  const unexpected = []
+  for (const item of diagnostics) {
+    if (item.path !== undefined && inside(item.path, ownedRoot)) {
+      owned.push(item)
+      continue
+    }
+    // Unresolved imports can erase a shared contract even with clean local call sites.
+    const unresolved = requireResolvedImports && /\): error TS(?:2307|2664|2792):/.test(item.lines[0])
+    if (!unresolved && item.path !== undefined && VENDOR_ROOTS.some(root => inside(item.path, root))) {
+      vendor.push(item)
+    } else {
+      unexpected.push(item)
+    }
+  }
   const ok =
     owned.length === 0 &&
     unexpected.length === 0 &&
@@ -148,16 +157,23 @@ export function defuseDiagnosticLine(line) {
  * @param options.config - the tsconfig.json to compile.
  * @param options.ownedRoot - absolute directory whose diagnostics are fatal.
  * @param options.label - the gate's log label (e.g. 'typecheck:connection client').
+ * @param options.requireResolvedImports - fail on unresolved vendor dependencies or augmentations.
  * @param options.showFiltered - also print the filtered vendor diagnostics' content
  *   (the root gate does: their number and content stay visible instead of silent).
  * @returns true when the program is clean apart from vendor-source diagnostics.
  */
-export function runTypecheckProgram({ config, ownedRoot, label, showFiltered = false }) {
+export function runTypecheckProgram({
+  config,
+  ownedRoot,
+  label,
+  showFiltered = false,
+  requireResolvedImports = false,
+}) {
   const result = spawnSync(process.execPath, [TSC, '-p', config, '--noEmit', '--pretty', 'false'], {
     cwd: ROOT,
     encoding: 'utf8',
   })
-  const outcome = evaluateProject(result, ownedRoot)
+  const outcome = evaluateProject(result, ownedRoot, { requireResolvedImports })
   if (outcome.crashed) {
     console.error(outcome.reason)
     return false
@@ -210,7 +226,8 @@ export function runTypecheckCopy({ packageDir, label, projects = ['client', 'hos
   let failed = false
   for (const role of projects) {
     const config = join(ownedRoot, 'tsconfig.check-' + role + '.json')
-    if (!runTypecheckProgram({ config, ownedRoot, label: label + ' ' + role })) failed = true
+    if (!runTypecheckProgram({ config, ownedRoot, label: label + ' ' + role, requireResolvedImports: true }))
+      failed = true
   }
   return !failed
 }

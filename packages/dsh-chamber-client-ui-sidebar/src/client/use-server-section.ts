@@ -1,16 +1,11 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { SESSION_SEARCH_RESULT_LIMIT } from '@deepseek-ai/dsh-api-session-controller/client'
 import {
   chamberBridge,
   type ChamberServerAggregate,
   type ChamberServerWorkspace,
 } from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
-import {
-  deriveLocalSearchMatches,
-  mergeSearchResults,
-  sanitizeSearchQuery,
-} from '@dsh-chamber/dsh-chamber-client-core/derive'
-import { type SearchRow } from '@dsh-chamber/dsh-chamber-client-core/instance-api'
+import { mergeSearchResults } from '@dsh-chamber/dsh-chamber-client-core/derive'
 import { collapseSearch, getSourceSearch } from '@dsh-chamber/dsh-chamber-client-core/search-state'
 import { createPrewarmIntent, type PrewarmIntent } from '@dsh-chamber/dsh-chamber-client-core/prewarm-intent'
 import { hiddenByMainWorkspaceFold } from '@dsh-chamber/dsh-chamber-client-core/workspace-git-flags'
@@ -29,7 +24,7 @@ import { useServerSectionOrder } from './server-section-order.ts'
 import { useServerSectionAttention } from './server-section-attention.ts'
 import { useBlankRowEntrance } from './rows/blank-row-entrance.ts'
 import { useHoverMotionGate } from './use-hover-motion-gate.ts'
-import { projectionToLocalSearchSnapshot } from './server-section-model.ts'
+import { indexSearchRows, matchSearchRows } from './sidebar-search-index.ts'
 
 /** Subscribe once per source. Row projection and rendering consume one coherent
  * section snapshot, including the disclosure state and search/focus controls. */
@@ -172,8 +167,7 @@ export function useServerSection(server: ChamberServerAggregate) {
     }
   }, [dismissEmptySearch, server.id])
 
-  // The query is sanitized by construction; the loading fallback covers expand-without-query.
-  const query = sanitizeSearchQuery(search?.query ?? '')
+  const query = search?.query ?? ''
   // 胶囊卸载（托管 dsh 停机）会让焦点掉到 body（键盘用户迷路）：把焦点
   // 交还给折叠按钮——该头部唯一恒在的键盘入口。
   const searchCapsuleMounted =
@@ -201,32 +195,31 @@ export function useServerSection(server: ChamberServerAggregate) {
     }
     if (wasMounted && !searchCapsuleMounted) capsuleHeldFocus.current = false
   }, [searchCapsuleMounted, server.connected])
-  const currentRemote =
-    search !== undefined && search.query === query
-      ? search
-      : { query, status: 'loading' as const, items: [] as SearchRow[], hasMore: false }
-  // Render-side merge: the aggregate's LOCAL metadata matches
-  // (title/workspace-label substring over the visible projection)
-  // plus the remote content-search page. 远程腿按可见集过滤——投影已
-  // 过滤 subagent 与 blank-non-current；归档行按 archivedFilter 进出投影，
-  // 因此 show/only 下归档命中同样进入可见集（搜索跟随筛选，上游同规则）；
-  // 空集（断连/未就绪）时 mergeSearchResults 降级为不过滤。
-  // 空 query 短路在调用点：结果树只由 query !== '' 渲染，整投影快照
-  // （projectionToLocalSearchSnapshot）与可见集都只在这条分支里构建。
-  let merged: { items: SearchRow[]; hasMore: boolean } | undefined
-  if (query !== '') {
-    const visibleIds = new Set<string>()
-    for (const workspace of server.workspaces) {
-      for (const session of workspace.sessions) visibleIds.add(session.id)
-    }
-    merged = mergeSearchResults(
-      deriveLocalSearchMatches(projectionToLocalSearchSnapshot(server), query, archivedFilter),
-      currentRemote,
-      SESSION_SEARCH_RESULT_LIMIT,
-      visibleIds,
+  // Index the visible projection once. Streaming batches only repeat the bounded merge.
+  const searchActive = query !== ''
+  const { workspaces } = server
+  const previousIndex = useRef<ReturnType<typeof indexSearchRows>['index'] | undefined>(undefined)
+  const indexed = useMemo(
+    () => (searchActive ? indexSearchRows(workspaces, archivedFilter, previousIndex.current) : undefined),
+    [workspaces, archivedFilter, searchActive],
+  )
+  useEffect(() => {
+    previousIndex.current = indexed?.index
+  }, [indexed])
+  const localHits = useMemo(() => indexed && matchSearchRows(indexed.index, query), [indexed, query])
+  const { items, hasMore, limit } = search ?? {}
+  const merged = useMemo(() => {
+    if (!indexed || !localHits || !items) return undefined
+    const result = mergeSearchResults(
+      localHits.leading,
+      { items, hasMore: false },
+      limit ?? SESSION_SEARCH_RESULT_LIMIT,
+      indexed.index.visible,
       server.aggregateReady === true,
+      localHits.trailing,
     )
-  }
+    return { ...result, buffered: result.hasMore, hasMore: result.hasMore || hasMore === true, rows: indexed.rows }
+  }, [localHits, indexed, items, hasMore, limit, server.aggregateReady])
   // Server-level fold hides the ENTIRE workspace list; per-workspace
   // folds are untouched (see toggleSourceFold), so expand restores them.
   const sourceFolded = viewPrefs.sourceFolded?.[server.id] === true
@@ -401,7 +394,6 @@ export function useServerSection(server: ChamberServerAggregate) {
     sessionDisclosure,
     setSessionDisclosure,
     query,
-    currentRemote,
     merged,
     sourceFolded,
     serverOpenFailures,

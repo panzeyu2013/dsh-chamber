@@ -30,6 +30,7 @@ import type {
   TypertDisposer,
   TypertRemoteContribution,
   TypertRemoteEvent,
+  TypertRemoteNamespaceMap,
 } from '@deepseek-ai/dsh-typert-protocol'
 import {
   ClientUplinkQueue,
@@ -48,7 +49,7 @@ import { readInjectionHarness, wrapOpenWithInjection } from '@dsh-chamber/dsh-st
 import { createCarrierFailureReporter, reportStreamCarrierFailures } from './stream-carrier-fact.ts'
 import { createStreamForensicsReporter, installStreamForensicsSnapshotBridge } from './stream-forensics.ts'
 
-export { isRemoteStreamCarrierFailure, RemoteStreamCarrierError } from './stream-client.ts'
+export { isRemoteStreamCarrierFailure, RemoteStreamCarrierError, RemoteStreamMuxClient } from './stream-client.ts'
 export type { RemoteStreamCarrierFailure } from './stream-client.ts'
 export { RemoteJournalStream } from './journal-stream.ts'
 export type {
@@ -145,8 +146,13 @@ export interface RemoteHostFacts {
   readonly isLoopback: boolean
 }
 
+/** Flat Cordis service keys matching the runtime `remote:<namespace>` services. */
+type RemoteNamespaceContext = {
+  [K in keyof TypertRemoteNamespaceMap as `remote:${K & string}`]: TypertRemoteNamespaceMap[K]
+}
+
 declare module '@deepseek-ai/cordis' {
-  interface Context {
+  interface Context extends RemoteNamespaceContext {
     /** Generated Remote namespaces selected by the Client assembly. */
     remote: ClientRemote
   }
@@ -342,7 +348,7 @@ class ClientRemoteService extends Service implements ClientRemote {
     uplink?: AsyncIterable<unknown>,
     noConnection = `client api: ${endpoint} has no active Connection`,
   ): AsyncIterable<unknown> {
-    const connection = this.ownerCtx.get('connection') as ConnectionHandle | undefined
+    const connection = this.ownerCtx.get('connection')
     if (connection === undefined) throw new Error(noConnection)
     const open = (): AsyncIterable<unknown> => {
       const local = connection.rpc.open?.('/api', endpoint, payload, signal, uplink)
@@ -624,7 +630,7 @@ class ClientRemoteService extends Service implements ClientRemote {
     const endpoint = endpointOf(descriptor)
     if (!token.active) return withdrawn(endpoint)
     const prepared = this.prepareInvocation(descriptor, projection, token, callerCtx, values, boundIdentity)
-    const connection = this.ownerCtx.get('connection') as ConnectionHandle | undefined
+    const connection = this.ownerCtx.get('connection')
     if (connection === undefined) throw new Error(`client api: ${endpoint} has no active Connection`)
     try {
       const result = await connection.rpc.call('/api', endpoint, { args: prepared.args }, prepared.signal)

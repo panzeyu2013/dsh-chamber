@@ -37,7 +37,7 @@ const root = (phase: string | null, options: { anchor?: boolean } = {}) => ({
 const EDITOR_QUERY = '[data-composer-seat] [data-composer-input][contenteditable="true"]:not([hidden]):not([hidden] *)'
 function panel(options: {
   id?: string, phase?: string, veiled?: boolean, editor?: boolean, history?: boolean, row?: boolean,
-  overlay?: boolean, preparing?: boolean, embeddedOnly?: boolean, echo?: boolean,
+  trajectory?: boolean, preparing?: boolean, embeddedOnly?: boolean, echo?: boolean,
 }) {
   const body = {
     getAttribute(name: string) {
@@ -54,8 +54,8 @@ function panel(options: {
           return options.row || options.echo ? {} : null
         case '[data-chat-flow-key]:not([data-submission-echo], :has([data-submission-echo])):not([hidden], [hidden] *, [data-chamber-reading-pending] *):not(:has([data-chamber-markdown-pending]))':
           return options.row ? {} : null
-        case '[data-slot="conversation.view"] [data-conversation-composer-overlay]:not([hidden], [hidden] *)':
-          return options.overlay ? {} : null
+        case '[data-slot="conversation.view"] > [data-slot-item] > * > [role="toolbar"] input[type="search"]:not([hidden], [hidden] *)':
+          return options.trajectory ? {} : null
         case '[data-chamber-markdown-pending], [data-chamber-reading-pending]':
           return options.preparing ? {} : null
         default: throw Error('unexpected selector ' + selector)
@@ -84,7 +84,7 @@ test('only a live shell on a temporarily down link can hand off cached history',
 })
 
 test('cached handoff requires the matching main transcript or a restored view, never only a composer or echo', () => {
-  for (const ready of [{ row: true }, { overlay: true }]) {
+  for (const ready of [{ row: true }, { trajectory: true }]) {
     assert.equal(readSessionPresentation(panel(ready), 'target', 'cached'), 'ready')
     for (const change of [{ history: true }, { veiled: true }, { phase: 'settling' }]) {
       assert.equal(readSessionPresentation(panel({ ...ready, ...change }), 'target', 'cached'), 'pending')
@@ -100,7 +100,7 @@ test('cached handoff requires the matching main transcript or a restored view, n
 })
 
 test('the restored trajectory is a complete conversation view even without Chat rows', () => {
-  const trajectory = { overlay: true }
+  const trajectory = { trajectory: true }
   assert.equal(readSessionPresentation(panel(trajectory), 'target'), 'ready')
   assert.equal(readSessionPresentation(panel({ ...trajectory, veiled: true }), 'target'), 'pending')
   assert.equal(readSessionPresentation(panel({ ...trajectory, id: 'old' }), 'target'), 'unbound')

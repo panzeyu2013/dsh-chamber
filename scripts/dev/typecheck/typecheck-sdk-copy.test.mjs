@@ -100,3 +100,19 @@ test('evaluateProject(): a non-zero exit with no parsed diagnostic and a spawn c
   assert.equal(crashed.ok, false)
   assert.match(crashed.reason.message, /ENOENT tsc/u)  // reason is the Error itself
 })
+
+test('SDK checks reject missing imports and module augmentations inside the vendor graph', () => {
+  const result = {
+    status: 1,
+    stdout: [
+      VENDOR + '(1,1): error TS2307: Cannot find module.',
+      VENDOR + '(2,1): error TS2664: Invalid module name in augmentation.',
+      VENDOR + '(3,1): error TS1294: Syntax outside the local subset.',
+    ].join('\n'),
+  }
+  const checked = evaluateProject(result, OWNED, { requireResolvedImports: true })
+  assert.equal(checked.ok, false)
+  assert.equal(checked.unexpected.length, 2)
+  assert.equal(checked.vendor.length, 1)
+  assert.equal(evaluateProject(result, OWNED).ok, true)
+})

@@ -36,7 +36,7 @@ import {
   workspaceAccentStyle,
   type ArchivedSessionGroup,
 } from '@dsh-chamber/dsh-chamber-client-core/derive'
-import { getInstanceClient, isInstanceUnavailable } from '@dsh-chamber/dsh-chamber-client-core/instance-api'
+import { type getInstanceClient, isInstanceUnavailable } from '@dsh-chamber/dsh-chamber-client-core/instance-api'
 import { unarchiveSessionForSource } from '@dsh-chamber/dsh-chamber-client-core/session-mutations'
 import { actionErrorKeyForState } from './action-error-copy.ts'
 import { archivePurgeNote, purgeRemovedContent, runArchivePurge } from './archive-purge.ts'
@@ -49,6 +49,7 @@ export type ArchiveManagerTranslate = (key: SidebarKey, params?: Record<string, 
 export interface ArchiveManagerDialogProps {
   /** The manager's source; null = the shell is closing (render nothing). */
   server: ChamberServerAggregate | null
+  client: ReturnType<typeof getInstanceClient>
   /** Shell translate (sidebar namespace). */
   t: ArchiveManagerTranslate
   onClose: () => void
@@ -76,15 +77,15 @@ function projectLabelOf(cwd: string | undefined): string {
   return parts.slice(-2).join('/')
 }
 
-export function ArchiveManagerDialog({ server, t, onClose }: ArchiveManagerDialogProps) {
+export function ArchiveManagerDialog({ server, client, t, onClose }: ArchiveManagerDialogProps) {
   const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set())
   // Collapsed workspace groups: dialog-local view state only — never persisted,
   // never mirrored to nav prefs. Collapse hides rows but changes no counts
   // (select-all covers collapsed groups too).
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set())
-  // Single-flight lock for BOTH actions; the value also says which run the
-  // spinner/label describes (the footer copy must not call a restore "deleting").
-  // null = idle: one state, so "busy" and "what is running" can never disagree.
+  // Own the action synchronously. React can batch a second gesture before
+  // the disabled state has reached the controls.
+  const running = useRef(false)
   const [busyKind, setBusyKind] = useState<'purge' | 'restore' | null>(null)
   const busy = busyKind !== null
   const [note, setNote] = useState<{ kind: NoteKind; text: string } | null>(null)
@@ -273,29 +274,31 @@ export function ArchiveManagerDialog({ server, t, onClose }: ArchiveManagerDialo
     })
   }
 
-  /** Purge exactly the listed session ids; the host intersects the filter with
-   *  the authoritative archived set, so a non-archived target is impossible.
-   *  A purge always stems from an explicit per-row / select-all selection — no
-   *  whole-set `undefined` path reaches this call.
-   *  The run STOPS the selected sessions' running turns over `session/cancel`,
-   *  then purges with `force: true` so merely LOADED (idle/attached) content is
-   *  deleted too — a session waiting on a question or approval must stay
-   *  deletable. The host refuses a RUNNING member (fail-closed), so the stop pass
-   *  is an accelerator, never the safety boundary. The live viewed session is
-   *  passed as the PROTECTED id: its tree is skipped and reported. */
-  const runPurge = (sessionIds: readonly string[]): void => {
-    if (busy) return
-    // PROTECTION, NOT PERMISSION: the run is never refused for an unknown
-    // current session. The LIVE current session is handed over as
-    // `protectSessionIds`, so its tree is skipped; when the client cannot name
-    // one the run still proceeds (the host's running guard and the cancel pass
-    // are the safety boundary) and the hint line above states that fact.
-    setBusyKind('purge')
+  const liveSource = () =>
+    chamberBridge
+      .getServers()
+      .find(entry => entry.id === server.id && entry.sourceFingerprint === server.sourceFingerprint)
+
+  function runAction(kind: 'restore' | 'purge', action: () => Promise<void>) {
+    if (running.current || client.signal.aborted) return
+    running.current = true
+    setBusyKind(kind)
     setNote(null)
-    void (async () => {
+    void action().finally(() => {
+      running.current = false
+      if (mountedRef.current) setBusyKind(null)
+    })
+  }
+
+  const runPurge = (sessionIds: readonly string[]): void => {
+    runAction('purge', async () => {
       try {
-        const client = getInstanceClient(server.id, server.sourceFingerprint)
-        const run = await runArchivePurge(client, sessionIds, liveViewedSessionId())
+        const run = await runArchivePurge(client, sessionIds, () => (liveSource() ?? server).runtime?.current, {
+          readArchived: () => {
+            const fresh = liveSource()
+            return fresh?.archiveSetKnown ? fresh.archivedSessions : undefined
+          },
+        })
         client.signal.throwIfAborted()
         // UNCONDITIONAL refresh: even if this dialog already unmounted, the
         // host purge may have completed and App-side consumers are global.
@@ -327,6 +330,7 @@ export function ArchiveManagerDialog({ server, t, onClose }: ArchiveManagerDialo
           setSelected(new Set())
         }
       } catch (error) {
+        if (client.signal.aborted) return
         // A settle of ANY kind may still mean host-side deletions (client
         // timeout ≠ host stop; another shell's purge raced this one), so request
         // the official session-list refresh too. Fired before the mounted guard:
@@ -343,10 +347,8 @@ export function ArchiveManagerDialog({ server, t, onClose }: ArchiveManagerDialo
             ? t(actionErrorKeyForState(error.state))
             : message
         setNote({ kind: 'error', text: friendly })
-      } finally {
-        if (mountedRef.current) setBusyKind(null)
       }
-    })()
+    })
   }
 
   /**
@@ -358,47 +360,41 @@ export function ArchiveManagerDialog({ server, t, onClose }: ArchiveManagerDialo
    * cover the mounted-ctx refresh as well.
    */
   const runRestore = (sessionIds: readonly string[]): void => {
-    if (busy) return
-    setBusyKind('restore')
-    setNote(null)
-    void (async () => {
-      try {
-        let restored = 0
-        let failure: string | null = null
-        for (const id of sessionIds) {
-          try {
-            await unarchiveSessionForSource(server.id, id, server.sourceFingerprint)
-            restored += 1
-          } catch (error) {
-            if (failure === null) {
-              failure = isInstanceUnavailable(error)
-                ? t(actionErrorKeyForState(error.state))
-                : error instanceof Error
-                  ? error.message
-                  : String(error)
-            }
+    runAction('restore', async () => {
+      let restored = 0
+      let failure: string | null = null
+      for (const id of sessionIds) {
+        if (client.signal.aborted) return
+        try {
+          await unarchiveSessionForSource(server.id, id, server.sourceFingerprint)
+          restored += 1
+        } catch (error) {
+          if (failure === null) {
+            failure = isInstanceUnavailable(error)
+              ? t(actionErrorKeyForState(error.state))
+              : error instanceof Error
+                ? error.message
+                : String(error)
           }
         }
-        // 不在这里刷新：恢复事实本身是清墓碑与生产端 purge 墓碑释放的唯一信号，重列
-        // 由挂载 push 的 archive-set 收缩走既有 planSessionListRefresh 机器；对话框再
-        // 发一次请求只会让一次恢复触发两次刷新。
-        if (!mountedRef.current) return
-        const lines = [t('archive.manager.restored', { count: restored })]
-        if (failure !== null) {
-          lines.push(t('archive.manager.restoreFailed', { count: sessionIds.length - restored }), failure)
-        }
-        setNote({ kind: failure === null ? 'info' : 'error', text: lines.join('\n') })
-        if (failure === null) {
-          setSelected(prev => {
-            const next = new Set(prev)
-            for (const id of sessionIds) next.delete(id)
-            return next
-          })
-        }
-      } finally {
-        if (mountedRef.current) setBusyKind(null)
       }
-    })()
+      // 不在这里刷新：恢复事实本身是清墓碑与生产端 purge 墓碑释放的唯一信号，重列
+      // 由挂载 push 的 archive-set 收缩走既有 planSessionListRefresh 机器；对话框再
+      // 发一次请求只会让一次恢复触发两次刷新。
+      if (!mountedRef.current) return
+      const lines = [t('archive.manager.restored', { count: restored })]
+      if (failure !== null) {
+        lines.push(t('archive.manager.restoreFailed', { count: sessionIds.length - restored }), failure)
+      }
+      setNote({ kind: failure === null ? 'info' : 'error', text: lines.join('\n') })
+      if (failure === null) {
+        setSelected(prev => {
+          const next = new Set(prev)
+          for (const id of sessionIds) next.delete(id)
+          return next
+        })
+      }
+    })
   }
 
   /** Arm the two-stage confirm for exactly the given rows (`title` = single-row
@@ -458,17 +454,6 @@ export function ArchiveManagerDialog({ server, t, onClose }: ArchiveManagerDialo
   const degraded = landed && !archiveSetKnown
   const pullError = !landed && server.aggregateError !== undefined
   const listVisible = landed && !degraded && rows.length > 0
-
-  /**
-   * The PROTECTION id, resolved at REQUEST time: the vendor's `current` can move
-   * between the last publish and the click, so ask the bridge for the live
-   * projection. The prop is the fallback for a source that vanished from the
-   * snapshot — a retired source displays nothing, so protecting nothing is fine.
-   */
-  const liveViewedSessionId = (): string | undefined => {
-    const fresh = chamberBridge.getServers().find(entry => entry.id === server.id)
-    return (fresh ?? server).runtime?.current
-  }
 
   // While a confirm is ARMED the whole list freezes (inputLocked = busy OR
   // armed), so the selection cannot move under the armed promise and the counted

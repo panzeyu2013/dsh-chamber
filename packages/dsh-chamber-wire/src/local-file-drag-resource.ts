@@ -91,6 +91,8 @@ export function isLocalFileDragResourceCancel(value: unknown): value is LocalFil
 export function parseLocalFileDragAddress(address: string): LocalFileDragAddress | undefined {
   if (typeof address !== 'string' || !address.startsWith('dsh-resource://file/')) return undefined
   const end = address.search(/[?#]/u)
+  // A named execution host can never lend a file from this machine, even at the same path.
+  if (address[end] === '?' && new URLSearchParams(address.slice(end + 1).split('#', 1)[0]).has('host')) return undefined
   const payload = address.slice('dsh-resource://file/'.length, end === -1 ? undefined : end)
   const [scope, sessionRaw, ...segments] = payload.split('/')
   if (scope !== 'session' || sessionRaw === undefined || sessionRaw === '' || segments.length === 0) return undefined

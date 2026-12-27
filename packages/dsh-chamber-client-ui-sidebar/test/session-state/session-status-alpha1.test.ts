@@ -202,7 +202,7 @@ seeIt('the optional sidebar entries and document preview are owned by their upst
   assert.match(remote, /name: 'sidebar\.workspaces\.header\.action', id: ACTION_ID/u)
   const worktree = upstream('dsh-client-ui-worktree/src/client/mount.ts')
   assert.match(worktree, /name: 'sidebar\.session\.row\.hover', id: 'worktree-ui\.row'/u)
-  assert.match(ROWS, /renderSessionSeat\('sidebar\.session\.row\.hover', \{ sessionId: session\.id \}\)/u)
+  assert.match(stripComments(read('../../src/client/SessionHover.tsx')), /renderSessionSeat\('sidebar\.session\.row\.hover', \{ sessionId: session\.id \}\)/u)
 
   const preview = 'dsh-client-ui-sidebar-documentpreview/src/'
   for (const [kind, slot] of [

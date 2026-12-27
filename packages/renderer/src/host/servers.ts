@@ -8,6 +8,7 @@
 import {
   deriveArchivedSessions,
   deriveServerWorkspaces,
+  linkEpochOf,
   linkHealthOf,
   linkReady,
   managedRuntimeDown,
@@ -306,6 +307,7 @@ export function deriveServers(
     // and must never re-label a healthy tunnel as down (design 27 P1-D).
     const remoteLink = matchedProjection
     const linkUp = kind === 'local' ? isServiceableLocalStatus(health?.dsh?.status) : linkReady(remoteLink)
+    const linkEpoch = linkEpochOf(remoteLink)
     const linkState = remoteLink?.phase === 'ready' ? linkHealthOf(remoteLink) : null
     const aggregate = aggregates[id]
     // 该来源的归档筛选三态（缺省 default = 现状）。**降级出处门**：归档集未知
@@ -384,6 +386,7 @@ export function deriveServers(
       managedTransient,
       connected,
       linkUp,
+      linkEpoch,
       linkState,
       runtimeFacts[id] ?? null,
       correctionArms[id] ?? null,
@@ -461,6 +464,7 @@ export function deriveServers(
       connected,
       phase,
       linkUp,
+      linkEpoch,
       linkState,
       ...(managedDown ? { managedRuntimeDown: true } : {}),
       workspaces: workspaceProjection?.workspaces ?? [],

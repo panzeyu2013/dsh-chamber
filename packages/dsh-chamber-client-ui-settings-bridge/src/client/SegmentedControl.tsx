@@ -89,6 +89,7 @@ export function SegmentedControl<T extends string>({
       {options.map(option => (
         <label key={option.value} data-segment className={css.segment}>
           <input
+            className={css.radio}
             type="radio"
             name={groupName}
             value={option.value}
@@ -96,7 +97,7 @@ export function SegmentedControl<T extends string>({
             disabled={disabled === true || option.disabled === true}
             onChange={() => onChange(option.value)}
           />
-          <span>{option.label}</span>
+          <span className={css.optionLabel}>{option.label}</span>
         </label>
       ))}
     </div>

@@ -314,9 +314,10 @@ vendorTest('上游：归档准入是两段式（无 stopActivity 拒绝 + detail
   // 7) 停止 provider 失败被吞（记日志、不重抛）：归档已落时确认相位仍 resolve，
   //    chamber 的 confirmArchive 不会把「已归档但停止失败」报成整体失败。
   const stopPass = readVendorSourceProviding('dsh-workspace', 'workspace/session-stop')
-  assert.ok(stopPass.includes("await this.ctx.parallel('workspace/session-stop', { sessionId })"),
+  assert.ok(stopPass.includes("await this.ctx.parallel('workspace/session-stop', { sessionIds: [sessionId] })"),
     '宿主停止必须走 workspace/session-stop provider')
-  assert.ok(stopPass.includes('this.ctx.logger.warn('),
+  assert.match(stopPass, /private async stopSessionActivity\([^]*?catch \(error: unknown\) \{\s*this\.logListenerFailures\(error,[^\n]+\)\s*\}/)
+  assert.match(stopPass, /private logListenerFailures\([^]*?this\.ctx\.logger\.warn\(/,
     'provider 失败必须只记日志、不重抛（确认相位仍 resolve）')
 })
 

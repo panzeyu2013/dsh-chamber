@@ -19,16 +19,16 @@ import {
   SessionRenameDialog,
   type SessionRenameTarget,
 } from '@deepseek-ai/dsh-client-ui-workspace/src/client/session-actions/RenameSession.tsx'
-import { archiveSessionForSource } from '@dsh-chamber/dsh-chamber-client-core/session-mutations'
 import { deleteWorkspaceForSource } from '@dsh-chamber/dsh-chamber-client-core/workspace-mutations'
 import { addWorkspaceSession } from './workspace-session.ts'
 import { getWorkspaceGitFlag } from '@dsh-chamber/dsh-chamber-client-core/workspace-git-flags'
-import { ArchiveManagerDialog } from './ArchiveManagerDialog.tsx'
+import { ArchiveManagerEntry } from './ArchiveManagerEntry.tsx'
 import { SessionArchiveConfirmDialog } from './SessionArchiveConfirmDialog.tsx'
 import { WorkspaceArchiveDialog } from './WorkspaceArchiveDialog.tsx'
 import type { WorkspaceArchiveRequest } from './workspace-archive.ts'
 import { actionErrorText } from './action-error-copy.ts'
 import { findConnectedSidebarSource } from './sidebar-row-menu.ts'
+import { useSessionArchiveConfirmation } from './use-session-archive-confirmation.ts'
 import type { SessionArchiveConfirmRequest } from './session-archive-confirm.ts'
 import type { SidebarRootComponentProps } from './contract/slots.ts'
 import type { RunActionWithOutcome } from './sidebar-root-actions.ts'
@@ -78,39 +78,32 @@ export function useSidebarDialogs({
   // ChamberServerAggregate.archivedSessions，对话框自身不发会话读），行/批量恢复（官方
   // workspace/unarchiveSession）与逐行/多选 purge 都在对话框内。整集删除没有独立按钮：勾选
   // select-all 再确认计数删除，purge 绝不覆盖对话框列不出的行；破坏性调用在对话框内确认。
-  const [archiveManagerServerId, setArchiveManagerServerId] = useState<string | null>(null)
+  const [archiveOwner, setArchiveOwner] = useState<{
+    client: ReturnType<typeof getInstanceClient>
+    fingerprint: string
+  } | null>(null)
+  const archiveServer =
+    painted && archiveOwner && !archiveOwner.client.signal.aborted
+      ? servers.find(
+          server =>
+            server.connected &&
+            server.id === archiveOwner.client.sourceId &&
+            server.sourceFingerprint === archiveOwner.fingerprint,
+        )
+      : undefined
   const [sessionRename, setSessionRename] = useState<SessionRenameRequest | null>(null)
   const [workspaceArchive, setWorkspaceArchive] = useState<WorkspaceArchiveRequest | null>(null)
   // Focus restore：对话框关闭时把焦点还给打开它的归档入口按钮，否则键盘用户会落到 <body>。
   const archiveManagerOpenerRef = useRef<HTMLElement | null>(null)
 
-  /**
-   * SYMMETRIC closure：任何时刻至多一个 chamber 拥有的 Modal 层，与用户到达顺序无关。官方
-   * Modal 没有焦点陷阱（mask + 每实例一个 document 级冒泡 Escape 监听），mask 后其余 shell
-   * 仍可 Tab：常驻 orphan 徽标与来源头控件都在任一 mask 之后可达。两层同开则各自注册
-   * Escape，一次 Escape 关掉**两层**。
-   * 唯一谓词在此，每个打开方都必须查询（只闸 delete 会漏掉反向顺序）：`onDeleteWorkspace`
-   * 武装删除确认、`onOpenArchiveManager` 打开归档管理器、`openWorkspaceBrowser` 打开目录
-   * 浏览器、`openArchiveConfirm` 武装归档活动确认。工作区整组归档与会话重命名也在打开时检查。拒绝不丢功能：每层都可取消/X/mask/Escape
-   * 关闭，关闭后被拒控件立即可用（归档确认的拒绝由调用方回退成原始失败上报，见 opener）。
-   * 刻意用 hoisted `function`：各 opener 与下方 arm 处理器共用一条规则（函数声明提升），
-   * 但它判定的是 `openLayersRef` 而不是渲染闭包里的 state：
-   * `openArchiveConfirm` 在任一行级归档入口首调失败后（最长一个 unary 超时）才被调用，它所在闭包里的
-   * state 早已过期——期间键盘用户可在任一 mask 后从常驻 orphan 徽标武装删除确认，或第二个会话的
-   * 首调先拒绝并武装。过期闭包看到「没有别的层」就会叠出第二层（各注册一个 Escape，一次 Esc
-   * 双关），或在 `setArchiveConfirm` 上静默覆盖前一个待确认目标（连同它的 pending/error 一起
-   * 清掉）。因此闸门读这个同步权威：打开方在武装的同一 tick 声明，关闭方同步释放，每次提交后再
-   * 由 state 对齐兜底；state 只负责渲染。
-   */
+  // Every opener checks all the other layers synchronously. A delayed refusal
+  // must observe dialogs armed after the user clicked the originating row.
+  const sessionArchive = useSessionArchiveConfirmation(chamberInstanceId, runActionWithOutcome)
   const openLayersRef = useRef({
     delete: false,
     archive: false,
     browser: false,
-    sessionArchive: false,
     workspaceArchive: false,
-    /** 本层已武装的会话（同步权威）：跨行换靶与"第二段在飞"两道保护都读它，绝不读过期闭包里的 state。 */
-    archiveTarget: null as string | null,
-    archivePending: false,
   })
 
   function otherChamberDialogOpen(
@@ -121,7 +114,7 @@ export function useSidebarDialogs({
       (self !== 'delete' && open.delete) ||
       (self !== 'archive' && open.archive) ||
       (self !== 'browser' && open.browser) ||
-      (self !== 'sessionArchive' && open.sessionArchive) ||
+      (self !== 'sessionArchive' && sessionArchive.isOpen()) ||
       (self !== 'workspaceArchive' && open.workspaceArchive) ||
       (self !== 'sessionRename' && activeSessionRename !== null)
     )
@@ -205,28 +198,45 @@ export function useSidebarDialogs({
 
   const onOpenArchiveManager = (server: ChamberServerAggregate): void => {
     // 反方向：删除确认 mask 之下仍可从来源头到达（无焦点陷阱），必须同样拒绝。
-    if (otherChamberDialogOpen('archive')) return
+    if (
+      !painted ||
+      openLayersRef.current.archive ||
+      otherChamberDialogOpen('archive') ||
+      !findConnectedSidebarSource(server.id, server.sourceFingerprint)
+    )
+      return
+    try {
+      const client = getInstanceClient(server.id, server.sourceFingerprint)
+      setArchiveOwner({ client, fingerprint: server.sourceFingerprint })
+    } catch {
+      return
+    }
     openLayersRef.current.archive = true
     archiveManagerOpenerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
-    setArchiveManagerServerId(server.id)
   }
   const closeArchiveManager = (): void => {
     openLayersRef.current.archive = false
-    setArchiveManagerServerId(null)
-    // 关闭渲染提交后再聚焦（opener 可能已卸载——折叠 rail 或来源移除——focus() 此时是无害 no-op）。
+    setArchiveOwner(null)
+    const opener = archiveManagerOpenerRef.current
+    archiveManagerOpenerRef.current = null
     requestAnimationFrame(() => {
-      archiveManagerOpenerRef.current?.focus()
-      archiveManagerOpenerRef.current = null
+      if (!openLayersRef.current.archive && opener?.isConnected) opener.focus()
     })
   }
-  // 管理器只能停留在活来源之上：会话中途消失/断连即关闭（对死实例的确认会失败进虚空）；同排序菜单清理。
+  // A mounted or still-loading manager belongs to one client, even when the
+  // roster removes and re-adds an identical endpoint between two paints.
+  const archiveVisible = archiveServer !== undefined
   useEffect(() => {
-    if (archiveManagerServerId === null) return
-    const server = servers.find(candidate => candidate.id === archiveManagerServerId)
-    if (server === undefined || !server.connected) {
-      setArchiveManagerServerId(null)
+    if (!archiveOwner) return
+    const { signal } = archiveOwner.client
+    const dismiss = () => {
+      archiveManagerOpenerRef.current = null
+      setArchiveOwner(current => (current === archiveOwner ? null : current))
     }
-  }, [servers, archiveManagerServerId])
+    if (!archiveVisible || signal.aborted) return dismiss()
+    signal.addEventListener('abort', dismiss, { once: true })
+    return () => signal.removeEventListener('abort', dismiss)
+  }, [archiveOwner, archiveVisible])
 
   /**
    * 撤销事实用的 best-effort 工作区路径：投影不带 path，唯一本地来源是桥上本 ctx 的快照，
@@ -265,122 +275,17 @@ export function useSidebarDialogs({
       setDeleteTarget(null)
   }, [servers, deleteTarget, deletePending, deleteError])
 
-  /**
-   * ARMED 单条会话归档活动确认。宿主以
-   * `workspace/session-active` 拒绝，details 列出将被停止的工作（回合/子代理后代/
-   * 后台任务/定时提醒）。任一行级归档入口在首调失败后武装它，确认才发第二调（stopActivity）。
-   * 状态放在 SHELL（同删除确认）：打开它的行可能在确认仍开着时卸载/断连，行级 rowErrors
-   * 已无表面。
-   */
-  const [archiveConfirm, setArchiveConfirm] = useState<SessionArchiveConfirmRequest | null>(null)
-  const [archiveConfirmPending, setArchiveConfirmPending] = useState(false)
-  const [archiveConfirmError, setArchiveConfirmError] = useState<string | null>(null)
-  const archiveConfirmBodyRef = useRef<HTMLDivElement | null>(null)
-  const archiveConfirmOpenerRef = useRef<HTMLElement | null>(null)
+  // Automatic dismissals on source loss also release the layer gate.
   useEffect(() => {
-    if (archiveConfirm === null) return
-    archiveConfirmBodyRef.current?.focus()
-  }, [archiveConfirm])
-  /** 同删除确认的来源守卫：失败消息在屏时暂停自动丢弃——唯一可见解释不能被一起卸载。 */
-  useEffect(() => {
-    if (archiveConfirm === null || archiveConfirmPending || archiveConfirmError !== null) return
-    const server = servers.find(candidate => candidate.id === archiveConfirm.sourceId)
-    if (server === undefined || !server.connected || server.sourceFingerprint !== archiveConfirm.sourceFingerprint)
-      setArchiveConfirm(null)
-  }, [servers, archiveConfirm, archiveConfirmPending, archiveConfirmError])
-
-  /**
-   * 每次提交后把闸门 ref 对齐 state 兜底：显式关闭方已同步释放，但来源断连的自动丢弃
-   * （上面的 effect）与任何将来的关闭路径都只改 state——没有这层对齐，漏写一次释放就会
-   * 让闸门永久关闭（其余层再也打不开）。
-   */
-  useEffect(() => {
-    // 原地改写而不是整体替换：本兜底只对齐「层是否在屏」的布尔。`archiveTarget` /
-    // `archivePending` 是打开方在同一 tick 声明的同步权威（见上），不由 state 派生——整体
-    // 替换会把已武装的目标与在飞标记一起清成 undefined，两道保护（跨行换靶 / 第二次点击
-    // 在飞）随即失效（类型上也要求补齐这两个字段）。
     const open = openLayersRef.current
     open.delete = deleteTarget !== null
-    open.archive = archiveManagerServerId !== null
+    open.archive = !!archiveServer
     open.browser = browseClient !== null
-    open.sessionArchive = archiveConfirm !== null
     open.workspaceArchive = workspaceArchive !== null
   })
 
-  /**
-   * 行级归档入口首调失败（可解码的 session-active 拒绝）后武装。返回 false = 单层规则拒绝了这次
-   * 武装（另一个 chamber 对话框在屏；或同一层已为另一个会话武装——跨行换靶）：调用方据此保留原始
-   * 失败上报，绝不静默吞掉用户动作。
-   */
-  const openArchiveConfirm = (request: SessionArchiveConfirmRequest): boolean => {
-    if (otherChamberDialogOpen('sessionArchive')) return false
-    const open = openLayersRef.current
-    // 跨行换靶保护：已为**另一个**会话武装时拒绝这次武装——否则后到的拒绝会静默覆盖已武装目标
-    // 并清掉它的 pending/error（不同行两次点击落在同一次 unary 往返窗内即可达，远程/SSH 源常见）。
-    if (open.sessionArchive && open.archiveTarget !== null && open.archiveTarget !== request.sessionId) return false
-    // 同一目标、第二段在飞时同样不重武装（否则会清掉 pending 闩、放行并发的第二次 stopActivity）。
-    if (open.sessionArchive && open.archiveTarget === request.sessionId && open.archivePending) return false
-    // 同步声明本层：同一 tick 里的第二个拒绝（或紧随其后的其它 opener）必须看到它，
-    // 而不是等下一次提交后由 state 告诉它们。
-    open.sessionArchive = true
-    open.archiveTarget = request.sessionId
-    archiveConfirmOpenerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
-    // 失败/在飞属于它自己的尝试：武装新目标绝不能继承上一轮的状态。
-    setArchiveConfirmError(null)
-    setArchiveConfirmPending(false)
-    setArchiveConfirm(request)
-    return true
-  }
-
-  /** 无条件关闭（确认路径已在同一批清掉 pending 标志）；连同显示过的失败一起丢弃。 */
-  const dismissArchiveConfirm = (): void => {
-    openLayersRef.current.sessionArchive = false
-    openLayersRef.current.archiveTarget = null
-    openLayersRef.current.archivePending = false
-    setArchiveConfirm(null)
-    setArchiveConfirmError(null)
-    requestAnimationFrame(() => {
-      const opener = archiveConfirmOpenerRef.current
-      archiveConfirmOpenerRef.current = null
-      if (opener !== null && opener.isConnected) opener.focus()
-    })
-  }
-
-  const closeArchiveConfirm = (): void => {
-    if (archiveConfirmPending) return
-    dismissArchiveConfirm()
-  }
-
-  /**
-   * 第二段：带 `stopActivity` 重发——宿主自己写归档集并让 provider 停止该会话的工作
-   * （回合、子代理后代、后台任务、定时提醒），客户端不再有补偿停止腿。失败留在对话框内并
-   * 保持打开（同删除确认：重新抛出以保留行级 rowErrors 上报）。
-   */
-  const confirmArchive = (): void => {
-    const target = archiveConfirm
-    if (target === null || archiveConfirmPending) return
-    setArchiveConfirmPending(true)
-    setArchiveConfirmError(null)
-    openLayersRef.current.archivePending = true
-    void runActionWithOutcome(`${target.sourceId}/${'session'}/${target.sessionId}/archive`, async () => {
-      try {
-        await archiveSessionForSource(
-          target.sourceId,
-          target.sessionId,
-          { stopActivity: true },
-          target.sourceFingerprint,
-        )
-        chamberBridge.requestRefresh(target.sourceId)
-      } catch (reason) {
-        setArchiveConfirmError(reason instanceof Error ? reason.message : String(reason))
-        throw reason
-      }
-    }).then(ok => {
-      openLayersRef.current.archivePending = false
-      setArchiveConfirmPending(false)
-      if (ok) dismissArchiveConfirm()
-    })
-  }
+  const openArchiveConfirm = (request: SessionArchiveConfirmRequest) =>
+    !otherChamberDialogOpen('sessionArchive') && sessionArchive.open(request)
 
   const onDeleteWorkspace = (server: ChamberServerAggregate, workspaceId: string, title: string): void => {
     // 武装确认是这里唯一的副作用——wire 调用在 confirmDeleteWorkspace，用户接受前不会有破坏性操作。
@@ -487,15 +392,12 @@ export function useSidebarDialogs({
   )
   return {
     browseClient,
-    archiveManagerServerId,
+    archiveManager: archiveServer && archiveOwner ? { server: archiveServer, client: archiveOwner.client } : undefined,
     deleteTarget,
     deletePending,
     deleteError,
     deleteBodyRef,
-    archiveConfirm,
-    archiveConfirmPending,
-    archiveConfirmError,
-    archiveConfirmBodyRef,
+    archiveConfirm: sessionArchive.dialog,
     sessionRename,
     onRenameSession,
     closeSessionRename,
@@ -509,8 +411,6 @@ export function useSidebarDialogs({
     closeArchiveManager,
     closeDeleteWorkspace,
     confirmDeleteWorkspace,
-    closeArchiveConfirm,
-    confirmArchive,
     browseListDirectory,
     browseCreateDirectory,
     browsePick,
@@ -521,7 +421,6 @@ export function useSidebarDialogs({
 /** The sidebar dialogs, rendered at the shell root. */
 export function SidebarRootDialogs({
   dialogs,
-  servers,
   t,
   renderFactorySlot,
   workspaceT,
@@ -530,7 +429,6 @@ export function SidebarRootDialogs({
 }: {
   showNotice: (sourceId: string, kind: import('./sidebar-notices-model.ts').SourceNoticeKind) => void
   dialogs: ReturnType<typeof useSidebarDialogs>
-  servers: readonly ChamberServerAggregate[]
   t: SidebarRootComponentProps['t']
   renderFactorySlot: SidebarRootComponentProps['renderFactorySlot']
   workspaceT: SidebarRootComponentProps['workspaceT']
@@ -538,15 +436,12 @@ export function SidebarRootDialogs({
 }) {
   const {
     browseClient,
-    archiveManagerServerId,
+    archiveManager,
     deleteTarget,
     deletePending,
     deleteError,
     deleteBodyRef,
     archiveConfirm,
-    archiveConfirmPending,
-    archiveConfirmError,
-    archiveConfirmBodyRef,
     sessionRename,
     closeSessionRename,
     workspaceArchive,
@@ -554,8 +449,6 @@ export function SidebarRootDialogs({
     closeArchiveManager,
     closeDeleteWorkspace,
     confirmDeleteWorkspace,
-    closeArchiveConfirm,
-    confirmArchive,
     browseListDirectory,
     browseCreateDirectory,
     browsePick,
@@ -610,14 +503,7 @@ export function SidebarRootDialogs({
         })}
       {/* chamber (design 24): per-source 归档管理器——查看归档（按工作区分组），支持逐行/
           批量恢复与删除；整集删除只能经显式 select-all。仅在选定来源时挂载。 */}
-      {archiveManagerServerId !== null && (
-        <ArchiveManagerDialog
-          key={servers.find(candidate => candidate.id === archiveManagerServerId)?.sourceFingerprint}
-          server={servers.find(candidate => candidate.id === archiveManagerServerId) ?? null}
-          t={t}
-          onClose={closeArchiveManager}
-        />
-      )}
+      {archiveManager && <ArchiveManagerEntry {...archiveManager} t={t} onClose={closeArchiveManager} />}
       {/* chamber: 工作区删除确认——应用内 Modal（上游 chrome：outline 取消/危险确认、
           描述句、role="status" pending 行、role="alert" 失败行）。仅在武装目标存在时挂载，
           开启它的行可能已不在。单层不变量：本确认绝不在另一 chamber 对话框之上或之下——
@@ -670,17 +556,7 @@ export function SidebarRootDialogs({
       {/* chamber: 归档活动确认——宿主以 `workspace/session-active` 拒绝后的第二段。仅在
           武装目标存在时挂载；开启它的行可能已不在。单层不变量同删除确认：所有打开方都查询
           `otherChamberDialogOpen`。 */}
-      {archiveConfirm !== null && (
-        <SessionArchiveConfirmDialog
-          request={archiveConfirm}
-          t={t}
-          pending={archiveConfirmPending}
-          error={archiveConfirmError}
-          bodyRef={archiveConfirmBodyRef}
-          onClose={closeArchiveConfirm}
-          onConfirm={confirmArchive}
-        />
-      )}
+      {archiveConfirm && <SessionArchiveConfirmDialog {...archiveConfirm} t={t} />}
     </>
   )
 }
