@@ -153,15 +153,17 @@ test(
 
     // taskkill /T /F kills the whole tree at once.
     assert.equal(treeKillWindows(childPid), true, 'first kill signals the tree')
-    const bothGone = await waitFor(() => !alive(childPid) && !alive(grandchildPid), 10_000)
+    const bothGone = await waitFor(() => children.every(pid => !alive(pid)), 10_000)
     assert.equal(bothGone, true, 'leader and descendant are gone after the tree kill')
-    // Residual teardown trails process exit on real runners (console hosts and
-    // reaped descendants can linger a beat after the leader is gone), so the
-    // residual verdict gets the same bounded poll as the alive check — a
-    // verdict that is still true after the deadline is a real tree leak.
-    const residualGone = await waitFor(() => !hasWindowsResidualTree(childPid), 10_000)
-    assert.equal(residualGone, true, 'no residual descendants remain (bounded teardown poll)')
-    assert.equal(treeKillWindows(childPid), false, 'a second kill reports nothing to signal (gone)')
-    assert.equal(treeKillWindows(grandchildPid), false, 'gone applies to the dead descendant too')
+    // Once the grandchild leaves CIM, a lingering console host still names
+    // its PID but is no longer reachable from the leader. Check every PID
+    // that will be tested for idempotent termination under one deadline.
+    const residualGone = await waitFor(() => children.every(pid => !hasWindowsResidualTree(pid)), 10_000)
+    assert.equal(residualGone, true, 'no residual descendants remain under either fixture PID')
+    for (const pid of children) {
+      assert.equal(treeKillWindows(pid), false, `a second kill of ${pid} reports nothing to signal`)
+    }
+    // The exit checks succeeded. Do not target these PIDs again during cleanup.
+    children.length = 0
   },
 )
