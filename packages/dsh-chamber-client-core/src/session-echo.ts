@@ -300,8 +300,10 @@ export function forgetPendingSessions(ledger: SessionEchoLedger, retired: Readon
  *
  * The merge contributes BOTH halves a session row needs: the row itself (for an
  * id the aggregate does not list yet) and its workspace MEMBERSHIP (the only
- * route into a workspace group), matched by host workspace id only. An entry
- * without a matching workspace renders in the trailing ungrouped bucket.
+ * route into a workspace group), matched by host workspace id only; the one
+ * display-only exception is a unary-fallback synthetic cwd group, which may be
+ * reached by path for presentation. An entry without a matching workspace
+ * renders in the trailing ungrouped bucket.
  *
  * It also carries the placement intent onto a row the aggregate ALREADY lists:
  * while the entry lives, a row whose `workingDirectory` is absent (or still the
@@ -319,10 +321,13 @@ export function withSessionEcho(
   // their own state.
   if (aggregate.state !== 'ok') return aggregate
   const accounted = new Set<string>()
+  // Only synthetic fallback groups accept a path hint. Host membership is keyed by id.
   const byId = new Map<string, WorkspaceRow>()
+  const syntheticByPath = new Map<string, WorkspaceRow>()
   for (const workspace of aggregate.workspaces) {
     for (const sessionId of workspace.sessionIds) accounted.add(sessionId)
-    byId.set(workspace.workspaceId, workspace)
+    if (workspace.synthetic === true) syntheticByPath.set(canonicalPathKey(workspace.path), workspace)
+    else byId.set(workspace.workspaceId, workspace)
   }
   const listed = new Set(aggregate.sessions.map(session => session.sessionId))
   const membership = new Map<string, string[]>()
@@ -330,7 +335,10 @@ export function withSessionEcho(
   /** sessionId -> placement intent plus the creation seed it may temporarily replace. */
   const intents = new Map<string, { intent: string; seed: string | undefined }>()
   for (const entry of pending) {
-    const target = entry.workspaceId === undefined ? undefined : byId.get(entry.workspaceId)
+    let target = entry.workspaceId === undefined ? undefined : byId.get(entry.workspaceId)
+    if (target === undefined && entry.path !== undefined) {
+      target = syntheticByPath.get(canonicalPathKey(entry.path))
+    }
     // The host projects `workingDirectory = header.cwd` from creation on, so the intent may
     // patch ONLY that creation seed (or a missing value); any other host value wins.
     if (entry.workingDirectory !== undefined) {

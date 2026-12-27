@@ -17,8 +17,8 @@ import {
   DISPOSITIONS, checkRepository, judge, judgePackagedBundles, parseBundlePolicy, parseOfficialBundles, scanRepositoryBundles, scanVendorBundles, verifyInstalledBundles,
 } from './verify-opt-in-bundles.mjs'
 
-const BUNDLES_TS = `
-/** doc mention with markdown [links](../../x.md) before every declaration */
+const BUNDLES_TS = `/** fixture bundles: @scope/base @scope/web @scope/acp @scope/optional-one @scope/opt-hidden @scope/hidden @scope/connector @scope/ghost */
+/** doc mention with markdown [links](../../x.md) and the prefix @scope/base-extra before every declaration */
 export const PROFILE_TEMPLATES: Record<string, ProfileTemplate> = {
   acp: {
     bundles: ['@scope/base', '@scope/acp'],
@@ -134,7 +134,7 @@ const judgeWith = (overrides = {}) => judge({
   cliDeps: new Set(),
   rowDisablesText: '',
   officialPolicy: POLICY,
-  readFile: (path) => FILES[path] ?? 'one\ntwo\nthree\n',
+  readFile: (path) => FILES[path] ?? FILES[path.replace(/^\/repo\//, '')] ?? 'one\ntwo\nthree\n',
   exists: (path) => Object.keys(FILES).some((key) => path.endsWith(key)) || path.includes('package.json'),
   evidenceRoot: '/repo',
   ...overrides,
@@ -234,6 +234,8 @@ test('evidence anchors must exist and be inside the file', () => {
   assert.ok(missing.some((violation) => violation.rule === 'evidence'))
   const outside = judgeWith({ ledger: { bundles: LEDGER.bundles.map((item) => item.package === '@scope/base' ? entry('@scope/base', 'default-enabled', { evidence: { path: 'vendor/harness-checkout/packages/base/package.json', line: 99 } }) : item) } })
   assert.ok(outside.some((violation) => violation.rule === 'evidence'))
+  const wrongLine = judgeWith({ ledger: { bundles: LEDGER.bundles.map((item) => item.package === '@scope/base' ? entry('@scope/base', 'default-enabled', { evidence: { path: 'vendor/harness-checkout/packages/util/official-bundles/src/bundles.ts', line: 2 } }) : item) } })
+  assert.ok(wrongLine.some((violation) => violation.rule === 'evidence'), 'an evidence line must name the bundle package')
 })
 
 test('default-off: the derived set is exactly the shipped web template', () => {

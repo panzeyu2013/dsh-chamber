@@ -696,7 +696,7 @@ test('the shipped budget table is pinned (the per-source queue share included)',
 test('the follow deadline is ONE 2s budget across renderer and control-plane', () => {
   // renderer/source-mux-facts 的完成边沿读尾 deadline 声称对齐 control-plane/session-mux；
   // 两个载体各自持有一份 2s 字面量，单边改动不得悄悄漂移。
-  const rendererSrc = readFileSync(new URL('../../src/source-mux-facts.ts', import.meta.url), 'utf8')
+  const rendererSrc = readFileSync(new URL('../../src/source-mux-protocol.ts', import.meta.url), 'utf8')
   const proxySrc = readFileSync(new URL('../../../../packages/control-plane/src/session-mux.ts', import.meta.url), 'utf8')
   const pattern = /export const DEFAULT_FOLLOW_TIMEOUT_MS = 2_000/u
   assert.match(rendererSrc, pattern, 'renderer follow deadline stays 2s')

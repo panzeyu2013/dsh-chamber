@@ -15,6 +15,7 @@ import {
   harvestSatisfied,
   pickPrewarmTarget,
   prewarmCandidates,
+  reconcilePrewarmQueue,
   shouldReclaimHarvestedShell,
 } from '../../src/baseline-harvest.ts'
 import { BOOT_TIMEOUT_MS } from '../../src/boot-budget.ts'
@@ -140,6 +141,14 @@ test('the last harvested shell is kept warm and yields as soon as another candid
   assert.equal(shouldReclaimHarvestedShell(new Set(), 'self', pending), false)
 })
 
+test('prewarm keeps hover priority, retires stale ids and queues each new peer once', () => {
+  const queue = ['gateway-first', 'ssh-retired', 'ssh-peer', 'ssh-peer']
+  const eligible = new Set(['ssh-peer', 'ssh-new', 'gateway-first', 'gateway-retired'])
+  const next = reconcilePrewarmQueue(queue, eligible)
+  assert.deepEqual(next, ['gateway-first', 'ssh-peer', 'ssh-new', 'gateway-retired'])
+  assert.deepEqual(reconcilePrewarmQueue(next, new Set()), [])
+})
+
 // ---- 源码级接线钉子 ----
 const appSource = readFileSync(new URL('../../src/App.tsx', import.meta.url), 'utf8')
 const serversSource = readFileSync(new URL('../../src/host/servers.ts', import.meta.url), 'utf8')
@@ -212,11 +221,8 @@ test('the managed-runtime probe keeps its foreground cadence and single-flight s
 })
 
 test('the App excludes managed-down gateways from harvest/prewarm', () => {
-  assert.match(schedulerSource,
-    /managedRuntimeUnusable\(managedRuntime\[sourceIdForInstance\(instance\)\]\)/,
-    'a down/starting managed dsh can never boot a shell — it must not burn attempts/slots')
-  assert.match(schedulerSource, /instance\.kind === 'gateway'\s+&&\s+managedRuntimeUnusable/,
-    'the managed exclusion must stay kind-scoped to gateways')
+  const planner = readFileSync(new URL('../../src/view-prewarm.ts', import.meta.url), 'utf8')
+  assert.match(planner, /instance\.kind === 'gateway'\s+&&\s+managedRuntimeUnusable\(managedRuntime\[id\]\)/)
   // 投影本体已迁出 App（host/servers.ts）；断言跟随实现落点，语义不变。
   assert.match(serversSource,
     /const managedDown = kind === 'gateway' && transportUsable && managedRuntimeDown\(runtimeState\)/,

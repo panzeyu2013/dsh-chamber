@@ -450,8 +450,8 @@ test('pruneSnapshots keeps newest active/known-good, exact failure/journal snaps
   mkdirSync(path.join(dir, 'unparseable'), { recursive: true })
 
   const removed = await pruneSnapshots(base, {
-    protectedVersions: ['1.0.0', '1.1.0'],
-    protectedSnapshotNames: ['1.2.0-500'],
+    protectedVersions: ['1.0.0', '1.1.0', '1.1.0', '1.8.0'],
+    protectedSnapshotNames: ['1.2.0-500', '1.1.0-400'],
     keepRecentUnprotected: 1,
   })
   assert.deepEqual(removed.sort(), ['1.0.0-100', '1.1.0-300', '1.3.0-600'])
@@ -528,6 +528,22 @@ test('pruneRuntimeSnapshots composite: artifact cleanup + retention pruning in o
   assert.equal(corruptRetention.skippedReason, 'retention-corrupt')
   assert.deepEqual(corruptRetention.removedSnapshots, [])
   assert.ok(existsSync(path.join(dir, '3.0.0-300')), 'retention-corrupt preserves every snapshot')
+})
+
+test('recovery snapshots survive an empty linked failures directory', async () => {
+  const { base, dshHome } = makeDirs()
+  const name = '1.0.0-100'
+  const dir = snapshotPaths(base).snapshotsDir
+  mkdirSync(path.join(dir, name), { recursive: true })
+  const other = path.join(base, 'unrelated-empty-directory')
+  mkdirSync(other)
+  mkdirSync(path.join(base, 'dsh-runtime'), { recursive: true })
+  symlinkSync(other, path.join(base, 'dsh-runtime', 'failures'), process.platform === 'win32' ? 'junction' : 'dir')
+
+  const result = await pruneRuntimeSnapshots(base, dshHome, 0)
+  assert.equal(result.skippedReason, 'retention-corrupt')
+  assert.deepEqual(result.removedSnapshots, [])
+  assert.ok(existsSync(path.join(dir, name)))
 })
 
 test('cleanupSnapshotArtifacts removes crash temps and keeps only the newest of four completed restores', async () => {

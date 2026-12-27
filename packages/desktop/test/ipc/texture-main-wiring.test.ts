@@ -41,7 +41,7 @@ const section = (text: string, start: string, end: string): string => {
 test('main creates the shared-texture runtime before the control plane and wires the addon layout', () => {
   assert.match(main, /import \{ createSharedTextureRuntime, type SharedTextureRuntime \} from '\.\/shared-texture\/wiring\.ts'/)
   assert.match(main, /let sharedTextureRuntime: SharedTextureRuntime \| null = null;?$/m)
-  assert.equal((main.match(/sharedTextureRuntime = createSharedTextureRuntime\(\(\) => mainWindow \?\? undefined\);?$/gm) ?? []).length, 1)
+  assert.equal((main.match(/sharedTextureRuntime = createSharedTextureRuntime\(\(\) => getMainWindow\(\) \?\? undefined\);?$/gm) ?? []).length, 1)
   const createAt = main.indexOf('sharedTextureRuntime = createSharedTextureRuntime(')
   const planeAt = main.indexOf('controlPlane = createControlPlane({')
   assert.ok(createAt !== -1 && planeAt !== -1 && createAt < planeAt,
@@ -142,7 +142,7 @@ test('non-Windows localConnectionOptions disable parentIpc and never wrap/attach
 
 test('renderer texture reports accept only the trusted sender and route to the presenter', () => {
   assert.match(main, /const isTrustedSender = \(event: Parameters<typeof isTrustedIpcSender>\[0\]\): boolean => \{[\s\S]*?isTrustedIpcSender\(event, win\.webContents, rendererOrigin\)/)
-  assert.match(main, /const trustedIpc = createTrustedIpc\(\{ isTrustedSender, isQuitting: \(\) => quitRequested \}\);?$/m)
+  assert.match(main, /const trustedIpc = createTrustedIpc\(\{ isTrustedSender, isQuitting: \(\) => quit\.requested \}\);?$/m)
   const register = section(wiring, 'registerRendererIpc(isTrustedSender) {', 'dispose() {')
   assert.match(register, /ipcMain\.on\(SHARED_TEXTURE_CHANNELS\.sharedTextureImported, \(event, id: unknown, result: unknown\) => \{\s*if \(typeof id !== 'number' \|\| !isTrustedSender\(event\)\) return\s*textures\.rendererImported\(id, result\)\s*\}\)/)
   assert.match(register, /ipcMain\.on\(SHARED_TEXTURE_CHANNELS\.sharedTextureReleased, \(event, id: unknown\) => \{\s*if \(typeof id !== 'number' \|\| !isTrustedSender\(event\)\) return\s*textures\.rendererReleased\(id\)\s*\}\)/)
@@ -156,9 +156,9 @@ test('window, GPU, host and quit lifecycles reset or dispose the shared textures
   assert.match(attachWindow, /win\.webContents\.on\('did-navigate', \(\) => \{\s*void textures\.reset\(\)/)
   assert.match(attachWindow, /win\.webContents\.on\('render-process-gone', \(\) => \{\s*void textures\.reset\(\)/)
   assert.match(attachWindow, /win\.on\('closed', \(\) => \{\s*void textures\.reset\(\)/)
-  const cleanup = section(main, 'function runQuitCleanupChain(): Promise<QuitCleanupResult> {', 'const pending = quitCleanupPromise')
+  const cleanup = section(main, 'const runQuitCleanupChain = createQuitCleanup(', 'const recovery = createStartupRecovery(')
   assert.match(cleanup, /const sharedTextures = sharedTextureRuntime;?\s*sharedTextureRuntime = null;?$/m)
-  assert.match(cleanup, /sharedTextures === null \? Promise\.resolve\(\) : sharedTextures\.dispose\(\),/)
+  assert.match(cleanup, /label: 'shared-textures', run: \(\) => sharedTextures\?\.dispose\(\)/)
   assert.match(wiring, /dispose\(\) \{\s*cleanup\?\.\(\)\s*cleanup = null\s*return textures\.dispose\(\)\.catch/)
 })
 

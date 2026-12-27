@@ -45,7 +45,8 @@
 import { type NotificationEdge, type NotificationKind } from './notification-edges.ts'
 import { isWatermark, maxWatermarkValue, nextNotifiedWatermark } from './watermark.ts'
 import type { CompletionDecisionState, PendingCompletion, SettleFenceEntry } from './complete-ledger.ts'
-import { NOTIFICATION_MAX_SESSIONS_PER_SOURCE, tailOutcomeTable, tailSessionTable } from './notification-bounds.ts'
+import { advanceOutcome, putSession } from './notification-bounds.ts'
+import { withoutMembers, withoutSessions } from './notification-tables.ts'
 import type { SessionRunId } from '@dsh-chamber/dsh-stream-state'
 
 /** 一条待发通知；facts 入口带 host 域水位/事件序与运行身份（壳边沿可缺席）。 */
@@ -173,25 +174,11 @@ function writePending(
   sessionId: string,
   entry: PendingCompletion,
 ): void {
-  const table = state.pending[sourceId] ?? {}
-  state.pending = tailSessionTable(
-    { ...state.pending, [sourceId]: { ...table, [sessionId]: entry } },
-    NOTIFICATION_MAX_SESSIONS_PER_SOURCE,
-  )
+  state.pending = putSession(state.pending, sourceId, sessionId, entry)
 }
 
 function dropPending(state: CompletionDecisionState, sourceId: string, sessionId: string): void {
-  const table = state.pending[sourceId]
-  if (table === undefined || table[sessionId] === undefined) return
-  const next = { ...table }
-  delete next[sessionId]
-  if (Object.keys(next).length === 0) {
-    const sources = { ...state.pending }
-    delete sources[sourceId]
-    state.pending = sources
-  } else {
-    state.pending = { ...state.pending, [sourceId]: next }
-  }
+  state.pending = withoutSessions(state.pending, sourceId, [sessionId])
 }
 
 function notifiedComplete(state: CompletionDecisionState, sourceId: string, sessionId: string): number | undefined {
@@ -211,10 +198,7 @@ function advanceNotified(
   const row = sourceTable[sessionId] ?? {}
   const next = nextNotifiedWatermark(row[kind], watermark)
   if (next === undefined || next === row[kind]) return
-  state.notified = tailSessionTable(
-    { ...state.notified, [sourceId]: { ...sourceTable, [sessionId]: { ...row, [kind]: next } } },
-    NOTIFICATION_MAX_SESSIONS_PER_SOURCE,
-  )
+  state.notified = putSession(state.notified, sourceId, sessionId, { ...row, [kind]: next })
 }
 
 function goalOutcome(state: CompletionDecisionState, sourceId: string, goalId: string): number | undefined {
@@ -223,14 +207,7 @@ function goalOutcome(state: CompletionDecisionState, sourceId: string, goalId: s
 
 /** 记一次标题身份（该 goalId 首见 ⇒ 目标/中性标题；已见 ⇒ 「会话已完成」）。 */
 function recordOutcome(state: CompletionDecisionState, sourceId: string, goalId: string, watermark: number): void {
-  if (!isWatermark(watermark)) return
-  const table = state.outcomes[sourceId] ?? {}
-  const current = table[goalId]
-  if (current !== undefined && current >= watermark) return
-  state.outcomes = tailOutcomeTable(
-    { ...state.outcomes, [sourceId]: { ...table, [goalId]: watermark } },
-    NOTIFICATION_MAX_SESSIONS_PER_SOURCE,
-  )
+  state.outcomes = advanceOutcome(state.outcomes, sourceId, goalId, watermark)
 }
 
 /**
@@ -239,27 +216,22 @@ function recordOutcome(state: CompletionDecisionState, sourceId: string, goalId:
  * 完成**——facts-only 来源没有 running=true 解除武装的出口，无界武装会永久吞发。
  */
 function armSession(state: CompletionDecisionState, sourceId: string, sessionId: string, consumed?: number): void {
-  const floor = maxWatermarkValue(armedFloorOf(state, sourceId, sessionId), consumed)
-  if (armedFloorOf(state, sourceId, sessionId) !== floor) {
+  const previous = armedFloorOf(state, sourceId, sessionId)
+  const floor = maxWatermarkValue(previous, consumed)
+  if (previous !== floor) {
     const table = state.armedFloor[sourceId] ?? {}
     state.armedFloor = { ...state.armedFloor, [sourceId]: { ...table, [sessionId]: floor } }
   }
   const current = state.armed[sourceId]
   if (current?.has(sessionId) === true) return
-  state.armed = { ...state.armed, [sourceId]: new Set([...(current ?? []), sessionId]) }
+  state.armed = { ...state.armed, [sourceId]: new Set(current).add(sessionId) }
 }
 
 function disarmSession(state: CompletionDecisionState, sourceId: string, sessionId: string): void {
   // 水位界随武装位同拍清除：解除武装后重新 arm 的消费水位是新界，旧界不得残留。
-  clearArmedFloor(state, sourceId, sessionId)
-  const current = state.armed[sourceId]
-  if (current?.has(sessionId) !== true) return
-  const next = new Set(current)
-  next.delete(sessionId)
-  const tables = { ...state.armed }
-  if (next.size === 0) delete tables[sourceId]
-  else tables[sourceId] = next
-  state.armed = tables
+  const ids = [sessionId]
+  state.armedFloor = withoutSessions(state.armedFloor, sourceId, ids)
+  state.armed = withoutMembers(state.armed, sourceId, ids)
 }
 
 function isArmed(state: CompletionDecisionState, sourceId: string, sessionId: string): boolean {
@@ -269,20 +241,6 @@ function isArmed(state: CompletionDecisionState, sourceId: string, sessionId: st
 /** arm 时记录的已消费水位上界（undefined = 旧无界武装/无界入口）。 */
 function armedFloorOf(state: CompletionDecisionState, sourceId: string, sessionId: string): number | undefined {
   return state.armedFloor[sourceId]?.[sessionId]
-}
-
-function clearArmedFloor(state: CompletionDecisionState, sourceId: string, sessionId: string): void {
-  const table = state.armedFloor[sourceId]
-  if (table === undefined || table[sessionId] === undefined) return
-  const next = { ...table }
-  delete next[sessionId]
-  if (Object.keys(next).length === 0) {
-    const sources = { ...state.armedFloor }
-    delete sources[sourceId]
-    state.armedFloor = sources
-  } else {
-    state.armedFloor = { ...state.armedFloor, [sourceId]: next }
-  }
 }
 
 function fenceOf(state: CompletionDecisionState, sourceId: string, sessionId: string): SettleFenceEntry | undefined {
@@ -299,17 +257,7 @@ function setFence(state: CompletionDecisionState, sourceId: string, sessionId: s
 }
 
 function clearFence(state: CompletionDecisionState, sourceId: string, sessionId: string): void {
-  const table = state.settleFence[sourceId]
-  if (table === undefined || table[sessionId] === undefined) return
-  const next = { ...table }
-  delete next[sessionId]
-  if (Object.keys(next).length === 0) {
-    const sources = { ...state.settleFence }
-    delete sources[sourceId]
-    state.settleFence = sources
-  } else {
-    state.settleFence = { ...state.settleFence, [sourceId]: next }
-  }
+  state.settleFence = withoutSessions(state.settleFence, sourceId, [sessionId])
 }
 
 /**
@@ -332,18 +280,11 @@ function isGoalKnown(state: CompletionDecisionState, sourceId: string, sessionId
 function markGoalKnown(state: CompletionDecisionState, sourceId: string, sessionId: string): void {
   const current = state.goalKnown[sourceId]
   if (current?.has(sessionId) === true) return
-  state.goalKnown = { ...state.goalKnown, [sourceId]: new Set([...(current ?? []), sessionId]) }
+  state.goalKnown = { ...state.goalKnown, [sourceId]: new Set(current).add(sessionId) }
 }
 
 function forgetGoalKnown(state: CompletionDecisionState, sourceId: string, sessionId: string): void {
-  const current = state.goalKnown[sourceId]
-  if (current?.has(sessionId) !== true) return
-  const next = new Set(current)
-  next.delete(sessionId)
-  const tables = { ...state.goalKnown }
-  if (next.size === 0) delete tables[sourceId]
-  else tables[sourceId] = next
-  state.goalKnown = tables
+  state.goalKnown = withoutMembers(state.goalKnown, sourceId, [sessionId])
 }
 
 function candidateKind(candidate: CompletionCandidate): NotificationKind {

@@ -70,11 +70,13 @@ Typert carrier 把普通业务异常归并为 `internal`，故所有方法都在
 
 ### 2.1 快照字段、发布范围与容量
 - **行字段**：worktree/branch/HEAD/dirty/locked、`isMain`、`workspaceId`（仅主 checkout / 已注册 workspace 有值）、`sessionIds`、`runningSessionIds`、 `blockingRunningSessionIds`（§2.5）；每行另带 `status`（ready/missing/invalid/not-a-repo）、 `headState`（branch/detached/unborn）、`attention`（MERGE/REBASE/rebase-*/CHERRY_PICK/ REVERT/BISECT 的 git-dir 探测）、`upstream`/`ahead`/`behind`（本地 ref 事实，永不 fetch）。客户端解码强制校验这些字段（对旧 host 包 fail-closed）。
+- **多 workspace 共享主目录（v3）**：同一主 checkout 命中多个注册 workspace 时，worktree 行只把首个匹配写入 `workspaceId` / `sessionIds`（first-wins）；其余匹配仍计入关联集，避免误报 `workspace-not-worktree-root`。第二 workspace 不产生第二 Git / 派生行，其会话仍归自己的 workspace 行。
 - **只发布池内 checkout**：未注册 checkout 只有落在 `<mainPath>/.agents/worktrees/` 之下才进入客户端 layout；池外未注册 worktree（包括旧 `$DSH_HOME/worktrees` 残留、外部工具手工建的树）既不成行、也不变成 missing 行——“不检测、不提示”是基线形态（§7.4）。已注册 workspace 仍按 workspace 行关联（`workspaceId` 非空）；主 checkout 未注册时该 repo 没有派生行（§3.2）。
 - **孤儿/关联诊断**：注册 workspace 路径不可解析时，host 在快照 `errors` 里加一条逐行诊断（路径消失 = `path-unavailable`，兜底码 `workspace-path-failed`，带 `workspaceId`）；客户端据此把该 workspace 的 flags 合并为 `orphaned: true`（保留既有 worktree 身份）。新模型下这是**旧 registered worktree 遗留形态**；新 checkout 不注册，因此不产生该诊断。
 - **容量与预算**：Snapshot 共用一个 in-flight：20 秒是 probe launch/Git budget，25 秒是对客户端的 wall response deadline；上限 128 workspace、64 repo、每 repo 128 且全源合计 256 worktree、16K session memberships；running agent cwd 每轮至多 canonicalize 一次。超限/超时返回显式 source error 与已有局部事实，不伪装成健康空结果。Node 的 FS await 无法安全取消，25 秒后旧 scan 可继续，但退出前 single-flight 不释放，后续 poll 复用 deadline 结果，绝不启动重叠扫描。
 - **幂等记录 TTL**：preview 最长保留 5 分钟；create/remove operation 最长保留 24 小时。容量压力下只可淘汰从未进入 mutation、无外部 effect/provenance 的最老 `ready` 记录； `created/uncertain/removed` tombstone 在 TTL 内不得提前淘汰，否则宁可 fail-closed `operation-capacity`。进程重启丢内存幂等缓存，恢复仍以 fresh registry + Git topology 为权威，绝不依赖缓存作安全凭据。
-- **发现缓存**：create/remove 提交后必须使该仓库发现缓存失效（否则新 worktree 在 TTL 内不可见）；快照每 repo 每轮只跑一次 `show-ref`，快照的 `branches` 字段消费该次结果。仓库级快照失败 keep 上一快照，flag 不闪失。
+- **发现缓存**。[只读快照](../../../packages/dsh-chamber-seed-git-worktree/src/core-snapshot.ts)可在 30 秒内复用仓库发现和工作树列表。工作区 ID 或主目录变化使缓存失效。每次尝试写入 Git 后均更换缓存，包括可能部分成功的超时或失败。旧轮询只能写入已失效的缓存。等待同一次轮询的调用者共用剩余时间重新读取，探测和响应的截止时间均不延长。按需发现与删除复核始终直读。仓库级快照失败时客户端保留上一份快照。
+- **目录与会话顺序**。每次扫描对同一工作目录只解析一次，每个工作树按目录判断占用。先列工作区内正在运行的成员，再按宿主顺序追加工作目录命中的会话并去重。每个仓库更新快照缓存时只查询一次本地分支，`show-ref` 与其他 Git 查询共用剩余探测时间。
 - **`branches` 按需读取**：`snapshot.branches` 降级为 picker 的旧宿主/读取失败回退，不再是首选数据源；按需读不读也不写发现缓存，也不 join 快照的 single-flight，每次调用现场直读 `git show-ref --heads`。响应有界：本地分支名与 `checkedOutBranches` 各至多 `MAX_BRANCH_CANDIDATES=1024`，任一截断即 `truncated:true`；`checkedOutBranches` 来自同一次 topology 读取，是 advisory 提示，不参与任何校验。该读不取 common-dir mutex——它可能观察到 mutation 的中间态，权威校验仍在锁内的 `previewCreate`/`create`。
 - **空与失败必须可区分**：`show-ref` 非零退出且带输出、或输出协议漂移 = 显式错误（复用域内既有错误码，如 `git-command-failed`/`git-protocol-error`），绝不静默返回空数组；空输出（exit 1，或个别 Git 版本的 exit 0，防御性声明）= 真空仓库/无本地 refs 的事实，不是失败。
 - **成本与去重**：每次调用 7 个 git 子进程（`assertSourceShape` 3×`rev-parse` + `discover` 2×`rev-parse` + `worktree list` + `show-ref`；旧 Git 的 `-z` 回退会多一次），与 `previewCreate` 的前置同源；registry 读不是 git 子进程。该读**不做跨调用缓存/单飞**——它是对话框的动作型查询，用跨打开的 TTL 缓存换陈旧不可取（每次打开一次读取），加载态因此沿用既有 git RPC 的 60s 预算（慢实例下选择器最长禁用 60s）。
@@ -108,6 +110,7 @@ preview -> (common-dir mutex) 复验 -> worktree add --no-checkout
 - worktree 列表优先 `git worktree list --porcelain -z`（NUL 定界，路径无歧义）；`-z` 于 Git 2.47 才引入，旧 Git 以 usage error（exit 129）拒绝未知开关；host 检测 129 后回退到换行定界的 `--porcelain`（记录语法一致：空行分隔记录）。
 - 提交前复查对 missing 行免 dirty/submodule 探针；注册重放与提交前复查同样不新增 status 探针（受测窗口：锁内 preflight 后消失、最终 topology 读时消失、注册重放目标消失）。
 - host 包缺失/未生效必须显式错误（§6.3），不把“没有执行面”伪装成空仓库。
+- **默认环境的目录保护**。seed 从 `environments.mainDirectory` 读取主目录，只有它参与 Git 发现和行归属。`environments.require` 返回的附加目录同样受删除保护。未注册删除会检查所有工作区，已注册删除只豁免明确选中的工作区。其他工作区的目录若位于目标内或与目标相同，返回 `workspace-registered` 或 `nested-workspace`。首次删除和超时重试都要重新检查。已缺失的目录按原始路径核对残留登记。
 - **删除守卫的公共前置**：目标必须仍是权威 topology 中的 linked worktree、身份（repoId/worktreeId/branch/head）与请求一致、不是 main、不是 locked；路径不可解析时按 missing 记录清理（§5.5）；路径本身是已注册 workspace 时拒绝 `workspace-registered` （先解注册，行才会变成 checkout 行）。
 
 ### 2.5 会话运行事实（effective cwd）
@@ -140,6 +143,7 @@ sidebar 包声明座位（kind single / scope root / `{wide}` owner）与 `hookC
 - **行身份**：id = `__checkout__:<canonicalPath>`；title = branch ?? 目录名；字段 `kind:'checkout' | path | repoKey | familyMainId`；**没有** `synthetic`/`ungrouped`/ `createdAt`/`reusableBlankSessionId`（checkout 行「+」的 reuse-or-create 由 Git 座席自担，见 §4.2；不新增该投影字段）。repoKey 是 host 铸造的 repo opaque id， familyMainId 是主 checkout 的 workspace id。
 - **生成条件**：该 repo 的主 checkout 是**已注册 workspace 行**（`mainWorkspaceId !== null`）才生成派生行；主 checkout 未注册 ⇒ 无行、无新建会话入口（I9）。registered 的 checkout 路径**不生成**派生行（`path ∈ snapshot.workspaces` ⇒ 以 workspace 行存在；否则同 path 双行、会话重复）。`synthetic` cwd 组不能当族主。
 - **放置（I4）**：effective = `workingDirectory ?? cwd`；按**路径段边界**最长前缀落在某 checkout 之下才放置，否则保持 host membership（留在源行/未分组）。仅移动 host 列在**源主 workspace 的 `sessionIds`** 里的会话；sed 子代理行（`origin === 'subagent'`）不放置；跨 workspace 的 session 不改归属。放置**不改 `sessionIds`**、不重排成员；派生行会话保持源成员的宿主序，只是子序列。
+- **侧栏排序与查找**。先排真实工作区，再按主工作区分组插入派生行。主行暂时缺席时，已有分组保留在尾部。侧栏按来源发布的布局快照建立路径索引，重复路径沿用首个条目。发布新布局时换用新索引，旧快照可随视图释放。
 - **0..N 会话**：一个 checkout 允许 0..N 会话；行内新建直接创建会话。
 - **触发链**：renderer/App 订阅 `subscribeWorkspaceGitFlags`（或 `getWorkspaceGitFlagsVersion` 作为 memo key），version 变化 → 重跑 derive → 投影签名变化 → 重发；version 也进发布闸。没有这条链，外部（forge/agent）创建不会更新。
 - **签名**：生产者 `instanceSnapshotSignature` 包含 `workingDirectory`；App `serversProjectionSignature` 编码派生行（kind/repoKey/title/sessions）。dirty/locked 由 occupant 自读，不进聚合签名（避免每轮 dirty 变化重发整份投影）。
@@ -211,7 +215,9 @@ fresh facts -> 客户端守卫 -> host remove（mutex 内复验）-> refresh
 
 ### 5.2 running 判据（INERT）与 current
 - **判据（宿主侧 `assertNoRunningAtPath`；所有 mutation 腿共用）**：运行中的会话 **INERT** （不阻断）当且仅当 `workspaceRegistry.archivedSessionIds` 含其 id，**或**它经 **subagent-origin 边**链到的祖先在该集合中。lineage 只走 subagent-origin 边（与 design 24 的 purge tree 同构）；缺 `origin` 的边是 fork lineage，**fork 边终止链条**（照旧阻塞）；先判归档、后判成环；不含已归档成员的环永不 INERT；无法解析的链条绝不 INERT（fail closed）。
-- **集合读取的响亮失败**：读不到 = `state-source-unavailable`，元素漂移 = `state-source-invalid`；snapshot 以响亮 `sourceError` 返回、mutation 腿直接抛错，绝不当作空集合。该判据不缓存、不降级，每次 `readSource` 都重读。
+- [宿主状态读取](../../../packages/dsh-chamber-seed-git-worktree/src/core-source.ts)从归档集合沿委派关系查找后代，每条边最多访问一次。父会话和 `subagent` 来源必须来自同一条记录。同一会话的重复记录对父级或委派关系有冲突时，停止沿该边传递归档状态。
+- [目录占用检查](../../../packages/dsh-chamber-seed-git-worktree/src/core-occupancy.ts)在同一轮检查内复用相同工作目录的解析结果。预检和提交前各自重读状态并独立解析，后者能发现检查期间改变目标的目录别名。
+- **集合读取的响亮失败**：每次 `readWorktreeSource` 都重读归档集合。写操作在读取失败时抛出 `state-source-unavailable`，收到非法元素时抛出 `state-source-invalid`。快照将两者归为 `sourceError.code = state-source-unavailable`，保留具体错误信息。
 - **默认行为**：未归档的运行中会话报 `running-agent`；其余守卫（main/locked/身份/expected/dirty/submodule/嵌套 workspace）照旧。
 - **current**：读当前会话的 effective cwd；运行中的当前会话同时被客户端 `current` 与 host running 守卫拒绝；idle 当前会话只受客户端“这是当前行”的确认提示影响（删除后 ensure 回源）。
 
@@ -312,6 +318,14 @@ fresh facts -> 客户端守卫 -> host remove（mutex 内复验）-> refresh
 判据 = §1–§6 契约 + §7.3 的 P5b 四条；执行入口见 [gui-acceptance §4.4](../../checklists/acceptance/gui-acceptance-checklist.md)；未跑项按验收清单开账，不以「代码已合」代替。
 
 ## 8. Rejected alternatives（统一模型与 P5b）
+
+按行展开布局会重复遍历同一批工作树。仅按路径缓存分支名又会混淆不同来源的相同路径，且无法在切换分支后及时更新。索引因此随布局快照隔离。
+
+仅在发起写请求时清空缓存，会让写入期间完成的旧查询重新填入过时的工作树列表。若每个调用者各自重试，跨窗口轮询还可能并发扫描同一仓库。
+
+逐个从运行会话向上查找祖先，会在长委派链里反复遍历同一段关系。跨轮缓存目录解析结果则可能漏掉提交前已改指向的符号链接。归档判定和路径复用都限定在一次读取内。
+
+只校验主目录会漏掉其他环境正在使用的附加目录。把每个附加目录注册成独立工作区又会改变 Git 行、会话归属和导航。附加目录只进入宿主的删除检查，保持现有客户端契约。
 
 - Swift 窗口被完全遮挡时，WKWebView 仍可能报告文档可见。仅在轮询回调中检查文档会继续唤醒页面，也挡不住来源列表变化与预算重试触发的读取。暂停整个协调器又会错过断线和来源替换，导致恢复时沿用失效的快照。
 

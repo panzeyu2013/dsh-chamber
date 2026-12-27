@@ -5,6 +5,7 @@
  * patches/assembly-staged.inject.txt and are assembled by patches/assembly-staged.generator.mjs
  * (the previous ~250-line hand-written expect/replace table was deleted).
  */
+import { COMPOSER_PATCHES, MODEL_FEEDBACK_EDITS, NEXT_DRAFT_EDITS } from './vendor-composer-patches.mjs'
 export { STAGED_HISTORY_EDITS } from './patches/assembly-staged.generator.mjs'
 import { ASSEMBLER_PREFIX_EDIT, CHAT_VIEW_WINDOW_EDITS, TRANSCRIPT_PATCHES } from './vendor-transcript-patches.mjs'
 
@@ -1143,6 +1144,7 @@ const THEME_PRESENTER_PATCH = Object.freeze({
 })
 
 export const SESSION_INTERACTION_PATCHES = Object.freeze([
+  ...COMPOSER_PATCHES,
   Object.freeze({
     idSuffixes: Object.freeze([
       'dsh-api-session-controller/src/client/sessions/manager.ts',
@@ -2124,13 +2126,18 @@ interface ChatScrollState extends ChatReadingState {
     ]),
     vendorFile: 'dsh-client-ui-model-selection/src/client/ModelSelect.tsx',
     reason:
-      'The composer sizing patch needs the real model label and effort width even in compact mode. Keep one set of label markup (including plugin-provided badges) and take it out of the compact button layout, so a read never needs to expand the controls.',
+      'On a 380 ms RTT link the official picker held focus and stayed open for 383 ms. Project its pending value only in the picker and close on intent. Retire when the picker closes locally. The composer sizing patch needs the real model label and effort width even in compact mode. Keep one set of label markup (including plugin-provided badges) and take it out of the compact button layout, so a read never needs to expand the controls.',
     noRetireForm: 'Retire with the paired InputBar compact measurement seam.',
     edits: Object.freeze([
+      ...MODEL_FEEDBACK_EDITS,
       Object.freeze({
         expect: '        className={clsx(css.trigger, showTeam && css.teamMode)}\n        style={anchorStyle}',
         replace:
           '        className={clsx(css.trigger, showTeam && css.teamMode)}\n        data-chamber-model-trigger=""\n        style={anchorStyle}',
+      }),
+      Object.freeze({
+        expect: '        <span className={css.triggerIcon}>\n          {showTeam',
+        replace: '        <span className={css.triggerIcon} data-chamber-model-glyph="">\n          {showTeam',
       }),
       Object.freeze({
         expect: `        <span className={css.triggerLabel}>
@@ -2155,10 +2162,11 @@ interface ChatScrollState extends ChatReadingState {
     ]),
     vendorFile: 'dsh-client-ui-conversation/src/client/skeleton/InputBar.tsx',
     reason:
-      'N-ctx input activity lifetime: a source switch hides the old composer without unmounting it or firing document visibilitychange. Mount its input activity only while the owning source is painted so the voice plugin releases active capture and invalidates pending permission grants on unmount. Standalone composers retain upstream behavior. A WKWebView cold-history trace on two SSH sources measured a 26 ms control-row read immediately after expanding the live model button inside the observer. Same-Mac paired cold opens over shaped SSH (three per arm, design 09 §3.6) reduced the largest control-row call from 85–99 ms to below 1 ms in the controlled inactive WKWebView and from 28.6–30.1 ms to 0–0.1 ms in Chromium. Read the model label outside compact flex layout and defer the row mutation to a separate animation frame.',
+      'Permit typing the next plain draft without unlocking the submission machine. Retire with the official next-draft support. N-ctx input activity lifetime: a source switch hides the old composer without unmounting it or firing document visibilitychange. Mount its input activity only while the owning source is painted so the voice plugin releases active capture and invalidates pending permission grants on unmount. Standalone composers retain upstream behavior. A WKWebView cold-history trace on two SSH sources measured a 26 ms control-row read immediately after expanding the live model button inside the observer. Same-Mac paired cold opens over shaped SSH (three per arm, design 09 §3.6) reduced the largest control-row call from 85–99 ms to below 1 ms in the controlled inactive WKWebView and from 28.6–30.1 ms to 0–0.1 ms in Chromium. Read the model label outside compact flex layout and defer the row mutation to a separate animation frame.',
     noRetireForm:
       'Retire the activity group once upstream exposes the composer activity lifetime when a mounted view leaves the visible surface. Retire the sizing group and its paired ModelSelect seam once upstream can measure the expanded demand without expanding the live controls.',
     edits: Object.freeze([
+      ...NEXT_DRAFT_EDITS,
       Object.freeze({
         expect: "import { observeControlRow } from './control-row-layout.ts'",
         replace:

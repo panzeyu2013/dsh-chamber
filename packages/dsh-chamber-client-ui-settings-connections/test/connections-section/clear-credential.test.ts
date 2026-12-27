@@ -55,6 +55,7 @@ function harness(options: { error?: string; editing?: Instance | 'new' | null; b
   }
   const built = options.bridge === undefined ? fakeBridge(options.error) : null
   const deps = {
+    owns: () => true,
     bridge: options.bridge === undefined ? built!.surface : options.bridge,
     get editing() { return state.editingValue },
     setDraft: (update: (prev: Draft | null) => Draft | null) => { state.draftUpdates += 1; state.draftValue = update(state.draftValue) },
@@ -62,13 +63,15 @@ function harness(options: { error?: string; editing?: Instance | 'new' | null; b
     setEditing: (update: (prev: Instance | 'new' | null) => Instance | 'new' | null) => { state.editingUpdates += 1; state.editingValue = update(state.editingValue) },
     setFormError: (error: string | null) => { state.formError = error },
   }
-  return { state, deps, calls: built?.calls ?? [] }
+  const clear = (field: Parameters<typeof clearCredential>[0]) =>
+    clearCredential(field, { ...deps, valueAtDispatch: state.draftValue?.[field.draftKey], owns: () => deps.owns() })
+  return { state, deps, calls: built?.calls ?? [], clear }
 }
 
 test('bridge 缺失 / 无编辑目标是 no-op：不调用、不改状态', async () => {
   for (const options of [{ bridge: null }, { editing: null }, { editing: 'new' as const }]) {
     const h = harness(options)
-    await clearCredential(CLEAR_SSH_PASSWORD, h.deps as never)
+    await h.clear(CLEAR_SSH_PASSWORD)
     assert.equal(h.state.draftUpdates + h.state.instanceUpdates + h.state.editingUpdates, 0)
     assert.equal(h.state.formError, 'stale', 'formError 不动')
     assert.equal(h.calls.length, 0)
@@ -77,7 +80,7 @@ test('bridge 缺失 / 无编辑目标是 no-op：不调用、不改状态', asyn
 
 test('失败只置 formError，不动草稿 / 实例 / 编辑目标', async () => {
   const h = harness({ error: 'clear refused' })
-  await clearCredential(CLEAR_GATEWAY_TOKEN, h.deps as never)
+  await h.clear(CLEAR_GATEWAY_TOKEN)
   assert.equal(h.state.formError, 'clear refused')
   assert.equal(h.state.draftUpdates, 0)
   assert.equal(h.state.instanceUpdates, 0)
@@ -87,7 +90,7 @@ test('失败只置 formError，不动草稿 / 实例 / 编辑目标', async () =
 
 test('成功：只清本维度草稿字段、只翻本维度投影（实例行按 id、编辑目标各一份）', async () => {
   const h = harness({})
-  await clearCredential(CLEAR_GATEWAY_TOKEN, h.deps as never)
+  await h.clear(CLEAR_GATEWAY_TOKEN)
   assert.equal(h.state.formError, null)
   assert.equal(h.state.draftValue?.gatewayToken, '', '本维度字段被清空')
   assert.equal(h.state.draftValue?.password, 'ssh-pw', '其他维度字段不动')
@@ -108,7 +111,7 @@ test('三维交叉矩阵：每个目标只触碰自己的 draftKey / projectionK
   for (const c of cases) {
     const h = harness({})
     const before = { ...(h.state.draftValue ?? {}) }
-    await clearCredential(c.target, h.deps as never)
+    await h.clear(c.target)
     assert.deepEqual(h.calls, [{ method: c.method, id: 'a', value: null }], c.method + ' 只调用一次且取值为 null（clear-only）')
     // 与调用前逐键比对：只有本维度字段从原值变成 ''，其余字段逐字不变
     // （不能按「空串」筛选——草稿里本来就多为空串的字段）。
@@ -119,5 +122,20 @@ test('三维交叉矩阵：每个目标只触碰自己的 draftKey / projectionK
     const flipped = (['sshPasswordSet', 'tokenSet', 'passwordSet'] as const)
       .filter(key => h.state.instancesValue[0]?.[key] === false)
     assert.deepEqual(flipped, [c.projectionKey], '只有本维度投影被翻回 false')
+  }
+})
+
+test('a delayed credential clear never writes to a replacement row or removes new input', async () => {
+  for (const replaced of [true, false]) {
+    const h = harness({})
+    const clear = h.clear(CLEAR_SSH_PASSWORD)
+    h.deps.owns = () => !replaced
+    h.state.draftValue = { ...draft(), password: 'new value' }
+    await clear
+    assert.equal(h.state.draftValue.password, 'new value')
+    assert.equal(h.state.instanceUpdates, replaced ? 0 : 1)
+    assert.equal(h.state.editingUpdates, replaced ? 0 : 1)
+    if (replaced) await h.clear(CLEAR_SSH_PASSWORD)
+    assert.equal(h.calls.length, 1)
   }
 })

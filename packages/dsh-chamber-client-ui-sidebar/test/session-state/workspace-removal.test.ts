@@ -8,8 +8,8 @@
  * 投影**只在观察到下沉时**才摘掉尾部连续的 pending 段（段尾就是上一次投影的真实尾部 / 没有上一次
  * 投影的尾部证据 / 段尾不是 pending，一律恒等返回；旧尾部先离表、帧合并、待删行被他人重排到尾部，
  * 或意图发布后有一次非 ok 派生时，按 design 05 §2.2.1 的登记边界处理）、账本绝不发明或隐藏别的行、四条退场路径
- * （权威列表不再列该 id、失败侧撤下、来源退役、TTL）与身份保持。最后是源码接线锁：出口 / App /
- * 投影链不能被 node 测试导入。
+ * （权威列表不再列该 id、失败侧撤下、来源退役、TTL）与身份保持。出口与投影链保留接线检查。
+ * 事件处理与三个到期时钟在渲染端 echo-store.test.ts 中直接运行。
  */
 
 import { test } from 'node:test'
@@ -272,31 +272,7 @@ test('wiring: the intent is published before the wire, withdrawn on failure, app
   assert.ok(intentAt < deleteWire, 'BEFORE the wire: the host emits the sink frame while the delete is still committing')
   assert.ok(failedAt > deleteWire && failedAt < removedAt,
     'the failure side withdraws it right after the rejected wire, before the success fact')
-  const subscriptions = read('../../../renderer/src/app-hooks/use-bridge-subscriptions.ts')
-  assert.match(subscriptions, /chamberBridge\.onWorkspaceRemoving\(/, 'the App records intents')
-  assert.match(subscriptions, /chamberBridge\.onWorkspaceRemovingFailed\(/, 'the App withdraws them on failure')
-  assert.match(subscriptions, /sweepPendingRemovals\(echoStore\.getSnapshot\(\)\.removal, Date\.now\(\)\)[\s\S]{0,200}?reconcilePendingRemovals\(swept, sourceId, snapshot\.workspaces\)/,
-    'the mounted push sweeps AND reconciles the ledger against the authoritative list (the convergence point)')
-  // 成功侧**刻意不撤**删除意图（RPC 回答可能先于下沉帧的渲染提交到达，早撤会把那一帧的纠正弄丢）：
-  // 截取 onWorkspaceRemoved 的处理器片段，断言它绝不碰 removal 账本——未来把撤回塞进成功回调，
-  // 会在该时序下静默退回闪烁，而其余锁全绿。
-  const withdrawalHandlerAt = subscriptions.indexOf('chamberBridge.onWorkspaceRemoved(')
-  assert.notEqual(withdrawalHandlerAt, -1, 'the echo-withdrawal handler must exist')
-  const nextHandler = subscriptions.indexOf('chamberBridge.onWorkspaceRenamed(', withdrawalHandlerAt)
-  assert.ok(nextHandler > withdrawalHandlerAt)
-  const withdrawalHandler = subscriptions.slice(withdrawalHandlerAt, nextHandler)
-  assert.doesNotMatch(withdrawalHandler, /removePendingWorkspaceRemoval|updateRemoval/,
-    'the success side never withdraws the removal intent (the authority remove frame is the convergence point)')
-  assert.match(subscriptions, /recordPendingWorkspaceRemoval\(swept, sourceId, fact\.workspaceId, now\)/,
-    'the record call keeps the host-id key shape (an object literal here silently disables the whole drop)')
-  assert.match(subscriptions, /removePendingWorkspaceRemoval\(echoStore\.getSnapshot\(\)\.removal, sourceId, fact\.workspaceId\)/,
-    'the withdrawal passes the host id, not a key object')
-  // TTL 退场挂在三处时钟（删除事实 / 挂载 push / 30s unary 兜底）；删掉任一处，全部测试仍绿而
-  // "权威永不收敛"的意图失去泄漏护栏——这里把两条 hook 时钟也锚住（App 时钟在下方）。
-  assert.match(subscriptions, /sweepPendingRemovals\(echoStore\.getSnapshot\(\)\.removal, now\)/,
-    'the removal-fact clock sweeps the ledger')
-  assert.match(subscriptions, /sweepPendingRemovals\(echoStore\.getSnapshot\(\)\.removal, Date\.now\(\)\)/,
-    'the mounted-push convergence clock sweeps the ledger too')
+  // The renderer's echo-store tests drive the actual event, push and pull clocks.
   const servers = read('../../../renderer/src/host/servers.ts')
   assert.match(servers, /withoutPendingWorkspaceRemovals\(/, 'the single projection pass applies the correction')
   // 承重顺序：删除意图必须是**最外层**嵌套（回声/位置/会话三步之后）。挪到内侧时，
@@ -315,7 +291,5 @@ test('wiring: the intent is published before the wire, withdrawn on failure, app
   // a wiring contract; the cache + ledger half is unchanged).
   assert.match(app, /sessionFacts,\s+projectionCaches\.servers,\s+echoes\.placement,\s+archivedFilters,\s+echoes\.removal,\s+gitFlagsVersion,?\s*\)/,
     'the SAME deriveServers call carries BOTH the per-source cache (the sink evidence lives on its entry) and the removal ledger — dropping either silently degrades the correction to the old flicker; the cache parameter is the load-bearing half')
-  assert.match(app, /updateRemoval\(sweepPendingRemovals\(echoStore\.getSnapshot\(\)\.removal, Date\.now\(\)\)\)/,
-    'the removal ledger rides the shared TTL clock (a convergence that never arrives must still expire)')
-  assert.match(app, /forgetPendingRemovals\(/, 'source retirement drops the previous generation\'s intents')
+
 })

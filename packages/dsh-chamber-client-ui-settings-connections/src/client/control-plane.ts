@@ -30,7 +30,7 @@ import {
   type HostLogLine,
   type HostLogsResponse,
 } from '@dsh-chamber/dsh-chamber-client-core'
-import { getInstanceClient } from '@dsh-chamber/dsh-chamber-client-core/instance-api'
+import { connectionRead, type ConnectionReadOptions } from './connection-read.ts'
 import { classifyGatewayReadFence } from './managed-restart.ts'
 import type {
   GatewayPluginSyncIpcResult,
@@ -46,6 +46,19 @@ import type { PluginRowShape } from './plugin-model.ts'
 
 /** 统一错误形状（{error, code?}）+ HTTP 状态 + 响应体 + 限流提示。 */
 export type { ApiErrorBody, ApiError, HealthResponse, ConnectionSummary, HostLogLine, HostLogsResponse }
+
+function readHostLogs(
+  basePath: string,
+  limit?: number,
+  offset?: number,
+  signal?: AbortSignal,
+): Promise<HostLogsResponse> {
+  const params: string[] = []
+  if (typeof limit === 'number' && Number.isFinite(limit)) params.push(`limit=${limit}`)
+  if (typeof offset === 'number' && Number.isFinite(offset)) params.push(`offset=${offset}`)
+  const query = params.length === 0 ? '' : `?${params.join('&')}`
+  return request(`${basePath}/api/host/logs${query}`, { signal })
+}
 
 export const cp = {
   /** GET /health → 本地 dsh 进程状态。 */
@@ -106,23 +119,15 @@ export const cp = {
     request(`/api/connections/${encodeURIComponent(connectionId)}`, { method: 'DELETE' }),
 
   /** GET /api/host/logs?limit=&offset=（缺省 limit 200，上限 1000）。 */
-  hostLogs: (limit?: number, offset?: number): Promise<HostLogsResponse> => {
-    const params: string[] = []
-    if (typeof limit === 'number' && Number.isFinite(limit)) params.push(`limit=${limit}`)
-    if (typeof offset === 'number' && Number.isFinite(offset)) params.push(`offset=${offset}`)
-    return request(params.length === 0 ? '/api/host/logs' : `/api/host/logs?${params.join('&')}`)
-  },
+  hostLogs: (limit?: number, offset?: number, signal?: AbortSignal) => readHostLogs('', limit, offset, signal),
 
   /** GET /api/i/gateway-<id>/api/host/logs?limit=&offset= → the GATEWAY's own host logs:
    *  the desktop strips the proxy prefix and forwards /api/host/logs with its sanctioned
    *  Authorization/Cookie headers injected (the renderer never holds the token), so the response
    *  is the same {port, lines, truncated} shape the local card parses. */
-  gatewayHostLogs: (id: string, limit?: number, offset?: number): Promise<HostLogsResponse> => {
-    const params: string[] = []
-    if (typeof limit === 'number' && Number.isFinite(limit)) params.push(`limit=${limit}`)
-    if (typeof offset === 'number' && Number.isFinite(offset)) params.push(`offset=${offset}`)
-    const query = params.length === 0 ? '' : `?${params.join('&')}`
-    return request(`${getInstanceClient('gateway-' + id).basePath}/api/host/logs${query}`)
+  gatewayHostLogs: (id: string, limit?: number, offset?: number, options: ConnectionReadOptions = {}) => {
+    const { basePath, signal } = connectionRead('gateway-' + id, options)
+    return readHostLogs(basePath, limit, offset, signal)
   },
 }
 
@@ -222,8 +227,13 @@ export function seedHostGraph(id: string): Promise<SshSeedHostGraphResult> {
  *  ApiError AND a malformed 200 body throws a loud response error (missing items array or a
  *  bad item): a broken projection must surface as the read error, never be read as an empty
  *  cache, crash the derivation or render a non-string version. */
-export async function gatewayChamberSeedCache(id: string): Promise<ChamberSeedCacheProjection> {
-  const body: unknown = await request(`${getInstanceClient('gateway-' + id).basePath}/chamber/plugins`)
+export async function gatewayChamberSeedCache(
+  id: string,
+  options: ConnectionReadOptions = {},
+): Promise<ChamberSeedCacheProjection> {
+  const { basePath, signal } = connectionRead('gateway-' + id, options)
+  const body: unknown = await request(`${basePath}/chamber/plugins`, { signal })
+  signal.throwIfAborted()
   if (body === null || typeof body !== 'object' || !Array.isArray((body as { items?: unknown }).items)) {
     throw new TypeError('gateway chamber seed cache: malformed response (missing items array)')
   }
@@ -252,22 +262,20 @@ export async function gatewayChamberSeedCache(id: string): Promise<ChamberSeedCa
 const INSTALLED_FENCE_RETRIES = 1
 const INSTALLED_FENCE_BACKOFF_MS = 400
 
-/** Wait out the fence's backoff, cut short by the caller's signal: an aborted read must not
- *  fire its pending retry. The retry LOOP is what is abortable here — which is what bounds the
- *  request count (request() accepts a signal, but this path does not start one here). */
-function installedFenceBackoff(signal: AbortSignal | undefined): Promise<void> {
+/** An interrupted backoff keeps the last real 409 verdict and issues no further read. */
+function installedFenceBackoff(signal: AbortSignal): Promise<void> {
   return new Promise(resolve => {
-    if (signal?.aborted === true) {
+    if (signal.aborted === true) {
       resolve()
       return
     }
     const finish = (): void => {
       clearTimeout(timer)
-      signal?.removeEventListener('abort', finish)
+      signal.removeEventListener('abort', finish)
       resolve()
     }
     const timer = setTimeout(finish, INSTALLED_FENCE_BACKOFF_MS)
-    signal?.addEventListener('abort', finish, { once: true })
+    signal.addEventListener('abort', finish, { once: true })
   })
 }
 
@@ -276,18 +284,20 @@ function installedFenceBackoff(signal: AbortSignal | undefined): Promise<void> {
  *  re-read (a busy state, never a read failure); any other refusal (network, 401/403, proxy 503 …)
  *  rethrows the shared ApiError — a failure is never folded into an ok shape.
  *  @param id - the RAW registry instance id (the proxy prefix is added here).
- *  @param options.signal - bounds the fence retry loop; an already-aborted signal keeps the read single-shot. */
+ *  @param options.signal - cancels dispatch, the request itself and any fence retry. */
 export async function gatewayInstalled(
   id: string,
-  options: { signal?: AbortSignal } = {},
+  options: ConnectionReadOptions = {},
 ): Promise<GatewayInstalledProjection> {
-  const path = getInstanceClient('gateway-' + id).basePath + '/chamber/plugins/installed'
-  const signal = options.signal
+  const { basePath, signal } = connectionRead('gateway-' + id, options)
+  const path = basePath + '/chamber/plugins/installed'
   // Re-read through a call: the abort state changes across the backoff await; an inline read would be narrowed to a constant.
-  const readAborted = (): boolean => signal?.aborted === true
+  const readAborted = (): boolean => signal.aborted === true
   for (let attempt = 0; ; attempt += 1) {
     try {
-      return await request<GatewayInstalledProjection>(path)
+      const result = await request<GatewayInstalledProjection>(path, { signal })
+      signal.throwIfAborted()
+      return result
     } catch (error) {
       const status = (error as ApiError)?.status
       if (status === 404) return { ok: false, code: 'profile_absent' }

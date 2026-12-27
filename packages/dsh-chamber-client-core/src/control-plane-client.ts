@@ -12,7 +12,12 @@
  */
 
 import { isPageChannelKeepaliveItem, subscribePageChannel, type PageChannelSubscription } from './page-channel.ts'
-import { HttpBudgetUnscheduledError, httpBudgetLeaseFor, runWithHttpBudget } from './http-budget.ts'
+import {
+  HttpBudgetUnscheduledError,
+  httpBudgetLeaseFor,
+  httpBudgetSourceIdFromProxyPath,
+  runWithHttpBudget,
+} from './http-budget.ts'
 
 /** 统一错误形状 {error, code?} + HTTP 状态 + 响应体 + 限流提示。 */
 export interface ApiErrorBody {
@@ -75,7 +80,9 @@ export async function request<T = unknown>(path: string, options: RequestOptions
     // real in-flight connection); the lease bounds a hung request.
     const result = await runWithHttpBudget(
       {
-        sourceId: 'control-plane',
+        // Proxied REST shares the target's slots with its RPCs and bundles.
+        // Only the plane's own endpoints use the management exception.
+        sourceId: httpBudgetSourceIdFromProxyPath(path),
         kind: 'unary',
         lane: 'background',
         leaseMs: httpBudgetLeaseFor(125_000),

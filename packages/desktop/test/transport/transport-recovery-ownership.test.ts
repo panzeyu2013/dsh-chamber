@@ -395,3 +395,237 @@ test('manager paces provider starts after local preparation, across gateways, SS
   assert.deepEqual(starts, physical, 'every published time matches an actual remote start')
   assert.equal(manager.status('first')?.phase, 'idle', 'cancelled prepared work was never dispatched')
 })
+
+test('a verifier ignoring cancellation cannot pin the next connection behind its entire budget', async t => {
+  let release!: () => void
+  let revocation: AbortSignal | undefined
+  let calls = 0
+  const { manager, setProbe } = makeManager(t, {
+    options: { authReadyTimeoutMs: 60_000 },
+    verifyProbe: async (_spec, _endpoint, signal) => {
+      if (++calls > 1) return { ok: true }
+      revocation = signal
+      await new Promise<void>(resolve => { release = resolve })
+      throw new Error('late rejection from retired connection')
+    },
+  })
+  setProbe(true)
+  manager.connect('s1')
+  await waitFor(() => !!revocation)
+  manager.disconnect('s1')
+  assert.equal(revocation?.aborted, true)
+  manager.connect('s1')
+  await waitFor(() => manager.status('s1')?.phase === 'ready', 2000, 'replacement verification')
+  release()
+  await flush()
+  assert.equal(manager.status('s1')?.phase, 'ready')
+  assert.equal(calls, 2)
+})
+
+test('a cancelled listener wait releases admission even with a long polling interval', async t => {
+  const { manager, setProbe, children } = makeManager(t, {
+    options: { readyTimeoutMs: 60_000, probeIntervalMs: 30_000 },
+  })
+  manager.connect('s1')
+  await waitFor(() => children.length === 1)
+  manager.disconnect('s1')
+  setProbe(true)
+  manager.connect('s1')
+  await waitFor(() => manager.status('s1')?.phase === 'ready', 2000, 'replacement listener')
+})
+
+test('wrapped logs retain chronological isolated snapshots and respect zero capacity', t => {
+  for (const ringBufferLimit of [0, 1, 3]) {
+    const { manager } = makeManager(t, { options: { ringBufferLimit } })
+    manager.status('s1')
+    for (let i = 0; i < 11; i++) manager.appendLog('s1', 'info', String(i))
+    const snapshot = manager.logs('s1')
+    const expected = Array.from({ length: ringBufferLimit }, (_, i) => String(11 - ringBufferLimit + i))
+    assert.deepEqual(snapshot.map(entry => entry.message), expected)
+    if (snapshot[0]) snapshot[0].message = 'edited'
+    assert.deepEqual(manager.logs('s1').map(entry => entry.message), expected)
+    assert.equal(manager.clearLogs('s1'), true)
+    manager.appendLog('s1', 'info', 'fresh')
+    assert.deepEqual(manager.logs('s1').map(entry => entry.message), ringBufferLimit ? ['fresh'] : [])
+  }
+})
+
+test('a listener disconnecting on ready never publishes an obsolete ready edge after idle', async t => {
+  const { manager, setProbe } = makeManager(t)
+  const seen: string[] = []
+  setProbe(true)
+  manager.onStatusChanged((id, status) => {
+    if (status.phase === 'ready') manager.disconnect(id)
+  })
+  manager.onStatusChanged((_id, status) => { seen.push(status.phase) })
+  manager.connect('s1')
+  await waitFor(() => seen.includes('idle'))
+  assert.equal(seen.at(-1), 'idle')
+  assert.equal(manager.logs('s1').at(-1)?.message, 'disconnected')
+})
+
+test('a verifier subscriber can retire the attempt before any more consumers refresh the route', async t => {
+  const { manager, setProbe } = makeManager(t)
+  setProbe(true)
+  manager.connect('s1')
+  await waitFor(() => manager.status('s1')?.phase === 'ready')
+  const routes: string[] = []
+  manager.onVerified(id => manager.disconnect(id))
+  manager.onVerified(id => { routes.push(id) })
+  manager.reverify('s1')
+  await waitFor(() => manager.status('s1')?.phase === 'idle')
+  assert.deepEqual(routes, [])
+})
+
+test('disposing all instances isolates an auth cleanup failure and never logs the provider exception', t => {
+  const retired: string[] = []
+  const warnings: string[] = []
+  const { manager } = makeManager(t, {
+    instances: rows(['s2']),
+    provider: {
+      ...sshProvider,
+      disposeAuth(spec) {
+        retired.push(spec.id)
+        if (spec.id === 's1') throw new Error('private provider details')
+      },
+    },
+    logger: { warn(message) { warnings.push(message) } },
+  })
+  manager.status('s1')
+  manager.status('s2')
+  manager.dispose()
+  manager.dispose()
+  assert.deepEqual(retired, ['s1', 's2'])
+  assert.ok(warnings.some(line => line.includes('s1')))
+  assert.ok(warnings.every(line => !line.includes('private provider details')))
+})
+
+test('auth environment, lease and spawn errors keep private details out of the status and both logs', async t => {
+  let spawnCount = 0
+  const marker = 'private fixture text'
+  const messages: string[] = []
+  const record = (message: string) => { messages.push(message) }
+  const { manager } = makeManager(t, {
+    instances: rows(['s2', 's3']),
+    logger: { warn: record, log: record },
+    provider: {
+      ...sshProvider,
+      transportSocketPath: () => null,
+      buildStartEnv(spec) {
+        if (spec.id === 's1') throw new Error(marker)
+        return { env: {}, release() { throw new Error(marker) } }
+      },
+    },
+    spawnFn() {
+      if (++spawnCount === 1) throw Object.assign(new Error(marker), { code: 'ENOENT' })
+      throw { get code() { throw new Error(marker) } }
+    },
+  })
+  for (const id of ['s1', 's2', 's3']) {
+    manager.connect(id)
+    await waitFor(() => manager.status(id)?.phase === 'error')
+    messages.push(JSON.stringify(manager.status(id)), JSON.stringify(manager.logs(id)))
+  }
+  assert.equal(manager.status('s1')?.requiresUserAction, false)
+  assert.equal(manager.status('s2')?.userActionKind, 'environment')
+  assert.match(manager.status('s2')!.logSummary, /ENOENT/)
+  assert.ok(messages.every(message => !message.includes(marker)))
+})
+
+test('connection and heartbeat verification share the same non-secret failure boundary', async t => {
+  const warnings: string[] = []
+  const marker = 'private verifier detail'
+  let calls = 0
+  const { manager, setProbe } = makeManager(t, {
+    logger: { warn(message) { warnings.push(message) } },
+    verifyProbe: async () => {
+      if (++calls === 2) return { ok: true }
+      throw new Error(marker)
+    },
+  })
+  setProbe(true)
+  manager.connect('s1')
+  await waitFor(() => manager.status('s1')?.phase === 'ready')
+  manager.reverify('s1')
+  await waitFor(() => warnings.length >= 2)
+  assert.equal(calls, 3)
+  assert.ok(!JSON.stringify([manager.status('s1'), manager.logs('s1'), warnings]).includes(marker))
+})
+
+for (const edge of ['online', 'failure'] as const) {
+  test('same-id reconnect isolates the previous tunnel’s ' + edge + ' work', async t => {
+    t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 100_000 })
+    let calls = 0
+    const { manager, setProbe, children } = makeManager(t, {
+      connectionAdmission: new TransportConnectionAdmission({
+        clock: { now: Date.now, schedule: () => assert.fail('unexpected delayed handshake') },
+      }),
+      options: { readyVerifyIntervalMs: 60_000, readyVerifyMinIntervalMs: 0 },
+      verifyProbe: async () => { calls++; return { ok: true } },
+    })
+    setProbe(true)
+    const connect = async () => {
+      manager.connect('s1')
+      await flush()
+      assert.equal(manager.status('s1')?.phase, 'ready')
+    }
+    await connect()
+    t.mock.timers.tick(120)
+    if (edge === 'online') manager.reverify('s1', 'online')
+    else {
+      const before = calls
+      manager.notifyLinkFailure('s1')
+      await flush()
+      assert.equal(calls, before + 1)
+    }
+    manager.disconnect('s1')
+    children[0]!.simulateExit(0)
+    await connect()
+    const afterRedial = calls
+    if (edge === 'failure') manager.notifyLinkFailure('s1')
+    t.mock.timers.tick(1)
+    await flush()
+    assert.equal(calls, afterRedial + (edge === 'failure' ? 1 : 0))
+  })
+}
+
+test('a synchronous foreground join waits for the physical check and receives its proof', async t => {
+  let release!: () => void
+  let joined = false
+  let sessionReady = false
+  let join!: Promise<void>
+  const { manager, setProbe } = makeManager(t, {
+    options: { readyVerifyIntervalMs: 60_000, readyVerifyMinIntervalMs: 0 },
+    verifyProbe: async () => {
+      if (sessionReady) {
+        join = manager.reconcileForeground('s1').then(status => {
+          joined = true
+          assert.ok(status?.link?.verifiedAt)
+        })
+        await new Promise<void>(resolve => { release = resolve })
+      }
+      return { ok: true }
+    },
+  })
+  setProbe(true)
+  manager.connect('s1')
+  await waitFor(() => manager.status('s1')?.phase === 'ready')
+  sessionReady = true
+  manager.reverify('s1')
+  await flush()
+  assert.equal(joined, false)
+  release()
+  await join
+  assert.equal(joined, true)
+})
+
+test('single-instance metadata reads are isolated from writes and retire with the roster', t => {
+  const { manager } = makeManager(t)
+  const first = manager.getInstance('s1')!
+  assert.ok(first)
+  const label = first.label
+  Object.assign(first, { label: 'mutated by caller' })
+  assert.equal(manager.getInstance('s1')?.label, label)
+  manager.saveInstances([])
+  assert.equal(manager.getInstance('s1'), undefined)
+})

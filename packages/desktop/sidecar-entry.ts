@@ -49,7 +49,8 @@ import {
 } from './shell-core.ts'
 import { MAX_INBOUND_FRAME_BYTES, createNodeEdges, HOST_INBOUND, QUIT_INBOUND_ERROR } from './node-edges.ts'
 import { IPC_CHANNELS } from './ipc-events.ts'
-import { buildHeadlessCtx, settleShutdownLegs, type HeadlessCtxAssembly } from './sidecar-ctx.ts'
+import { buildHeadlessCtx, type HeadlessCtxAssembly } from './sidecar-ctx.ts'
+import { settleShutdownLegs } from './shutdown.ts'
 import {
   APP_SESSION_ID_ENV,
   APP_SESSION_ID_FLAG,

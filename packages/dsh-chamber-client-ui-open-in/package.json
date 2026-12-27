@@ -33,6 +33,7 @@
   },
   "license": "MIT",
   "dependencies": {
+    "@deepseek-ai/dsh-util-workspace-path": "workspace:^",
     "@dsh-chamber/dsh-chamber-client-core": "workspace:^",
     "@dsh-chamber/dsh-chamber-client-ui-sidebar": "workspace:^",
     "@dsh-chamber/dsh-stream-state": "workspace:^"

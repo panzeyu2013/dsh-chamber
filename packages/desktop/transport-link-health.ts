@@ -6,44 +6,19 @@
  * effects it needs arrive through deps.
  */
 import { reduceLinkHealth, type LinkHealthReduction, type LinkPolicy } from './transport-health.ts'
-import {
-  type TransportInstanceSpec,
-  type TransportProbeEndpoint,
-  type TransportProvider,
-} from './transport-provider.ts'
-import { describeError as describeTransportError } from './describe-error.ts'
 import type { InstanceState } from './transport-instance-state.ts'
 
+import { readyProbeEndpoint, createProbeBudget } from './transport-probe-policy.ts'
 export interface LinkHealthDeps {
   linkPolicy: LinkPolicy
-  emitStatus: (id: string, expectedState?: InstanceState) => void
+  emitStatus: (id: string, expectedState: InstanceState) => void
   appendLogInternal: (state: InstanceState, level: 'info' | 'warn' | 'error', message: string) => void
   warn: (message: string) => void
 }
 
 export function createLinkHealth(deps: LinkHealthDeps) {
   const { linkPolicy, emitStatus, appendLogInternal, warn } = deps
-  function readyProbeEndpoint(
-    spec: TransportInstanceSpec,
-    providerForSpec: TransportProvider,
-    state: InstanceState,
-  ): TransportProbeEndpoint | null {
-    if (providerForSpec.buildStartArgs !== undefined) {
-      // Tunnel mode: the probe rides the live tunnel listener — a UDS socket when
-      // this attempt has one, else the loopback TCP port. host/port keep naming
-      // the REMOTE loopback destination for the HTTP request semantics.
-      if (state.socketPath !== null) {
-        return { host: '127.0.0.1', port: spec.remotePort, socketPath: state.socketPath }
-      }
-      return state.localPort === null ? null : { host: '127.0.0.1', port: state.localPort }
-    }
-    try {
-      return providerForSpec.probeTarget?.(spec) ?? { host: spec.host, port: spec.remotePort }
-    } catch {
-      // A throwing probeTarget has no probeable endpoint — skip the probe.
-      return null
-    }
-  }
+  const probeBudgetFor = createProbeBudget(linkPolicy, warn)
 
   /** Publish one link-health transition; probe timestamps alone do not wake the renderer. */
   function applyLinkHealth(
@@ -97,27 +72,6 @@ export function createLinkHealth(deps: LinkHealthDeps) {
     if (state.downGraceTimer === null) return
     clearTimeout(state.downGraceTimer)
     state.downGraceTimer = null
-  }
-
-  /** The budget one ready-state probe needs: the provider's declared composite
-   *  budget, else the single-exchange default. */
-  function probeBudgetFor(spec: TransportInstanceSpec, providerForSpec: TransportProvider): number {
-    try {
-      const declared =
-        typeof providerForSpec.verifyUpBudgetMs === 'function'
-          ? providerForSpec.verifyUpBudgetMs(spec)
-          : providerForSpec.verifyUpBudgetMs
-      return typeof declared === 'number' && Number.isFinite(declared) && declared > 0
-        ? declared
-        : linkPolicy.probeTimeoutMs
-    } catch (error) {
-      // A provider-declared budget is an optimization, never a reason to skip the
-      // grace: a throwing declaration falls back to the table value.
-      warn(
-        `transport-manager: verifyUpBudgetMs threw for ${spec.id}; using the table fallback: ${describeTransportError(error)}`,
-      )
-      return linkPolicy.probeTimeoutMs
-    }
   }
 
   return { readyProbeEndpoint, applyLinkHealth, cancelReadyVerify, clearDownGrace, probeBudgetFor }

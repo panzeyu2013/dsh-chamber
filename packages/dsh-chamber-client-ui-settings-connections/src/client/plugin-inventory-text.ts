@@ -158,6 +158,19 @@ export interface ThirdPartyLiveState {
   tone: ChamberBadgeTone
 }
 
+type LiveEntry = PluginInventorySnapshot['entries'][number]
+type LiveSource = PluginInventorySnapshot | ReadonlyMap<string, LiveEntry> | null
+
+/** Multiple loader entries can mount the same module. Keep the first, as for a point lookup. */
+export function indexLiveEntries(snapshot: PluginInventorySnapshot | null): ReadonlyMap<string, LiveEntry> | null {
+  if (!snapshot) return null
+  const index = new Map<string, LiveEntry>()
+  for (const entry of snapshot.entries) {
+    if (!index.has(entry.moduleName)) index.set(entry.moduleName, entry)
+  }
+  return index
+}
+
 /**
  * Live-state for one INSTALLED row: a protected composition/seed row is part of the
  * installation baseline (a host-side boot layer), never a Loader client entry — asking
@@ -166,7 +179,7 @@ export interface ThirdPartyLiveState {
  * @param snapshot - Loader snapshot; null (read failed / not reachable) → null, never a state claim.
  */
 export function installedRowLiveState(
-  snapshot: Pick<PluginInventorySnapshot, 'entries'> | null,
+  snapshot: LiveSource,
   row: { name: string; protected: boolean; role: string },
 ): ThirdPartyLiveState | null {
   if (row.protected || row.role === 'composition' || row.role === 'seed') return null
@@ -185,12 +198,12 @@ export function installedRowLiveState(
  * already-restarted instance. The bundle's insert names live only in its cordis.patch.yml,
  * which no renderer fact carries — until a host fact supplies them, neutral is the ceiling.
  */
-export function thirdPartyLiveState(
-  snapshot: Pick<PluginInventorySnapshot, 'entries'> | null,
-  packageName: string,
-): ThirdPartyLiveState | null {
+export function thirdPartyLiveState(snapshot: LiveSource, packageName: string): ThirdPartyLiveState | null {
   if (snapshot === null) return null
-  const entry = snapshot.entries.find(candidate => candidate.moduleName === packageName)
+  const entry =
+    'get' in snapshot
+      ? snapshot.get(packageName)
+      : snapshot.entries.find(candidate => candidate.moduleName === packageName)
   switch (entryLiveness(entry)) {
     case 'absent':
       return null

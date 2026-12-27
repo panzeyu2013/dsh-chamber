@@ -275,6 +275,7 @@ export const GROUPS = {
     'test/desktop-shell/windows-texture-presenter.test.ts',
     'test/desktop-shell/windows-texture-protocol.test.ts',
     'test/desktop-shell/windows-main-shell.test.ts',
+    'test/desktop-shell/windows-lifecycle.test.ts',
     'test/desktop-shell/fatal-report.test.ts',
     'test/desktop-shell/renderer-frame-watchdog.test.ts',
     'shell-locale.test.ts',
@@ -348,6 +349,7 @@ export const WIN32_FILES = [
   'test/desktop-shell/windows-edges.test.ts',
   'test/desktop-shell/windows-main-startup.test.ts',
   'test/desktop-shell/windows-main-shell.test.ts',
+  'test/desktop-shell/windows-lifecycle.test.ts',
   'test/desktop-shell/windows-background-notice.test.ts',
   'test/desktop-shell/updater-windows-electron.test.ts',
   // startup/recovery crash-report + recovery observer wiring; mode/symlink assertions are

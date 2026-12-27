@@ -6,7 +6,6 @@
 import type { AuditEvent } from './audit-log.ts'
 import type { ApplyNowGateInput } from './apply-now-gate.ts'
 import type { ChamberSettings, DebugRuntimeReadBack } from './chamber-settings.ts'
-import type { ChamberHostPackageDescriptor } from './control-plane-module.ts'
 import type {
   ActivationJournalState,
   RuntimeAction,
@@ -15,9 +14,8 @@ import type {
 } from '@dsh-chamber/dsh-runtime'
 import type { DshRuntimeController, RuntimeLifecycleProjection } from './dsh-runtime-controller.ts'
 import type { GatewaySessionManager } from './gateway-session.ts'
-import type { NotificationSourceToken } from './notifications.ts'
 import type { StartupGateMeta } from './runtime-startup-gate.ts'
-import type { ChamberHostPackageSeed, ExactOwnershipRegistry, ExecFn, RemoteSpec } from './plugin-sync.ts'
+import type { RemotePluginListResult, SeedRemoteHostPackagesResult } from './plugin-sync.ts'
 import type { ProjectedRegistryInstance } from './registry-projection.ts'
 import type { HostKeyGuard } from './host-key.ts'
 import type { TransportManager } from './transport-manager.ts'
@@ -31,17 +29,6 @@ export interface IpcRegistrar {
   handle(channel: string, handler: (payload: unknown) => Promise<unknown> | unknown): void
 }
 
-/** ssh 插件管理目标（F 组注册体的解析结果形状）：spec = plugin-sync
- *  RemoteSpec（registry id + remoteDshHome），fingerprint = main 装配侧
- *  operationalFingerprint（id 稳定编辑推进），sourceToken = 来源代际 token
- *  （F 组 owns 复验与 C 组来源证明同一代际面）。main.ts 的私有 RemoteTarget
- *  与此结构同形——ctx 闭包按结构赋值兼容。 */
-export interface SshPluginTarget {
-  spec: RemoteSpec
-  fingerprint: string
-  sourceToken: NotificationSourceToken
-}
-
 /** 元数据恢复可恢复状态联合（ctx 签名用）——与 main.ts whenReady 内
  *  同名局部类型同构（结构等价，宿主叶赋值兼容；core 不持有额外形状）。 */
 type RecoverableMetadataStatus = 'selection-corrupt' | 'recovery-in-progress' | 'recovery-marker-corrupt'
@@ -49,9 +36,7 @@ type RecoverableMetadataStatus = 'selection-corrupt' | 'recovery-in-progress' | 
 /** ShellAssemblyCtx — installIpcHandlers 装配上下文。最小集原则：只放注册体
  *  实际引用的字段。核心字段：transportManager / audit / gatewaySessions /
  *  publishRegistryTransition（宿主生命周期权威在 main，见字段注释）；
- *  localDshHome /
- *  hostPackageSeeding / chamberHostPackageSeeds / sshPluginTargets
- *  （F 组读面/seed 注册体的共享现实例/闭包束）+ transportManager Pick 扩 appendLog；
+ *  localDshHome / sshPackages（F 组的清单和手动补种入口）；
  *  syncGatewayChamberPluginsFor
  *  （G 组手动 sync 的执行腿——main 装配侧 ready 自动 sync 共用同一执行路径，
  *  见字段注释）；
@@ -141,19 +126,11 @@ export interface ShellAssemblyCtx {
   // SSH_INSTANCES_CHANGED push 文本归装配侧）。D/E 组注册体复用
   // transportManager（Pick 扩
   // reverify/logs/clearLogs 与 exec，见字段注释）+ 纯模块 ssh-config.ts import。
-  // F 组
-  // 读面/seed 注册体的装配依赖（编排纯模块直接 import）——localDshHome /
-  // hostPackageSeeding / chamberHostPackageSeeds /
-  // sshPluginTargets（自动 seed 与手动补种共用同一现实例/
-  // 闭包族：seed 单飞、目标指纹同一实现，语义不分叉），
-  // transportManager Pick 扩 appendLog（seed 结果入实例环形日志）与 loadFailure
-  //（C 组注册表健康读面）。
+  // SSH 插件清单和播种共享宿主管理的来源所有权。
   /** registry 读写 + transport 状态/生命周期投影句柄（C/D/E/F 组注册体直接
    *  读写面；装配侧注入 transport-manager 现实例——纯模块按引用共享；Pick 收窄
    *  到实际调用的方法面（reverify/logs/clearLogs——D 组状态/日志/重验证通道；
-   *  exec——E 组 exec/systemd 执行通道；appendLog——F 组
-   *  host-graph seed 结果投影入实例环形日志；loadFailure——C 组注册表健康
-   *  通道 desktop_ssh_instances_health 的降级原因读面），体内以 sm 名解构）。 */
+   *  exec——E 组 exec/systemd 执行通道；loadFailure——C 组注册表健康读面）。 */
   transportManager: Pick<
     TransportManager,
     | 'listInstances'
@@ -169,7 +146,6 @@ export interface ShellAssemblyCtx {
     | 'logs'
     | 'clearLogs'
     | 'exec'
-    | 'appendLog'
     | 'loadFailure'
     | 'registryIncomplete'
     | 'loadDroppedCount'
@@ -208,26 +184,10 @@ export interface ShellAssemblyCtx {
   /** 权威本地 dsh home 路径（<userData>/state/dsh-home——装配期解析值注入，
    *  core 不碰 Electron paths；localPluginList 读它，与自动路径同一值）。 */
   localDshHome: string
-  /** chamber host 包种子数组（main 装配侧构造——sourceDir 已按
-   *  app.isPackaged/pkgDir/repoRoot 解析；自动 seed 路径与手动 seed 注册体
-   *  共用同一数组）。 */
-  chamberHostPackageSeeds: readonly ChamberHostPackageSeed[]
-  /** host 包 seed 单飞注册表现实例（ExactOwnershipRegistry——main 自动 seed
-   *  路径与手动 seed 注册体共用同一注册表，跨路径并发单飞语义不变）。 */
-  hostPackageSeeding: ExactOwnershipRegistry
-  /** ssh 插件读面/seed 目标解析/所有权/执行/探针闭包束（main 装配侧定义——自动
-   *  seed 与 ready 边缘用同一族闭包；F 组注册体以原名
-   *  调用 findRemoteTarget / ownsRemoteTarget / scoped* 等）。目标结构
-   *  = SshPluginTarget（spec + operational fingerprint + 来源代际 token）。 */
-  sshPluginTargets: {
-    findRemoteTarget(id: string): SshPluginTarget | null
-    ownsRemoteTarget(target: SshPluginTarget): boolean
-    scopedExecForTarget(target: SshPluginTarget, extraOwner?: () => boolean): ExecFn
-    scopedProbeForTarget(
-      target: SshPluginTarget,
-      probe: (descriptor: ChamberHostPackageDescriptor) => Promise<boolean | null>,
-    ): (descriptor: ChamberHostPackageDescriptor) => Promise<boolean | null>
-    liveProbeFor(id: string): (descriptor: ChamberHostPackageDescriptor) => Promise<boolean | null>
+  /** SSH inventory and manual provisioning share the ready edge's ownership checks. */
+  sshPackages: {
+    list(id: string): Promise<RemotePluginListResult>
+    seed(id: string): Promise<SeedRemoteHostPackagesResult>
   }
   // —— G 组手动 sync 注册体的装配依赖。执行腿是 gateway-plugin-sync.ts 的
   // createGatewaySyncLeg（装配侧单实例注入，与 ready 自动 sync 共用）；注册体只传

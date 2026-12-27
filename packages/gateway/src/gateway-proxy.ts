@@ -10,7 +10,6 @@
  * GATEWAY_PROXY_CSP + the trust declaration, /api/i/local/* the nonce CSP.
  */
 
-import type { Duplex } from 'node:stream'
 import {
   CLIENT_BODY_IDLE_TIMEOUT_MS,
   MAX_BUFFERED_REQUEST_BYTES,
@@ -118,7 +117,7 @@ export function createGatewayProxy(deps: GatewayProxyDeps): GatewayProxy {
   }
   let activeHttpRequests = 0
   const pendingUpgrades = createPendingUpgradeTracker()
-  const liveStreams = new Set<{ downstream: ProxySocket; upstream: Duplex }>()
+  const liveStreams: ProxyForwardDeps['liveStreams'] = new Set()
   // HTTP includes long-lived SSE: keep the downstream response until the shared
   // release callback so credential rotation can revoke it like a WS splice.
   const liveHttpRequests = new Set<{ request: ProxyRequest; response: ProxyResponse }>()
@@ -292,23 +291,13 @@ export function createGatewayProxy(deps: GatewayProxyDeps): GatewayProxy {
         rejectUpgrade(socket, 400, 'invalid_request', 'absolute request targets are not allowed', logger)
         return
       }
-      const releaseHandshake = pendingUpgrades.acquire(socket)
+      const handshake = pendingUpgrades.acquire(socket)
       try {
         const authCookie = authCookieFor(fullTarget.origin)
         const extraHeaders = authCookie === undefined ? undefined : { cookie: authCookie }
-        await forwardUpgrade(
-          req,
-          socket,
-          head,
-          fullTarget,
-          releaseHandshake,
-          logger,
-          counters,
-          forwardDeps,
-          extraHeaders,
-        )
+        await forwardUpgrade(req, socket, head, fullTarget, handshake, logger, counters, forwardDeps, extraHeaders)
       } catch (error) {
-        releaseHandshake()
+        handshake.release()
         counters.failures += 1
         logger.warn(`gateway-proxy: upgrade setup failed: ${String(error)}`)
         rejectUpgrade(socket, 502, 'upstream_failed', 'upstream WebSocket setup failed', logger)
@@ -346,18 +335,7 @@ export function createGatewayProxy(deps: GatewayProxyDeps): GatewayProxy {
           /* already gone */
         }
       }
-      for (const stream of [...liveStreams]) {
-        try {
-          stream.downstream.destroy()
-        } catch {
-          /* already gone */
-        }
-        try {
-          stream.upstream.destroy()
-        } catch {
-          /* already gone */
-        }
-      }
+      for (const stream of [...liveStreams]) stream.close()
     },
   }
 }

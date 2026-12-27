@@ -525,6 +525,50 @@ test('subagent lineage governs inertness: archived ancestors, fork edges, cycles
   assert.equal(mutationCalls(ghost.repo, 'remove').length, 0)
 })
 
+test('conflicting rows cannot join a fork parent to an unrelated delegation and exempt a live session', async () => {
+  const { core, repo, agents, archived } = setup({ linked: true })
+  archived.push('archived')
+  agents.push({ sessionId: 'live', status: 'running', cwd: LINKED, origin: 'subagent', parentSessionId: 'active' })
+  agents.push({ sessionId: 'live', status: 'idle', parentSessionId: 'archived' })
+  const { expected } = await targetOf(core)
+  await assert.rejects(core.remove({ operationId: 'conflicting-parent', workspaceId: 'ws-feature', expected }),
+    refuses('running-agent'))
+  assert.equal(mutationCalls(repo, 'remove').length, 0)
+})
+
+test('a large delegated chain propagates archival through idle rows, stopping at independent forks', async () => {
+  const { core, agents, archived } = setup({ linked: true })
+  archived.push('unloaded-root')
+  for (let i = 0; i < 3000; i++) {
+    agents.push({
+      sessionId: 'child-' + i, status: i % 2 ? 'running' : 'idle', cwd: LINKED,
+      origin: 'subagent', parentSessionId: i === 0 ? 'unloaded-root' : 'child-' + (i - 1),
+    })
+  }
+  agents.push({ sessionId: 'fork', status: 'running', cwd: LINKED, parentSessionId: 'child-2999' })
+  agents.push({ sessionId: 'grandchild', status: 'running', cwd: LINKED, origin: 'subagent', parentSessionId: 'fork' })
+  const snapshot = await core.snapshot()
+  const row = snapshot.repos[0]!.worktrees.find(entry => entry.path === LINKED)!
+  assert.equal(row.runningSessionIds.length, 1502)
+  assert.deepEqual(row.blockingRunningSessionIds, ['fork', 'grandchild'])
+})
+
+test('a removal checks each distinct live cwd once per read, then resolves it afresh before committing', async () => {
+  const { core, repo, agents, setSourceReadHook } = setup({ linked: true })
+  const { expected } = await targetOf(core)
+  const alias = MAIN + '/alias'
+  repo.aliases.set(alias, MAIN)
+  for (let i = 0; i < 40; i++) agents.push({ sessionId: 'live-' + i, status: 'running', cwd: alias })
+  let reads = 0
+  setSourceReadHook(() => {
+    if (++reads === 3) repo.aliases.set(alias, LINKED)
+  })
+  await assert.rejects(core.remove({ operationId: 'fresh-path', workspaceId: 'ws-feature', expected }),
+    refuses('running-agent'))
+  assert.equal(repo.realpathCalls.get(alias), 2)
+  assert.equal(mutationCalls(repo, 'remove').length, 0)
+})
+
 test('a drifted agent origin is handled per row and reported loudly (never darkens the domain)', async () => {
   const { core, repo, agents, archived } = setup({ linked: true })
   archived.push('parent')
@@ -913,6 +957,42 @@ test('remove final absent convergence rechecks membership and liveness receipts'
     assert.equal(actionLists, 2)
     assert.equal(repo.worktrees.some(worktree => worktree.path === LINKED), false)
     assert.equal(mutationCalls(repo, 'remove').length, 0)
+  }
+})
+
+test('an additional environment directory protects a checkout without becoming its workspace', async () => {
+  for (const registered of [false, true]) {
+    const { core, repo, workspaces } = setup({ linked: registered })
+    const path = registered ? LINKED : repo.addLinked({ path: `${WORKTREES_ROOT}/external`, branch: 'ext', head: FEATURE_HEAD }).path
+    const resource = registered ? path + '/nested' : path
+    repo.existing.add(resource)
+    workspaces[0] = { ...workspaces[0]!, additionalPaths: [resource] }
+    const { expected } = await targetOf(core, path)
+    const target = registered ? { workspaceId: 'ws-feature' } : { path }
+    await assert.rejects(
+      core.remove({ operationId: 'secondary', expected, ...target, discardChanges: true }),
+      refuses(registered ? 'nested-workspace' : 'workspace-registered'),
+    )
+    assert.equal(mutationCalls(repo, 'remove').length, 0)
+  }
+})
+
+test('unregistered removal rechecks adoption during inspection and before retrying an uncertain remove', async () => {
+  for (const retry of [false, true]) {
+    const { core, repo, workspaces } = setup()
+    const { path } = repo.addLinked({ path: `${WORKTREES_ROOT}/external`, branch: 'ext', head: FEATURE_HEAD })
+    const { expected } = await targetOf(core, path)
+    const input = { operationId: 'adopted', path, expected }
+    const adopt = () => { workspaces[0] = { ...workspaces[0]!, additionalPaths: [path] } }
+    if (retry) {
+      repo.throwBeforeRemove = new GitWorktreeError('git-timeout', 'simulated pre-commit timeout')
+      await assert.rejects(core.remove(input), refuses('git-timeout'))
+      adopt()
+    } else {
+      repo.onWorktreeList = adopt
+    }
+    await assert.rejects(core.remove(input), refuses('workspace-registered'))
+    assert.equal(mutationCalls(repo, 'remove').length, retry ? 1 : 0)
   }
 })
 

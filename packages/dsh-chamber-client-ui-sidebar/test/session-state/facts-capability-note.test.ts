@@ -1,3 +1,4 @@
+import { readServerSection } from '../support/server-section-source.ts'
 /**
  * 能力一览的侧栏接线锁：来源行必须把「会话事实档位」就地、诚实地
  * 显示出来，且**只在事实存在时**显示。
@@ -17,7 +18,7 @@ import { fileURLToPath } from 'node:url'
 
 const read = (rel: string): string => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8')
 const SECTION = [
-  read('../../src/client/ServerSection.tsx'),
+  readServerSection(read),
   read('../../src/client/ServerSectionHeader.tsx'),
   read('../../src/client/ServerSectionRows.tsx'),
   read('../../src/client/ServerSectionSearch.tsx'),
@@ -26,7 +27,7 @@ const SECTION = [
   read('../../src/client/server-section-session-state.tsx'),
 ].join('\n')
 const LOCALES = read('../../src/client/locales.ts')
-const AGGREGATE = read('../../../dsh-chamber-client-core/src/aggregate-store.ts')
+const AGGREGATE = read('../../../dsh-chamber-client-core/src/aggregate-contracts.ts')
 
 test('the aggregate exposes the facts-mode fact as an additive optional field', () => {
   assert.match(AGGREGATE, /export type SourceSessionFactsMode = 'full' \| 'degraded' \| 'legacy' \| 'disabled'/)

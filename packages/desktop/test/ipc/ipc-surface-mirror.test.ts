@@ -363,19 +363,21 @@ const preload = readFileSync(join(ROOT, 'packages/desktop/electron/preload.cts')
 const renderer = readFileSync(join(ROOT, 'packages/renderer/src/global.d.ts'), 'utf8')
 const settings = readFileSync(join(ROOT, 'packages/dsh-chamber-client-ui-settings-connections/src/global.d.ts'), 'utf8')
 const rendererApp = readFileSync(join(ROOT, 'packages/renderer/src/App.tsx'), 'utf8')
+const desktopSubscriptions = readFileSync(join(ROOT, 'packages/renderer/src/app-hooks/use-desktop-subscriptions.ts'), 'utf8')
 
 test('system-resume channel name stays in lockstep across all three sites (H2)', async () => {
   // The desktop side is single-sourced in ipc-events.ts; preload.cts is a self-contained
   // single-file build and duplicates the literal on purpose. Pin all three sites so a rename
   // cannot drift silently (anchored on the real subscription call, not a bare includes).
   const { SYSTEM_RESUME_EVENT } = await import('../../ipc-events.ts')
+  assert.match(rendererApp, /useDesktopSubscriptions\(\{/, 'App must mount the system-resume subscription')
   assert.ok(
     preload.includes(`ipcRenderer.on('${SYSTEM_RESUME_EVENT}'`),
     'preload.cts no longer subscribes with the same system-resume channel literal as ipc-events.ts',
   )
   assert.ok(
-    rendererApp.includes(`new Event('${SYSTEM_RESUME_EVENT}')`),
-    'App.tsx no longer re-dispatches the same system-resume window event as ipc-events.ts',
+    desktopSubscriptions.includes(`new Event('${SYSTEM_RESUME_EVENT}')`),
+    'The desktop subscription hook no longer re-dispatches the same system-resume window event as ipc-events.ts',
   )
 })
 
@@ -575,10 +577,11 @@ test('gateway ready registration and session invalidation use exact connection s
   assert.match(activeRegistration, /if \(!authorized\.ok\)[\s\S]*revokedOutcome\(request\.id, 'auth-failed'/)
   // The auth-fail branch must route through the recovery DRIVER (bounded, deferred
   // not dropped) and keep both operator messages.
-  assert.match(statusSubscriptions, /const handleAuthFailed[\s\S]*authRecovery\.notifyFailure\(id\)/)
+  assert.match(statusSubscriptions, /const handleAuthFailed[\s\S]*authRecovery\.notifyFailure\(id, outcome\.recovery\)/)
   assert.match(statusSubscriptions, /handleAuthFailed\(id, outcome\)/)
-  assert.match(desktopMain, /gateway session changed before proxy registration; re-authenticating/)
-  assert.match(desktopMain, /gateway session changed again before recovery settled; one deferred re-authentication is armed/)
+  const recovery = readFileSync(join(ROOT, 'packages/desktop/host-gateway-recovery.ts'), 'utf8')
+  assert.match(recovery, /gateway session changed before proxy registration; re-authenticating/)
+  assert.match(recovery, /gateway session changed again before recovery settled; one deferred re-authentication is armed/)
   assert.match(desktopMain, /invalidateScope\(gatewaySessionScopeForConnection\(spec\)\)/)
   assert.doesNotMatch(desktopMain, /invalidateAuthority\(/, 'remote Host authority is not a credential/session owner')
 })

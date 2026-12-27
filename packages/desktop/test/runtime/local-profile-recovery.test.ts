@@ -393,7 +393,7 @@ test('the installed launcher acknowledges only a locked, completed profile shutd
       }
       if (mode !== 'safe') installLocalHostLifecycle({ ...ctx, get: () => ({ list: () => [] }) })
       // The upstream update-task lock waits one idle grace before replying. Read
-      // that grace from vendor/harness-checkout/apps/desktop-host/src/update-tasks.ts:25
+      // that grace from vendor/harness-checkout/apps/desktop-host/src/update-tasks.ts
       // (IDLE_GRACE_MS) instead of hardcoding it, so a pin change updates the tick
       // or fails loudly in readIdleGraceMs. These profile fixtures use mocked
       // timers to model shutdown deadlines, so tick that grace after every message

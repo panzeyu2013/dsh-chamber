@@ -4,6 +4,7 @@
  * and mirror the boot fetch's status/envelope classification and message literals. Plain node:test, no dsh, no React.
  */
 import { test } from 'node:test'
+import { releaseInstanceClient } from '@dsh-chamber/dsh-chamber-client-core/instance-api'
 import assert from 'node:assert/strict'
 import { chamberBridge, type PluginGraphDiagnostic } from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
 import { isChannelClassDiagnostic, recheckPluginGraphDiagnostic } from '@dsh-chamber/dsh-chamber-client-core'
@@ -257,5 +258,23 @@ test('recheck publishes the shared single-source verdict for the same wire answe
     assert.notEqual(recheckOutcome, 'unchanged', JSON.stringify(current))
     assert.equal(diag(sourceId)?.state, expected.state, JSON.stringify(current))
     assert.equal(diag(sourceId)?.message, expected.message, JSON.stringify(current))
+  }
+})
+
+test('a graph read cannot heal an identical replacement record or survive client retirement', async t => {
+  for (const retire of [false, true]) {
+    const id = 'recheck-replacement-' + retire
+    record(id, 'not-injected', HTTP_404)
+    t.after(() => { chamberBridge.clearPluginDiagnostic(id); releaseInstanceClient(id) })
+    let aborted = false
+    const result = await recheck(id, async (_url, options) => {
+      if (retire) releaseInstanceClient(id)
+      else record(id, 'not-injected', HTTP_404)
+      aborted = options?.signal?.aborted === true
+      return new Response(JSON.stringify(validEnvelope()))
+    })
+    assert.equal(result, 'unchanged')
+    assert.equal(diag(id)?.state, 'not-injected')
+    assert.equal(aborted, retire)
   }
 })

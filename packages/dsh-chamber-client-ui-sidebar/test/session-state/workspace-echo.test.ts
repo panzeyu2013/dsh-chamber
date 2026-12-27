@@ -82,7 +82,7 @@ test('recordPendingWorkspace: a producer title hint wins over the path basename'
   assert.equal(plain['ssh-b']?.[0]?.title, 'feature-dir', 'no hint = the path-basename rule')
 })
 
-test('recordPendingWorkspace: an identical re-record refreshes the TTL anchor, a changed id for the same path replaces in place', () => {
+test('recordPendingWorkspace: an identical re-record refreshes the TTL anchor; a distinct id is a distinct workspace', () => {
   const first = recordPendingWorkspace({}, 'ssh-b', { workspaceId: 'w1', path: '/p/a' }, 10)
   const refreshed = recordPendingWorkspace(first, 'ssh-b', { workspaceId: 'w1', path: '/p/a' }, 20)
   // Refreshed unconditionally, including byte-identical re-records: the host reuses an existing
@@ -94,7 +94,10 @@ test('recordPendingWorkspace: an identical re-record refreshes the TTL anchor, a
   assert.equal(sweepPendingWorkspaces(first, pastTheFirstAnchor)['ssh-b'], undefined,
     'control: the un-refreshed anchor would have expired at that same clock')
   const replaced = recordPendingWorkspace(first, 'ssh-b', { workspaceId: 'w2', path: '/p/a' }, 20)
-  assert.deepEqual(replaced['ssh-b'], [{ workspaceId: 'w2', path: '/p/a', title: 'a', at: 20 }])
+  assert.deepEqual(replaced['ssh-b'], [
+    { workspaceId: 'w1', path: '/p/a', title: 'a', at: 10 },
+    { workspaceId: 'w2', path: '/p/a', title: 'a', at: 20 },
+  ], 'v3 allows shared paths; only the host workspace id is identity')
 })
 
 test('recordPendingWorkspace: distinct paths accumulate in creation order (host creation-order tail)', () => {
@@ -123,10 +126,10 @@ test('reconcilePendingWorkspaces: the authoritative workspace id retires the ech
   assert.deepEqual(next, {})
 })
 
-test('reconcilePendingWorkspaces: a REAL row on the same path under another id wins too (host identity)', () => {
+test('reconcilePendingWorkspaces: a real row on the same path under another id does not retire the echo', () => {
   const ledger: WorkspaceEchoLedger = { 'ssh-b': [pending('w1', '/p/a')] }
   const next = reconcilePendingWorkspaces(ledger, 'ssh-b', [realWorkspace('other', '/p/a')])
-  assert.deepEqual(next, {})
+  assert.equal(next, ledger, 'identity is the host workspace id, not the shared path')
 })
 
 test('reconcilePendingWorkspaces: a cwd-derived SYNTHETIC group never retires an echo (it carries no host identity)', () => {
@@ -256,12 +259,26 @@ test('withWorkspaceEcho: canonical-path matching means a trailing separator cann
   assert.deepEqual(next.workspaces[0]?.sessionIds, ['s1'])
 })
 
-test('withWorkspaceEcho: an authoritative row already covering the id or the path keeps the aggregate by reference', () => {
+test('withWorkspaceEcho: an authoritative row covering the id keeps the aggregate by reference; another id on the same path does not', () => {
   const sameId = aggregate([realWorkspace('w1', '/p/a')])
   assert.equal(withWorkspaceEcho(sameId, [pending('w1', '/p/a')]), sameId)
   const samePathOtherId = aggregate([realWorkspace('other', '/p/a')])
-  assert.equal(withWorkspaceEcho(samePathOtherId, [pending('w1', '/p/a')]), samePathOtherId,
-    'host identity is authoritative — the echo must not duplicate the directory')
+  const echoed = withWorkspaceEcho(samePathOtherId, [pending('w1', '/p/a')])
+  assert.deepEqual(echoed.workspaces.map(row => row.workspaceId), ['other', 'w1'],
+    'a shared path is not host identity: the new workspace still gets its own row')
+})
+
+test('withWorkspaceEcho: a shared directory cannot assign its synthetic members to either host id', () => {
+  const group = syntheticGroup('/p/a', ['s1'])
+  for (const ids of [['w1', 'w2'], ['w2', 'w1']]) {
+    const next = withWorkspaceEcho(aggregate([group]), ids.map(id => pending(id, '/p/a')))
+    assert.deepEqual(next.workspaces.map(row => row.workspaceId), [group.workspaceId, ...ids])
+    assert.equal(next.workspaces[0], group)
+    assert.deepEqual(next.workspaces.slice(1).map(row => row.sessionIds), [[], []])
+  }
+  const known = realWorkspace('known', '/p/a')
+  const next = withWorkspaceEcho(aggregate([group, known]), [pending('new', '/p/a')])
+  assert.equal(next.workspaces[0], group, 'a real row sharing the path also prevents a synthetic claim')
 })
 
 test('withWorkspaceEcho: a second derive pass over its own output is identity-stable (publish signature gate)', () => {
@@ -308,32 +325,30 @@ test('removePendingWorkspace: a delete retires the echo by host id, identity-pre
     'ssh-b': [pending('w1', '/p/a'), pending('w2', '/p/b')],
     'ssh-c': [pending('w9', '/p/z')],
   }
-  // An unmounted source has no path to publish: the id match alone must retire the row.
-  const removed = removePendingWorkspace(ledger, 'ssh-b', { workspaceId: 'w1', path: '' })
+  // An unmounted source has no path to publish: the id match retires the row.
+  const removed = removePendingWorkspace(ledger, 'ssh-b', 'w1')
   assert.deepEqual(removed['ssh-b'], [pending('w2', '/p/b')], 'only the matching id is retired')
   assert.equal(removed['ssh-c'], ledger['ssh-c'], 'other sources keep their entries by reference')
-  assert.equal(removePendingWorkspace(ledger, 'ssh-b', { workspaceId: 'w-unknown', path: '' }), ledger,
+  assert.equal(removePendingWorkspace(ledger, 'ssh-b', 'w-unknown'), ledger,
     'nothing matched → identity (the publish signature gate must stay quiet)')
-  assert.equal(removePendingWorkspace(ledger, 'ssh-missing', { workspaceId: 'w1', path: '/p/a' }), ledger)
-  const emptied = removePendingWorkspace({ 'ssh-b': [pending('w1', '/p/a')] }, 'ssh-b', { workspaceId: 'w1', path: '/p/a' })
+  assert.equal(removePendingWorkspace(ledger, 'ssh-missing', 'w1'), ledger)
+  const emptied = removePendingWorkspace({ 'ssh-b': [pending('w1', '/p/a')] }, 'ssh-b', 'w1')
   assert.deepEqual(emptied, {}, 'the emptied source key is dropped, not left as an empty array')
 })
 
-test('removePendingWorkspace: the canonical path matches too (trailing separator), and an empty path never does', () => {
-  const ledger: WorkspaceEchoLedger = { 'ssh-b': [pending('w1', '/p/a')] }
-  assert.deepEqual(removePendingWorkspace(ledger, 'ssh-b', { workspaceId: 'w-other', path: '/p/a/' }), {})
-  // `path: ''` means "the caller does not know the path" — it must not be read
-  // as a path that matches some other unknown-path row.
-  const unknownPaths: WorkspaceEchoLedger = { 'ssh-b': [pending('w1', ''), pending('w2', '/p/b')] }
-  const next = removePendingWorkspace(unknownPaths, 'ssh-b', { workspaceId: 'w-other', path: '' })
-  assert.deepEqual(next['ssh-b'], [pending('w1', ''), pending('w2', '/p/b')], 'an empty path carries no match')
+test('removePendingWorkspace: only the host id is retired; a same-path workspace keeps its echo', () => {
+  const ledger: WorkspaceEchoLedger = { 'ssh-b': [pending('w1', '/p/a'), pending('w2', '/p/a')] }
+  assert.deepEqual(removePendingWorkspace(ledger, 'ssh-b', 'w1')['ssh-b'], [pending('w2', '/p/a')],
+    'deleting one shared-path workspace leaves the other id alone')
+  assert.equal(removePendingWorkspace(ledger, 'ssh-b', 'w-other'), ledger,
+    'a canonical path never matches; identity preserved')
 })
 
 test('removePendingWorkspace: the removal fact retires a create → delete ghost even when the baseline omits it', () => {
   // The sequence: create (echo lands), delete, then a push that does NOT list the
   // workspace; the reconcile pass keeps the echo by design, so only the removal fact retires it.
   const created = recordPendingWorkspace({}, 'ssh-b', { workspaceId: 'w1', path: '/p/a' }, 1_000)
-  const afterDelete = removePendingWorkspace(created, 'ssh-b', { workspaceId: 'w1', path: '/p/a' })
+  const afterDelete = removePendingWorkspace(created, 'ssh-b', 'w1')
   const afterPush = reconcilePendingWorkspaces(afterDelete, 'ssh-b', [realWorkspace('other', '/p/other')])
   assert.equal(afterPush, afterDelete, 'the push alone cannot retire this echo — it must already be gone')
   assert.deepEqual(afterPush, {}, 'no ghost row survives the delete')
@@ -402,6 +417,7 @@ test('wiring: the single funnel publishes every workspace fact right after its w
   const sidebar = [
     readFileSync(new URL('../../src/client/SidebarRoot.tsx', import.meta.url), 'utf8'),
     readFileSync(new URL('../../src/client/sidebar-root-dialogs.tsx', import.meta.url), 'utf8'),
+    readFileSync(new URL('../../src/client/workspace-session.ts', import.meta.url), 'utf8'),
     readFileSync(new URL('../../src/client/sidebar-root-menus.ts', import.meta.url), 'utf8'),
   ].join('\n')
   const root = sidebar.replace(/\s+/g, ' ')
@@ -416,9 +432,10 @@ test('wiring: the single funnel publishes every workspace fact right after its w
   assert.notEqual(renameAt, -1, 'the workspace rename must go through the funnel')
   assert.ok(root.indexOf('chamberBridge.requestRefresh(target.sourceId)', renameAt) > renameAt,
     'the shared rename path keeps its refresh for both kinds')
-  assert.notEqual(root.indexOf('createWorkspaceForSource(sourceId, path, { expectedFingerprint: browseClient.fingerprint })'), -1, 'the add-workspace dialog must go through the funnel')
-  assert.match(root, /const navigation = beginSessionNavigation\(\).*createWorkspaceForSource\(sourceId, path, \{ expectedFingerprint: browseClient\.fingerprint \}\) \.then\(\(\{ workspaceId \}\) => \{[^}]*if \(!navigation\.aborted\) onNewSession\(sourceId, workspaceId, navigation\)/,
-    'directory confirmation captures navigation before the first RPC and carries it to the host-selected workspace')
+  assert.match(root, /const navigation = beginSessionNavigation\(\) browseClose\(\) void addWorkspaceSession\(browseClient, path, navigation, onNewSession\)/,
+    'the picker releases its modal before the workspace round trip')
+  assert.match(root, /createWorkspaceForSource\(sourceId, path, \{ expectedFingerprint: fingerprint \}\).*await request\.result.*open\(sourceId, workspaceId, request\.navigation\)/,
+    'keep the selected client generation and open only the host-selected workspace')
   assert.match(root, /<SidebarRootDialogs[^>]*onNewSession=\{onNewSession\}/,
     'the directory picker and workspace row share the same session action')
   assert.doesNotMatch(root, /chamberBridge\.reportWorkspace(Created|Removed|Renamed)/, 'no call site publishes the facts itself')

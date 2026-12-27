@@ -7,11 +7,12 @@ function source(relative: string): string {
 }
 
 /** The sidebar shell sources that mount the git seat (layout-agnostic: the
- *  render may live in either file). */
+ *  render may live in the root, section or workspace header). */
 function sidebarMountSources(): string[] {
   return [
     source('../../../dsh-chamber-client-ui-sidebar/src/client/SidebarRoot.tsx'),
     source('../../../dsh-chamber-client-ui-sidebar/src/client/ServerSection.tsx'),
+    source('../../../dsh-chamber-client-ui-sidebar/src/client/WorkspaceHeader.tsx'),
   ]
 }
 

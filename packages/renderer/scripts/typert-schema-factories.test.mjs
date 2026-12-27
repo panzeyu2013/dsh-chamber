@@ -14,7 +14,7 @@ test('share repeated constructor code without eager creation, coalescing objects
   const source = makeRemote(`z.object({ item: ${child}, optional: ${child}.optional() }).readonly()`)
   const factored = factorRemoteSchemas(source)
   assert.ok(factored.length < source.length)
-  assert.equal(factored.match(/function __chamberZodFactory/g)?.length, 1, 'only the outer repeat')
+  assert.equal(factored.match(/function __chamberZodFactory/g)?.length, 2, 'shared parent and its repeated child')
   assert.equal(factorRemoteSchemas(factored), factored)
   let calls = 0
   const instrumented = { ...z, object: (...args) => { calls++; return z.object(...args) } }
@@ -36,6 +36,23 @@ test('share repeated constructor code without eager creation, coalescing objects
   assert.deepEqual(schema.safeParse({}).error.issues, expected.safeParse({}).error.issues)
 })
 
+test('count child uses in distinct factory bodies rather than in duplicated input text', () => {
+  const oneChild = 'z.object({ item: ' + child + ' })'
+  const source = makeRemote(oneChild)
+  const once = factorRemoteSchemas(source)
+  assert.equal(once.match(/function __chamberZodFactory/g)?.length, 1, 'no single-use forwarding factory')
+  const nested = source + 'let c\nconst third = () => (c ??= z.array(' + child + '))\n'
+  const factored = factorRemoteSchemas(nested)
+  assert.equal(factored.match(/function __chamberZodFactory/g)?.length, 2)
+  assert.equal(factored.split(child).length, 2, 'the constructor occurs once across both cache shapes')
+  const run = new Function('z', factored.slice(factored.indexOf('\n')) + '\nreturn [left, right, third]')
+  const [left, right, third] = run(z)
+  assert.notEqual(left().shape.item, right().shape.item)
+  assert.notEqual(left().shape.item, third().element)
+  assert.deepEqual(z.toJSONSchema(left().shape.item), z.toJSONSchema(third().element))
+  assert.deepEqual(third().parse([{ text: 'ok' }]), [{ text: 'ok' }])
+})
+
 test('only closed literals inside generated, parameterless Zod cache expressions may move', () => {
   const object = `z.object({ text: z.string().describe('${'label'.repeat(130)}') })`
   const source = makeRemote(object)
@@ -48,6 +65,7 @@ test('only closed literals inside generated, parameterless Zod cache expressions
     source.replaceAll('text:', '...shared, text:'),
     source.replaceAll('text:', 'text: local, more:'),
     source.replaceAll('text:', 'text: () =>'),
+    makeRemote('z.object({ item: ' + child + ', custom: createInLocalScope() })'),
     source + 'const __chamberZodFactory0 = 0',
     makeRemote('z.string()'),
     makeRemote(JSON.stringify(object)),

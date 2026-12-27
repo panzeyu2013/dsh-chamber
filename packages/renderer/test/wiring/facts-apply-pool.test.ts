@@ -79,3 +79,19 @@ test('re-entrant latest wins (never first-wins), and withdraw cancels the pendin
   while (deferred.length > 0) deferred.shift()?.()
   assert.deepEqual(seen, [1, 3], '撤回后不得再应用任何载荷')
 })
+
+test('a retired gate cannot run the pending step of a same-id replacement', () => {
+  const tasks: Array<() => void> = []
+  const runs: string[] = []
+  const pool = createStepPool(id => {
+    runs.push(id)
+    if (runs.length <= 2) pool.request(id)
+  }, task => tasks.push(task))
+  pool.request('a')
+  pool.forget('a')
+  pool.request('a')
+  tasks[0]!()
+  assert.deepEqual(runs, ['a', 'a'])
+  tasks[1]!()
+  assert.deepEqual(runs, ['a', 'a', 'a'])
+})

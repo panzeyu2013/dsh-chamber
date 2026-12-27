@@ -80,7 +80,7 @@ test('the local response-loss marker is exclusive to the exact read-only session
     const rpc = clientWith(Response.json({ code: 'upstream_timeout', details: { phase: 'after-body' } }, { status: 504 }))
     await assert.rejects(rpc.call(channel, endpoint, {}), (error: unknown) => {
       assert.ok(error instanceof Error)
-      assert.equal('dshSessionPageResponseLost' in error && error.dshSessionPageResponseLost === true, expected)
+      assert.equal('dshSessionEventsResponseLost' in error && error.dshSessionEventsResponseLost === true, expected)
       if (!expected) assert.match(error.message, /may have applied/)
       return true
     })

@@ -1,3 +1,4 @@
+import { readServerSection } from '../support/server-section-source.ts'
 /**
  * Source lock for the git occupant's REST-STATE footprint (design 08 §3.2
  * 「occupant 容器 rest 态零布局占用」).
@@ -33,7 +34,7 @@ const source = (relative: string): string =>
 const sidebarCss = source('../../src/client/sidebar-chamber.module.css')
 const gitCss = source('../../../dsh-chamber-client-ui-git/src/client/SidebarGit.module.css')
 const gitLineTsx = source('../../../dsh-chamber-client-ui-git/src/client/SidebarWorkspaceGitLine.tsx')
-const serverSection = source('../../src/client/ServerSection.tsx')
+const serverSection = readServerSection(source)
 
 /** Locates the workspace-scope mount: the other two call sites are not in a header. */
 const MOUNT_CONTEXT = 'hookContext: { sourceId: server.id, workspaceId: workspace.id },'

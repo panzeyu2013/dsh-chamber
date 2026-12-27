@@ -156,6 +156,8 @@ test('shell chrome resolves the cached locale instead of hardcoding copy', () =>
     'main.ts chrome copy resolves the cached shell language with OS fallback')
   assert.match(main, /shellLanguage = readShellLocaleCache\(app\.getPath\('userData'\)\) \?\? app\.getLocale\(\);?$/m,
     'startup prefers the cached shell locale and falls back to app.getLocale()')
+  const chrome = ['main', 'main-window', 'startup-recovery', 'renderer-recovery', 'desktop-tray', 'windows-menu', 'task-dialogs']
+    .map(name => [name, readFileSync(join(DESKTOP, 'electron', name + '.ts'), 'utf8')] as const)
   for (const literal of [
     "'显示窗口'",
     "'退出 dsh-chamber'",
@@ -164,7 +166,7 @@ test('shell chrome resolves the cached locale instead of hardcoding copy', () =>
     "'dsh-chamber 已在运行'",
     "'dsh-chamber 前端异常'",
   ]) {
-    assert.ok(!main.includes(literal), 'main.ts must not hardcode ' + literal)
+    for (const [name, source] of chrome) assert.ok(!source.includes(literal), name + '.ts must not hardcode ' + literal)
   }
 })
 

@@ -8,13 +8,20 @@
  * with copy-pasted rules (privacy whitelist, identity binding, unknown-vs-null).
  */
 import { isRecord } from './json-guards.ts'
-import type { SessionStateGoalActivation, SessionStateGoalFact } from './session-state.ts'
+import type { SessionStateGoalActivation, SessionStateGoalFact, SessionStatePendingKind } from './session-state.ts'
 
 /** Host gateway stream path carrying the mux (design 26). */
 export const REMOTE_STREAM_MUX_PATH = '/api/remote.mux'
 
 /** Logical stream carrying the forwarded event family. */
 export const REMOTE_EVENT_STREAM_ENDPOINT = '$events'
+
+/** Only the request identity belongs in a session observation. */
+export function waterfallPendingKind(event: string): SessionStatePendingKind | null {
+  if (event === 'approval/request') return 'approval'
+  if (event === 'user-questions/request') return 'question'
+  return null
+}
 
 /** How many tail messages a completion-edge follow asks for. */
 export const FOLLOW_MAX_MESSAGES = 8

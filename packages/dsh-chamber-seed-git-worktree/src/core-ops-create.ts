@@ -10,7 +10,7 @@ import { resolve, sep } from 'node:path'
 
 import { MAX_PREVIEWS, PREVIEW_TTL_MS } from './core-constants.ts'
 import { GitWorktreeError } from './core-errors.ts'
-import type { CreateOperationRecord, PreviewRecord, SourceSnapshot, WorktreeTopology } from './core-internals.ts'
+import type { CreateOperationRecord, PreviewRecord, WorktreeTopology } from './core-internals.ts'
 import type {
   CreateInput,
   CreateResult,
@@ -36,7 +36,6 @@ export interface CreateOpsDeps {
    *  source path every containment comparison is measured against. */
   readonly assertSourceShape: (workspacePath: string) => Promise<string>
   readonly assertPathAbsent: (path: string) => Promise<void>
-  readonly clearDiscoveryCaches: () => void
   /** Populate the `--no-checkout` worktree (filter enumeration + reset to HEAD). */
   readonly completeCheckout: (targetPath: string) => Promise<void>
   readonly discover: (cwd: string) => Promise<{ commonDir: string; topLevel: string }>
@@ -50,9 +49,8 @@ export interface CreateOpsDeps {
   ) => Promise<GitCommandResult>
   readonly localBranchHead: (cwd: string, branch: string) => Promise<string | null>
   readonly pruneCaches: () => void
-  readonly readSource: () => Promise<SourceSnapshot>
+  readonly readWorkspace: (id: string) => Promise<WorkspaceFact>
   readonly topology: (cwd: string) => Promise<WorktreeTopology>
-  readonly workspace: (state: SourceSnapshot, id: string) => WorkspaceFact
   readonly worktreeRootFor: (mainPath: string) => string
 }
 
@@ -75,13 +73,11 @@ export interface CreateOps {
 export function createWorktreeCreateOps(deps: CreateOpsDeps): CreateOps {
   async function previewCreate(untrusted: PreviewCreateInput): Promise<PreviewCreateResult> {
     const input = parsePreviewInput(untrusted)
-    const initial = await deps.readSource()
-    const initialWorkspace = deps.workspace(initial, input.sourceWorkspaceId)
+    const initialWorkspace = await deps.readWorkspace(input.sourceWorkspaceId)
     const discovered = await deps.discover(initialWorkspace.path)
 
     return await deps.mutex.run(discovered.commonDir, async () => {
-      const state = await deps.readSource()
-      const workspace = deps.workspace(state, input.sourceWorkspaceId)
+      const workspace = await deps.readWorkspace(input.sourceWorkspaceId)
       const canonicalSource = await deps.assertSourceShape(workspace.path)
       const topology = await deps.topology(workspace.path)
       if (topology.commonDir !== discovered.commonDir) {
@@ -150,7 +146,6 @@ export function createWorktreeCreateOps(deps: CreateOpsDeps): CreateOps {
 
   async function create(untrusted: CreateInput): Promise<CreateResult> {
     const input = parseCreateInput(untrusted)
-    deps.clearDiscoveryCaches()
     deps.pruneCaches()
     const existing = deps.createOperations.get(input.operationId)
     let preview: PreviewRecord
@@ -224,8 +219,7 @@ export function createWorktreeCreateOps(deps: CreateOpsDeps): CreateOps {
       ) {
         fail('operation-conflict', 'created operation repository changed before terminal replay')
       }
-      const state = await deps.readSource()
-      const sourceWorkspace = deps.workspace(state, record.preview.sourceWorkspaceId)
+      const sourceWorkspace = await deps.readWorkspace(record.preview.sourceWorkspaceId)
       const canonicalSource = await deps.existingPath(sourceWorkspace.path)
       if (canonicalSource !== record.preview.mainPath) {
         fail('operation-conflict', 'source workspace changed before terminal replay')
@@ -248,8 +242,6 @@ export function createWorktreeCreateOps(deps: CreateOpsDeps): CreateOps {
     })
   }
 
-  /** Verify the Git-first receipt again before a client retries workspace.delete. */
-
   async function performCreate(
     id: string,
     preview: PreviewRecord,
@@ -257,8 +249,7 @@ export function createWorktreeCreateOps(deps: CreateOpsDeps): CreateOps {
     replayed: boolean,
   ): Promise<CreateResult> {
     return await deps.mutex.run(preview.commonDir, async () => {
-      const state = await deps.readSource()
-      const workspace = deps.workspace(state, preview.sourceWorkspaceId)
+      const workspace = await deps.readWorkspace(preview.sourceWorkspaceId)
       const canonicalSource = await deps.assertSourceShape(workspace.path)
       const topology = await deps.topology(workspace.path)
       if (topology.commonDir !== preview.commonDir || topology.mainPath !== preview.mainPath) {
@@ -325,8 +316,7 @@ export function createWorktreeCreateOps(deps: CreateOpsDeps): CreateOps {
       }
 
       // Re-read the registry immediately before mutation; this closes ordinary UI races.
-      const latest = await deps.readSource()
-      const latestWorkspace = deps.workspace(latest, preview.sourceWorkspaceId)
+      const latestWorkspace = await deps.readWorkspace(preview.sourceWorkspaceId)
       if ((await deps.existingPath(latestWorkspace.path)) !== canonicalSource) {
         fail('preview-stale', 'source workspace path changed after preview')
       }

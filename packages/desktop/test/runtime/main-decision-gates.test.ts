@@ -247,10 +247,10 @@ test('G21 renderer recovery: crash and hang gates', () => {
 test('G21 renderer recovery: main.ts routes every decision through the shared policy', () => {
   // The main process cannot be imported here (it loads electron); this lock keeps
   // the wiring on the tested policy instead of letting the inline decision grow back.
-  const main = readFileSync(new URL('../../electron/main.ts', import.meta.url), 'utf8')
+  const main = readFileSync(new URL('../../electron/renderer-recovery.ts', import.meta.url), 'utf8')
   assert.match(main, /noteRendererReload\(reloadBudget, Date\.now\(\)\)/)
-  assert.match(main, /shouldReloadAfterCrash\(details\.reason, quitRequested\)/)
-  assert.match(main, /shouldReloadAfterChildProcessGone\(details\.type, details\.reason, quitRequested\)/)
+  assert.match(main, /shouldReloadAfterCrash\(details\.reason, isQuitting\(\)\)/)
+  assert.match(main, /shouldReloadAfterChildProcessGone\(details\.type, details\.reason, isQuitting\(\)\)/)
   assert.match(main, /app\.on\('child-process-gone', onChildProcessGone\)/)
   assert.match(main, /app\.off\('child-process-gone', onChildProcessGone\)/, 'the per-window listener must be removed on close')
   assert.match(main, /shouldScheduleHangReload\(loadedOnce\)/)
@@ -470,18 +470,19 @@ function functionBodyBlock(source: string, signature: string): string {
 }
 
 test('S-08 main.ts: the close handler defers the teardown to the shared close decision', () => {
+  const windowSource = stripComments(readFileSync(new URL('../../electron/main-window.ts', import.meta.url), 'utf8'))
   const marker = "win.on('close', event => {"
-  const first = desktopMainCode.indexOf(marker)
+  const first = windowSource.indexOf(marker)
   assert.notEqual(first, -1, 'the main-window close handler is gone from main.ts')
-  assert.equal(desktopMainCode.indexOf(marker, first + 1), -1, 'a second close handler appeared')
-  const handler = balancedBlock(desktopMainCode, first)
+  assert.equal(windowSource.indexOf(marker, first + 1), -1, 'a second close handler appeared')
+  const handler = balancedBlock(windowSource, first)
   assert.match(handler, /decideMainWindowClose\(\{/, 'the close route must go through the shared pure decision')
   for (const fact of [
-    'behavior: chamberSettings.windowCloseBehavior',
+    'behavior: closeBehavior()',
     'recoveryAvailable',
     'quitRequested',
     'quitConfirmed',
-    'updateRestartArmed: updaterQuitArmed',
+    'updateRestartArmed: quit.updaterArmed',
   ]) {
     assert.ok(handler.includes(fact), `the close decision must weigh ${fact}`)
   }
@@ -490,9 +491,9 @@ test('S-08 main.ts: the close handler defers the teardown to the shared close de
   assert.doesNotMatch(handler, /showMainWindow()/, 'the close handler must never rebuild the window (S-08)')
 })
 test('S-08 main.ts: cancelling the quit restores the living window, never rebuilds it', () => {
-  const start = desktopMainCode.indexOf("app.on('before-quit'")
-  assert.notEqual(start, -1, 'the before-quit handler is gone from main.ts')
-  const handler = balancedBlock(desktopMainCode, start)
+  assert.match(desktopMainCode, /app\.on\('before-quit', quit\.beforeQuit\)/)
+  const quit = stripComments(readFileSync(new URL('../../electron/quit-coordinator.ts', import.meta.url), 'utf8'))
+  const handler = balancedBlock(quit, quit.indexOf('async function beforeQuit('))
   assert.match(handler, /if \(!quitRequested\) showMainWindow\(\)/,
     'the cancel/failure path must restore in place (S-08: no rebuild, no page reload)')
   assert.doesNotMatch(
@@ -503,7 +504,8 @@ test('S-08 main.ts: cancelling the quit restores the living window, never rebuil
   // The cp===null allow path must confirm the quit: the defer branch
   // re-enters app.quit() from the close event, so a false quitConfirmed would
   // loop app.quit() ↔ close forever.
-  assert.match(handler, /if \(cp === null\) \{[\s\S]*?quitConfirmed = true;?$/m,
+  assert.match(handler, /if \(!hasPlane\(\)\) return allowQuit\(\)/)
+  assert.match(quit, /function allowQuit\(\)[\s\S]*?quitConfirmed = true;?$/m,
     'the cp===null allow path must set quitConfirmed (the defer branch re-enters app.quit from close)')
 })
 test('S-41 main.ts: a corrupt settings file never moves the OS login item', () => {

@@ -31,6 +31,8 @@ import { DESKTOP_FILE_CHANNELS } from '../../file-transfer-channels.ts'
 const ROOT = join(import.meta.dirname, '..', '..', '..', '..')
 const preload = readSource(join(ROOT, 'packages', 'desktop', 'electron', 'preload.cts'))
 const main = readSource(join(ROOT, 'packages', 'desktop', 'electron', 'main.ts'))
+const windowSource = readSource(join(ROOT, 'packages', 'desktop', 'electron', 'main-window.ts'))
+const menuSource = readSource(join(ROOT, 'packages', 'desktop', 'electron', 'windows-menu.ts'))
 const transfers = readSource(join(ROOT, 'packages', 'desktop', 'electron', 'file-transfers.ts'))
 const textureWiring = readSource(join(ROOT, 'packages', 'desktop', 'electron', 'shared-texture', 'wiring.ts'))
 const bridge = readSource(join(ROOT, 'packages', 'desktop', 'shortcuts-bridge.ts'))
@@ -137,8 +139,8 @@ test('② preload 用常量 invoke/on；main 用常量 handle；bridge 用常量
     'preload.cts 应订阅 CHANGED 推送')
   assert.ok(bridge.includes('this.send(DESKTOP_SHORTCUTS_CHANNELS.CHANGED, snapshot)'),
     'shortcuts-bridge.ts 的 publish 应推送 CHANGED')
-  assert.ok(main.includes('win.webContents.send(DESKTOP_SHORTCUTS_CHANNELS.INPUT'),
-    'main.ts 的 before-input-event 应推送 INPUT')
+  assert.ok(windowSource.includes('win.webContents.send(DESKTOP_SHORTCUTS_CHANNELS.INPUT'),
+    'windowSource.ts 的 before-input-event 应推送 INPUT')
   assert.equal((preload.match(/textures: createSharedTextureClientExport\(ipcRenderer\),/g) ?? []).length, 1,
     'preload.cts 应把 createSharedTextureClientExport 接到 dshDesktop.textures')
   for (const key of ['sharedTexture', 'sharedTextureImported', 'sharedTextureReleased']) {
@@ -174,12 +176,12 @@ test('② preload 用常量 invoke/on；main 用常量 handle；bridge 用常量
   ]) {
     assert.ok(preload.includes(call), `preload.cts must use ${call}`)
   }
-  assert.match(main, /ipcMain\.handle\(\s*WINDOWS_UI_CHANNELS\.windowsMenu\b/,
-    'main.ts must register the caption menu with WINDOWS_UI_CHANNELS.windowsMenu')
-  assert.match(main, /ipcMain\.on\(\s*WINDOWS_UI_CHANNELS\.windowsAppearance\b/,
-    'main.ts must listen on WINDOWS_UI_CHANNELS.windowsAppearance')
-  assert.match(main, /ipcMain\.on\(\s*WINDOWS_UI_CHANNELS\.localeChanged\b/,
-    'main.ts must listen on WINDOWS_UI_CHANNELS.localeChanged')
+  assert.match(menuSource, /ipcMain\.handle\(\s*WINDOWS_UI_CHANNELS\.windowsMenu\b/,
+    'menuSource.ts must register the caption menu with WINDOWS_UI_CHANNELS.windowsMenu')
+  assert.match(menuSource, /ipcMain\.on\(\s*WINDOWS_UI_CHANNELS\.windowsAppearance\b/,
+    'menuSource.ts must listen on WINDOWS_UI_CHANNELS.windowsAppearance')
+  assert.match(menuSource, /ipcMain\.on\(\s*WINDOWS_UI_CHANNELS\.localeChanged\b/,
+    'menuSource.ts must listen on WINDOWS_UI_CHANNELS.localeChanged')
 })
 
 test('③ dshDesktop 共享键与 Swift 文件动作表面', () => {

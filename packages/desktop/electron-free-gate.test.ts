@@ -177,6 +177,19 @@ const ELECTRON_MODULE_FILES = [
   'electron/browser-guests.ts',
   'electron/browser-guest-policy.ts',
   'electron/file-transfers.ts',
+  // Windows composition root: crash, recovery, shutdown and native window adapters.
+  'electron/crash-diagnostics.ts',
+  'electron/desktop-tray.ts',
+  'electron/main-window.ts',
+  'electron/quit-cleanup.ts',
+  'electron/quit-coordinator.ts',
+  'electron/renderer-recovery.ts',
+  'electron/startup-recovery.ts',
+  'electron/task-dialogs.ts',
+  'electron/taskbar-badge.ts',
+  'electron/window-power.ts',
+  'electron/window-visibility.ts',
+  'electron/windows-menu.ts',
   'electron/windows-layout.ts',
   // Windows caption UI channels / session-todo snapshot / microphone policy (design 23
   // F13 alignment; electron-free pure modules used by main.ts and lockstep tests).

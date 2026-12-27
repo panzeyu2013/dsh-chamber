@@ -104,3 +104,30 @@ export function sessionDisplayTitle(source: {
 export function isHiddenSessionOrigin(origin: string | undefined): boolean {
   return origin === 'subagent' || origin === 'side'
 }
+
+/** Per-source archived-row visibility (upstream ui-workspace ArchivedFilter). */
+export type ArchivedFilter = 'default' | 'show' | 'only'
+
+/** archivedFilter 三态的行准入（上游 tree.ts 230-257）：default 藏归档、show 原槽位、only 只留归档。 */
+export function archivedRowAdmitted(filter: ArchivedFilter, isArchived: boolean): boolean {
+  return filter === 'show' || (filter === 'only' ? isArchived : !isArchived)
+}
+
+/**
+ * Recency comparator core: newest first, key ascending as the deterministic
+ * tiebreak; a missing wire updatedAt sorts as 0.
+ */
+export function compareRecency(aKey: string, aAt: number | undefined, bKey: string, bAt: number | undefined): number {
+  const atA = aAt ?? 0
+  const atB = bAt ?? 0
+  if (atB !== atA) return atB - atA
+  return aKey === bKey ? 0 : aKey < bKey ? -1 : 1
+}
+
+/** Recency comparator for wire session rows (sessionId-keyed). */
+export function byRecency(
+  a: { sessionId: string; updatedAt?: number },
+  b: { sessionId: string; updatedAt?: number },
+): number {
+  return compareRecency(a.sessionId, a.updatedAt, b.sessionId, b.updatedAt)
+}

@@ -46,6 +46,11 @@ export const ja = {
   'fatal.harvestTimeout': '起動から {seconds} 秒以内に応答がありません。再試行するかソースを切り替えてください。',
   'source.local': 'ローカルインスタンス',
   'session.untitled': '無題のセッション',
+  'composer.modelUnconfirmed': 'モデルの変更を確認できず、送信しませんでした。モデルを確認してください。',
+  'composer.unconfirmed': '送信未確認。展開して原文をコピーできます。',
+  'composer.discard': '下書きを破棄',
+  'composer.preparing': '新しい会話を開く間に下書きできます',
+  'composer.preserved': '下書きを移せませんでした。閉じる前にコピーしてください。',
   'sessionOpen.switching': '選択した会話を開いています…',
   'sessionOpen.waiting': '会話を読み込み中です。このままホストの応答を待てます。',
   'sessionOpen.failed':

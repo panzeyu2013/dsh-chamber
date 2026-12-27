@@ -19,7 +19,7 @@ import {
 } from '@dsh-chamber/dsh-chamber-client-core/instance-api'
 
 /** Instance client shape the wire calls need (structural — never re-declares the client class). */
-type PurgeClient = Parameters<typeof stopSessionsForPurge>[0]
+type PurgeClient = Parameters<typeof stopSessionsForPurge>[0] & Parameters<typeof purgeArchivedSessions>[0]
 
 /** One user-visible line: a dictionary key plus its params. */
 export interface PurgeNoteLine {

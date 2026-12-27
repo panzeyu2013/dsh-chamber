@@ -1,3 +1,4 @@
+import { readServerSection } from '../support/server-section-source.ts'
 /** The browse tree supplies its row keys and view gates to the upstream animator. */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -6,7 +7,7 @@ import { test } from 'node:test'
 const read = (relative: string): string =>
   readFileSync(new URL(relative, import.meta.url), 'utf8')
 
-const SECTION = read('../../src/client/ServerSection.tsx')
+const SECTION = readServerSection(read)
 const ROWS = read('../../src/client/ServerSectionRows.tsx')
 
 /** The key families `rowKeys.push` writes, in file order (the render walk's order). */

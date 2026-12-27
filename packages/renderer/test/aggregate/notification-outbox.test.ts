@@ -434,3 +434,16 @@ test('two anonymous rows of one session no longer collapse into one identity', (
   assert.equal(outbox.entries().length, 2)
   assert.equal(new Set(outbox.entries().map(entry => entry.runId)).size, 2)
 })
+
+test('missing ownership for one source never postpones another source retry', () => {
+  let now = 0
+  const outbox = createNotificationOutbox(undefined, () => now)
+  const missing = outbox.enqueue(completion)!
+  const peer = outbox.enqueue({ ...completion, sourceId: 'gateway-b' })!
+  outbox.settle(outbox.begin(peer.key)!, 'retryable')
+  now = 5900
+  assert.equal(outbox.nextDueAt(new Set([missing.key])), 6000)
+  now = 6000
+  outbox.forget(peer.key)
+  assert.equal(outbox.nextDueAt(new Set([missing.key])), 11000)
+})

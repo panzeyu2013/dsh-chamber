@@ -14,7 +14,7 @@
  * the user's confirmation re-sends with `stopActivity`. Nothing here stops work
  * on its own.
  */
-import { pathIsWithin, type SessionRow } from '@dsh-chamber/dsh-chamber-client-core'
+import { pathIsWithin, sessionClosure, type SessionRow } from '@dsh-chamber/dsh-chamber-client-core'
 
 /** One session fact needed to decide whether it belongs to a checkout. */
 export interface ArchiveSessionFacts {
@@ -91,14 +91,14 @@ export function planCheckoutArchive(
   checkoutPath: string,
   archived?: ReadonlySet<string>,
 ): CheckoutArchivePlan {
-  const byId = new Map(sessions.map(session => [session.sessionId, session]))
-  const roots = sessions
-    .filter(
-      session => session.blank !== true && isInsideCheckout(session.workingDirectory ?? session.cwd, checkoutPath),
-    )
-    .map(session => session.sessionId)
+  const byId = new Map<string, ArchiveSessionFacts>()
+  const roots: string[] = []
   const children = new Map<string, string[]>()
   for (const session of sessions) {
+    byId.set(session.sessionId, session)
+    if (session.blank !== true && isInsideCheckout(session.workingDirectory ?? session.cwd, checkoutPath)) {
+      roots.push(session.sessionId)
+    }
     // A rewind replaces its archived source. It belongs to its own checkout
     // and must never be archived merely because the old source belonged here.
     if (session.parentSessionId === undefined || session.origin === 'rewind') continue
@@ -106,27 +106,7 @@ export function planCheckoutArchive(
     if (siblings === undefined) children.set(session.parentSessionId, [session.sessionId])
     else siblings.push(session.sessionId)
   }
-  // Traversal visits every reached row, but only non-blank rows are included:
-  // a blank row is enqueued so its descendants are still walked.
-  const visited = new Set<string>()
-  const included = new Set<string>()
-  const queue: string[] = []
-  for (const root of roots) {
-    if (visited.has(root)) continue
-    visited.add(root)
-    included.add(root)
-    queue.push(root)
-  }
-  while (queue.length > 0) {
-    const parent = queue.shift()!
-    for (const child of children.get(parent) ?? []) {
-      if (visited.has(child)) continue
-      visited.add(child)
-      if (byId.get(child)?.blank !== true) included.add(child)
-      queue.push(child)
-    }
-  }
-  const closure = [...included]
+  const closure = sessionClosure(roots, children, id => byId.get(id)?.blank !== true)
   const toArchive = archived === undefined ? closure : closure.filter(sessionId => !archived.has(sessionId))
   const titles = toArchive.map(sessionId => {
     const session = byId.get(sessionId)

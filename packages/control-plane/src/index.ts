@@ -23,9 +23,11 @@ import { existsSync, statSync } from 'node:fs'
 import type { ConnectionRowView } from './api.ts'
 import { createCatalog } from './catalog.ts'
 import { createLocalConnection, isServiceableLocalState } from './local-connection.ts'
-import type { LocalConnectionDeps, LocalConnectionOptions, LocalWriterSuspect } from './local-connection.ts'
+import type { LocalConnectionDeps, LocalConnectionOptions } from './local-connection.ts'
+import { createLocalStartGate, type LocalStartPolicy } from './local-start-gate.ts'
+import { createLocalSeedPlan } from './local-seed-plan.ts'
 import { createApi } from './api.ts'
-import { runReaper, type ReaperEntryOutcome } from './reaper.ts'
+import type { ReaperEntryOutcome } from './reaper.ts'
 import {
   createInstanceProxy,
   type InstanceProxy,
@@ -53,15 +55,12 @@ import { hostLogs } from './host-logs.ts'
 import { createStaticServing } from './static-serving.ts'
 import { isSafeModeEnabled, SAFE_MODE_ENV } from './safe-mode.ts'
 import {
-  assertHostSeedEntryNaming,
-  CHAMBER_HOST_PACKAGES,
   HOST_ARCHIVE_CLEANUP_INSERT,
   HOST_GIT_WORKTREE_INSERT,
   HOST_GRAPH_INSERT,
   HOST_OPEN_IN_INSERT,
   type SeedEntry,
 } from './host-graph-seed.ts'
-import { prepareLocalHostGraphOverlay } from './local-host-seeding.ts'
 import type { StartupPluginCapabilities } from './startup-plugin-rows.ts'
 import { withControlLogFile } from './log-file.ts'
 import type { Logger } from './types.ts'
@@ -127,7 +126,7 @@ export function defaultDshWorkspacePath() {
  * createControlPlane options (all optional; see the module docblock).
  * `corsOrigins` is the explicit cross-origin allowlist.
  */
-export interface ControlPlaneOptions {
+export interface ControlPlaneOptions extends LocalStartPolicy {
   port?: number
   host?: string
   stateDir?: string
@@ -143,15 +142,6 @@ export interface ControlPlaneOptions {
   dshWorkspacePath?: string
   /** Resolve the workspace for each local spawn/restart (runtime switching). */
   getDshWorkspacePath?: () => string
-  /** Optional dynamic lifecycle gate, checked at management entry and again before every start/restart seed and spawn. */
-  canStartLocal?: () => { ok: true } | { ok: false; reason: string; cause?: string; retryable?: boolean }
-  /** G-07: retryable startup-gate ensure invoked only for retryable writer/runtime-gate blocks. */
-  ensureLocalStartable?: () => Promise<void>
-  /** Exposure blocker reason for /health + page-channel SSE (gate first, then writer fallback). */
-  localExposureBlockedReason?: () => string | null
-  /** Dynamic public exposure gate. The desktop keeps this closed from spawn
-   * through the full activation-probe verdict. */
-  canExposeLocal?: () => boolean
   /** First port attempted for the managed dsh host (absent = BASE_DHSPORT 17510). */
   dshPortBase?: number
   webDistDir?: string
@@ -193,8 +183,6 @@ export interface ControlPlaneOptions {
    * Swift sidecar pass it; gateway, standalone and tests leave it absent.
    */
   hostEnv?: HostEnvProvider
-  /** Injectable orphan reaper (test seam for lifecycle interleavings). */
-  reaper?: typeof runReaper
   /** Client-graph seed source. Packaged runtimes pass the bundled location. */
   hostGraphPackageSourceDir?: string
   /** Chamber in-host Git worktree package source; same built-artifact gate and profile seed lifecycle as hostGraphPackageSourceDir. */
@@ -404,219 +392,6 @@ export function createControlPlane(options: ControlPlaneOptions = {}): PlaneHand
     )
   }
   // logger.reopen() 在 start() 里调用（stop 后重启必须重开句柄）。
-  const reapManagedHosts = options.reaper ?? runReaper
-  let localWritersQuiescent = false
-  /**
-   * Why the writer-quiescence latch is closed, as of the last scan. Published so a
-   * blocked local instance names its blocker instead of a bare 409.
-   */
-  let writerScan: { quiescent: boolean; writers: ReaperEntryOutcome[]; errors: string[] } = {
-    quiescent: false,
-    writers: [],
-    errors: [],
-  }
-  /** Whether any writer-quiescence scan has run: a never-started plane never took authority
-   *  over a managed host, so its stop() may release the state root without a scan verdict. */
-  let writerScanRan = false
-  /** Edge listeners for writer-quiescence transitions (scan verdict/re-proof/suspect clear). */
-  const writerQuiescenceListeners = new Set<(quiescent: boolean) => void>()
-  function setLocalWritersQuiescent(next: boolean): void {
-    const changed = localWritersQuiescent !== next
-    localWritersQuiescent = next
-    if (!changed) return
-    for (const listener of [...writerQuiescenceListeners]) {
-      try {
-        listener(next)
-      } catch (error) {
-        logger.warn(`local writer-quiescence listener failed: ${String(error)}`)
-      }
-    }
-  }
-  /** In-session re-proof bookkeeping (single-flight + cooldown). */
-  let writerReproveInFlight: Promise<void> | null = null
-  let writerReprovedAt = 0
-  const WRITER_REPROVE_COOLDOWN_MS = 2000
-
-  const STARTUP_BLOCK_CAUSES = ['writer-quiescence', 'runtime-gate', 'metadata', 'local-busy', 'other'] as const
-  type StartupBlockCause = (typeof STARTUP_BLOCK_CAUSES)[number]
-  const STARTUP_BLOCK_CAUSE_SET = new Set<string>(STARTUP_BLOCK_CAUSES)
-  function normalizeBlockCause(value: unknown): StartupBlockCause {
-    if (value === undefined) return 'runtime-gate'
-    return typeof value === 'string' && STARTUP_BLOCK_CAUSE_SET.has(value) ? (value as StartupBlockCause) : 'other'
-  }
-
-  /** Carry the structured suspect evidence into the writerScan entries (never empty detail). */
-  function appendSuspectBlocker(writers: ReaperEntryOutcome[], suspect: LocalWriterSuspect): void {
-    const matching =
-      suspect.pid === null ? undefined : writers.find(entry => entry.status === 'kept' && entry.pid === suspect.pid)
-    if (matching !== undefined) {
-      matching.cause = matching.cause ?? suspect.cause
-      matching.detail = matching.detail ?? suspect.lastError
-      return
-    }
-    writers.push({
-      name: suspect.identity.recordName ?? (suspect.pid === null ? 'writer-unknown' : `${suspect.pid}.json`),
-      status: 'kept',
-      pid: suspect.pid,
-      reason: 'writer-unknown',
-      takeOverAvailable: false,
-      cause: suspect.cause,
-      detail: suspect.lastError,
-    })
-  }
-
-  function writerBlockedReason(blockers: ReaperEntryOutcome[] = writerBlockers()): string {
-    const detail = blockers.map(b => `pid ${String(b.pid)} (${b.reason})`).join(', ')
-    return 'local DSH_HOME writer quiescence is not proven' + (detail === '' ? '' : `: ${detail}`)
-  }
-
-  /**
-   * Combine the external runtime-apply gate with the internal process-writer safety
-   * latch. The writer latch is re-provable (suspect evidence + scan verdict); its
-   * structured cause/retryable drives the desktop gate's bounded ensure/retry.
-   */
-  function localStartGate():
-    | { ok: true }
-    | { ok: false; reason: string; cause: StartupBlockCause; retryable: boolean } {
-    if (!localWritersQuiescent) {
-      return {
-        ok: false,
-        reason: writerBlockedReason(),
-        cause: 'writer-quiescence',
-        retryable: !local.writerRestartRequired(),
-      }
-    }
-    const gate = options.canStartLocal?.()
-    if (gate === undefined) return { ok: true }
-    if (gate.ok === false) {
-      return {
-        ok: false,
-        reason: gate.reason,
-        cause: normalizeBlockCause(gate.cause),
-        retryable: gate.retryable === true,
-      }
-    }
-    return { ok: true }
-  }
-
-  // A running local generation owns its ledger. Scanning it would classify our
-  // own child as a foreign writer. Suspects must first use their original proof.
-  async function scanLocalWriters(takeover: boolean): Promise<ReaperEntryOutcome[]> {
-    if (local.hasLiveProcess() || local.getState() === 'starting' || local.getState() === 'restarting') return []
-    const writers: ReaperEntryOutcome[] = []
-    const reaped = await reapManagedHosts({
-      stateDir,
-      logger,
-      ...(takeover ? { takeover: true } : {}),
-      onEntry: outcome => writers.push(outcome),
-    })
-    writerScanRan = true
-    const suspect = local.getWriterSuspect()
-    if (suspect !== null) appendSuspectBlocker(writers, suspect)
-    const quiescent = suspect === null && reaped.kept === 0 && reaped.errors.length === 0
-    writerScan = { quiescent, writers, errors: [...reaped.errors] }
-    setLocalWritersQuiescent(quiescent)
-    if (reaped.reclaimed > 0) logger.log(`reaper: reclaimed ${reaped.reclaimed} orphaned dsh host(s)`)
-    for (const reaperError of reaped.errors) logger.error(`reaper: ${String(reaperError)}`)
-    return writers
-  }
-
-  function writerBlockers(): ReaperEntryOutcome[] {
-    return writerScan.writers.filter(entry => entry.status === 'kept')
-  }
-
-  /** Structured diagnosis (shared by /api/connections/local/writers and 409 details). */
-  function currentWriterDiagnosis(): {
-    quiescent: boolean
-    writers: ReaperEntryOutcome[]
-    errors: string[]
-    restartRequired: boolean
-    writerCause?: string
-    writerDetail?: string
-  } {
-    const suspect = local.getWriterSuspect()
-    const writers = writerBlockers()
-    const quiescent = writerScan.quiescent && suspect === null
-    const restartRequired = local.writerRestartRequired()
-    const writerCause = quiescent ? undefined : (suspect?.cause ?? 'writer-quiescence')
-    const writerDetail = quiescent ? undefined : (suspect?.lastError ?? writerScan.errors[0])
-    return {
-      quiescent,
-      writers,
-      errors: [...writerScan.errors],
-      restartRequired,
-      ...(writerCause === undefined ? {} : { writerCause }),
-      ...(writerDetail === undefined ? {} : { writerDetail }),
-    }
-  }
-
-  /** Structured writer diagnosis for a refused start. */
-  function writerBusyError(): Error & {
-    code: string
-    cause?: string
-    retryable?: boolean
-    details?: unknown
-  } {
-    const diagnosis = currentWriterDiagnosis()
-    const error = new Error(writerBlockedReason(diagnosis.writers)) as Error & {
-      code: string
-      cause?: string
-      retryable?: boolean
-      details?: unknown
-    }
-    error.code = 'connection_busy'
-    error.cause = 'writer-quiescence'
-    error.retryable = !diagnosis.restartRequired
-    error.details = {
-      writers: diagnosis.writers,
-      errors: diagnosis.errors,
-      restartRequired: diagnosis.restartRequired,
-      ...(diagnosis.writerCause === undefined ? {} : { writerCause: diagnosis.writerCause }),
-      ...(diagnosis.writerDetail === undefined ? {} : { writerDetail: diagnosis.writerDetail }),
-    }
-    return error
-  }
-
-  /**
-   * Re-prove writer quiescence inside a running plane: first re-prove the recorded
-   * suspect through its own proof path, then rescan the ledger. Single-flight + a
-   * short cooldown bound the scan cost; a closed quiescence always rescans so a
-   * recovered suspect is never masked by the cooldown.
-   */
-  async function reproveLocalWriters(): Promise<void> {
-    if (writerReproveInFlight !== null) return await writerReproveInFlight
-    if (localWritersQuiescent && Date.now() - writerReprovedAt < WRITER_REPROVE_COOLDOWN_MS) return
-    let tracked: Promise<void>
-    tracked = (async () => {
-      const suspect = local.getWriterSuspect()
-      if (suspect !== null) {
-        try {
-          await local.reproveWriterSuspect()
-        } catch (error) {
-          logger.warn(`writer suspect re-proof failed: ${String(error)}`)
-        }
-      }
-      await scanLocalWriters(false)
-      writerReprovedAt = Date.now()
-    })().finally(() => {
-      if (writerReproveInFlight === tracked) writerReproveInFlight = null
-    })
-    writerReproveInFlight = tracked
-    return await tracked
-  }
-
-  /** Why public exposure is closed: explicit gate reason first, writer diagnosis fallback. */
-  function exposureBlockedReason(): string | null {
-    const explicit = options.localExposureBlockedReason?.() ?? null
-    if (typeof explicit === 'string' && explicit !== '') return explicit
-    if (!localWritersQuiescent) return writerBlockedReason()
-    return null
-  }
-
-  function localExposureAllowed(): boolean {
-    return localWritersQuiescent && (options.canExposeLocal?.() ?? true)
-  }
-
   // Module-A host package source; may be absent — the seed skips it and the plane keeps working.
   const hostGraphPackageSourceDir = options.hostGraphPackageSourceDir ?? DEFAULT_HOST_GRAPH_PACKAGE_SOURCE_DIR
   const hostGitWorktreePackageSourceDir =
@@ -637,41 +412,6 @@ export function createControlPlane(options: ControlPlaneOptions = {}): PlaneHand
     [HOST_ARCHIVE_CLEANUP_INSERT.id, hostArchiveCleanupPackageSourceDir],
     [HOST_OPEN_IN_INSERT.id, hostOpenInPackageSourceDir],
   ])
-  /** 最近一次 seed 实际落地的探针域（seed 时刷新；见 PlaneHandle 注释）。 */
-  let seededProbeDomains: readonly string[] = []
-  const seedEntries = (): SeedEntry[] => {
-    const byId = new Map<string, SeedEntry>()
-    for (const descriptor of CHAMBER_HOST_PACKAGES) {
-      const sourceDir = hostPackageSourceDirs.get(descriptor.insert.id)
-      if (sourceDir === undefined) {
-        // A registry row with no packaged source mapped on this owner is a code
-        // defect, never a runtime condition — fail loud rather than seed partially.
-        throw new Error(
-          `chamber seed registry: no packaged sourceDir mapped for host package ` +
-            `'${descriptor.insert.name}' (insert id '${descriptor.insert.id}')`,
-        )
-      }
-      byId.set(descriptor.insert.id, {
-        insert: descriptor.insert,
-        kind: 'host',
-        source: 'packaged',
-        sourceDir,
-        probeDomains: [descriptor.probe.method],
-      })
-    }
-    for (const entry of options.extraSeedEntries ?? []) byId.set(entry.insert.id, entry)
-    const entries = [...byId.values()]
-    // Fail-loud naming pin: every host-kind entry lives in the canonical
-    // `@dsh-chamber/dsh-chamber-seed-<loader-id>` namespace, so a rename that
-    // forgets one call site cannot reach the profile seed at all.
-    assertHostSeedEntryNaming(entries)
-    return entries
-  }
-  // The seed gate is the BUILT artifact (dist/index.js), not the package dir: the
-  // dir exists in any checkout, the esbuild output is the shipped artifact. MISSING
-  // is skipped gracefully; a PRESENT-but-damaged artifact is seeded and the host
-  // boot fails loud (shipped-but-broken is a packaging bug).
-
   // Establish the durable plane identity before any other persisted module can
   // write; a new state root is created 0700, an existing caller-selected root keeps its mode.
   const instanceId = ensureInstanceId(stateDir)
@@ -687,47 +427,15 @@ export function createControlPlane(options: ControlPlaneOptions = {}): PlaneHand
   // subscriber can never miss the state that exists before its first transition.
   const healthListeners = new Set<(snapshot: LocalHealthSnapshot) => void>()
 
-  /**
-   * Idempotent host-graph seed, resolved at every spawn (initial and restart). The seed
-   * lands at the module-fallback level (`profiles/node_modules`), outside the profile's
-   * pnpm-owned tree, so `dsh plugin add/remove` cannot prune it — that prune used to
-   * leave the next in-process loader reload with an unresolvable --patch row. Each
-   * resolution also migrates a legacy copy out of the pnpm tree (it would shadow the
-   * fallback seed). Returns the overlay path, or null when this spawn passes none (a
-   * leftover overlay is removed so the file's presence keeps meaning "this spawn
-   * passes it"). A seed throw lands the instance in error state on initial spawn, and in restart-exhausted after bounded retries.
-   */
-  function prepareHostGraphPatch(workspace: string, signal: AbortSignal) {
-    return prepareLocalHostGraphOverlay(
-      {
-        stateDir,
-        dshHome,
-        // The installation anchor for resolving an ENABLED profile bundle's patch (the
-        // profile anchor is probed too) — P5b-0's id-targeted disable verification.
-        dshWorkspacePath: workspace,
-        entries: seedEntries(),
-        log: message => logger.log(message),
-        warn: message => logger.warn(message),
-        error: message => logger.error(message),
-        // The opt-in host-log bridge switch is read from the plane's own environment at
-        // each spawn (the managed host inherits it); the resolver's default stays "off".
-        env: process.env,
-        // C4 安全模式：显式传本 plane 解析出的开关（选项优先于 env，两个读点不分叉）。
-        safeMode,
-        // 宿主期望集必须跟随本次实际 seed 的条目，否则 host 包缺失时 exact-set 裁决会误判激活失败。
-        onSeededProbeDomains: domains => {
-          seededProbeDomains = domains
-        },
-        // Swift 本地启动装配：payload + office-skills 能力根；每 spawn 重新门控（缺资源
-        // 只诊断跳过，不阻塞 spawn）。缺省 = 不挂任何上游行。
-        ...(options.startupPluginCapabilities === undefined
-          ? {}
-          : { startupPluginCapabilities: options.startupPluginCapabilities }),
-      },
-      signal,
-    )
-  }
-
+  const seedPlan = createLocalSeedPlan({
+    stateDir,
+    dshHome,
+    logger,
+    safeMode,
+    hostPackageSourceDirs,
+    extraSeedEntries: options.extraSeedEntries,
+    startupPluginCapabilities: options.startupPluginCapabilities,
+  })
   // The managed local connection adapter: spawn/health/reaper owner; readiness =
   // TCP + unified host-identity probe inside spawn-dsh. Runtime state is
   // process-local and is merged with durable catalog metadata only at the wire projection.
@@ -744,30 +452,14 @@ export function createControlPlane(options: ControlPlaneOptions = {}): PlaneHand
       pnpmEntry: options.pnpmEntry,
       ...(options.hostEnv === undefined ? {} : { hostEnv: options.hostEnv }),
       ownerInstanceId: instanceId,
-      canSpawn: localStartGate,
-      onWriterQuiescenceUnknown: (suspect: LocalWriterSuspect, writerError: Error) => {
-        // The structured suspect is diagnosis evidence (pid/identity/cause/detail); an
-        // identity-less suspect keeps pid:null + cause/detail and stays fail-closed.
-        const writers = writerScan.writers.filter(entry => entry.status === 'kept')
-        appendSuspectBlocker(writers, suspect)
-        writerScan = { quiescent: false, writers, errors: [...writerScan.errors] }
-        setLocalWritersQuiescent(false)
-        logger.error(
-          `local writer quiescence is unknown (${suspect.cause}/${suspect.source}${suspect.pid === null ? '' : ` pid ${suspect.pid}`}); starts stay blocked until re-proof: ${writerError.message}`,
-        )
-      },
-      onWriterSuspectCleared: () => {
-        // Recompute the scan verdict/edge once the suspect is proven gone.
-        if (writerReproveInFlight !== null) return
-        writerReprovedAt = 0
-        void reproveLocalWriters().catch(error => {
-          logger.warn(`local writer re-proof after suspect clear failed: ${String(error)}`)
-        })
-      },
-      patchPath: prepareHostGraphPatch,
+      canSpawn: () => startGate.canSpawn(),
+      onWriterQuiescenceUnknown: (suspect, error) => startGate.onWriterQuiescenceUnknown(suspect, error),
+      onWriterSuspectCleared: () => startGate.onWriterSuspectCleared(),
+      patchPath: seedPlan.prepareHostGraphPatch,
     },
     deps: options.localConnectionDeps,
   })
+  const startGate = createLocalStartGate(local, stateDir, logger, options)
   // Candidate lifecycle is an internal fact until the desktop's full probe verdict
   // opens exposure: ready→degraded/restarting/error and the candidate port never
   // escape public REST/SSE. One exception: a terminal failure before ever reaching
@@ -775,8 +467,8 @@ export function createControlPlane(options: ControlPlaneOptions = {}): PlaneHand
   // the honest 'error' with its sanitized reason (spawn cause / RESTART_TERMINAL_FAILURE).
   type LocalHealthSnapshot = PageChannelHealthSnapshot
   const publicLocalSnapshot = (snapshot: LocalHealthSnapshot): LocalHealthSnapshot => {
-    if (!localExposureAllowed()) {
-      const blockedReason = exposureBlockedReason()
+    if (!startGate.canExpose()) {
+      const blockedReason = startGate.exposureBlockedReason()
       const blocked = blockedReason === null ? {} : { blockedReason }
       const startFailure = local.getStartFailure()
       if (startFailure !== null) {
@@ -811,7 +503,7 @@ export function createControlPlane(options: ControlPlaneOptions = {}): PlaneHand
     logger,
     getLocalState: () => local.getState(),
     getLocalDshPort: () => local.getDshPort(),
-    canExposeLocal: () => localExposureAllowed() && local.acceptsNewRequests(),
+    canExposeLocal: () => startGate.canExpose() && local.acceptsNewRequests(),
     getExternalUpstreams: () => pageChannel.stats().upstreams,
   })
 
@@ -842,73 +534,43 @@ export function createControlPlane(options: ControlPlaneOptions = {}): PlaneHand
     return view
   }
 
-  /** Idempotent local start: a running instance answers with the existing state,
-   *  never a duplicate spawn. Shared by the POST route and startLocal pre-spawn. */
-  const startLocalConnection = async (
-    label?: string,
-    accentColor?: string,
-    runOptions: { fromRuntime?: boolean } = {},
+  let lifecycleEpoch = 0
+  // Stop closes management starts and upgrades synchronously. An upgraded
+  // socket would otherwise outlive closeAllConnections().
+  let accepting = false
+  let managementStop = 0
+
+  /** Bind the intent before any scan or runtime retry. A new listener can
+   * own the very same port and state root by the time an old ensure returns. */
+  const startLocalConnection = (
+    request: {
+      label?: string
+      accentColor?: string
+      fromRuntime?: boolean
+      reclaim?: boolean
+    } = {},
   ) => {
-    // A closed writer latch is re-proven before refusing: the usual cause is a
-    // managed-host record whose orphan has since exited, invisible to the startup scan.
-    if (!localWritersQuiescent) await reproveLocalWriters()
-    let gate = localStartGate()
-    // G-07: only retryable writer/runtime-gate blocks invoke the desktop gate's ensure;
-    // metadata/local-busy/unknown causes never call it. Internal runtime starts skip it.
-    if (
-      runOptions.fromRuntime !== true &&
-      gate.ok === false &&
-      options.ensureLocalStartable !== undefined &&
-      gate.retryable &&
-      (gate.cause === 'writer-quiescence' || gate.cause === 'runtime-gate')
-    ) {
-      try {
-        await options.ensureLocalStartable()
-      } catch (error) {
-        logger.warn(`local start ensure failed (falling back to the gate error): ${String(error)}`)
+    const epoch = lifecycleEpoch
+    const stopped = managementStop
+    const current = () => accepting && epoch === lifecycleEpoch && stopped === managementStop
+    return startGate.run({ ...request, current }, async () => {
+      const { label, accentColor } = request
+      let row = catalog.getConnection('local')
+      if (row === null) {
+        row = { connectionId: 'local', kind: 'local' }
+        if (typeof label === 'string' && label !== '') row.label = label
+        if (typeof accentColor === 'string' && accentColor !== '') row.accentColor = accentColor
+        catalog.upsertConnection(row)
       }
-      // ensure may have already spawned and probed the new local generation.
-      gate = localStartGate()
-    }
-    if (gate.ok === false) {
-      if (!localWritersQuiescent) throw writerBusyError()
-      const error = new Error(gate.reason) as Error & {
-        code: string
-        cause?: string
-        retryable?: boolean
-        details?: unknown
-      }
-      error.code = 'connection_busy'
-      error.cause = gate.cause
-      error.retryable = gate.retryable
-      error.details = { reason: gate.reason, cause: gate.cause, retryable: gate.retryable }
-      throw error
-    }
-    let row = catalog.getConnection('local')
-    if (row === null) {
-      row = { connectionId: 'local', kind: 'local' }
-      if (typeof label === 'string' && label !== '') row.label = label
-      if (typeof accentColor === 'string' && accentColor !== '') row.accentColor = accentColor
-      catalog.upsertConnection(row)
-    }
-    if (isServiceableLocalState(local.getState())) return { connection: connectionRowView(), spawned: false }
-    await local.start()
-    return { connection: connectionRowView(), spawned: true }
+      if (isServiceableLocalState(local.getState())) return { connection: connectionRowView(), spawned: false }
+      await local.start()
+      return { connection: connectionRowView(), spawned: true }
+    })
   }
 
-  /**
-   * Explicit takeover: one takeover scan (records that provably belong to this state
-   * directory and whose owning control plane is gone), then the ordinary start. A
-   * still-live foreign writer surfaces as connection_busy with structured detail.
-   */
   const reclaimLocalConnection = async () => {
-    const before = new Set(writerScan.writers.filter(entry => entry.status === 'reclaimed').map(entry => entry.name))
-    await scanLocalWriters(true)
-    const reclaimed = writerScan.writers
-      .filter(entry => entry.status === 'reclaimed' && !before.has(entry.name) && entry.pid !== null)
-      .map(entry => entry.pid as number)
-    const started = await startLocalConnection()
-    return { reclaimed, connection: started.connection, spawned: started.spawned }
+    const { reclaimed, result } = await startLocalConnection({ reclaim: true })
+    return { reclaimed, ...result }
   }
 
   /** health 事件扇出：控制面原生生产者，页面级多路复用通道（design 26）的 health
@@ -944,7 +606,7 @@ export function createControlPlane(options: ControlPlaneOptions = {}): PlaneHand
   // A recovered stop triggers a ledger scan. Publish its verdict before returning.
   const stopLocal = async (mode?: HostStopMode) => {
     await local.stop(mode)
-    await writerReproveInFlight
+    await startGate.drain()
   }
 
   const api = createApi({
@@ -956,7 +618,7 @@ export function createControlPlane(options: ControlPlaneOptions = {}): PlaneHand
       return { ok: true, dsh: healthDshPayload(snapshot) }
     },
     getConnectionRow: connectionRowView,
-    startConnection: ({ kind, label, accentColor }) => {
+    startConnection: async ({ kind, label, accentColor }) => {
       if (kind !== 'local') {
         const error = new Error(`unknown connection kind: ${String(kind)}`) as Error & {
           code: string
@@ -964,9 +626,9 @@ export function createControlPlane(options: ControlPlaneOptions = {}): PlaneHand
         error.code = 'connection_kind_unsupported'
         throw error
       }
-      return startLocalConnection(label, accentColor)
+      return (await startLocalConnection({ label, accentColor })).result
     },
-    localWriterDiagnosis: () => currentWriterDiagnosis(),
+    localWriterDiagnosis: startGate.diagnosis,
     reclaimConnection: () => reclaimLocalConnection(),
     updateConnectionProfile: async ({ connectionId, label, accentColor }) => {
       const row = catalog.getConnection(connectionId)
@@ -1008,6 +670,9 @@ export function createControlPlane(options: ControlPlaneOptions = {}): PlaneHand
         error.code = 'connection_busy'
         throw error
       }
+      // A DELETE supersedes pending management starts. An internal stop in
+      // a runtime ensure is part of that start and must not cancel it.
+      managementStop += 1
       await stopLocal()
       // The row stays (03 §2.1: DELETE stops the instance, the row persists).
     },
@@ -1015,7 +680,7 @@ export function createControlPlane(options: ControlPlaneOptions = {}): PlaneHand
       // An explicit port is an internal/diagnostic read; the 'local' alias is the
       // public surface and must not leak the quarantined candidate's port/ready state
       // before the activation verdict. Fail closed with a loud 503.
-      if (query?.port === undefined && !localExposureAllowed()) {
+      if (query?.port === undefined && !startGate.canExpose()) {
         const error = new Error('local instance is quarantined behind activation probes') as Error & { code: string }
         error.code = 'quarantined'
         throw error
@@ -1034,11 +699,6 @@ export function createControlPlane(options: ControlPlaneOptions = {}): PlaneHand
   let serverPort: number | null = null
   let startPromise: Promise<void> | null = null
   let stopPromise: Promise<void> | null = null
-  let lifecycleEpoch = 0
-  // stop() 之后（或启动失败期间）不再接受任何 upgrade：升级过的 socket 不在 HTTP
-  // server 的连接跟踪里，closeAllConnections() 收不回它，一条排队中的 upgrade 事件
-  // 足以让通道在 stop() 之后「复活」。start() 成功监听后再打开。
-  let accepting = false
   const accountRoutes = createAccountRoutes(
     instanceProxy,
     logger,
@@ -1104,16 +764,8 @@ export function createControlPlane(options: ControlPlaneOptions = {}): PlaneHand
         try {
           ensurePrivateDirectoryNoFollow(join(stateDir, 'managed-dsh'), 0o700)
           ensurePrivateDirectoryNoFollow(dshHome, 0o700)
-          // DSH_HOME writes stay behind the per-spawn runtime gate. At startup only
-          // report unavailable optional packages; the patch thunk seeds after reaper quiescence.
-          for (const entry of seedEntries()) {
-            const artifact = join(entry.sourceDir ?? '', 'dist', 'index.js')
-            if (!existsSync(artifact)) {
-              logger.log(
-                `seed '${entry.insert.id}': build artifact ${artifact} not present; seed skipped (${entry.insert.name} not built)`,
-              )
-            }
-          }
+          // Only inspect artifacts here. The per-spawn gate guards actual DSH_HOME writes.
+          seedPlan.reportMissing()
           if (webDistDir !== undefined) {
             try {
               if (!statSync(webDistDir).isDirectory()) throw new Error('not a directory')
@@ -1122,7 +774,7 @@ export function createControlPlane(options: ControlPlaneOptions = {}): PlaneHand
             }
           }
 
-          await scanLocalWriters(false)
+          await startGate.startup()
           if (epoch !== lifecycleEpoch) throw new Error('control plane start cancelled by stop')
 
           const middlewareCtx: PlaneMiddlewareContext = { api, instanceProxy }
@@ -1350,7 +1002,7 @@ export function createControlPlane(options: ControlPlaneOptions = {}): PlaneHand
         // Only a proven-quiescent stop releases writer authority; a failed local stop or a
         // closed writer diagnosis retains the lease so no successor can write behind it.
         // A plane that never ran a scan never took authority over a managed host.
-        if (!writerScanRan || (localWritersQuiescent && writerScan.quiescent)) {
+        if (!startGate.scanned || startGate.quiescent) {
           if (ownsStateLease) stateLease.release()
         } else {
           logger.error('control plane stop: writer quiescence is not proven; the state-root lease stays held')
@@ -1385,23 +1037,14 @@ export function createControlPlane(options: ControlPlaneOptions = {}): PlaneHand
     },
 
     get localWritersQuiescent() {
-      return localWritersQuiescent
+      return startGate.quiescent
     },
-
     get writerScanRan() {
-      return writerScanRan
+      return startGate.scanned
     },
-
-    reproveLocalWriters,
-
-    onLocalWritersQuiescenceChange(listener: (quiescent: boolean) => void) {
-      writerQuiescenceListeners.add(listener)
-      return () => {
-        writerQuiescenceListeners.delete(listener)
-      }
-    },
-
-    localWriterDiagnosis: () => currentWriterDiagnosis(),
+    reproveLocalWriters: startGate.reprove,
+    onLocalWritersQuiescenceChange: startGate.subscribe,
+    localWriterDiagnosis: startGate.diagnosis,
 
     reclaimLocal: reclaimLocalConnection,
 
@@ -1464,7 +1107,7 @@ export function createControlPlane(options: ControlPlaneOptions = {}): PlaneHand
 
     /** Pre-spawn the local instance (desktop form; idempotent). */
     startLocal: async options => {
-      await startLocalConnection(undefined, undefined, options ?? {})
+      await startLocalConnection(options)
     },
 
     stopLocal,
@@ -1479,7 +1122,7 @@ export function createControlPlane(options: ControlPlaneOptions = {}): PlaneHand
     },
 
     get seededProbeDomains() {
-      return seededProbeDomains
+      return seedPlan.seededProbeDomains
     },
 
     onLocalStateChange(listener, visibility = 'internal') {
@@ -1570,9 +1213,9 @@ export type {
   LocalTaskFacts,
   LocalTaskRequest,
 } from '@dsh-chamber/dsh-chamber-wire/local-task-protection'
-// The cordis loader `insert` row render/parse/conflict single source, shared with
-// the desktop remote seed and the local overlay seed.
-export { fieldCount, hasExactInsert, insertConflict, parseLoaderRows, renderCordisInserts } from './cordis-inserts.ts'
+// The local overlay and remote profile seed share one Cordis grammar.
+export { fieldCount, hasExactInsert, insertConflict, parseLoaderRows } from './cordis-inserts.ts'
+export { indexCordisPatch, renderCordisInserts } from './cordis-inserts.ts'
 export type { CordisInsert, InsertConflictKind, ParsedInsertRow } from './cordis-inserts.ts'
 export type { Logger } from './types.ts'
 export { GATEWAY_LOGIN_PATH, remoteCallbackQuery, OAUTH_CALLBACK_QUERY_MAX_BYTES } from './oauth-callback.ts'

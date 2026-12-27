@@ -100,7 +100,7 @@ export interface ChamberServerWorkspace {
   }[]
   /**
    * Official reuse-or-create resolution for this workspace's "+" (I2), computed
-   * by `derive.ts findReusableBlankSession` over the RAW snapshot: a blank,
+   * by `workspace-projection.ts` over the RAW snapshot: a blank,
    * non-archived member session in the workspace's own directory that upstream
    * `connectWorkspace` would reopen instead of creating another one. Absent
    * means "create" — either no such row, or the archive set is unknown

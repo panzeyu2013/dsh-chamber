@@ -11,34 +11,45 @@
  * deps.id).
  */
 
-import { Agent as HttpAgent, request as httpRequest } from 'node:http'
-import { NET_BUDGET, proxyInboundBudgetMs, proxyUploadBudgetMs } from '@dsh-chamber/dsh-chamber-wire'
-import { Agent as HttpsAgent, request as httpsRequest } from 'node:https'
-import type { ClientRequest, IncomingMessage } from 'node:http'
-import type { Socket } from 'node:net'
-import { Transform } from 'node:stream'
-import type { Duplex } from 'node:stream'
+import { NET_BUDGET } from '@dsh-chamber/dsh-chamber-wire'
 import type { Logger } from './types.ts'
-import { startWsHeartbeat } from './ws-heartbeat.ts'
-import { ControlFrameScanner, encodeCloseFrame, PongScanner, secWebSocketAccept } from './ws-frames.ts'
+import { prepareRequestBody } from './proxy-request-body.ts'
+import { createUpload, type Upload } from './proxy-upload.ts'
+import { createResponseFlow } from './proxy-response-flow.ts'
 
-/** Request body cap (aligned with the upstream 300MiB request cap / 200MiB image admission). */
-export const MAX_REQUEST_BODY_BYTES = 300 * 1024 * 1024
+import { openUpstream, armUpstreamTimeout, requestHeaders } from './proxy-upstream.ts'
+import type { ProxyForwardDeps, ProxyRequest, ProxyResponse, ProxyForwardCounters } from './proxy-forward-contract.ts'
+export type {
+  ProxyForwardDeps,
+  ProxyRequest,
+  ProxyResponse,
+  ProxyForwardCounters,
+  ProxyLiveStream,
+  ProxyAgentPair,
+  ProxyWsClosedEvent,
+  HttpRequestFactory,
+} from './proxy-forward-contract.ts'
+export { createProxyAgentPair } from './proxy-upstream.ts'
+export {
+  forwardUpgrade,
+  rejectUpgrade,
+  createPendingUpgradeTracker,
+  WS_RESPONSE_HEADER_WHITELIST,
+  WS_STREAM_PATHS,
+  WS_PING_INTERVAL_MS,
+  WS_PING_MISSES_BEFORE_TEARDOWN,
+  type ProxySocket,
+  type PendingUpgradeTracker,
+} from './proxy-upgrade.ts'
 
-/**
- * Declared Content-Length above which a request body STREAMS to the upstream
- * instead of being buffered whole (plan P1-1, design 27 §3.4 streaming mode).
- *
- * Below the threshold buffering WINS: one preallocated buffer, an exact
- * content-length and none of the pipe/counter machinery. Above it the buffer (and
- * the second full-size concat of the chunked path) is exactly what a large upload
- * must not cost, and the page client's own budget already uses the overlapped
- * ('streaming') mode.
- *
- * Only a DECLARED length selects this path: a chunked body has no length to
- * forward honestly and keeps the buffered 32MiB cap.
- */
-export const STREAM_REQUEST_BODY_THRESHOLD_BYTES = 8 * 1024 * 1024
+export {
+  MAX_REQUEST_BODY_BYTES,
+  STREAM_REQUEST_BODY_THRESHOLD_BYTES,
+  MAX_BUFFERED_REQUEST_BYTES,
+  getProcessBufferedRequestBytes,
+  CLIENT_BODY_IDLE_TIMEOUT_MS,
+  readBody,
+} from './proxy-request-body.ts'
 
 // SPKI certificate pinning: single source in spki-pin.ts — the desktop identity
 // probe and this proxy core both import it, so the two owners cannot drift.
@@ -50,7 +61,6 @@ export {
   SPKI_PIN_MISMATCH_CODE,
   SPKI_PIN_PATTERN,
 } from './spki-pin.ts'
-import { attachSpkiPinVerifier } from './spki-pin.ts'
 
 /** Response body cap for non-SSE responses (same upstream 300MiB/200MiB alignment). */
 export const MAX_RESPONSE_BODY_BYTES = 300 * 1024 * 1024
@@ -60,13 +70,6 @@ export const MAX_RESPONSE_BODY_BYTES = 300 * 1024 * 1024
  * the 64 KiB budget (the gateway's html-inject.ts consumes this export). */
 export const MAX_HTML_INJECTION_BYTES = 64 * 1024
 
-/** Shared memory budget plus per-proxy concurrency defaults. The byte budget
- * is enforced process-wide across instance-proxy and gateway-proxy owners. */
-export const MAX_BUFFERED_REQUEST_BYTES = 300 * 1024 * 1024
-/** Chunked/unknown-length uploads cannot be preallocated without a second
- * full-size concat buffer. Keep that path small; large browser uploads must
- * carry Content-Length and use the single-allocation path below. */
-const MAX_UNDECLARED_REQUEST_BODY_BYTES = 32 * 1024 * 1024
 /** Owner-wide ceilings: one proxy owner (an instance proxy, or the gateway's
  * single-target proxy) never exceeds these totals. The per-connection fair
  * shares below bound ONE connectionId inside an owner, so a saturated remote
@@ -105,14 +108,6 @@ export const MAX_CONCURRENT_LONG_RPC_REQUESTS = 8
  * exempt (full pool): it is the interactive seat the reserve exists for.
  */
 export const MAX_CONCURRENT_LONG_RPC_REQUESTS_PER_CONNECTION = 4
-
-/** Shared by every proxy owner in this process (instance proxy + gateway
- * direct proxy). Per-owner counters remain diagnostic projections only. */
-let processBufferedRequestBytes = 0
-
-export function getProcessBufferedRequestBytes(): number {
-  return processBufferedRequestBytes
-}
 
 /**
  * Upstream timeout: how long an upstream may take to answer headers, and — for
@@ -155,88 +150,10 @@ export const LONG_RPC_PATHS: readonly string[] = ['/api/commands/execute', '/api
  */
 export const LONG_RPC_UPSTREAM_TIMEOUT_MS = 30 * 60_000
 
-/** Maximum silence between client request-body chunks. */
-export const CLIENT_BODY_IDLE_TIMEOUT_MS = 30_000
-
-/** Upstream request-body transfer IDLE budget (resets on socket write progress).
- *  The TOTAL budget is size-derived and lives in the wire budget contract
- *  (`proxyUploadBudgetMs`, design 27 §3.4) because the page client must outlive
- *  it; only the idle window is proxy-local. */
-const UPLOAD_IDLE_TIMEOUT_MS = 30_000
-/** Feed the already-buffered body in bounded slices so a slow-but-progressing
- *  uplink keeps resetting the idle timer instead of one giant write waiting for
- *  the whole body to drain. */
-const UPLOAD_CHUNK_BYTES = 64 * 1024
-
 /** Set on the downstream response once every accepted request byte left the
  *  upstream writable queue. Revocation uses it to answer after-body instead of
  *  destroying the response with a bare network error. */
 export const UPSTREAM_BODY_FINISHED = Symbol('dsh.upstreamBodyFinished')
-
-/**
- * One owner's keep-alive pool for non-pinned upstreams. The pinned HTTPS path
- * must stay agent:false until a per-socket pin gate is proven.
- *
- * The pool is PER OWNER on purpose: a single process-wide agent kept the pooled
- * sockets of every replaced tunnel alive forever (each reconnect binds a new
- * loopback port, so the old pool entries can never be reused) and could hand a
- * half-open socket to the next incarnation. An instance proxy owns one per
- * connection and destroys it exactly where that connection's in-flight traffic
- * is revoked; the gateway owns one for its lifetime.
- */
-export interface ProxyAgentPair {
-  readonly http: HttpAgent
-  readonly https: HttpsAgent
-  /** Destroy every socket of this pool (free and in flight). */
-  destroy(): void
-}
-
-export function createProxyAgentPair(): ProxyAgentPair {
-  // Sized to one owner's HTTP + WS concurrency (64 + 64); idle reuse is capped
-  // separately so a burst of finished requests cannot pin the whole budget.
-  const http = new HttpAgent({ keepAlive: true, maxSockets: 128, maxFreeSockets: 32, keepAliveMsecs: 15_000 })
-  const https = new HttpsAgent({ keepAlive: true, maxSockets: 128, maxFreeSockets: 32, keepAliveMsecs: 15_000 })
-  return {
-    http,
-    https,
-    destroy(): void {
-      http.destroy()
-      https.destroy()
-    },
-  }
-}
-
-/** The request options selecting the right pool (or a fresh connection). */
-function upstreamAgentOption(
-  deps: ProxyForwardDeps,
-  target: URL,
-  pinned: boolean,
-): { agent: HttpAgent | HttpsAgent | false; rejectUnauthorized?: false } {
-  if (pinned) return { rejectUnauthorized: false, agent: false }
-  const pool = deps.agents
-  if (pool === undefined) return { agent: false }
-  return { agent: target.protocol === 'https:' ? pool.https : pool.http }
-}
-
-/**
- * WebSocket heartbeat: ping cadence for the spliced mux downstream. The host
- * mux pings every socket and terminates after two missed pongs (~6s, see
- * ws-heartbeat.ts), but this proxy-side BROWSER-leg ping remains necessary for
- * OS sleep/wake: the host heartbeat cannot guard the browser leg across sleep,
- * where a half-open leg may fire no 'error'/'close' and the splice would hold
- * forever. After WS_PING_MISSES_BEFORE_TEARDOWN pong-less cycles the splice is
- * torn down so the browser's WebSocket closes and the renderer pump reconnects.
- * Values follow the canonical `ws` README example (30s, one unanswered cycle =
- * dead: the pong round-trip is loopback, so no answer is real death, not noise).
- *
- * The UPSTREAM (host) leg deliberately has no application heartbeat: SSH
- * keepalive, socket 'error'/'close', the host's own send-failure close and — for
- * direct-http targets only — OS-level TCP keepalive (tcpKeepAliveMs) cover it.
- */
-export const WS_PING_INTERVAL_MS = 30_000
-
-/** Consecutive ping cycles without a browser pong before the splice is torn down. */
-export const WS_PING_MISSES_BEFORE_TEARDOWN = 1
 
 /** Response headers converged through to the browser. */
 export const RESPONSE_HEADER_WHITELIST = new Set([
@@ -258,9 +175,6 @@ export const RESPONSE_HEADER_WHITELIST = new Set([
   'x-ratelimit-remaining',
   'x-ratelimit-reset',
 ])
-
-/** WS stream path forwarded to the instance: the Typert Remote stream mux; the set admits exactly /api/remote.mux. */
-export const WS_STREAM_PATHS = new Set(['/api/remote.mux'])
 
 /** Hop-by-hop and credential headers never forwarded upstream. */
 export const STRIPPED_REQUEST_HEADERS = new Set([
@@ -292,15 +206,6 @@ export const STRIPPED_REQUEST_HEADERS = new Set([
   // SSE streams; every other request forwards the client's negotiation so the
   // upstream gzip middleware can compress, and content-encoding/vary ride back
   // through RESPONSE_HEADER_WHITELIST.
-])
-
-/** Only headers required to complete a WebSocket 101 may cross downstream. */
-export const WS_RESPONSE_HEADER_WHITELIST = new Set([
-  'upgrade',
-  'connection',
-  'sec-websocket-accept',
-  'sec-websocket-protocol',
-  'sec-websocket-extensions',
 ])
 
 /**
@@ -394,417 +299,6 @@ export function requiresIdentityUpstreamEncoding(
   return isHtmlDocumentNavigation(method, pathname, accept) || acceptsEventStream(accept)
 }
 
-const STATUS_TEXT: Record<number, string> = {
-  400: 'Bad Request',
-  404: 'Not Found',
-  502: 'Bad Gateway',
-  503: 'Service Unavailable',
-  504: 'Gateway Timeout',
-}
-
-/** The minimal request surface the proxy reads (node:http + test doubles). */
-export interface ProxyRequest {
-  url?: string
-  method?: string
-  headers: Record<string, string | string[] | undefined>
-  on(event: string, listener: (...args: any[]) => void): unknown
-  removeListener(event: string, listener: (...args: any[]) => void): unknown
-  [Symbol.asyncIterator](): AsyncIterableIterator<Buffer>
-  /** STREAMING body surface (a node IncomingMessage has all of it). Only the
-   *  streaming path reads these: `pipe` is how a streamable request is detected,
-   *  `pause`/`resume` keep the client leg silent until the upstream peer is
-   *  proven (SPKI pin), `destroy` releases a client that is still uploading
-   *  after the classified error answer, `unpipe` ends the splice on teardown. */
-  pause?(): unknown
-  resume?(): unknown
-  destroy?(error?: Error): unknown
-  unpipe?(destination?: unknown): unknown
-  /** Readable.pipe returns its DESTINATION, which is what chains here. */
-  pipe?<T>(destination: T, options?: { end?: boolean }): T
-}
-
-/** The minimal response surface the proxy writes. */
-export interface ProxyResponse {
-  writeHead(statusCode: number, headers?: Record<string, string | number | string[] | undefined>): unknown
-  end(payload?: unknown): unknown
-  write(chunk: unknown): boolean
-  on(event: string, listener: (...args: any[]) => void): unknown
-  once(event: string, listener: (...args: any[]) => void): unknown
-  removeListener(event: string, listener: (...args: any[]) => void): unknown
-  setHeader(name: string, value: unknown): unknown
-  destroy(): unknown
-  headersSent: boolean
-  /** The per-request CORS headers set by the api layer (spread into every response). */
-  _corsHeaders?: Record<string, string>
-}
-
-/** The upgrade socket surface (net.Socket). */
-export interface ProxySocket {
-  write(data: unknown, cb?: () => void): unknown
-  end(data?: unknown): unknown
-  destroy(): unknown
-  pipe(destination: unknown): unknown
-  on(event: string, listener: (...args: any[]) => void): unknown
-  removeListener(event: string, listener: (...args: any[]) => void): unknown
-}
-
-/** Owner-side registry for downstream sockets whose upstream WebSocket handshake
- * has not reached a terminal verdict: the HTTP server stops tracking a socket once
- * `upgrade` fires, and liveStreams only receives it after the 101, so without
- * this middle state stop() has a gap where neither owner can revoke it. */
-export interface PendingUpgradeTracker {
-  readonly size: number
-  /** Outstanding handshakes for exactly one owner (undefined = the
-   *  unregistered local instance). Computed from the live set, so closeAll()
-   *  deletions are reflected immediately and no parallel counter can drift. */
-  countForOwner(ownerId: string | undefined): number
-  /** Acquire one handshake lease. The returned release is idempotent. */
-  acquire(socket: ProxySocket, ownerId?: string): () => void
-  /** Destroy every pending downstream; with an ownerId only handshakes
-   *  authenticated through that transport. The existing close listener aborts the
-   *  upstream request and releases the lease. */
-  closeAll(ownerId?: string): void
-}
-
-export function createPendingUpgradeTracker(): PendingUpgradeTracker {
-  const entries = new Set<{ socket: ProxySocket; ownerId?: string }>()
-  return {
-    get size(): number {
-      return entries.size
-    },
-    countForOwner(ownerId: string | undefined): number {
-      let count = 0
-      for (const entry of entries) {
-        if (entry.ownerId === ownerId) count += 1
-      }
-      return count
-    },
-    acquire(socket: ProxySocket, ownerId?: string): () => void {
-      const entry = { socket, ...(ownerId === undefined ? {} : { ownerId }) }
-      entries.add(entry)
-      let released = false
-      return () => {
-        if (released) return
-        released = true
-        entries.delete(entry)
-      }
-    },
-    closeAll(ownerId?: string): void {
-      for (const entry of [...entries]) {
-        if (ownerId !== undefined && entry.ownerId !== ownerId) continue
-        // Delete eagerly so diagnostics and repeated stop() calls converge even for a faulty socket fake.
-        entries.delete(entry)
-        try {
-          entry.socket.destroy()
-        } catch {
-          /* already gone */
-        }
-      }
-    },
-  }
-}
-
-/** The injectable outbound request factory (defaults to node:http request). */
-export type HttpRequestFactory = typeof httpRequest
-
-/** Shared numeric gauges mutated by the forward functions and read by the owner. */
-export interface ProxyForwardCounters {
-  requests: number
-  failures: number
-  activeStreams: number
-  /** Bytes currently reserved against the process-wide request-body budget. */
-  bufferedRequestBytes: number
-  /** Requests that took the long-RPC window (liveness probe for the exemption list). */
-  longRpcRequests: number
-  /** Long-RPC requests that hit the insurance fuse (explicit 504 + abort). */
-  longRpcTimeouts: number
-}
-
-/** One established WS splice. `ownerId` is set by the multi-transport instance
- * proxy so revoking a transport also revokes streams authenticated with it. */
-export interface ProxyLiveStream {
-  downstream: ProxySocket
-  upstream: Duplex
-  ownerId?: string
-}
-
-/** Config + shared state the forward functions need (all resolved by the owner). */
-export interface ProxyForwardDeps {
-  /** Log label: the /api/i/<id> id, or a fixed gateway label. */
-  id: string
-  /** Log-line prefix (instance-proxy vs gateway-proxy). */
-  logPrefix: string
-  httpRequest?: HttpRequestFactory
-  /** Upstream timeout in ms (default UPSTREAM_TIMEOUT_MS). */
-  upstreamTimeoutMs: number
-  /** Optional SSE downlink idle window; 0/undefined = off (long-lived events may
-   *  legitimately stay silent). When set, a silent SSE body is torn down and
-   *  reported to the failure-driven probe. */
-  sseIdleTimeoutMs?: number
-  /** Request-body transfer idle budget (default UPLOAD_IDLE_TIMEOUT_MS). */
-  uploadIdleTimeoutMs?: number
-  /** Minimum throughput used to derive the total upload budget (default 128KiB/s). */
-  uploadMinBytesPerSec?: number
-  /** Hard cap on the total upload budget (default 30min). */
-  uploadMaxBudgetMs?: number
-  /** Upstream idle window for long-RPC paths. */
-  longRpcUpstreamTimeoutMs?: number
-  /** Long-RPC paths selecting the exemption (default LONG_RPC_PATHS; `[]` disables it). */
-  longRpcPaths?: readonly string[]
-  clientBodyIdleTimeoutMs: number
-  wsPingIntervalMs: number
-  wsPingMissesBeforeTeardown: number
-  /**
-   * Optional OS-level TCP keepalive for the UPSTREAM leg of a spliced
-   * WebSocket, armed before the splice. Only a direct-http target enables it:
-   * ssh-tunneled targets have ssh keepalive and local legs are loopback, but a
-   * direct http(s) target would otherwise freeze silently on an idle half-open
-   * connection (NAT/proxy GC) with no 'error'/'close'. instance-proxy passes it
-   * for any NON-loopback resolved target; `undefined` keeps the no-heartbeat
-   * design untouched.
-   */
-  readonly tcpKeepAliveMs?: number
-  /**
-   * Keep-alive pool for non-pinned upstreams (see `createProxyAgentPair`).
-   * `undefined` keeps the old one-shot behavior (a fresh TCP connection per
-   * request) — a caller that wants reuse must own the pool's lifetime.
-   */
-  readonly agents?: ProxyAgentPair
-  /** Cancel when the HTTP request's transport registration is withdrawn. */
-  readonly transportSignal?: AbortSignal
-  /**
-   * Upload presence: +1 when dispatch starts, -1 when response headers arrive
-   * or the request ends. Long RPCs release it at the end of the local write.
-   * The instance proxy turns it into the "our own bulk upload owns the tunnel"
-   * fact: a probe timeout inside that window is congestion, not link death
-   * (design 27 §3.2).
-   */
-  readonly onBodyTransfer?: (delta: 1 | -1, bytes: number) => void
-  /**
-   * Stream a request body to the upstream when the client DECLARES a
-   * Content-Length above `streamThresholdBytes` (plan P1-1, design 27 §3.4
-   * "streaming"). Default false, so every owner that has not opted in keeps the
-   * P0-1 buffered path byte for byte; `instance-proxy` enables it in production
-   * (with the `DSH_CHAMBER_PROXY_STREAM_BODY=0` opt-out) and the gateway's
-   * single-target proxy does not.
-   */
-  readonly streamRequestBody?: boolean
-  /** Declared length above which the body streams instead of buffering
-   *  (default STREAM_REQUEST_BODY_THRESHOLD_BYTES = 8MiB). Test seam only. */
-  readonly streamThresholdBytes?: number
-  /** Whole-transfer budget override for the streaming path (test seam; default
-   *  proxyInboundBudgetMs(declared)). */
-  readonly streamBudgetMs?: number
-  /**
-   * A TRANSPORT-level upstream failure: a socket error, a timeout without an
-   * answer, a WebSocket handshake that never completed, or a response body that
-   * stopped flowing after the headers. Every one of them is fresh evidence that
-   * the link may be half-open, so the owner can force one identity re-probe
-   * instead of waiting for the next 60s heartbeat (design 27 §3.2).
-   * Never called for a COMPLETED HTTP answer (any status) and never for a client
-   * abort: those say something about the request, not about the link.
-   */
-  readonly onUpstreamFailure?: () => void
-  /**
-   * Bytes of a RESPONSE body that reached the client (HTTP chunk or WS downstream
-   * frame). The owner keeps the link "busy" while our own downlink is flowing: a
-   * 20MB download saturates the tunnel exactly like a bulk upload, and a probe
-   * timeout in that window is queueing, not death (design 27 §6.16).
-   */
-  readonly onResponseProgress?: (bytes: number) => void
-  maxBufferedRequestBytes: number
-  /**
-   * Browser-visible prefix for an attached instance: same-origin upstream
-   * redirects are rewritten through it so `Location: /login` cannot escape
-   * `/api/i/<id>`. `''` is valid for the root-mounted gateway (strip the target
-   * origin, keep the path verbatim); `undefined` (no rewriting) is the
-   * passthrough default for owners without a mounted prefix.
-   */
-  responseBasePath?: string
-  /**
-   * Optional HTML-document trust injector: when set, an unencoded `text/html`
-   * response no larger than MAX_HTML_INJECTION_BYTES is buffered whole and
-   * rewritten through this seam — the gateway uses it to declare the proxied
-   * official frontend host-owned. Return the replacement document, or null to
-   * forward untouched; `undefined` keeps the plain byte-for-byte passthrough.
-   */
-  readonly injectHtmlDocument?: (html: string) => string | null
-  /**
-   * Optional upstream-response header seam: called exactly once per upstream
-   * HTTP response (SSE included), after the whitelist and Location rewrite
-   * assembled the browser-facing map and before writeHead. It lets an owner add
-   * representation metadata the upstream omitted (the gateway gives
-   * content-addressed `/assets/<name>-<hash>.<ext>` responses an immutable
-   * Cache-Control). Contract: `pathname` is the RESOLVED target pathname,
-   * `headers` the mutable whitelisted map — mutate in place, return ignored.
-   * Framing stays the proxy's and is ENFORCED: the map is re-filtered against
-   * RESPONSE_HEADER_WHITELIST after the callback (so content-length and
-   * transfer-encoding never reach the wire) and content-length is re-derived
-   * from the upstream declaration; a throwing callback is fail-soft (logged).
-   */
-  readonly onUpstreamResponseHeaders?: (
-    pathname: string,
-    status: number,
-    headers: Record<string, string | string[]>,
-  ) => void
-  /**
-   * Live spliced WS streams (downstream + upstream legs), shared so stop() can
-   * force-close them: an upgraded socket leaves the HTTP server's tracking, so a
-   * lingering half-open downlink would hang server.close() forever.
-   */
-  liveStreams: Set<ProxyLiveStream>
-  /** Optional transport registry key owning this request/stream. */
-  streamOwner?: string
-  /**
-   * One spliced WS stream ended. Carries the RFC 6455 close codes observed on
-   * each leg (absent when that leg never sent a complete close frame) so owners
-   * can attribute a churn without parsing log text.
-   */
-  readonly onWsClosed?: (event: ProxyWsClosedEvent) => void
-}
-
-export interface ProxyWsClosedEvent {
-  readonly cause: string
-  readonly lifetimeMs: number
-  readonly downstreamCode?: number
-  readonly upstreamCode?: number
-}
-
-/**
- * Read the request body up to `cap` bytes; rejects with {code: 'body_too_large'}
- * when exceeded (explicit 413, never silent truncation).
- */
-export async function readBody(
-  req: ProxyRequest,
-  cap: number,
-  idleTimeoutMs = CLIENT_BODY_IDLE_TIMEOUT_MS,
-  expectedBytes?: number,
-  totalBudgetMs = 0,
-  signal?: AbortSignal,
-): Promise<Buffer> {
-  const chunks: Buffer[] = []
-  const preallocated =
-    expectedBytes !== undefined && Number.isInteger(expectedBytes) && expectedBytes >= 0 && expectedBytes <= cap
-      ? Buffer.allocUnsafe(expectedBytes)
-      : null
-  let size = 0
-  const deadlineAt = totalBudgetMs > 0 ? Date.now() + totalBudgetMs : null
-  const iterator = req[Symbol.asyncIterator]()
-  const cancelRead = () => {
-    void iterator.return?.().catch(() => {})
-  }
-  while (true) {
-    const remaining = deadlineAt === null ? Number.POSITIVE_INFINITY : deadlineAt - Date.now()
-    if (remaining <= 0) {
-      cancelRead()
-      const error: Error & { code?: string } = new Error(`request body exceeded its total budget of ${totalBudgetMs}ms`)
-      error.code = 'request_timeout'
-      throw error
-    }
-    const byTotal = remaining <= idleTimeoutMs
-    const waitMs = byTotal ? remaining : idleTimeoutMs
-    let timeout: ReturnType<typeof setTimeout> | null = null
-    let onAbort: (() => void) | undefined
-    let result: IteratorResult<Buffer>
-    try {
-      result = await new Promise<IteratorResult<Buffer>>((resolve, reject) => {
-        signal?.throwIfAborted()
-        onAbort = () => reject(signal?.reason)
-        signal?.addEventListener('abort', onAbort, { once: true })
-        timeout = setTimeout(() => {
-          const error: Error & { code?: string } = new Error(
-            byTotal
-              ? `request body exceeded its total budget of ${totalBudgetMs}ms`
-              : `request body idle for ${idleTimeoutMs}ms`,
-          )
-          error.code = 'request_timeout'
-          reject(error)
-        }, waitMs)
-        void iterator.next().then(resolve, reject)
-      })
-    } catch (error) {
-      cancelRead()
-      throw error
-    } finally {
-      if (timeout !== null) clearTimeout(timeout)
-      if (onAbort !== undefined) signal?.removeEventListener('abort', onAbort)
-    }
-    if (result.done) break
-    const chunk = result.value
-    const nextSize = size + chunk.length
-    if (nextSize > cap) {
-      const error: Error & { code?: string } = new Error(`request body exceeds ${cap} bytes`)
-      error.code = 'body_too_large'
-      cancelRead()
-      throw error
-    }
-    const normalized = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
-    if (preallocated !== null) {
-      const available = Math.max(0, preallocated.length - size)
-      if (available > 0) normalized.subarray(0, available).copy(preallocated, size)
-      if (normalized.length > available) chunks.push(normalized.subarray(available))
-    } else chunks.push(normalized)
-    size = nextSize
-  }
-  if (preallocated !== null && chunks.length === 0) return preallocated.subarray(0, size)
-  // A declared Content-Length is enforced by Node's parser in production; if an
-  // injected request violates it, do not read beyond the cap.
-  if (preallocated !== null && size > preallocated.length) {
-    return Buffer.concat([preallocated.subarray(0, preallocated.length), ...chunks], size)
-  }
-  if (chunks.length === 0) return Buffer.alloc(0)
-  return chunks.length === 1 ? chunks[0] : Buffer.concat(chunks, size)
-}
-
-/** Wait for the response socket to drain (write-path backpressure). */
-function waitForDrain(res: ProxyResponse): Promise<void> {
-  return new Promise(resolve => res.once('drain', () => resolve()))
-}
-
-/**
- * A request body with a byte budget for capped forwarding: `send()` keeps chunks
- * live only until node:http accepts them and honours writable backpressure
- * instead of queueing the whole body.
- */
-function bodySource(
-  chunks: Buffer[],
-  onProgress?: () => void,
-): { send: (upstream: ClientRequest) => void; stop: (upstream: ClientRequest) => void } {
-  let index = 0
-  let stopped = false
-  let drainListener: (() => void) | null = null
-  const writeAvailable = (upstream: ClientRequest): void => {
-    if (stopped) return
-    drainListener = null
-    while (index < chunks.length) {
-      const accepted = upstream.write(chunks[index])
-      index += 1
-      onProgress?.()
-      if (!accepted) {
-        drainListener = () => writeAvailable(upstream)
-        upstream.once('drain', drainListener)
-        return
-      }
-    }
-    chunks.length = 0
-    onProgress?.()
-    upstream.end()
-  }
-  return {
-    send(upstream: ClientRequest) {
-      writeAvailable(upstream)
-    },
-    stop(upstream: ClientRequest) {
-      stopped = true
-      chunks.length = 0
-      if (drainListener !== null) {
-        upstream.removeListener('drain', drainListener)
-        drainListener = null
-      }
-    },
-  }
-}
-
 /** Rewrite only redirects back to the same trusted upstream origin, prepending
  * the mounted prefix when one exists (`''` strips the target origin). */
 export function convergeLocation(
@@ -891,49 +385,6 @@ export function writeError(
   }
 }
 
-/** Write a JSON error on an upgrade socket (rejections are explicit).
- *  details is additive, exactly like writeError's, so a quota refusal can
- *  name WHICH pool bound (kind) and whether the per-connection fair share or the
- *  owner-wide ceiling refused it (scope). */
-export function rejectUpgrade(
-  socket: ProxySocket,
-  status: number,
-  code: string,
-  message: string,
-  logger: Logger,
-  details?: Record<string, unknown>,
-): void {
-  const body = JSON.stringify(details === undefined ? { error: message, code } : { error: message, code, details })
-  const head = `HTTP/1.1 ${status} ${STATUS_TEXT[status] ?? 'Error'}\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: ${Buffer.byteLength(body)}\r\nCache-Control: no-store\r\n\r\n`
-  try {
-    // The client may have already gone: an 'error' on this socket must be
-    // consumed, never an uncaught exception.
-    socket.on('error', () => {})
-    socket.write(head + body)
-    socket.end()
-  } catch (writeError) {
-    logger.warn(`proxy-forward: failed to write upgrade rejection ${status}: ${String(writeError)}`)
-  }
-}
-
-/**
- * One timer per upstream phase. A non-SSE body refreshes its idle window
- * on each chunk. Long-lived SSE and WebSocket streams own separate liveness.
- */
-function armUpstreamTimeout(
-  deps: ProxyForwardDeps,
-  counters: ProxyForwardCounters,
-  logger: Logger,
-  onTimeout: () => void,
-): NodeJS.Timeout {
-  const { id, logPrefix, upstreamTimeoutMs } = deps
-  return setTimeout(() => {
-    counters.failures += 1
-    logger.log(`${logPrefix}: upstream ${id} request timed out (${upstreamTimeoutMs}ms)`)
-    onTimeout()
-  }, upstreamTimeoutMs)
-}
-
 /**
  * Whether one HTTP request takes the long-RPC window: POST on one of the exact
  * `paths`. Pure decision predicate — forwardHttp consumes it so arm sites and
@@ -964,170 +415,28 @@ export async function forwardHttp(
   socketPath?: string,
 ): Promise<void> {
   const transportSignal = deps.transportSignal
-  const request = deps.httpRequest ?? (target.protocol === 'https:' ? httpsRequest : httpRequest)
   const method = typeof req.method === 'string' && req.method !== '' ? req.method : 'GET'
-  const rawLength = Array.isArray(req.headers['content-length'])
-    ? req.headers['content-length'][0]
-    : req.headers['content-length']
-  const declared = rawLength === undefined ? NaN : Number(rawLength)
-  const methodUsuallyHasNoBody = method.toUpperCase() === 'GET' || method.toUpperCase() === 'HEAD'
-  // GET/HEAD do not normally carry a body, but RFC framing permits one. If the
-  // client declares positive Content-Length or Transfer-Encoding, silently
-  // discarding those bytes desynchronises application-level signatures; keep the
-  // cheap no-body path only for genuinely unframed GET/HEAD.
-  const hasBody =
-    !methodUsuallyHasNoBody ||
-    (Number.isFinite(declared) && declared > 0) ||
-    req.headers['transfer-encoding'] !== undefined
-  // Stream bodies with a declared length above the threshold. Unknown lengths use the 32MiB buffered cap.
-  const streamThreshold = deps.streamThresholdBytes ?? STREAM_REQUEST_BODY_THRESHOLD_BYTES
-  const streaming =
-    hasBody &&
-    deps.streamRequestBody === true &&
-    typeof req.pipe === 'function' &&
-    Number.isFinite(declared) &&
-    declared > streamThreshold
-  // Both body legs share the same budget overrides.
-  const budgetOptions = {
-    ...(deps.uploadMinBytesPerSec === undefined ? {} : { minBytesPerSec: deps.uploadMinBytesPerSec }),
-    ...(deps.uploadMaxBudgetMs === undefined ? {} : { maxMs: deps.uploadMaxBudgetMs }),
-  }
-  let body: Buffer | null = null
-  let bodyReservation = 0
-  let bodyReservationReleased = false
-  const releaseBodyReservation = (): void => {
-    if (bodyReservationReleased) return
-    bodyReservationReleased = true
-    counters.bufferedRequestBytes = Math.max(0, counters.bufferedRequestBytes - bodyReservation)
-    processBufferedRequestBytes = Math.max(0, processBufferedRequestBytes - bodyReservation)
-  }
-  if (hasBody && Number.isFinite(declared) && declared > MAX_REQUEST_BODY_BYTES) {
-    counters.failures += 1
-    releaseRequest()
-    writeError(res, 413, 'body_too_large', 'request body exceeds the 300MiB cap', logger)
-    return
-  }
-  if (streaming) {
-    // No reservation and no readBody: the body never becomes resident, so the
-    // BUFFERED byte budget (per owner + process-wide) does not apply to it. Pause
-    // at once: not one body byte may leave the client leg before the upstream
-    // request exists AND — for a pinned target — secureConnect proved the peer.
-    try {
-      req.pause?.()
-    } catch {
-      /* a synthetic request may not implement it */
-    }
-  } else if (hasBody) {
-    // Unknown/chunked bodies reserve the full per-request cap; a valid
-    // Content-Length reserves its exact byte count (Node's parser enforces it).
-    const hasDeclaredLength = Number.isFinite(declared) && declared >= 0
-    const readCap = hasDeclaredLength ? MAX_REQUEST_BODY_BYTES : MAX_UNDECLARED_REQUEST_BODY_BYTES
-    const reservation = hasDeclaredLength ? declared : MAX_UNDECLARED_REQUEST_BODY_BYTES
-    if (
-      counters.bufferedRequestBytes + reservation > deps.maxBufferedRequestBytes ||
-      processBufferedRequestBytes + reservation > MAX_BUFFERED_REQUEST_BYTES
-    ) {
-      counters.failures += 1
-      releaseRequest()
-      writeError(res, 503, 'resource_exhausted', 'proxy request-body budget is exhausted', logger)
-      return
-    }
-    bodyReservation = reservation
-    counters.bufferedRequestBytes += bodyReservation
-    processBufferedRequestBytes += bodyReservation
-    const inboundBudgetMs = proxyInboundBudgetMs(hasDeclaredLength ? declared : readCap, budgetOptions)
-    try {
-      body = await readBody(
-        req,
-        readCap,
-        deps.clientBodyIdleTimeoutMs,
-        hasDeclaredLength ? declared : undefined,
-        inboundBudgetMs,
-        transportSignal,
-      )
-      transportSignal?.throwIfAborted()
-    } catch (bodyError) {
-      releaseBodyReservation()
-      releaseRequest()
-      if (transportSignal?.aborted) return
-      counters.failures += 1
-      const code = (bodyError as Error & { code?: string }).code
-      if (code === 'request_timeout') {
-        writeError(res, 408, 'request_timeout', 'request body upload timed out', logger)
-      } else if (code === 'body_too_large') {
-        const capMiB = Math.floor(readCap / (1024 * 1024))
-        writeError(res, 413, 'body_too_large', `request body exceeds the ${capMiB}MiB cap`, logger)
-      } else {
-        // A reset/aborted client leg is not an oversized body. Reporting 413 here
-        // made a disconnect look like a caller bug and hid the real cause.
-        writeError(res, 400, 'bad_request', 'request body could not be read', logger)
-      }
-      return
-    }
-    // Unknown/chunked bodies reserve the full cap while reading; once complete,
-    // retain only actually-buffered bytes until `finish`/`close`/`error`.
-    if (body.length < bodyReservation) {
-      counters.bufferedRequestBytes -= bodyReservation - body.length
-      processBufferedRequestBytes -= bodyReservation - body.length
-      bodyReservation = body.length
-    }
-  }
-  // The upstream Host is the target's own authority by default; an ssh-tunneled
-  // gateway target overrides it with the REMOTE gateway authority (its request
-  // policy requires Host port == listen port, which the tunnel's loopback URL
-  // cannot satisfy). The Origin rewrite below uses the SAME effective authority.
-  const effectiveHost = authority ?? target.host
-  const headers: Record<string, string> = { host: effectiveHost }
-  // Compression negotiation: stripping accept-encoding on EVERY request would
-  // force the whole proxied surface to identity. Strip only for the two
-  // identity-only classes (requiresIdentityUpstreamEncoding): HTML document
-  // navigations (so S0 injection can rewrite the reply) and text/event-stream
-  // requests (transport insurance). Everything else forwards the client's
-  // negotiation to the upstream gzip middleware.
-  const identityEncoding = requiresIdentityUpstreamEncoding(method, target.pathname, req.headers.accept)
-  for (const [name, value] of Object.entries(req.headers)) {
-    const lower = name.toLowerCase()
-    if (STRIPPED_REQUEST_HEADERS.has(lower)) continue
-    if (lower === 'accept-encoding' && identityEncoding) continue
-    if (value === undefined) continue
-    // Same-origin proxy honesty: the page origin is the control plane but the
-    // instance's trust fence requires any attached Origin to equal the request's
-    // Host authority. Rewrite the origin to the upstream's own authority so the
-    // fence sees the same-origin shape it accepts; requests without Origin are
-    // untouched.
-    if (lower === 'origin') {
-      headers[name] = `${target.protocol}//${effectiveHost}`
-      continue
-    }
-    headers[name] = Array.isArray(value) ? value.join(', ') : value
-  }
-  // Per-transport extra headers (bounded Authorization and/or
-  // dsh_gateway_session Cookie) are injected AFTER strip + Origin rewrite so they
-  // are never mistaken for browser headers. registerTransport validated the
-  // whitelist; this filter is defense-in-depth.
-  if (extraHeaders !== undefined) {
-    for (const [name, value] of Object.entries(extraHeaders)) {
-      const lower = name.toLowerCase()
-      if (lower !== 'authorization' && lower !== 'cookie') continue
-      headers[lower] = value
-    }
-  }
-  // Buffered: forward the bytes we actually accepted, never an untrusted client
-  // declaration. Streaming: forward the DECLARATION itself — that is the framing
-  // the upstream must see (and the only length that exists before the bytes do);
-  // re-deriving it from received bytes would turn any truncation into a silently
-  // shorter, wrongly-framed body.
-  if (body !== null) headers['content-length'] = String(body.length)
-  else if (streaming) headers['content-length'] = String(declared)
   const controller = new AbortController()
   let responseEnded = false
-  let clearTimeoutGuards = (): void => {}
-  let stopBodySource = (): void => releaseBodyReservation()
-  /** Streaming hooks, assigned only when THIS request streams. The buffered path
-   *  leaves them as no-ops, so every shared teardown site stays byte-identical. */
-  let stopStream = (): void => {}
-  let startStream = (): void => {}
-  let destroyClientLeg = (): void => {}
+
+  let headerTimer: NodeJS.Timeout | undefined
+  let flow: ReturnType<typeof createResponseFlow> | undefined
+  let upload: Upload | undefined
+  let transferBytes: number | undefined
+  function endBodyTransfer() {
+    if (transferBytes === undefined) return
+    const bytes = transferBytes
+    transferBytes = undefined
+    deps.onBodyTransfer?.(-1, bytes)
+  }
+  function stopBodyWrites() {
+    upload?.stop()
+    upload = undefined
+  }
+  function stopBodySource() {
+    stopBodyWrites()
+    endBodyTransfer()
+  }
   /** True once all buffered request bytes left the upstream writable queue. */
   let upstreamBodyFinished = false
   /** True once the upstream answered; a later request-side error must not write 502. */
@@ -1145,7 +454,9 @@ export async function forwardHttp(
     if (responseEnded) return false
     responseEnded = true
     cleanupClientListeners()
-    clearTimeoutGuards()
+
+    clearTimeout(headerTimer)
+    flow?.stop()
     stopBodySource()
     releaseRequest()
     return true
@@ -1156,11 +467,60 @@ export async function forwardHttp(
   // IncomingMessage 'close' also fires after successful parsing.
   req.on('aborted', onClientClose)
   res.on('close', onClientClose)
+
+  // A local or single-target gateway request has no transport signal. Listen
+  // before reading so a closed client frees its share of the process budget.
+  res.on('error', onClientClose)
   transportSignal?.addEventListener('abort', onClientClose, { once: true })
   if (transportSignal?.aborted) {
     onClientClose()
     return
   }
+
+  const prepared = prepareRequestBody(req, method, counters, deps, controller.signal)
+  const body = prepared instanceof Promise ? await prepared : prepared
+  if (responseEnded) {
+    if ('kind' in body && body.kind === 'buffer') body.release()
+    return
+  }
+  if ('status' in body) {
+    retireRequest()
+    counters.failures++
+    writeError(res, body.status, body.code, body.message, logger)
+    return
+  }
+  const streaming = body.kind === 'stream'
+  const requestHasBody = body.kind !== 'none'
+  function destroyClientLeg() {
+    if (!streaming) return
+    try {
+      req.destroy?.()
+    } catch {
+      /* already closed */
+    }
+  }
+  // Compression negotiation: stripping accept-encoding on EVERY request would
+  // force the whole proxied surface to identity. Strip only for the two
+  // identity-only classes (requiresIdentityUpstreamEncoding): HTML document
+  // navigations (so S0 injection can rewrite the reply) and text/event-stream
+  // requests (transport insurance). Everything else forwards the client's
+  // negotiation to the upstream gzip middleware.
+  const identityEncoding = requiresIdentityUpstreamEncoding(method, target.pathname, req.headers.accept)
+
+  const headers = requestHeaders(
+    req,
+    target,
+    authority,
+    extraHeaders,
+    name => !STRIPPED_REQUEST_HEADERS.has(name) && !(identityEncoding && name === 'accept-encoding'),
+  )
+  // Buffered: forward the bytes we actually accepted, never an untrusted client
+  // declaration. Streaming: forward the DECLARATION itself — that is the framing
+  // the upstream must see (and the only length that exists before the bytes do);
+  // re-deriving it from received bytes would turn any truncation into a silently
+  // shorter, wrongly-framed body.
+
+  if (requestHasBody) headers['content-length'] = String(body.length)
   const timeoutAbort = (): void => {
     if (!retireRequest()) return
     controller.abort()
@@ -1187,123 +547,37 @@ export async function forwardHttp(
         timeoutAbort()
       }
     : timeoutAbort
-  const requestHasBody = body !== null || streaming
-  /** Bytes this request announces to the owner's bulk-transfer window: the
-   *  buffered body's real length, or the streaming DECLARATION (the only size
-   *  known up front). Paired +1/-1 always carries this one value. */
-  const transferBytes = body !== null ? body.length : streaming ? declared : 0
-  const uploadBudgetMs = requestHasBody ? proxyUploadBudgetMs(transferBytes, budgetOptions) : 0
-  /** ONE budget for the streaming transfer. The client leg and the upstream leg
-   *  overlap, so only the larger is charged (wire proxyTotalWorstCaseMs(...,
-   *  'streaming')); inbound ≡ flush in the wire table, so this is the same number
-   *  the buffered path would spend per leg. Charged from the FIRST body byte. */
-  const streamBudgetMs = streaming ? (deps.streamBudgetMs ?? proxyInboundBudgetMs(declared, budgetOptions)) : 0
-  let timersSettled = false
-  let headersArmed = false
-  let clearUploadTimer = (): void => {}
-  let upstreamTimer: NodeJS.Timeout | undefined
-  /** Streaming transfer windows; assigned by the streaming block below (a no-op
-   *  for the buffered path). Declared here because clearTimeoutGuards — which
-   *  every terminal path calls — must be able to drop them. */
-  let clearStreamTimers = (): void => {}
-  const armHeadersTimeout = (): void => {
-    if (timersSettled || headersArmed) return
-    headersArmed = true
-    clearUploadTimer()
-    upstreamTimer = armUpstreamTimeout(timeoutDeps, counters, logger, upstreamTimeout)
+
+  function armHeadersTimeout() {
+    if (responseEnded || upstreamAnswered || headerTimer !== undefined) return
+    headerTimer = armUpstreamTimeout(timeoutDeps, counters, logger, upstreamTimeout)
   }
-  clearTimeoutGuards = (): void => {
-    timersSettled = true
-    clearUploadTimer()
-    clearTimeout(upstreamTimer)
-    upstreamTimer = undefined
-    clearStreamTimers()
-  }
-  // A downstream response can finish via an error path (e.g. transport revoke)
-  // without an upstream response: do not leave the upstream deadline armed.
-  res.once('finish', () => clearTimeoutGuards())
-  let touchUpload = (): void => {}
-  // The streaming path arms its own windows below. Its header deadline starts
-  // after the local write, so slow inbound bytes use the transfer budget.
-  if (requestHasBody && !streaming) {
-    // The request body is already buffered; the remaining transfer is the upstream
-    // socket flush. Give it a size-derived total budget instead of charging the
-    // header timeout for a slow uplink, and reset an idle timer on write progress.
-    const uploadTimer = setTimeout(() => {
-      counters.failures += 1
-      logger.log(`${deps.logPrefix}: upstream ${deps.id} upload budget exhausted (${uploadBudgetMs}ms)`)
-      timeoutAbort()
-    }, uploadBudgetMs)
-    uploadTimer.unref?.()
-    const uploadIdleMs = deps.uploadIdleTimeoutMs ?? UPLOAD_IDLE_TIMEOUT_MS
-    const uploadIdleTimer = setTimeout(() => {
-      counters.failures += 1
-      logger.log(`${deps.logPrefix}: upstream ${deps.id} upload idle for ${uploadIdleMs}ms`)
-      timeoutAbort()
-    }, uploadIdleMs)
-    uploadIdleTimer.unref?.()
-    touchUpload = () => {
-      if (!timersSettled && !headersArmed) uploadIdleTimer.refresh()
-    }
-    clearUploadTimer = (): void => {
-      clearTimeout(uploadTimer)
-      clearTimeout(uploadIdleTimer)
-      clearUploadTimer = (): void => {}
-    }
-  } else if (!requestHasBody) {
-    armHeadersTimeout()
-  }
-  const sourceChunks: Buffer[] = []
-  if (body !== null) {
-    for (let offset = 0; offset < body.length; offset += UPLOAD_CHUNK_BYTES) {
-      sourceChunks.push(body.subarray(offset, Math.min(body.length, offset + UPLOAD_CHUNK_BYTES)))
-    }
-  }
-  const source = body === null ? null : bodySource(sourceChunks, touchUpload)
-  // A pinned gateway target opens a FRESH https connection with the pin as its
-  // trust anchor (rejectUnauthorized: false — the internal-CA case; the pin alone
-  // decides trust). http targets never pin (registerTransport refuses http+pin).
-  const tlsSpkiPin = target.protocol === 'https:' ? tls?.spkiPin : undefined
-  // Paired +1/-1 body-transfer presence, opened only once the upstream request
-  // exists (the creation failure path must not report a transfer that never ran).
-  let bodyTransferOpen = false
-  const endBodyTransfer = (): void => {
-    if (!bodyTransferOpen) return
-    bodyTransferOpen = false
-    deps.onBodyTransfer?.(-1, transferBytes)
-  }
-  let upstream: ClientRequest
+
+  let outbound: ReturnType<typeof openUpstream>
   try {
-    upstream = request(target, {
-      method,
-      headers,
-      signal: controller.signal,
-      ...(socketPath === undefined ? {} : { socketPath }),
-      ...upstreamAgentOption(deps, target, tlsSpkiPin !== undefined),
-    })
+    outbound = openUpstream(target, deps, { method, headers, signal: controller.signal, tls, socketPath })
   } catch (error) {
     cleanupClientListeners()
-    clearTimeoutGuards()
-    releaseBodyReservation()
-    endBodyTransfer()
+
+    if (body.kind === 'buffer') body.release()
     throw error
   }
-  if (requestHasBody) {
-    bodyTransferOpen = true
-    deps.onBodyTransfer?.(1, transferBytes)
-  }
-  const stopBodyWrites = (): void => {
-    source?.stop(upstream)
-    stopStream()
-    releaseBodyReservation()
-  }
-  stopBodySource = (): void => {
-    stopBodyWrites()
-    endBodyTransfer()
-  }
+
+  const { upstream, dispatch } = outbound
+  upload = createUpload(body, req, upstream, deps, error => {
+    if (!retireRequest()) return
+    counters.failures++
+    logger.log(deps.logPrefix + ': upstream ' + deps.id + ' ' + (error.detail ?? error.message))
+    if (!res.headersSent) writeError(res, error.status, error.code, error.message, logger)
+    else res.destroy()
+    controller.abort()
+    if (error.upstream) deps.onUpstreamFailure?.()
+    if (error.destroyClient) destroyClientLeg()
+  })
   // 'finish' means all accepted request bytes have left ClientRequest's writable
   // queue; until then the body stays charged against the process budget.
   upstream.once('finish', () => {
+    if (responseEnded || upstreamAnswered) return
     // Only a request that actually CARRIED a body can have applied anything: a
     // body-less GET/HEAD ClientRequest fires 'finish' immediately, so gating here
     // keeps read requests from claiming details.phase='after-body'.
@@ -1319,9 +593,8 @@ export async function forwardHttp(
   })
   upstream.once('close', () => {
     stopBodySource()
-    // A closed upstream must not leave an upload/header timer armed to fire into
-    // an already-finished response.
-    clearTimeoutGuards()
+
+    clearTimeout(headerTimer)
   })
   upstream.on('error', upstreamError => {
     // An early HTTP answer owns its body, even if the upload side failed.
@@ -1348,7 +621,8 @@ export async function forwardHttp(
       upstreamRes.destroy()
       return
     }
-    clearTimeoutGuards()
+
+    clearTimeout(headerTimer)
     upstreamAnswered = true
     endBodyTransfer()
     // An early response (auth/limit middleware, POST-SSE) ends the request body's
@@ -1442,27 +716,36 @@ export async function forwardHttp(
     if (!htmlInjectable) res.writeHead(responseStatus, responseHeaders)
     // Headers are out (or held back only for a small htmlInjectable body): a
     // stalled non-SSE body gets the same explicit teardown (destroy after headers).
-    if (!isSse) upstreamTimer = armUpstreamTimeout(timeoutDeps, counters, logger, upstreamTimeout)
-    const sseIdleMs = deps.sseIdleTimeoutMs ?? 0
-    if (isSse && sseIdleMs > 0) {
-      upstreamTimer = setTimeout(() => {
-        if (!retireRequest()) return
-        counters.failures += 1
-        logger.log(`${deps.logPrefix}: upstream ${deps.id} SSE idle for ${sseIdleMs}ms`)
+
+    const idleMs = isSse ? (deps.sseIdleTimeoutMs ?? 0) : timeoutDeps.upstreamTimeoutMs
+    const drainMs = isSse && idleMs > 0 ? idleMs : deps.upstreamTimeoutMs
+    flow = createResponseFlow(
+      upstreamRes,
+      res,
+      idleMs,
+      drainMs,
+      () => {
+        if (responseEnded) return
+        counters.failures++
+        if (!isSse) {
+          logger.log(`${deps.logPrefix}: upstream ${deps.id} request timed out (${idleMs}ms)`)
+          upstreamTimeout()
+          return
+        }
+        retireRequest()
+        logger.log(`${deps.logPrefix}: upstream ${deps.id} SSE idle for ${idleMs}ms`)
         deps.onUpstreamFailure?.()
-        try {
-          upstreamRes.destroy()
-        } catch {
-          /* already gone */
-        }
-        try {
-          res.destroy()
-        } catch {
-          /* already gone */
-        }
-      }, sseIdleMs)
-      upstreamTimer.unref?.()
-    }
+        upstreamRes.destroy()
+        res.destroy()
+      },
+      () => {
+        if (!retireRequest()) return
+        controller.abort()
+        upstreamRes.destroy()
+        res.destroy()
+      },
+    )
+    const responseFlow = flow
     let received = 0
     // Buffered htmlInjectable body ([] = accumulating, null = flushed or never
     // eligible), capped at MAX_HTML_INJECTION_BYTES; exceeding it falls back to
@@ -1475,17 +758,10 @@ export async function forwardHttp(
       htmlHeadSent = true
       res.writeHead(responseStatus, responseHeaders)
     }
-    const writeChunk = (chunk: Buffer): void => {
-      if (!res.write(chunk)) {
-        upstreamRes.pause()
-        void waitForDrain(res).then(() => {
-          if (!responseEnded) upstreamRes.resume()
-        })
-      }
-    }
     upstreamRes.on('data', (chunk: Buffer) => {
       if (responseEnded) return
-      upstreamTimer?.refresh()
+
+      responseFlow.progress()
       received += chunk.length
       // Fresh downlink bytes: the owner's busy window (see onResponseProgress).
       deps.onResponseProgress?.(chunk.length)
@@ -1509,11 +785,12 @@ export async function forwardHttp(
         // upstream content-length (every byte below is forwarded unchanged, so the
         // declaration stays truthful) and fall back to the streaming passthrough.
         sendHtmlHead()
-        for (const buffered of htmlChunks) res.write(buffered)
+        for (const buffered of htmlChunks) responseFlow.write(buffered)
         htmlChunks = null
         htmlBytes = 0
       }
-      writeChunk(chunk)
+
+      responseFlow.write(chunk)
     })
     upstreamRes.on('error', () => {
       if (!retireRequest()) return
@@ -1533,10 +810,6 @@ export async function forwardHttp(
       if (!controller.signal.aborted) deps.onUpstreamFailure?.()
       res.destroy()
     })
-    // A client that closed mid-stream turns res.write into writeAfterFIN; consume
-    // the EPIPE 'error' and abort the upstream instead of streaming into a dead
-    // response (same teardown family as the upgrade splice).
-    res.on('error', onClientClose)
     upstreamRes.on('end', () => {
       if (!retireRequest()) return
       if (earlyStreamingResponse) {
@@ -1577,515 +850,12 @@ export async function forwardHttp(
       res.end()
     })
   })
-  // Streaming (design 27 §3.4) uses one pipe and one budget from the first body byte.
-  // Dispatch waits for the upstream peer proof and headers get their own window after 'finish'.
-  // ---------------------------------------------------------------------------
-  if (streaming) {
-    let streamSettled = false
-    let streamStarted = false
-    let streamBytes = 0
-    let streamCounter: Transform | null = null
-    let firstByteTimer: ReturnType<typeof setTimeout> | null = null
-    let transferTimer: ReturnType<typeof setTimeout> | null = null
-    clearStreamTimers = (): void => {
-      if (firstByteTimer !== null) {
-        clearTimeout(firstByteTimer)
-        firstByteTimer = null
-      }
-      if (transferTimer !== null) {
-        clearTimeout(transferTimer)
-        transferTimer = null
-      }
-    }
-    /** Idempotent: stop forwarding AND stop consuming, but keep the socket — an
-     *  error answer for this request still has to reach it (Node drains the
-     *  unread remainder once the response finished). */
-    const settleStream = (): void => {
-      if (streamSettled) return
-      streamSettled = true
-      clearStreamTimers()
-      const counter = streamCounter
-      streamCounter = null
-      if (counter !== null) {
-        counter.unpipe(upstream)
-        counter.destroy()
-        try {
-          req.unpipe?.(counter)
-        } catch {
-          /* synthetic request */
-        }
-      }
-      try {
-        req.pause?.()
-      } catch {
-        /* synthetic request */
-      }
-    }
-    stopStream = settleStream
-    destroyClientLeg = (): void => {
-      try {
-        req.destroy?.()
-      } catch {
-        /* already gone */
-      }
-    }
-    /** The single classified exit of this transfer. Idempotent: every later event
-     *  of the torn-down legs finds `streamSettled` and does nothing. */
-    const abortStream = (
-      answer: { status: number; code: string; message: string } | null,
-      options: { destroyClient?: boolean; upstreamFailure?: boolean } = {},
-    ): void => {
-      if (streamSettled || !retireRequest()) return
-      counters.failures += 1
-      logger.log(`${deps.logPrefix}: upstream ${deps.id} ${answer === null ? 'streaming body ended' : answer.message}`)
-      if (answer !== null) {
-        if (!res.headersSent) writeError(res, answer.status, answer.code, answer.message, logger)
-        else res.destroy()
-      }
-      controller.abort()
-      if (options.upstreamFailure === true) deps.onUpstreamFailure?.()
-      // The client leg is still producing bytes for a dead destination: release it
-      // only after the classified answer is queued (a destroy first would replace
-      // the 413/408/502 with a bare reset).
-      if (options.destroyClient === true) destroyClientLeg()
-    }
-    const armTransferWindow = (): void => {
-      if (firstByteTimer !== null) {
-        clearTimeout(firstByteTimer)
-        firstByteTimer = null
-      }
-      if (transferTimer !== null || streamSettled) return
-      transferTimer = setTimeout(() => {
-        transferTimer = null
-        // The two legs overlap, so the ONE budget cannot tell which side stalled.
-        // An upstream whose writable queue is still full (or asking for drain)
-        // is transport silence, not a client timeout: report 504 and feed the
-        // failure-driven probe (the buffered path's rule). Otherwise the client
-        // leg is the one not producing.
-        const upstreamStalled = upstream.writableNeedDrain === true || upstream.writableLength > 0
-        abortStream(
-          upstreamStalled
-            ? { status: 504, code: 'upstream_timeout', message: 'upstream request timed out' }
-            : {
-                status: 408,
-                code: 'request_timeout',
-                message: `request body upload exceeded its ${streamBudgetMs}ms budget`,
-              },
-          { destroyClient: true, ...(upstreamStalled ? { upstreamFailure: true } : {}) },
-        )
-      }, streamBudgetMs)
-      transferTimer.unref?.()
-    }
-    const armFirstByteWindow = (): void => {
-      if (streamSettled) return
-      if (firstByteTimer !== null) clearTimeout(firstByteTimer)
-      firstByteTimer = setTimeout(() => {
-        firstByteTimer = null
-        if (streamSettled) return
-        if (!streamStarted) {
-          // The pipe never began, so no body was ever offered: the UPSTREAM side
-          // never proved itself (TLS / SPKI handshake that never completed or a
-          // connect that hangs). That is transport silence, not a client timeout.
-          abortStream(
-            { status: 504, code: 'upstream_timeout', message: 'upstream request timed out' },
-            { destroyClient: true, upstreamFailure: true },
-          )
-          return
-        }
-        const upstreamStalled = upstream.writableNeedDrain === true || upstream.writableLength > 0
-        abortStream(
-          upstreamStalled
-            ? { status: 504, code: 'upstream_timeout', message: 'upstream request timed out' }
-            : { status: 408, code: 'request_timeout', message: 'request body upload timed out' },
-          { destroyClient: true, ...(upstreamStalled ? { upstreamFailure: true } : {}) },
-        )
-      }, deps.clientBodyIdleTimeoutMs)
-      firstByteTimer.unref?.()
-    }
-    // The counter is the ONLY writer to the upstream: it counts the accepted body
-    // and refuses a byte beyond the declared framing (the upstream would parse the
-    // surplus as a SECOND request on this connection).
-    const streamCap = Math.min(declared, MAX_REQUEST_BODY_BYTES)
-    const counter = new Transform({
-      transform(chunk: Buffer, _encoding, callback) {
-        if (streamSettled) {
-          callback()
-          return
-        }
-        const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array)
-        if (streamBytes === 0) armTransferWindow()
-        streamBytes += bytes.length
-        // Re-arm the idle window on every chunk: after the first byte the only
-        // remaining timer was the total transfer budget, so a half-open client
-        // could sit silently for the full 60s–30min (R6 A-MINOR-1).
-        armFirstByteWindow()
-        if (streamBytes > streamCap) {
-          const error: Error & { code?: string } = new Error(`request body exceeds the declared ${streamCap} bytes`)
-          error.code = 'body_too_large'
-          callback(error)
-          return
-        }
-        callback(null, bytes)
-      },
-    })
-    counter.on('error', (error: Error) => {
-      // Only this path errors the counter (a teardown destroys it cleanly), so a
-      // counter error IS the over-cap verdict.
-      abortStream({ status: 413, code: 'body_too_large', message: error.message }, { destroyClient: true })
-    })
-    streamCounter = counter
-    /** Begin the splice. Called ONLY from the dispatch gate: after the upstream
-     *  request exists and — for a pinned target — after secureConnect passed. */
-    startStream = (): void => {
-      if (streamSettled || streamStarted) return
-      streamStarted = true
-      // pipe() ends the counter when the client body ends; the counter ends the
-      // upstream, so 'finish' (and therefore the after-body verdict) fires exactly
-      // when the last declared byte left the writable queue. (Admission proved the
-      // surface, so the optional member is non-null here.)
-      req.pipe!(counter).pipe(upstream)
-    }
-    // A dying client leg must never surface as an uncaught 'error'; it is a client
-    // abort, answered as 400 only if the socket can still take an answer.
-    req.on('error', () => {
-      if (streamSettled) return
-      abortStream({ status: 400, code: 'request_aborted', message: 'client aborted the request body' }, {})
-    })
-    armFirstByteWindow()
-  }
 
-  // A pinned request must remain completely undispatched until secureConnect
-  // proves the peer key: constructing ClientRequest starts the TLS handshake, but
-  // headers/body are not queued until write()/end(), both kept behind this gate —
-  // so Authorization, Cookie, headers and business bytes never reach a wrong peer.
-  let requestDispatched = false
-  const dispatchRequest = (): void => {
-    if (requestDispatched || controller.signal.aborted || upstream.destroyed) return
-    requestDispatched = true
-    try {
-      if (streaming) startStream()
-      else {
-        source?.send(upstream)
-        if (source === null) upstream.end()
-      }
-    } catch (error) {
-      // A pinned dispatch runs asynchronously from secureConnect, outside the setup
-      // try/catch. Route synchronous write failures through the ordinary
-      // ClientRequest error path so cleanup/release and the loud 502 happen once.
-      upstream.destroy(error instanceof Error ? error : new Error(String(error)))
-    }
-  }
-  if (tlsSpkiPin !== undefined) attachSpkiPinVerifier(upstream, tlsSpkiPin, dispatchRequest)
-  else dispatchRequest()
-}
+  if (requestHasBody) {
+    transferBytes = body.length
+    deps.onBodyTransfer?.(1, body.length)
+  } else armHeadersTimeout()
+  if (responseEnded) return
 
-/** Forward a WS upgrade to a fully-resolved target (the /api/remote.mux stream
- * mux). `tls` carries the optional gateway SPKI pin: when set and the target is
- * https, a mismatch surfaces as an upstream 'error' → 502 upstream_failed.
- * `socketPath` is the POSIX ssh tunnel's UDS listener (the handshake dials the
- * socket while the Host header keeps its authority semantics). */
-export async function forwardUpgrade(
-  req: ProxyRequest,
-  socket: ProxySocket,
-  head: Buffer,
-  target: URL,
-  releaseHandshake: () => void,
-  logger: Logger,
-  counters: ProxyForwardCounters,
-  deps: ProxyForwardDeps,
-  extraHeaders?: Record<string, string>,
-  tls?: { spkiPin?: string },
-  authority?: string,
-  socketPath?: string,
-): Promise<void> {
-  const request = deps.httpRequest ?? (target.protocol === 'https:' ? httpsRequest : httpRequest)
-  // node's http.request performs the upgrade handshake internally (never a ws: URL).
-  const headers: Record<string, string> = { host: authority ?? target.host }
-  // accept-encoding never rides an upgrade: a 101 has no body to compress, and a
-  // non-101 reply is drained and replaced by rejectUpgrade.
-  const take = new Set([
-    'upgrade',
-    'connection',
-    'sec-websocket-key',
-    'sec-websocket-version',
-    'sec-websocket-protocol',
-    'sec-websocket-extensions',
-    'origin',
-  ])
-  for (const [name, value] of Object.entries(req.headers)) {
-    if (!take.has(name.toLowerCase())) continue
-    if (value === undefined) continue
-    headers[name] = Array.isArray(value) ? value.join(', ') : value
-  }
-  // Per-transport extra headers (Authorization and/or dsh_gateway_session Cookie)
-  // ride the upgrade handshake too — the gateway's WS auth == HTTP auth.
-  if (extraHeaders !== undefined) {
-    for (const [name, value] of Object.entries(extraHeaders)) {
-      const lower = name.toLowerCase()
-      if (lower !== 'authorization' && lower !== 'cookie') continue
-      headers[lower] = value
-    }
-  }
-  // The HTTP path rewrites Origin to the effective upstream authority; the WS
-  // handshake must do the same or a host whose Origin fence compares Origin to
-  // Host rejects the mux. Never invent one when the client sent none.
-  if (headers.origin !== undefined) headers.origin = `${target.protocol}//${authority ?? target.host}`
-  const controller = new AbortController()
-  const upgradeStartedAt = Date.now()
-  // Node detaches its socket error listener on upgrade. Install ours before
-  // creating the upstream, even if request construction throws synchronously.
-  socket.on('error', () => {})
-  // S23: pinned gateway targets gate the handshake connection (see forwardHttp).
-  const tlsSpkiPin = target.protocol === 'https:' ? tls?.spkiPin : undefined
-  const upstream = request(target, {
-    method: 'GET',
-    headers,
-    signal: controller.signal,
-    ...(socketPath === undefined ? {} : { socketPath }),
-    ...upstreamAgentOption(deps, target, tlsSpkiPin !== undefined),
-  })
-  let pending = true
-  const finishHandshake = (): boolean => {
-    if (!pending) return false
-    pending = false
-    clearTimeout(upgradeTimeout)
-    socket.removeListener('end', onClientClose)
-    socket.removeListener('close', onClientClose)
-    releaseHandshake()
-    return true
-  }
-  const onClientClose = (): void => {
-    if (!finishHandshake()) return
-    controller.abort()
-    socket.destroy()
-    // Revocation also closes this socket. Neither cause is upstream evidence.
-    try {
-      logger.log(
-        `${deps.logPrefix}: WebSocket upgrade ${deps.id} abandoned (downstream close before upstream handshake, ${String(Date.now() - upgradeStartedAt)}ms)`,
-      )
-    } catch {
-      /* logging must never break teardown */
-    }
-  }
-  const upgradeTimeout = armUpstreamTimeout(deps, counters, logger, () => {
-    if (!finishHandshake()) return
-    controller.abort()
-    deps.onUpstreamFailure?.()
-    rejectUpgrade(socket, 504, 'upstream_timeout', 'upstream WebSocket upgrade timed out', logger)
-  })
-  // An upgraded HTTP server socket allows half-open TCP. A peer FIN during a
-  // stalled handshake emits 'end' without 'close' until we close our own leg.
-  socket.on('end', onClientClose)
-  socket.on('close', onClientClose)
-  let requestDispatched = false
-  const dispatchRequest = (): void => {
-    if (requestDispatched || controller.signal.aborted || upstream.destroyed) return
-    requestDispatched = true
-    try {
-      upstream.end()
-    } catch (error) {
-      // Pinned dispatch occurs from secureConnect; preserve the ordinary upstream
-      // error/rejection path instead of throwing from an event listener.
-      upstream.destroy(error instanceof Error ? error : new Error(String(error)))
-    }
-  }
-  upstream.on('error', upstreamError => {
-    if (!finishHandshake()) return
-    counters.failures += 1
-    deps.onUpstreamFailure?.()
-    logger.log(`${deps.logPrefix}: upstream ${deps.id} upgrade failed: ${String(upstreamError)}`)
-    // An upstream connect refusal is upstream_failed (502) — the same code the HTTP
-    // path uses; 503 stays reserved for "no tunnel / not ready".
-    rejectUpgrade(socket, 502, 'upstream_failed', 'upstream WebSocket unavailable', logger)
-  })
-  // A non-101 upstream reply (unknown WS path, unmounted plugin, old dsh, …): the
-  // upgrade request must never be left with an unread, unlistened stream — a late
-  // RST would be an unhandled socket 'error'. Drain-and-destroy the reply and
-  // reject the client upgrade explicitly.
-  upstream.on('response', (upstreamRes: IncomingMessage) => {
-    const current = finishHandshake()
-    upstreamRes.on('error', () => {})
-    upstreamRes.destroy()
-    if (!current) return
-    counters.failures += 1
-    const status = upstreamRes.statusCode ?? 0
-    logger.log(`${deps.logPrefix}: upstream ${deps.id} upgrade answered non-101 (${String(status)}); rejecting`)
-    // A browser WebSocket never exposes the HTTP status of a failed upgrade.
-    // For auth rejections, complete the local handshake and close with a
-    // machine-readable close code so the client can say "re-login" instead of
-    // treating a 401 as an endless network retry.
-    if (status === 401 || status === 403) {
-      const key = req.headers['sec-websocket-key']
-      if (typeof key === 'string' && key.length > 0) {
-        const accept = secWebSocketAccept(key)
-        socket.write(
-          'HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n' +
-            `Sec-WebSocket-Accept: ${accept}\r\n\r\n`,
-        )
-        socket.write(
-          encodeCloseFrame(status === 401 ? 4401 : 4403, status === 401 ? 'authentication required' : 'forbidden'),
-        )
-        socket.end()
-        return
-      }
-    }
-    rejectUpgrade(socket, 502, 'upstream_failed', 'upstream WebSocket answered non-101', logger)
-  })
-  upstream.on('upgrade', (upstreamRes: IncomingMessage, upstreamSocket: Duplex, upstreamHead: Buffer) => {
-    // The listener runs from the socket parser's event stack: an exception here
-    // would be an uncaughtException in the Electron main/sidecar process and
-    // would latch the stream in liveStreams. Bound the whole body (plan §4.6).
-    let tearDown: (cause: string) => void = () => {}
-    try {
-      if (!finishHandshake()) {
-        upstreamSocket.destroy()
-        return
-      }
-      counters.activeStreams += 1
-      const stream: ProxyLiveStream = {
-        downstream: socket,
-        upstream: upstreamSocket,
-        ...(deps.streamOwner === undefined ? {} : { ownerId: deps.streamOwner }),
-      }
-      deps.liveStreams.add(stream)
-      let tornDown = false
-      const openedAt = Date.now()
-      // Downlink-only WebSocket with no heartbeat from either side: a silently dead
-      // (half-open) BROWSER leg after OS sleep/wake fires no 'error'/'close', so
-      // without this the splice would hold forever while the pump stays blind. The
-      // heartbeat pings the browser; missed pongs tear the splice down. Declared
-      // before tearDown (which stops it) and started once the splice is wired.
-      let heartbeat: { stop(): void } | null = null
-      // One bounded line per stream records which leg ended the splice and how long
-      // it lived. Cause strings are stable and greppable: "upstream close" = the dsh
-      // host / tunnel dropped the socket, "browser close" = the page's socket went
-      // away, "heartbeat lost" = this proxy's browser-leg watchdog.
-      const downstreamScanner = new PongScanner()
-      const upstreamScanner = new ControlFrameScanner()
-      let upstreamClose: number | undefined
-      tearDown = (cause: string) => {
-        if (tornDown) return
-        tornDown = true
-        // Logged before the bookkeeping (a throwing logger must not cost us the line)
-        // and wrapped: only this statement can throw, and an escaping exception from a
-        // socket 'close'/'error' handler would leave the stream latched forever.
-        const lifetimeMs = Date.now() - openedAt
-        const downstreamClose = downstreamScanner.close
-        try {
-          logger.log(`${deps.logPrefix}: WebSocket stream ${deps.id} closed (${cause}, ${String(lifetimeMs)}ms)`)
-          if (downstreamClose !== undefined || upstreamClose !== undefined) {
-            logger.log(
-              `${deps.logPrefix}: WebSocket stream ${deps.id} close codes (down=${String(downstreamClose)}, up=${String(upstreamClose)})`,
-            )
-          }
-        } catch {
-          /* logging must never break teardown */
-        }
-        try {
-          deps.onWsClosed?.({ cause, lifetimeMs, downstreamCode: downstreamClose, upstreamCode: upstreamClose })
-        } catch {
-          /* an observer must never latch the stream */
-        }
-        counters.activeStreams = Math.max(0, counters.activeStreams - 1)
-        deps.liveStreams.delete(stream)
-        heartbeat?.stop()
-        try {
-          upstreamSocket.destroy()
-        } catch {
-          /* already gone */
-        }
-        try {
-          socket.destroy()
-        } catch {
-          /* already gone */
-        }
-      }
-      // Error/close listeners on BOTH ends, attached before any write: on app exit one
-      // pipe can push into a socket that already got the peer's FIN, and node's
-      // writeAfterFIN EPIPE would be uncaught without a listener. Either end failing
-      // closes both exactly once.
-      socket.on('error', () => {
-        tearDown('browser error')
-      })
-      upstreamSocket.on('error', () => {
-        tearDown('upstream error')
-      })
-      socket.on('close', () => {
-        tearDown('browser close')
-      })
-      upstreamSocket.on('close', () => {
-        tearDown('upstream close')
-      })
-      const wireHeaders: string[] = [`HTTP/1.1 ${upstreamRes.statusCode ?? 101} Switching Protocols`]
-      for (const [name, value] of Object.entries(upstreamRes.headers)) {
-        if (!WS_RESPONSE_HEADER_WHITELIST.has(name.toLowerCase())) continue
-        if (value === undefined) continue
-        const values = Array.isArray(value) ? value : [value]
-        for (const entry of values) wireHeaders.push(`${name}: ${entry}`)
-      }
-      socket.write(wireHeaders.join('\r\n') + '\r\n\r\n')
-      if (upstreamHead.length > 0) {
-        const hit = upstreamScanner.push(upstreamHead)
-        if (hit.close !== undefined) upstreamClose = hit.close
-        socket.write(upstreamHead)
-      }
-      // Client head bytes (RFC 6455 pipelining) flow upstream only after it accepted the upgrade.
-      if (head.length > 0) {
-        downstreamScanner.push(head)
-        upstreamSocket.write(head)
-      }
-      // OS-level TCP keepalive for the upstream leg of a direct-http target, armed
-      // before the splice. Only opted-in owners hit this: ssh tunnels already have ssh
-      // keepalive, so local/ssh splices keep the no-heartbeat design; a direct
-      // http(s) leg would otherwise freeze silently on a half-open connection.
-      if (deps.tcpKeepAliveMs !== undefined) {
-        // setKeepAlive is the net.Socket surface (the upgrade socket is typed Duplex).
-        ;(upstreamSocket as Socket).setKeepAlive(true, deps.tcpKeepAliveMs)
-      }
-      // Socket splice: downstream ↔ upstream; either closing tears both. The extra
-      // data listener only observes the WS downlink for the busy window (it never
-      // consumes: the pipe's own listener does the writing).
-      upstreamSocket.on('data', (chunk: Buffer) => {
-        const hit = upstreamScanner.push(chunk)
-        if (hit.close !== undefined) upstreamClose = hit.close
-        deps.onResponseProgress?.(chunk.length)
-      })
-      upstreamSocket.pipe(socket as never)
-      socket.pipe(upstreamSocket as never)
-      // Start the liveness heartbeat after the splice is wired; downstream-only (the
-      // upstream leg's liveness belongs to SSH keepalive / socket events).
-      heartbeat = startWsHeartbeat({
-        downstream: socket,
-        scanner: downstreamScanner,
-        canPing: () =>
-          upstreamScanner.atFrameBoundary && upstreamClose === undefined && downstreamScanner.close === undefined,
-        intervalMs: deps.wsPingIntervalMs,
-        missesBeforeTeardown: deps.wsPingMissesBeforeTeardown,
-        onDead: () => {
-          // Paren-free cause: every line keeps the parseable shape
-          // `closed (<cause>, <ms>ms)`; "heartbeat lost" stays the greppable keyword.
-          tearDown(`heartbeat lost after ${String(deps.wsPingMissesBeforeTeardown)} unanswered ping(s)`)
-        },
-      })
-    } catch (error) {
-      try {
-        logger.warn(`${deps.logPrefix}: upgrade splice setup failed: ${String(error)}`)
-      } catch {
-        /* logging must never escape */
-      }
-      tearDown('upgrade handler error')
-      try {
-        upstreamSocket.destroy()
-      } catch {
-        /* already gone */
-      }
-      try {
-        socket.destroy()
-      } catch {
-        /* already gone */
-      }
-    }
-  })
-  if (tlsSpkiPin !== undefined) attachSpkiPinVerifier(upstream, tlsSpkiPin, dispatchRequest)
-  else dispatchRequest()
+  dispatch(() => upload?.start())
 }

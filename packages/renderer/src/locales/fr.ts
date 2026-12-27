@@ -48,6 +48,11 @@ export const fr = {
   'fatal.harvestTimeout': 'Aucune réponse au démarrage après {seconds} s. Réessayez ou changez de source.',
   'source.local': 'Instance locale',
   'session.untitled': 'Session sans titre',
+  'composer.modelUnconfirmed': 'Changement de modèle non confirmé. Vérifiez le modèle avant tout envoi.',
+  'composer.unconfirmed': 'Message non confirmé. Développez pour copier le texte.',
+  'composer.discard': 'Supprimer ce brouillon',
+  'composer.preparing': 'Écrivez pendant l’ouverture de la conversation',
+  'composer.preserved': 'Brouillon non transféré. Copiez-le avant de fermer.',
   'sessionOpen.switching': 'Ouverture de la conversation sélectionnée…',
   'sessionOpen.waiting': 'Chargement en cours. Vous pouvez attendre la réponse de l’hôte.',
   'sessionOpen.failed':

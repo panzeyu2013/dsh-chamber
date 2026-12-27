@@ -1,3 +1,4 @@
+import { readServerSection } from '../support/server-section-source.ts'
 /**
  * 孤儿 workspace（路径已消失）行的删除入口：常驻清理钮 + 徽标。
  *
@@ -21,7 +22,7 @@ import { en, zh } from '../../src/client/locales.ts'
 /** Source locks must see code, not comments: a commented-out line must not satisfy them. */
 const read = (rel: string): string => stripComments(readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8'))
 const readCss = (rel: string): string => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8').replace(/\/\*[\s\S]*?\*\//gu, '')
-const SECTION = read('../../src/client/ServerSection.tsx')
+const SECTION = readServerSection(read)
 const CSS = readCss('../../src/client/sidebar-chamber.module.css')
 const CJK = /[\u4e00-\u9fff]/u
 /**

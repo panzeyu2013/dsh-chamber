@@ -114,6 +114,10 @@ const FILES = {
   reasoningRow: VENDOR + 'dsh-client-ui-chat/src/client/chat/ReasoningRow.tsx',
   conversationContent: VENDOR + 'dsh-client-ui-conversation/src/client/skeleton/ConversationContent.tsx',
   conversationMainPanel: VENDOR + 'dsh-client-ui-conversation/src/client/skeleton/ConversationMainPanel.tsx',
+  modelService: VENDOR + 'dsh-client-ui-model-selection/src/client/service.ts',
+  promptService: VENDOR + 'dsh-client-ui-conversation/src/client/service.ts',
+  inputHub: VENDOR + 'dsh-client-ui-conversation/src/client/input/hub.ts',
+  inputFacade: VENDOR + 'dsh-client-ui-conversation/src/client/input/facade.ts',
   conversationInputBar: VENDOR + 'dsh-client-ui-conversation/src/client/skeleton/InputBar.tsx',
   modelSelect: VENDOR + 'dsh-client-ui-model-selection/src/client/ModelSelect.tsx',
   markdownText: VENDOR + 'dsh-client-ui-primitives/src/client/markdown/MarkdownText.tsx',
@@ -172,6 +176,10 @@ const IDS = {
   reasoningRowReal: '/x/vendor/harness-checkout/packages/client/ui-chat/src/client/chat/ReasoningRow.tsx',
   conversationContentReal: '/x/vendor/harness-checkout/packages/client/ui-conversation/src/client/skeleton/ConversationContent.tsx',
   conversationMainPanelReal: '/x/vendor/harness-checkout/packages/client/ui-conversation/src/client/skeleton/ConversationMainPanel.tsx',
+  modelServiceReal: '/x/vendor/harness-checkout/packages/client/ui-model-selection/src/client/service.ts',
+  promptServiceReal: '/x/vendor/harness-checkout/packages/client/ui-conversation/src/client/service.ts',
+  inputHubReal: '/x/vendor/harness-checkout/packages/client/ui-conversation/src/client/input/hub.ts',
+  inputFacadeReal: '/x/vendor/harness-checkout/packages/client/ui-conversation/src/client/input/facade.ts',
   conversationInputBarReal: '/x/vendor/harness-checkout/packages/client/ui-conversation/src/client/skeleton/InputBar.tsx',
   modelSelectReal: '/x/vendor/harness-checkout/packages/client/ui-model-selection/src/client/ModelSelect.tsx',
   markdownTextReal: '/x/vendor/harness-checkout/packages/client/ui-primitives/src/client/markdown/MarkdownText.tsx',
@@ -323,7 +331,16 @@ test('composer layout batches reads and uses expanded model demand without unfol
   const box = value => ({ getBoundingClientRect: () => { sizeReads += 1; return { width: value() } } })
   const labels = box(() => 104)
   const glyph = box(() => 16)
-  const model = { ...box(() => isCompact ? 40 : 128), querySelector: key => key === ':scope > svg' ? glyph : labels }
+  const modelQueries = []
+  const model = {
+    ...box(() => isCompact ? 40 : 128),
+    querySelector: key => {
+      modelQueries.push(key)
+      if (key === '[data-chamber-model-glyph]') return glyph
+      if (key === '[data-chamber-model-labels]') return labels
+      return undefined
+    },
+  }
   const leading = box(() => 100)
   const trailing = box(() => isCompact ? 132 : 220)
   const row = {
@@ -367,6 +384,10 @@ test('composer layout batches reads and uses expanded model demand without unfol
   flushFrame()
   assert.deepEqual(writes, [true])
   measure()
+  assert.ok(modelQueries.includes('[data-chamber-model-labels]'), 'the labels group is measured through its marker')
+  assert.ok(modelQueries.includes('[data-chamber-model-glyph]'), 'the compact model glyph is measured through its marker')
+  assert.equal(modelQueries.includes(':scope > svg'), false,
+    'the trigger chevron/state dot is not a stable model-glyph selector')
   assert.equal(frames.size, 0, 'compact width still yields the same expanded demand')
   width = 370
   invalidate()
@@ -3143,6 +3164,10 @@ test('each patch artifact marker matches its own bundled source, and no other (f
     { vendorFile: 'dsh-client-ui-chat/src/client/chat/ReasoningRow.tsx', key: 'reasoningRow', real: IDS.reasoningRowReal, loader: 'tsx', route: '' },
     { vendorFile: 'dsh-client-ui-conversation/src/client/skeleton/ConversationContent.tsx', key: 'conversationContent', real: IDS.conversationContentReal, loader: 'tsx', route: '' },
     { vendorFile: 'dsh-client-ui-conversation/src/client/skeleton/ConversationMainPanel.tsx', key: 'conversationMainPanel', real: IDS.conversationMainPanelReal, loader: 'tsx', route: '' },
+    { vendorFile: 'dsh-client-ui-model-selection/src/client/service.ts', key: 'modelService', real: IDS.modelServiceReal, loader: 'ts', route: '' },
+    { vendorFile: 'dsh-client-ui-conversation/src/client/service.ts', key: 'promptService', real: IDS.promptServiceReal, loader: 'ts', route: '' },
+    { vendorFile: 'dsh-client-ui-conversation/src/client/input/hub.ts', key: 'inputHub', real: IDS.inputHubReal, loader: 'ts', route: '' },
+    { vendorFile: 'dsh-client-ui-conversation/src/client/input/facade.ts', key: 'inputFacade', real: IDS.inputFacadeReal, loader: 'ts', route: '' },
     { vendorFile: 'dsh-client-ui-conversation/src/client/skeleton/InputBar.tsx', key: 'conversationInputBar', real: IDS.conversationInputBarReal, loader: 'tsx', route: '', target: 'es2019' },
     { vendorFile: 'dsh-client-ui-model-selection/src/client/ModelSelect.tsx', key: 'modelSelect', real: IDS.modelSelectReal, loader: 'tsx', route: '' },
     { vendorFile: 'dsh-client-ui-primitives/src/client/markdown/MarkdownText.tsx', key: 'markdownText', real: IDS.markdownTextReal, loader: 'tsx', route: '' },

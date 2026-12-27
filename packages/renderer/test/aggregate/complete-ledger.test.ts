@@ -228,7 +228,7 @@ test('withdrawal clears armed + pending but keeps durable notifiedRuns/outcomes 
   assert.equal(ledger.armed('src').has('s1'), true)
 })
 
-test('forgetSession clears armed + settleFence + pending for one session only (评审 A 重要项)', () => {
+test('forgetSessions clears armed + settleFence + pending for one session only (评审 A 重要项)', () => {
   const ledger = createCompleteLedger({ src: { s1: { complete: 7 }, s2: { complete: 9 } } }, {
     pending: {
       src: {
@@ -241,17 +241,17 @@ test('forgetSession clears armed + settleFence + pending for one session only (�
   ledger.setArmed('src', new Set(['s1', 's2']))
   ledger.state().settleFence.src = { s1: { boundary: 100 }, s2: { boundary: 200 } }
 
-  ledger.forgetSession('src', 's1')
+  ledger.forgetSessions('src', ['s1'])
   assert.equal(ledger.pendingEntry('src', 's1'), undefined, '消失会话的 pending 清')
   assert.equal(ledger.armed('src').has('s1'), false, '消失会话的 armed 清')
   assert.equal(ledger.state().settleFence.src?.s1 ?? false, false, '消失会话的 settleFence 清')
-  assert.equal(ledger.notifiedWatermark('src', 's1', 'complete'), 7, 'notified 页内水位不被 forgetSession 清（页内状态，不落盘）')
+  assert.equal(ledger.notifiedWatermark('src', 's1', 'complete'), 7, 'notified 页内水位不被 forgetSessions 清（页内状态，不落盘）')
   assert.equal(ledger.pendingEntry('src', 's2')?.at, 2, '其它会话不受影响')
   assert.equal(ledger.armed('src').has('s2'), true)
   assert.equal(ledger.state().settleFence.src?.s2?.boundary, 200)
 
   // 空集收敛：全部会话遗忘后两级键不留空表。
-  ledger.forgetSession('src', 's2')
+  ledger.forgetSessions('src', ['s2'])
   assert.equal(ledger.pendingTable().src, undefined)
   assert.equal(ledger.state().armed.src, undefined)
   assert.equal(ledger.state().settleFence.src, undefined)
@@ -262,7 +262,7 @@ test('armedFloor (F5 阻断项 2) is volatile, cleared with armed, and pruned by
   const ledger = createCompleteLedger()
   ledger.state().armedFloor.src = { s1: 300, s2: 400 }
   ledger.setArmed('src', new Set(['s1', 's2']))
-  ledger.forgetSession('src', 's1')
+  ledger.forgetSessions('src', ['s1'])
   assert.equal(ledger.state().armedFloor.src?.s1, undefined, '会话遗忘同拍清水位界')
   assert.equal(ledger.state().armedFloor.src?.s2, 400, '其它会话不受影响')
   ledger.setArmed('src', new Set(['s1']))
@@ -293,7 +293,7 @@ test('seedSettleFence (F5 重要项 3 + A2/A3-3/B3-1) clears above boundary, rec
   assert.equal(ledger.state().settleFence.src, undefined, '清空后收敛掉来源表项')
 })
 
-test('settleFence cleanup: withdraw / forget / forgetSession / prune drop the record table', () => {
+test('settleFence cleanup: withdraw / forget / forgetSessions / prune drop the record table', () => {
   const make = () => {
     const ledger = createCompleteLedger()
     ledger.state().settleFence = {
@@ -309,8 +309,8 @@ test('settleFence cleanup: withdraw / forget / forgetSession / prune drop the re
   forgotten.forget('src')
   assert.equal(forgotten.state().settleFence.src, undefined, 'forget 来源级清')
   const session = make()
-  session.forgetSession('src', 's1')
-  assert.deepEqual(session.state().settleFence.src, { s2: { boundary: 2 } }, 'forgetSession 只清该会话')
+  session.forgetSessions('src', ['s1'])
+  assert.deepEqual(session.state().settleFence.src, { s2: { boundary: 2 } }, 'forgetSessions 只清该会话')
   const pruned = make()
   // 只有 settleFence（易失表）被剪：changed=true，但不需要落盘。
   assert.deepEqual(pruned.prune(new Set(['src'])), { changed: true, durableChanged: false })
@@ -402,18 +402,18 @@ test('REGRESSION(P2 dead state): the ledger keeps no bootToken copy (single sour
   assert.equal('bootToken' in ledger.state(), false, '状态面不再保留 bootToken 副本')
 })
 
-test('REGRESSION(B4-2): forgetSession / withdraw clear the settle-point memory (goalKnown leak)', () => {
-  // 反例：会话在长活来源内 churn（消失→重现）时，forgetSession 只清 pending/armed/
+test('REGRESSION(B4-2): forgetSessions / withdraw clear the settle-point memory (goalKnown leak)', () => {
+  // 反例：会话在长活来源内 churn（消失→重现）时，forgetSessions 只清 pending/armed/
   // settleFence，goalKnown 表项残留——会话级泄漏，且重现会话的首份已知 goal 事实
   // 不再被当作 §3.5 结算点。
   const ledger = createCompleteLedger()
   ledger.state().goalKnown.src = new Set(['s1', 's2'])
   ledger.state().goalKnown.other = new Set(['s9'])
-  ledger.forgetSession('src', 's1')
-  assert.deepEqual([...ledger.state().goalKnown.src ?? []], ['s2'], 'forgetSession 同步清该会话的结算点记忆（回退即红）')
+  ledger.forgetSessions('src', ['s1'])
+  assert.deepEqual([...ledger.state().goalKnown.src ?? []], ['s2'], 'forgetSessions 同步清该会话的结算点记忆（回退即红）')
   assert.deepEqual([...ledger.state().goalKnown.other ?? []], ['s9'], '其它来源不受影响')
 
-  ledger.forgetSession('src', 's2')
+  ledger.forgetSessions('src', ['s2'])
   assert.equal(ledger.state().goalKnown.src, undefined, '空集收敛掉来源表项')
 
   // withdraw（来源级撤回）同拍清该来源的结算点记忆；notifiedRuns/outcomes 不受影响

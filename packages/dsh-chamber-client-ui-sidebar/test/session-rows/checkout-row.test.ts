@@ -1,3 +1,4 @@
+import { readServerSection } from '../support/server-section-source.ts'
 /**
  * PR2 derived checkout rows (design 08 §3.2-§3.3): the sidebar's read surface.
  *
@@ -22,10 +23,10 @@ import {
   checkoutRowFacts, derivedCheckoutFlag, insertCheckoutRows, isCheckoutRow, isRealWorkspaceRow,
   sessionFullOrder, workspaceFlagOf,
 } from '../../src/client/checkout-row.ts'
-import { orderWorkspaceRows } from '../../src/client/sidebar-context.ts'
+import { orderWithOverride, orderWorkspaceRows } from '../../src/client/sidebar-context.ts'
 
 const read = (rel: string): string => stripComments(readFileSync(new URL(rel, import.meta.url), 'utf8'))
-const SECTION = read('../../src/client/ServerSection.tsx')
+const SECTION = readServerSection(read)
 const ORDER = read('../../src/client/server-section-order.ts')
 const DRAG = read('../../src/client/sidebar-root-drag.ts')
 const ROOT = read('../../src/client/SidebarRoot.tsx')
@@ -108,6 +109,34 @@ test('an override never floats a checkout row above its family: it rides the mai
     'the host rows carry the override order')
 })
 
+test('override and checkout placement read each identity a bounded number of times', () => {
+  let reads = 0
+  const count = 200
+  const real = Array.from({ length: count }, (_, i) => ({
+    get id() { reads++; return 'w-' + i },
+    title: 'workspace',
+    sessions: [],
+  }))
+  const ids = real.map(row => row.id).reverse()
+  const sample = checkoutRow(derived())!
+  const worktrees = ids.map(id => ({ ...sample, familyMainId: id, id: 'child-' + id }))
+  reads = 0
+  const result = orderWorkspaceRows('local', [...real, ...worktrees], ids, undefined)
+  assert.deepEqual(result.map(row => row.id), ids.flatMap(id => [id, 'child-' + id]))
+  assert.ok(reads <= count * 5, 'the drag and family passes must scale with their input, got ' + reads)
+})
+
+test('transient ordering preserves new rows and the first known match, and orphans remain visible', () => {
+  const first = { id: 'a' }
+  const items = [first, { id: 'b' }, { id: 'a' }, { id: 'new' }]
+  const ordered = orderWithOverride(items, ['gone', 'b', 'a', 'b'], item => item.id)
+  assert.deepEqual(ordered.map(item => item.id), ['new', 'b', 'a'])
+  assert.equal(ordered[2], first)
+  const orphan = { ...checkoutRow(derived())!, familyMainId: 'gone' }
+  const main = { id: 'b', title: 'B', sessions: [] }
+  assert.deepEqual(insertCheckoutRows('local', [main], [orphan], undefined), [main, orphan])
+})
+
 test('the checkout sub-order applies inside the family slots only', () => {
   const rows = derived()
   const [main, row] = [rows[0]!, checkoutRow(rows)!]
@@ -166,6 +195,20 @@ test('row facts use the published layout branch and fall back to the derived tit
   assert.equal(facts.path, CHECKOUT_A, 'the row keeps its canonical path for order/actions')
   // The store fallback path (no layouts argument) reads the published layouts.
   assert.equal(checkoutBranchOf('local', row), undefined, 'the store is empty in this process')
+})
+
+test('lookup visits a published worktree layout once and observes the next snapshot', () => {
+  const row = checkoutRow(derived())!
+  let reads = 0
+  const entries = Array.from({ length: 90 }, (_, i) => layoutEntry(CHECKOUT_A + '-' + i))
+  const first = layouts()
+  Object.defineProperty(first[0]!, 'unregistered', { get() { reads++; return entries } })
+  for (const entry of entries) {
+    assert.equal(checkoutBranchOf('local', { ...row, path: entry.path }, first), entry.branch)
+  }
+  assert.equal(reads, 1)
+  const changed = layouts([layoutEntry(entries[0]!.path, { branch: 'changed' })])
+  assert.equal(checkoutBranchOf('local', { ...row, path: entries[0]!.path }, changed), 'changed')
 })
 
 test('the session drag anchor space is the source full order when the family has checkouts', () => {

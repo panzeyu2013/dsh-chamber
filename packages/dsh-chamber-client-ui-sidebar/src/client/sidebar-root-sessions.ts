@@ -15,9 +15,11 @@ import {
   forkSessionForSource,
   pinSessionForSource,
   sessionCreateStarted,
+  sessionCreateEnded,
   unarchiveSessionForSource,
   unpinSessionForSource,
 } from '@dsh-chamber/dsh-chamber-client-core/session-mutations'
+import { getInstanceClient } from '@dsh-chamber/dsh-chamber-client-core/instance-api'
 import { getPaintedSource } from '@dsh-chamber/dsh-chamber-client-core/painted-source'
 import { rememberCrossSourceBlankEntrance } from './rows/blank-row-entrance.ts'
 import { classifyArchiveFailure, type SessionArchiveConfirmRequest } from './session-archive-confirm.ts'
@@ -26,7 +28,15 @@ import { markSessionForSource } from './session-status-marks.ts'
 import type { RunAction } from './sidebar-root-actions.ts'
 
 /** A pending claim can be adopted by a newer click, including from another source shell. */
-const pendingSessions = new Map<string, { navigation: AbortSignal }>()
+interface PendingSession {
+  navigation: AbortSignal
+  lifetime: AbortSignal
+  operation: symbol
+  result: Promise<string>
+  reusable: string | undefined
+  finish: () => void
+}
+const pendingSessions = new Map<string, PendingSession>()
 const pendingSessionsChanged = createChannel<[]>(() => '[chamber] workspace session create subscriber threw')
 const newSessionKey = (sourceId: string, workspaceId: string) => `${sourceId}/workspace/${workspaceId}/new`
 
@@ -43,33 +53,58 @@ export function startSidebarWorkspaceSession(
 ): Promise<void> | undefined {
   if (navigation.aborted) return
   const key = newSessionKey(sourceId, workspaceId)
-  const existing = pendingSessions.get(key)
-  if (existing !== undefined) {
-    existing.navigation = navigation
-    return
-  }
-  const pending = { navigation }
-  pendingSessions.set(key, pending)
-  pendingSessionsChanged.emit()
+  const server = chamberBridge.getServers().find(candidate => candidate.id === sourceId)
+  const fingerprint = server?.sourceFingerprint
+  const workspace = server?.workspaces.find(candidate => candidate.id === workspaceId)
   return runAction(key, async () => {
-    const server = chamberBridge.getServers().find(candidate => candidate.id === sourceId)
-    const reusable = server?.workspaces.find(workspace => workspace.id === workspaceId)?.reusableBlankSessionId
-    const creating = createSessionForSource(sourceId, workspaceId, {
-      origin: 'user',
-      ...(reusable === undefined ? {} : { reuseSessionId: reusable }),
-    })
-    sessionCreateStarted.emit(sourceId)
-    const sessionId = await creating
-    if (sessionId === reusable) chamberBridge.requestSessionListRefresh(sourceId, 'create', sessionId)
-    chamberBridge.requestRefresh(sourceId, 'session-create')
-    if (!pending.navigation.aborted) {
-      const fromSource = getPaintedSource()
-      chamberBridge.requestOpenSession(sourceId, sessionId)
-      rememberCrossSourceBlankEntrance(fromSource, sourceId, sessionId)
+    const { signal: lifetime } = getInstanceClient(sourceId, fingerprint)
+    const existing = pendingSessions.get(key)
+    const joining = existing?.lifetime === lifetime
+    if (joining && existing.navigation === navigation) return
+    const start = (): PendingSession => {
+      const reusable = workspace?.reusableBlankSessionId
+      const result = createSessionForSource(
+        sourceId,
+        workspaceId,
+        {
+          origin: 'user',
+          ...(reusable === undefined ? {} : { reuseSessionId: reusable }),
+        },
+        fingerprint,
+      )
+      const finish = () => {
+        lifetime.removeEventListener('abort', finish)
+        if (pendingSessions.get(key) !== claim) return
+        pendingSessions.delete(key)
+        sessionCreateEnded.emit(claim.navigation)
+        pendingSessionsChanged.emit()
+      }
+      const claim = { navigation, lifetime, operation: Symbol(), result, reusable, finish }
+      pendingSessions.set(key, claim)
+      lifetime.addEventListener('abort', finish, { once: true })
+      return claim
     }
-  }).finally(() => {
-    pendingSessions.delete(key)
-    pendingSessionsChanged.emit()
+    const pending = joining ? existing : start()
+    pending.navigation = navigation
+    const owns = () => pendingSessions.get(key) === pending && pending.navigation === navigation
+    sessionCreateStarted.emit(sourceId, navigation, workspace?.title ?? workspaceId, fingerprint, pending.operation)
+    if (!joining) pendingSessionsChanged.emit()
+    try {
+      const sessionId = await pending.result
+      if (!owns()) return
+      if (sessionId === pending.reusable) chamberBridge.requestSessionListRefresh(sourceId, 'create', sessionId)
+      if (!owns()) return
+      chamberBridge.requestRefresh(sourceId, 'session-create')
+      if (!owns() || navigation.aborted) return
+      const fromSource = getPaintedSource()
+      chamberBridge.requestOpenSession(sourceId, sessionId, navigation)
+      if (!lifetime.aborted) rememberCrossSourceBlankEntrance(fromSource, sourceId, sessionId)
+    } catch (error) {
+      // Only the sidebar that last adopted this request may report failure.
+      if (owns() && !navigation.aborted) throw error
+    } finally {
+      if (owns()) pending.finish()
+    }
   })
 }
 

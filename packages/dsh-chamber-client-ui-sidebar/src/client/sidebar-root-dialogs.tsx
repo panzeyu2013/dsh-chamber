@@ -20,10 +20,8 @@ import {
   type SessionRenameTarget,
 } from '@deepseek-ai/dsh-client-ui-workspace/src/client/session-actions/RenameSession.tsx'
 import { archiveSessionForSource } from '@dsh-chamber/dsh-chamber-client-core/session-mutations'
-import {
-  createWorkspaceForSource,
-  deleteWorkspaceForSource,
-} from '@dsh-chamber/dsh-chamber-client-core/workspace-mutations'
+import { deleteWorkspaceForSource } from '@dsh-chamber/dsh-chamber-client-core/workspace-mutations'
+import { addWorkspaceSession } from './workspace-session.ts'
 import { getWorkspaceGitFlag } from '@dsh-chamber/dsh-chamber-client-core/workspace-git-flags'
 import { ArchiveManagerDialog } from './ArchiveManagerDialog.tsx'
 import { SessionArchiveConfirmDialog } from './SessionArchiveConfirmDialog.tsx'
@@ -76,7 +74,6 @@ export function useSidebarDialogs({
   t: SidebarRootComponentProps['t']
 }) {
   const [browseClient, setBrowseClient] = useState<ReturnType<typeof getInstanceClient> | null>(null)
-  const [addingWorkspaceBusy, setAddingWorkspaceBusy] = useState(false)
   // chamber (design 24): per-source ARCHIVE MANAGER dialog。查看该来源的归档会话（元数据来自
   // ChamberServerAggregate.archivedSessions，对话框自身不发会话读），行/批量恢复（官方
   // workspace/unarchiveSession）与逐行/多选 purge 都在对话框内。整集删除没有独立按钮：勾选
@@ -474,34 +471,22 @@ export function useSidebarDialogs({
   const browseClose = useCallback(() => {
     openLayersRef.current.browser = false
     setBrowseClient(null)
-    setAddingWorkspaceBusy(false)
   }, [])
   const browsePick = useCallback(
     (path: string, onNewSession: (sourceId: string, workspaceId: string, navigation: AbortSignal) => void) => {
-      if (browseClient === null || addingWorkspaceBusy) return
-      const { sourceId } = browseClient
+      if (!browseClient || !openLayersRef.current.browser) return
       const navigation = beginSessionNavigation()
-      setAddingWorkspaceBusy(true)
-      const key = `${sourceId}/add-workspace`
-      // chamber (design 05 §2.2): 宿主工作区身份由单一漏斗与 wire 调用一起发布——没有挂载壳
-      // 时唯一可信的「该宿主存在此工作区」事实；否则该行要等用户点击服务器才出现（unary 兜底
-      // 从 session cwd 派生分组，新工作区还没有；已推送来源的工作区集是冻结的）。App 立即回显，
-      // 挂载后的 follow 基线稍后收敛。
-      createWorkspaceForSource(sourceId, path, { expectedFingerprint: browseClient.fingerprint })
-        .then(({ workspaceId }) => {
-          chamberBridge.requestRefresh(sourceId)
-          if (!navigation.aborted) onNewSession(sourceId, workspaceId, navigation)
-        })
-        .catch((reason: unknown) => {
-          setRowErrors(prev => ({ ...prev, [key]: actionErrorText(reason, t) }))
-        })
-        .finally(browseClose)
+      browseClose()
+      void addWorkspaceSession(browseClient, path, navigation, onNewSession).catch((reason: unknown) => {
+        if (browseClient.signal.aborted) return
+        const key = `${browseClient.sourceId}/add-workspace`
+        setRowErrors(prev => ({ ...prev, [key]: actionErrorText(reason, t) }))
+      })
     },
-    [browseClient, addingWorkspaceBusy, beginSessionNavigation, setRowErrors, t, browseClose],
+    [browseClient, beginSessionNavigation, setRowErrors, t, browseClose],
   )
   return {
     browseClient,
-    addingWorkspaceBusy,
     archiveManagerServerId,
     deleteTarget,
     deletePending,
@@ -553,7 +538,6 @@ export function SidebarRootDialogs({
 }) {
   const {
     browseClient,
-    addingWorkspaceBusy,
     archiveManagerServerId,
     deleteTarget,
     deletePending,
@@ -618,7 +602,7 @@ export function SidebarRootDialogs({
           open: true,
           listDirectory: browseListDirectory,
           createDirectory: browseCreateDirectory,
-          busy: addingWorkspaceBusy,
+          busy: false,
           onOpen: path => {
             browsePick(path, onNewSession)
           },

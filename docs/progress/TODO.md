@@ -9,7 +9,7 @@
 
 | 类别 | 待办 |
 |---|---|
-| A 上游 | 会话与事实 §1、§3–§4、§6–§8、§12。插件、座席与资源 §2、§5、§9–§11、§13、§17–§20。升级与交互对照 §14–§15。 |
+| A 上游 | 会话与事实 §1、§3–§4、§6–§8、§12。插件、座席与资源 §2、§5、§9–§11、§13、§17–§19。升级与交互对照 §14–§15。 |
 | B 平台 | Windows Electron 实机验收与已移除 Electron 平台复活时的补验 §2。 |
 | C 功能 | 账户 §1，子代理导航 §2，Open In §3，被动提醒 §4，可选插件能力 §5。 |
 | D 工程 | 结构、产物和升级 §1–§2、§7。页面侧性能 §3、[多来源常驻与外壳](#4-多实例常驻的后续研究未排期)、[主栏滚动与输入](#8-主栏滚动与输入)。右栏浏览器 §5，通知结算 §6，[Sidecar 真机验收](#9-sidecar-功能重构)。 |
@@ -115,7 +115,7 @@
 ### 13. 插件管理页可嵌入设置分节
 
 - 现象：PluginManagerPage 是 main 面板整页（居中列/24–48px 侧距/自有 h1+工具栏+tabs、MyPluginsWorkspace 与嵌套 activation 槽）；chamber 以 settings.section 复用，
-  容纳层以 `--plugin-page-inset: 0px` 中和根 padding/bleed、清 2 条 data-window-drag（页头/详情头）的 28px inset、给深层 activation 槽补列宽/居中（`width:100%`/`min-width:0`/`max-width:960px`/`margin-inline:auto`；`display:contents` 锚点由上游 target 页面/`ui-renderer` 自身提供，容纳层不提供）；宿主列 564px。
+  容纳层以 `--plugin-page-inset: 0px` 中和根 padding/bleed、清 2 条 data-window-drag（页头/详情头）的 28px inset、给深层 activation 槽补列宽/居中（`width:100%`/`min-width:0`/`max-width:960px`/`margin-inline:auto`；`display:contents` 锚点由上游页面/`ui-renderer` 自身提供，容纳层不提供）；宿主列 564px。
 - 改法：`surface: 'page' | 'embedded'`（或拆 PluginManagerPanel）。退出：上游落地后删容纳层与 root/2 条 chrome 行/activation 槽的 seam 锁（当前由 `test/dom-seam/containment-selectors.test.ts` 钉住）。
 
 
@@ -127,12 +127,12 @@
 
 #### 14.4 首屏依赖与侧栏座席检查
 
-在已物化的 pin 上扩展升级检查，验证首屏 covered 行的 inject 成员有实际 provider，并比对上游 `sidebar.*` 与 SlotMap 座席声明和 Chamber 的声明/渲染点；当前 pin 新增的 `sidebar.workspaces.header.action`、`sidebar.right.tab.document.office.pdf.action`、`sidebar.right.tab.document.action`（`pdf/PageNotice`）、`sidebar.session.row.hover`（`worktree-ui.row`）以及非 sidebar 的 `conversation.session.panel.environment.row`/`workspace.edit-project` overlay 按既有设计登记与用户裁决执行。有意保留或省略的座席附设计依据。退出条件是升级探针能检出真实缺席、漏渲染，同时用负例锁住改名或有意省略的误报。 [升级触点与 C4](../checklists/upgrade/upstream-touchpoints.md)
+在已物化的 pin 上扩展升级检查，验证首屏 covered 行的 inject 成员有实际 provider，并比对上游 `sidebar.*` 与 SlotMap 座席声明和 Chamber 的声明/渲染点；新增或改名的座席与占用者按既有设计登记并逐项裁决。有意保留或省略的座席附设计依据。退出条件是升级探针能检出真实缺席、漏渲染，同时用负例锁住改名或有意省略的误报。 [升级触点与 C4](../checklists/upgrade/upstream-touchpoints.md)
 
 
 ### 15. 侧栏重命名交互
 
-上游已有 `workspace.edit` 菜单与 `EditProjectDialog`（含第 4 个目录洞 `workspace.dialogs.directoryFlow`）；本轮已裁决产品入口 defer，Chamber 自绘侧栏仍只用行内重命名，上游会话面板是唯一入口。后续若要接入，再对照行内表单/上游对话框评估来源绑定、拖拽、双击、取消后的焦点和错误反馈。 [侧栏交互](../design/client/06-sidebar-enhancements.md) · 新条目 §19
+自绘侧栏的命名交互保持行内重命名；Edit workspace / 多文件夹入口见 §19。 [侧栏交互](../design/client/06-sidebar-enhancements.md)
 
 ### 17. 客户端插件页面 base path 上游化
 
@@ -142,23 +142,15 @@
 
 #### 17.2 装载期兼容层退役
 
-官方补丁在升 pin 时验证真实产物的锚点与策略。宿主路由改写按 §17.1 的接口与双读期退出。HTML 文档预览和 Forge 审阅存储按各自的上游行为退出。第三方插件采用上游能力后逐条退役适配，通用接口落地且注册表为空后再移除适配框架。`newFilePreview` 旧承诺已随代码预览固定走 `code.viewer` 退役（设置开关移除）；4 条运行期 client-plugin 补丁（chat-import / document-preview / forge-review / plugin-market）仍保留，升级后以 `verify-runtime-plugin-patches --check` 复验 marker/served。 [补丁表](../../packages/renderer/src/runtime-plugin-patch-sources.ts) · [HTML 文档预览](../design/client/09-client-plugin-runtime-loading.md#html-document-preview) · [Forge 审阅存储](../design/client/09-client-plugin-runtime-loading.md#forge-review-storage) · [第三方适配契约](../design/client/09-client-plugin-runtime-loading.md#4-信任模型与边界)
+官方补丁在升 pin 时验证真实产物的锚点与策略。宿主路由改写按 §17.1 的接口与双读期退出。HTML 文档预览和 Forge 审阅存储按各自的上游行为退出。第三方插件采用上游能力后逐条退役适配，通用接口落地且注册表为空后再移除适配框架。`newFilePreview` 旧承诺已随代码预览固定走 `code.viewer` 退役（设置开关移除）；4 条运行期 client-plugin 补丁（chat-import / document-preview / forge-review / plugin-market）仍保留，补丁变更或升 pin 后以 `verify-runtime-plugin-patches --check` 复验 marker/served。 [补丁表](../../packages/renderer/src/runtime-plugin-patch-sources.ts) · [HTML 文档预览](../design/client/09-client-plugin-runtime-loading.md#html-document-preview) · [Forge 审阅存储](../design/client/09-client-plugin-runtime-loading.md#forge-review-storage) · [第三方适配契约](../design/client/09-client-plugin-runtime-loading.md#4-信任模型与边界)
 
 ### 18. worktree 的 plugin-record API 上游化
 
-等待上游提供公开的 plugin-record 写入入口或 worktree 服务的 record-without-enter 能力。确认写入结果和会话放置语义等价后，退役 seed 对实验包 `appendPluginRecord` 的私有调用。当前 pin 仍只提供实验包私有 `appendPluginRecord`，无公开写入入口/record-without-enter；seed 私有 seam 与 entered-record 互操作继续保留。 [现行写入边界](../design/plugins/08-git-worktree-plugin.md) · [调用接缝](../../packages/dsh-chamber-seed-git-worktree/src/host-api/session-records.ts)
+等待上游提供公开的 plugin-record 写入入口或 worktree 服务的 record-without-enter 能力。确认写入结果和会话放置语义等价后，退役 seed 对实验包 `appendPluginRecord` 的私有调用。上游目前只提供实验包私有 `appendPluginRecord`，无公开写入入口/record-without-enter；seed 私有 seam 与 entered-record 互操作继续保留。 [现行写入边界](../design/plugins/08-git-worktree-plugin.md) · [调用接缝](../../packages/dsh-chamber-seed-git-worktree/src/host-api/session-records.ts)
 
-### 19. Edit workspace / 多文件夹产品入口（D5 defer，未排期）
+### 19. Edit workspace / 多文件夹产品入口（未排期）
 
-上游提供 `workspace.edit` 菜单、`EditProjectDialog`、`editProject(workspaceId)` 与第 4 个目录洞 `workspace.dialogs.directoryFlow`；Chamber 已保留第 4 洞与 Remote 兼容，但本轮裁决只 defer 产品入口，自绘侧栏仍只有行内重命名，上游会话面板是环境编辑的唯一入口。后续若要接入，需同时改侧栏菜单/对话框、来源绑定、测试与本地化，并保留多工作区共享主目录/环境身份语义。 [侧栏交互](../design/client/06-sidebar-enhancements.md) · [选组与环境](../design/control-plane/05-connection-manager.md)
-
-### 20. 延后的上游对齐：layout instant、sidebar topStrip、插件管理侧栏宽度持久化（未排期）
-
-- **layout `instant`**：上游 `ui-layout` 的 `openRightbar`/`closeRightbar` 与 `stores` 的 `rightbarInstant`/`openRightbar`/`closeRightbar` 增加可选 `instant?`；Chamber `dsh-chamber-client-ui-layout` 仍两参实现，恢复/切换的“无动画”语义暂不跟随（JS 不报错）。
-- **sidebar topStrip 条件拖拽**：上游 `ui-sidebar` 的 `SidebarRoot` 将 `topStrip` 的 `data-window-drag` 改为 `!collapsed || drawer || undefined`；Chamber 自绘 `SidebarRoot.tsx` 仍无条件标记，标题栏拖拽/折叠行为暂不跟随。
-- **插件管理侧栏宽度持久化**：上游 `ui-plugin-manager` 的 `MINE_SIDEBAR_WIDTH_STORAGE_KEY` 与 `createNavigationStore(savedSidebarWidth?)` 持久化侧栏宽度；Chamber 仍无参调用，宽度恢复行为暂不跟随。
-
-以上三项为延后项，不纳入当前 WP/验收；后续对齐时同步 owning design/测试/README。 [连接管理](../design/control-plane/05-connection-manager.md) · [侧栏](../design/client/06-sidebar-enhancements.md)
+侧栏保留行内重命名，环境编辑继续使用上游会话面板。若引入 `workspace.edit` 和 `EditProjectDialog`，需一起处理按来源绑定的菜单、对话框、多目录选择和本地化。届时按编辑需求投影 `defaultEnvironmentId`。当前展示与 blank 复用可直接读 `WorkspaceView.path`，上游 `WorkspaceFeed` 在默认环境变更后会再发布工作区记录。[侧栏交互](../design/client/06-sidebar-enhancements.md) · [选组与环境](../design/control-plane/05-connection-manager.md)
 
 ## B. 平台复活待办（B 类）
 

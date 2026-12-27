@@ -12,6 +12,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { createSourceMuxFacts, openEventsFrame, type MuxSocket } from '../../src/source-mux-facts.ts'
+import { FactsObservers, type FactsTarget } from '../../src/session-facts-observers.ts'
 import { bindFactsReconciliation, createFactsReconcileQueue } from '../../src/source-facts-reconcile.ts'
 import { stripComments } from '../../../../scripts/dev/test-support/source-text.ts'
 
@@ -26,7 +27,7 @@ test('a resume preserves the forced remote reads left by a hidden restart', t =>
   const document = { visibilityState: 'hidden' }
   Object.defineProperty(globalThis, 'document', { configurable: true, value: document })
   const reasons: Array<'resume' | undefined> = []
-  const queue = createFactsReconcileQueue(new Map([['remote', { reconcile: reason => reasons.push(reason) }]]), new Map())
+  const queue = createFactsReconcileQueue(new Map([['remote', { reconcile: reason => reasons.push(reason) }]]))
   t.after(() => {
     queue.cancel()
     t.mock.timers.reset()
@@ -143,25 +144,105 @@ test('page teardown releases both transports without retiring sources or revivin
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const events = new EventTarget()
   const calls: string[] = []
-  const make = (id: string) => ({
+  const observers = new FactsObservers(id => plan.get(id)?.fingerprint)
+  const plan = new Map<string, FactsTarget>([
+    ['a', { kind: 'gateway', fingerprint: 'one', connected: true }],
+    ['b', { kind: 'mux', fingerprint: 'two', connected: true }],
+  ])
+  const sync = () => observers.sync(plan, id => ({
+    update() {},
     stop: () => { calls.push('stop ' + id) },
     reconcile: () => { calls.push('read ' + id) },
-  })
-  const gateway = new Map([['a', make('a')]])
-  const mux = new Map([['b', make('b')]])
-  const retire = () => { assert.fail('unmount must not withdraw durable records') }
-  const a = new Map([['a', retire]])
-  const b = new Map([['b', retire]])
-  const identities = new Map([['b', 'fp']])
-  const binding = bindFactsReconciliation(events, gateway, mux, a, b, identities)
+  }), () => assert.fail('unmount must not withdraw durable records'))
+  sync()
+  const binding = bindFactsReconciliation(events, observers)
   events.dispatchEvent(new Event('dsh-chamber:sidecar-ready'))
-  gateway.set('c', make('c'))
+  plan.set('c', { kind: 'gateway', fingerprint: 'three', connected: true })
+  sync()
   binding.dispose()
-  assert.deepEqual([gateway.size, mux.size, a.size, b.size, identities.size], [0, 0, 0, 0, 0])
-  gateway.set('local', make('new'))
+  assert.equal(observers.active.size, 0)
+  plan.clear()
+  plan.set('local', { kind: 'mux', fingerprint: 'new', connected: true })
+  sync()
   binding.dispose()
   binding.reconcileOnResume()
   events.dispatchEvent(new Event('dsh-chamber:sidecar-ready'))
   t.mock.timers.tick(1000)
-  assert.deepEqual(calls, ['stop a', 'stop c', 'stop b'])
+  assert.deepEqual(calls, ['stop a', 'stop b', 'stop c'])
+})
+
+test('a staggered read belongs to the same observer and connected lifetime as the edge that queued it', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'document')
+  Object.defineProperty(globalThis, 'document', { configurable: true, value: { visibilityState: 'visible' } })
+  t.after(() => {
+    if (previous) Object.defineProperty(globalThis, 'document', previous)
+    else Reflect.deleteProperty(globalThis, 'document')
+  })
+  const observers = new FactsObservers(id => plan.get(id)?.fingerprint)
+  const queue = createFactsReconcileQueue(observers.active)
+  const calls: string[] = []
+  const plan = new Map<string, FactsTarget>()
+  const sync = () => observers.sync(plan, (id, { fingerprint }) => {
+    const name = id + '-' + fingerprint
+    calls.push('create ' + name)
+    return {
+      update: input => { calls.push('update ' + name + ' ' + input.connected) },
+      reconcile: reason => { calls.push((reason ?? 'force') + ' ' + name) },
+      stop: () => { calls.push('stop ' + name) },
+    }
+  }, (id, kind) => { calls.push('withdraw ' + kind + ' ' + id) })
+  const gateway = { kind: 'gateway', fingerprint: 'old', connected: true } as const
+  plan.set('a', gateway)
+  plan.set('b', gateway)
+  plan.set('c', { ...gateway, kind: 'mux' })
+  sync()
+  calls.length = 0
+  sync()
+  assert.deepEqual(calls, [], 'unchanged identities do not touch either transport')
+  queue.reconcile()
+  plan.set('a', { ...gateway, fingerprint: 'new' })
+  plan.set('b', { ...gateway, connected: false })
+  sync()
+  assert.equal(observers.connected('b'), false)
+  plan.set('b', gateway)
+  sync()
+  t.mock.timers.tick(100)
+  assert.deepEqual(calls, [
+    'stop a-old', 'withdraw gateway a', 'create a-new', 'update a-new true',
+    'update b-old false', 'update b-old true', 'force c-old',
+  ])
+  calls.length = 0
+  queue.reconcile()
+  observers.retire('c')
+  sync()
+  queue.reconcileOnResume()
+  for (let slot = 0; slot < 3; slot++) t.mock.timers.tick(100)
+  assert.deepEqual(calls, [
+    'stop c-old', 'withdraw mux c', 'create c-old', 'update c-old true',
+    'force b-old', 'force a-new', 'resume c-old',
+  ])
+})
+
+test('a passive facts plan cannot resurrect a retired source before roster confirmation', () => {
+  let fingerprint: string | undefined = 'old'
+  const observers = new FactsObservers(() => fingerprint)
+  const opened: string[] = []
+  const sync = (proof: string) => observers.sync(
+    new Map([['a', { kind: 'gateway', fingerprint: proof, connected: true }]]),
+    (_id, input) => {
+      opened.push(input.fingerprint)
+      return { stop() {}, update() {}, reconcile() {} }
+    },
+    () => {},
+  )
+  sync('old')
+  fingerprint = undefined
+  observers.retire('a')
+  sync('old')
+  fingerprint = 'new'
+  sync('old')
+  assert.equal(observers.active.size, 0)
+  sync('new')
+  assert.deepEqual(opened, ['old', 'new'])
 })

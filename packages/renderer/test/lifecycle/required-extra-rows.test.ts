@@ -516,6 +516,14 @@ test('DEFERRED_EXTRA_ROW_IDS: unique, legal package names, covered but factory-l
   assert.ok(!DEFERRED_EXTRA_ROW_IDS.includes('@deepseek-ai/dsh-client-ui-settings'))
 })
 
+test('new upstream client rows stay out of the composite covered/deferred lists', () => {
+  for (const id of ['@deepseek-ai/dsh-client-ui-code-viewer', '@deepseek-ai/dsh-client-ui-worktree']) {
+    assert.ok(!CHAMBER_COVERED_IDS.includes(id), id + ' is an extra host-graph row, not a composite covered row')
+    assert.ok(!CHAMBER_COVERED_FACTORY_IDS.includes(id), id + ' has no composite boot factory')
+    assert.ok(!DEFERRED_EXTRA_ROW_IDS.includes(id), id + ' is not a deferred composite cluster row')
+  }
+})
+
 test('chamber-entry wires the deferred roster, the per-row isolation and the named report', () => {
   const entry = readSource('../../src/chamber-entry.ts')
   // The roster is the single source both the lockstep assert and the diagnostic

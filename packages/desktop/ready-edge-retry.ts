@@ -17,7 +17,7 @@ export interface ReadyEdgeSyncObservation {
 export const READY_EDGE_RETRY_DELAYS_MS: readonly number[] = [1_000, 5_000, 15_000]
 
 export interface ReadyEdgeRetryDeps {
-  sync(id: string): Promise<ReadyEdgeSyncObservation | null>
+  sync(id: string, expectedFingerprint: string): Promise<ReadyEdgeSyncObservation | null>
   isQuitting(): boolean
   log?(level: 'log' | 'warn' | 'error', message: string): void
   delaysMs?: readonly number[]
@@ -89,7 +89,8 @@ export function createReadyEdgeRetryScheduler(deps: ReadyEdgeRetryDeps): ReadyEd
     if (state.inFlight) return
     state.inFlight = true
     void Promise.resolve()
-      .then(() => deps.sync(id))
+      // Cancellation, replacement and exit can occur before this microtask.
+      .then(() => (isActive(id, state) ? deps.sync(id, state.fingerprint) : null))
       .then(observation => {
         state.inFlight = false
         if (!isActive(id, state)) return

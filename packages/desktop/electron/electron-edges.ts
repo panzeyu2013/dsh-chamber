@@ -78,9 +78,9 @@ export interface ElectronEdgesHost {
   showMainWindow(): boolean
   /** 主窗口 'show' 事件订阅面，返回退订函数（mainWindow===win 身份守卫在装配侧）。 */
   onMainWindowShown(cb: () => void): () => void
-  /** 托盘可用性事实（必需：main.ts 持有 Tray 实例；未注入的非装配调用者仍按无托盘 fail-closed）。 */
+  /** 托盘可用性事实（必需：desktop-tray.ts 持有 Tray 实例；未注入的非装配调用者仍按无托盘 fail-closed）。 */
   trayAvailable: () => boolean
-  /** main.ts 自持的 keep-awake 执行腿（必需：main.ts 注入单一 blocker 执行器；未注入的非装配调用者保留防御性 blocker 回退）。 */
+  /** window-power.ts 持有的 keep-awake 执行腿（必需：main.ts 注入单一 blocker 执行器；未注入的非装配调用者保留防御性 blocker 回退）。 */
   setKeepAwake: (on: boolean) => void
   /** main.ts 自持的登录项执行腿（必需：applyLaunchAtLogin 平台分支 + 写后回读；未注入的非装配调用者保留原生回退）。 */
   setLoginItem: (enabled: boolean) => { ok: true } | { ok: false; error: string }
@@ -370,7 +370,7 @@ export function createElectronEdges(
       }
     },
 
-    /** 托盘可用性事实（design 14 D1 恢复入口判定）：main.ts 持有 Tray 实例，
+    /** 托盘可用性事实（design 14 D1 恢复入口判定）：desktop-tray.ts 持有 Tray 实例，
      *  host 缺省/异常一律按无托盘（false），绝不假报恢复入口存在。 */
     trayAvailable(): boolean {
       try {

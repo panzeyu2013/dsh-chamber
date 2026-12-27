@@ -95,7 +95,7 @@ export function isServiceableLocalStatus(status: string | undefined): boolean {
 export function instanceConnected(
   kind: 'local' | TransportKind,
   health: HealthResponse | null,
-  remoteStatus: Record<string, SshStatusProjection>,
+  remoteStatus: Record<string, Pick<SshStatusProjection, 'kind' | 'phase'>>,
   instanceId: string,
 ): boolean {
   if (kind === 'local') {

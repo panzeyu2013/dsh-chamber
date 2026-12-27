@@ -39,11 +39,7 @@ export function createConnectionRows() {
     },
     owns(row: SshInstanceSpec): boolean {
       const installed = snapshot.instances.find(candidate => candidate.id === row.id)
-      return (
-        !!installed &&
-        installed.sourceFingerprint === row.sourceFingerprint &&
-        installed.statusOwner === row.statusOwner
-      )
+      return !!installed && connectionKey(installed) === connectionKey(row)
     },
     publish(id: string, status: SshStatusProjection | null): boolean {
       const row = snapshot.instances.find(candidate => candidate.id === id)
@@ -54,4 +50,12 @@ export function createConnectionRows() {
       return true
     },
   }
+}
+
+export function connectionKey(spec: SshInstanceSpec): string {
+  return JSON.stringify([spec.id, spec.kind, spec.sourceFingerprint, spec.statusOwner])
+}
+
+export function ssh(): DesktopSshSurface | null {
+  return window.dshChamber?.desktopSsh ?? null
 }

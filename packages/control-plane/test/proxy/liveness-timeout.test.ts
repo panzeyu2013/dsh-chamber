@@ -834,3 +834,69 @@ test('http: the buffered request-body budget is process-wide across instance pro
 })
 
 
+
+test('a local cancellation during body acquisition releases the shared budget even without a transport signal', async () => {
+  const upstream = fakeHttpRequest(() => undefined)
+  const proxy = proxyFor(upstream.fn)
+  const request = fakeRequest('/api/i/local/api/upload', 'POST', { 'content-length': '4' })
+  let finish!: () => void
+  const blocked = new Promise<void>(resolve => { finish = resolve })
+  request[Symbol.asyncIterator] = async function* () { await blocked }
+  const response = fakeResponse()
+  const handling = proxy.handleHttp(request, response)
+  assert.equal(proxy.getDiagnostics().bufferedRequestBytes, 4)
+  response.destroy()
+  await new Promise<void>(resolve => setImmediate(resolve))
+  const remaining = proxy.getDiagnostics()
+  finish()
+  await handling
+  proxy.closeAllStreams()
+  assert.equal(remaining.bufferedRequestBytes, 0)
+  assert.equal(remaining.activeHttpRequests, 0)
+  assert.equal(upstream.calls.length, 0)
+})
+
+test('a blocked downstream cannot blame the remote link or resume a retired response', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  for (const contentType of ['application/json', 'text/event-stream']) {
+    for (const action of ['drain', 'timeout', 'replace']) {
+      let probes = 0
+      let resumed = 0
+      const origin = Object.assign(new EventEmitter(), {
+        statusCode: 200, headers: { 'content-type': contentType },
+        destroy() {}, pause() {}, resume() { resumed++ },
+      })
+      const make: any = () => {
+        const request = new EventEmitter()
+        return Object.assign(request, { end() { request.emit('response', origin) } })
+      }
+      const proxy = proxyFor(make, { upstreamTimeoutMs: 100, sseIdleTimeoutMs: 100 })
+      proxy.registerTransport('dsh:slow', 'http://127.0.0.1:9')
+      proxy.onUpstreamFailure(() => { probes++ })
+      const res = fakeResponse()
+      const events = res as unknown as EventEmitter
+      res.write = () => false
+      await proxy.handleHttp(fakeRequest('/api/i/dsh-slow/api/test'), res)
+      origin.emit('data', Buffer.from('first'))
+      assert.equal(events.listenerCount('drain'), 1)
+      t.mock.timers.tick(80)
+      if (action === 'replace') proxy.registerTransport('dsh:slow', 'http://127.0.0.1:10')
+      if (action === 'drain') {
+        events.emit('drain')
+        await Promise.resolve()
+        assert.equal(resumed, 1)
+        t.mock.timers.tick(80)
+        assert.equal(res.destroyed, false, 'the upstream gets a fresh idle window after pause')
+        origin.emit('end')
+      }
+      t.mock.timers.tick(200)
+      assert.equal(probes, 0)
+      assert.equal(proxy.getDiagnostics().activeHttpRequests, 0)
+      assert.equal(events.listenerCount('drain'), 0)
+      events.emit('drain')
+      await Promise.resolve()
+      assert.equal(resumed, action === 'drain' ? 1 : 0)
+      proxy.closeAllStreams()
+    }
+  }
+})

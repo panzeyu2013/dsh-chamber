@@ -52,7 +52,7 @@ import type {
   SubagentObservation,
 } from './notification-projection.ts'
 import { reconcile } from './notification-projection.ts'
-import type { CompleteLedger } from './complete-ledger.ts'
+import type { CompleteLedger, FenceSeed } from './complete-ledger.ts'
 import { subagentActivityFromLineage } from '@dsh-chamber/dsh-chamber-client-core'
 import {
   isFactsDecisionUsable,
@@ -229,16 +229,10 @@ export interface ObservationBatch {
   /**
    * 本批被播种消费（observed 水位已入 memory）的会话及其吸收水位（F5 重要项 3；
    * A2/A3-3/B3-1 边界化）：播种 = 对「被栏守卫的完成」的等价消费，调用方把它交给
-   * complete-ledger.seedSettleFence，按围栏 boundary 裁决清栏 / 记 seededSince
+   * complete-ledger.seedSettleFences，按围栏 boundary 裁决清栏 / 记 seededSince
    * （易失轨，不落盘；无栏会话是 no-op）。
    */
   fenceSeeds: FenceSeed[]
-}
-
-/** 一次 facts 播种消费：会话 + 本批吸收的 observed 水位。 */
-export interface FenceSeed {
-  readonly sessionId: string
-  readonly watermark: number
 }
 
 /**
@@ -757,7 +751,7 @@ function resetRecordedGeneration(ledger: CompleteLedger, sourceId: string): void
  * 把一批观测交给唯一收敛器（INV6：每份观测都跑 pending 结算），并统一处置：
  *  - generationChanged ⇒ withdraw(sourceId)（清 armed + pending，notifiedRuns/outcomes durable）
  *    并放行新一代；
- *  - forgotten ⇒ 逐会话 forgetSession（armed + settleFence + pending，评审 A 重要项）；
+ *  - forgotten ⇒ 按来源批量 forgetSessions（armed + settleFence + pending，评审 A 重要项）；
  *  - notification(s) ⇒ 唯一 emit 出口（一份观测可同时产出结算与 ask/request 两条）；
  *  - disposition ⇒ notificationLedger 的独立计数（held/flushed/voided/dropped/deferred）；
  *  - 有 **durable** 变更（pending/outcomes 被写）就落盘；页内水位 notified 的推进不算、
@@ -788,21 +782,24 @@ export function applyObservationBatch(input: {
   if (batch.forgotten.length > 0) {
     // 会话从两条通道消失与来源撤回同纪律（只收窄到单会话）：只清 pending 会让残留的
     // armed/settleFence 在会话重现后静默吞掉新完成（评审 A 重要项）。
-    for (const sessionId of batch.forgotten) ledger.forgetSession(sourceId, sessionId)
+    ledger.forgetSessions(sourceId, batch.forgotten)
     immediate = true
   }
   if (batch.fenceSeeds.length > 0) {
     // facts 播种 = 对同一完成的等价消费（F5 重要项 3；A2/A3-3/B3-1 边界化）：把本批
     // 吸收的水位交给账本按围栏 boundary 裁决——> boundary 清栏（播种已吸收被守卫的
     // 完成），否则记 seededSince 并保留（其后首条更高候选吞一次）。易失轨，无需落盘。
-    for (const seed of batch.fenceSeeds) ledger.seedSettleFence(sourceId, seed.sessionId, seed.watermark)
+    ledger.seedSettleFences(sourceId, batch.fenceSeeds)
   }
   // 同批播种证据（C4-X2 / I1 hold）：本批为这些会话登记了 fenceSeed，其观测的
   // `#1 running 权威` 清栏必须跳过它们——播种批的落账先于观测结算，否则同一批的
   // 「facts 恢复 + 新回合 running」会把刚登记播种补偿的栏整条清掉（栏等同于没种，
   // 被守卫的完成随后从 facts 侧二次上报）。keepFence 只随本批播种集传递：同一观测
   // 单独重放时没有它，running 清栏语义不变。
-  const fenceSeedSessions = new Set(batch.fenceSeeds.map(seed => seed.sessionId))
+  const fenceSeedSessions =
+    batch.fenceSeeds.length && batch.observations.length
+      ? new Set(batch.fenceSeeds.map(seed => seed.sessionId))
+      : undefined
   let dirty = immediate
   for (const observation of batch.observations) {
     const state = ledger.state()
@@ -823,7 +820,7 @@ export function applyObservationBatch(input: {
       state,
       observation,
       input.now,
-      fenceSeedSessions.has(observation.sessionId) ? { keepFence: true } : undefined,
+      fenceSeedSessions?.has(observation.sessionId) ? { keepFence: true } : undefined,
     )
     if (state.pending !== pendingBefore || state.outcomes !== outcomesBefore) {
       dirty = true

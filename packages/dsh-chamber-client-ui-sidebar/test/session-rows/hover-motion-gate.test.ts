@@ -1,3 +1,4 @@
+import { readServerSection } from '../support/server-section-source.ts'
 /**
  * 行位移"指针并未移动"门控的锁（design 06 §7）。
  *
@@ -32,7 +33,7 @@ const readCss = (rel: string): string => readFileSync(fileURLToPath(new URL(rel,
 const GATE = read('../../src/client/hover-motion-gate.ts')
 const MOTION = read('../../src/client/rows/animated-rows-motion.tsx')
 const HOOK = read('../../src/client/use-hover-motion-gate.ts')
-const SECTION = read('../../src/client/ServerSection.tsx')
+const SECTION = readServerSection(read)
 const ROWS = read('../../src/client/ServerSectionRows.tsx')
 const CARD = read('../../src/client/RowHoverCard.tsx')
 const CSS = readCss('../../src/client/sidebar-chamber.module.css')

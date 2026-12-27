@@ -59,8 +59,8 @@ import { notificationSourceIncarnations, resolveNotificationSources } from './no
 import { BoundedRateLimiter, advanceNotificationClaimGeneration } from './notifications.ts'
 // F 组编排纯模块（plugin-sync）直接 import；plugin-sync 的现实例与目标闭包束经
 // ctx 注入——自动 seed 路径与 F 组 seed 注册体必须共享同一实例（单飞语义不分叉）。
-import { portableChamberHostPackageSeeds, shouldPreferPinnedRuntimeLockfile } from './plugin-sync.ts'
-import type { ChamberHostPackageSeed, PluginProtectionFacts } from './plugin-sync.ts'
+import { shouldPreferPinnedRuntimeLockfile } from './plugin-sync.ts'
+import type { PluginProtectionFacts } from './plugin-sync.ts'
 // 插件受保护集合判定（design 21 §6.11）：control-plane-module 纯函数直接 import，
 // 事实输入经 ctx。localProtectionFacts 为 core 内助手（本地清单读面用）。
 import { resolveRuntimeFamily } from './control-plane-module.ts'
@@ -68,7 +68,7 @@ import { resolveRuntimeFamily } from './control-plane-module.ts'
 // —— Extracted seam types (R4 P7 type-cycle break; leaf headers carry the contract).
 export type { HostEdges, HostMessageOptions, HostSetBadgeResult, NativeNotificationSpec } from './host-edges.ts'
 export type { NotificationOpenIntent, NotificationSourceToken } from './notifications.ts'
-export type { IpcRegistrar, ShellAssemblyCtx, SshPluginTarget } from './shell-assembly-ctx.ts'
+export type { IpcRegistrar, ShellAssemblyCtx } from './shell-assembly-ctx.ts'
 import type { ShellIpcCtx, ShellIpcDeps } from './shell-ipc-ctx.ts'
 export type { ShellIpcCtx } from './shell-ipc-ctx.ts'
 import type { ProjectedRegistryInstance } from './registry-projection.ts'
@@ -597,7 +597,6 @@ export function installIpcHandlers(deps: ShellIpcDeps): void {
     // publishRegistryTransition 为装配侧宿主叶。F/H/G/I/J/K 组字段语义见 ShellAssemblyCtx
     // 与各字段注释；K 组共享闭包与事务槽的替换规则见 K 组段注释。
     transportManager: sm,
-    chamberHostPackageSeeds,
     runtimeBaseDir,
     bundledRuntimeVersion: bundledVersion,
     // 插件受保护集合判定的 F 事实源叶与更新退出腿回撤叶（见 ShellAssemblyCtx 字段注释）。
@@ -860,9 +859,6 @@ export function installIpcHandlers(deps: ShellIpcDeps): void {
     get runRuntimeCheck() {
       return deps.ctx.runRuntimeCheck
     },
-    get portableHostSeeds() {
-      return portableHostSeeds
-    },
     version,
     state: shellMutableState,
   } as ShellIpcCtx
@@ -928,11 +924,6 @@ export function installIpcHandlers(deps: ShellIpcDeps): void {
       familySource: 'runtime',
     }
   }
-  /** 可移植（非 localOnly）chamber host 包种子（另一台主机上「应该有什么」只读本列表；localOnly 空 sourceDir 不算缺件）。 */
-  const portableHostSeeds = (): readonly ChamberHostPackageSeed[] =>
-    portableChamberHostPackageSeeds(chamberHostPackageSeeds)
-  // —— F 组：ssh plugin 读面 + seed 注册体（全零 Electron）。编排纯模块直接 import；
-  // 共享现实例/目标闭包束经 ctx（自动 seed 与手动补种共用同一实例）。
   registerSshPluginHandlers(shellIpcCtx)
 
   registerGatewayPluginHandlers(shellIpcCtx)

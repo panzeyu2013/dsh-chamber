@@ -5,9 +5,10 @@
  * `unknown`, never a claim). Plain node:test — no dsh, no React.
  */
 
+import { bindInstanceClient, releaseInstanceClient } from '@dsh-chamber/dsh-chamber-client-core/instance-api'
+import { indexLiveEntries, installedRowLiveState } from '../../src/client/plugin-inventory-text.ts'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import {
   PLUGIN_MANAGER_ROW_ID,
   capabilityFromGraph,
@@ -20,30 +21,41 @@ function serverEnvelope(result: unknown): unknown {
   return { type: 'server-response', rpcId: 'rpc-1', result }
 }
 
-interface FetchCall { url: string; init: RequestInit }
+interface FetchCall {
+  url: string
+  init: RequestInit
+}
 
 function stubFetch(status: number, body: string): { calls: FetchCall[]; impl: typeof fetch } {
   const calls: FetchCall[] = []
   const impl = ((input: unknown, init?: RequestInit) => {
     calls.push({ url: String(input), init: init ?? {} })
-    return Promise.resolve(new Response(body, {
-      status,
-      headers: { 'content-type': 'application/json' },
-    }))
+    return Promise.resolve(
+      new Response(body, {
+        status,
+        headers: { 'content-type': 'application/json' },
+      }),
+    )
   }) as unknown as typeof fetch
   return { calls, impl }
 }
 
 test('capabilityFromGraph: row present → available, readable-but-absent → unavailable', () => {
-  assert.equal(capabilityFromGraph({
-    entries: [
-      { id: '@deepseek-ai/dsh-client-ui-chat', url: '/a.js', rev: 'r1' },
-      { id: PLUGIN_MANAGER_ROW_ID, url: '/b.js', rev: 'r1' },
-    ],
-  }), 'available')
-  assert.equal(capabilityFromGraph({
-    entries: [{ id: '@deepseek-ai/dsh-client-ui-chat', url: '/a.js', rev: 'r1' }],
-  }), 'unavailable')
+  assert.equal(
+    capabilityFromGraph({
+      entries: [
+        { id: '@deepseek-ai/dsh-client-ui-chat', url: '/a.js', rev: 'r1' },
+        { id: PLUGIN_MANAGER_ROW_ID, url: '/b.js', rev: 'r1' },
+      ],
+    }),
+    'available',
+  )
+  assert.equal(
+    capabilityFromGraph({
+      entries: [{ id: '@deepseek-ai/dsh-client-ui-chat', url: '/a.js', rev: 'r1' }],
+    }),
+    'unavailable',
+  )
   // A READABLE graph with no rows at all is still a readable graph.
   assert.equal(capabilityFromGraph({ entries: [] }), 'unavailable')
 })
@@ -65,56 +77,84 @@ test('officialPluginsPageSourceId: the shell/proxy id per target kind', () => {
   // gateway/http targets).
   assert.equal(officialPluginsPageSourceId({ kind: 'ssh', spec: { kind: 'dsh', id: 'a1' } }), 'dsh-a1')
   assert.equal(officialPluginsPageSourceId({ kind: 'ssh', spec: { kind: 'gateway', id: 'g1' } }), 'gateway-g1')
-  assert.equal(officialPluginsPageSourceId({ kind: 'gateway', sourceId: 'gateway-x' }), 'gateway-x')
-  assert.equal(officialPluginsPageSourceId({ kind: 'http', sourceId: 'dsh-y' }), 'dsh-y')
+  assert.equal(officialPluginsPageSourceId({ kind: 'gateway', spec: { kind: 'gateway', id: 'x' } }), 'gateway-x')
+  assert.equal(officialPluginsPageSourceId({ kind: 'http', spec: { kind: 'dsh', id: 'y' } }), 'dsh-y')
 })
 
 test('probeOfficialPluginsPage: a readable graph decides the verdict over the proxy', async () => {
-  const withRow = stubFetch(200, JSON.stringify(serverEnvelope({
-    ok: true,
-    value: { entries: [{ id: PLUGIN_MANAGER_ROW_ID, url: '/pm.js', rev: 'r1' }] },
-  })))
-  assert.equal(await probeOfficialPluginsPage('dsh-a1', { fetchImpl: withRow.impl, origin: 'https://cp.example' }), 'available')
+  const withRow = stubFetch(
+    200,
+    JSON.stringify(
+      serverEnvelope({
+        ok: true,
+        value: { entries: [{ id: PLUGIN_MANAGER_ROW_ID, url: '/pm.js', rev: 'r1' }] },
+      }),
+    ),
+  )
+  assert.equal(
+    await probeOfficialPluginsPage('dsh-a1', { fetchImpl: withRow.impl, origin: 'https://cp.example' }),
+    'available',
+  )
   assert.equal(withRow.calls[0]!.url, 'https://cp.example/api/i/dsh-a1/api/clientGraph/graph')
   assert.equal(withRow.calls[0]!.init.method, 'POST')
 
-  const withoutRow = stubFetch(200, JSON.stringify(serverEnvelope({
-    ok: true,
-    value: { entries: [{ id: '@deepseek-ai/dsh-client-ui-chat', url: '/c.js', rev: 'r1' }] },
-  })))
-  assert.equal(await probeOfficialPluginsPage('local', { fetchImpl: withoutRow.impl, origin: 'https://cp.example' }), 'unavailable')
+  const withoutRow = stubFetch(
+    200,
+    JSON.stringify(
+      serverEnvelope({
+        ok: true,
+        value: { entries: [{ id: '@deepseek-ai/dsh-client-ui-chat', url: '/c.js', rev: 'r1' }] },
+      }),
+    ),
+  )
+  assert.equal(
+    await probeOfficialPluginsPage('local', { fetchImpl: withoutRow.impl, origin: 'https://cp.example' }),
+    'unavailable',
+  )
 })
 
 test('probeOfficialPluginsPage: unreadable paths are unknown (never a cannot-manage claim)', async () => {
   const notReady = stubFetch(503, JSON.stringify({ code: 'instance_unavailable' }))
-  assert.equal(await probeOfficialPluginsPage('dsh-a1', { fetchImpl: notReady.impl, origin: 'https://cp.example' }), 'unknown')
+  assert.equal(
+    await probeOfficialPluginsPage('dsh-a1', { fetchImpl: notReady.impl, origin: 'https://cp.example' }),
+    'unknown',
+  )
 
   const notInjected = stubFetch(404, 'not found')
-  assert.equal(await probeOfficialPluginsPage('dsh-a1', { fetchImpl: notInjected.impl, origin: 'https://cp.example' }), 'unknown')
+  assert.equal(
+    await probeOfficialPluginsPage('dsh-a1', { fetchImpl: notInjected.impl, origin: 'https://cp.example' }),
+    'unknown',
+  )
 
-  const refusingHost = stubFetch(200, JSON.stringify(serverEnvelope({
-    ok: false,
-    error: { code: 'unknown_method', message: 'method clientGraph/graph not found' },
-  })))
-  assert.equal(await probeOfficialPluginsPage('dsh-a1', { fetchImpl: refusingHost.impl, origin: 'https://cp.example' }), 'unknown')
+  const refusingHost = stubFetch(
+    200,
+    JSON.stringify(
+      serverEnvelope({
+        ok: false,
+        error: { code: 'unknown_method', message: 'method clientGraph/graph not found' },
+      }),
+    ),
+  )
+  assert.equal(
+    await probeOfficialPluginsPage('dsh-a1', { fetchImpl: refusingHost.impl, origin: 'https://cp.example' }),
+    'unknown',
+  )
 
   const notJson = stubFetch(200, '<html>nope</html>')
-  assert.equal(await probeOfficialPluginsPage('dsh-a1', { fetchImpl: notJson.impl, origin: 'https://cp.example' }), 'unknown')
+  assert.equal(
+    await probeOfficialPluginsPage('dsh-a1', { fetchImpl: notJson.impl, origin: 'https://cp.example' }),
+    'unknown',
+  )
 
   const transportFailure = (() => Promise.reject(new TypeError('fetch failed'))) as unknown as typeof fetch
-  assert.equal(await probeOfficialPluginsPage('dsh-a1', { fetchImpl: transportFailure, origin: 'https://cp.example' }), 'unknown')
+  assert.equal(
+    await probeOfficialPluginsPage('dsh-a1', { fetchImpl: transportFailure, origin: 'https://cp.example' }),
+    'unknown',
+  )
 })
 
-test('dialog wiring: the capability gate renders the unsupported note only on an absent row', () => {
-  const source = readFileSync(new URL('../../src/client/PluginDialog.tsx', import.meta.url), 'utf8')
-  assert.match(source, /officialPluginsPageSourceId\(target\)/, 'the dialog must derive the proxy source id from the target')
-  assert.match(source, /probeOfficialPluginsPage\(officialPageSourceId\)/, 'the dialog must probe the instance graph')
-  // The hint is conditional: available keeps the pointer at the official page,
-  // unavailable shows the honest note, probing/unknown renders nothing (a failed
-  // probe is not a claim).
-  assert.match(source, /officialPage === 'available'/, 'the official-page hint must be gated on the verdict')
-  assert.match(source, /officialPage === 'unavailable'/, 'the unsupported note must be gated on the verdict')
-})
+// The React integration tests in renderer/test/view-runtime/plugin-dialog.test.mjs
+// cover phase changes, verdict display and the live source used by each target.
 test('能力门重探键：相态转移即换键，其余不变', () => {
   // 启动窗口：探针首跑在实例 serving 之前，判词落在 unknown。
   const before = capabilityProbeKey('dsh-7', undefined)
@@ -130,26 +170,36 @@ test('能力门重探键：相态转移即换键，其余不变', () => {
   assert.notEqual(capabilityProbeKey('local', 'ok'), capabilityProbeKey('dsh-7', 'ok'))
 })
 
-test('能力门重探：PluginDialog 的 effect 依赖含相态键（源码锁，防回退成裸 sourceId）', () => {
-  const source = readFileSync(new URL('../../src/client/PluginDialog.tsx', import.meta.url), 'utf8')
-  assert.ok(source.includes('capabilityProbeKey(officialPageSourceId, diagnostic?.state)'),
-    'effect 必须按 source phase 派生重探键')
-  assert.ok(source.includes('}, [officialPageProbeKey, officialPageSourceId])'),
-    '重探键必须在 effect 依赖里')
+test('loader lookup keeps the first match, and missing snapshots remain neutral', () => {
+  const row = { name: 'example', protected: false, role: 'user' }
+  const entry = { moduleName: row.name, entryId: 'a', enabled: true, fiberPhase: 'active' as const }
+  const snapshot = { entries: [entry, { ...entry, entryId: 'b', enabled: false }] }
+  assert.deepEqual(installedRowLiveState(indexLiveEntries(snapshot), row), installedRowLiveState(snapshot, row))
+  assert.equal(installedRowLiveState(indexLiveEntries(null), row), null)
 })
 
-test('SSH live 判词：对 dsh-<id> 读 pluginInventory/list 合并展示（源码锁）', () => {
-  const source = readFileSync(new URL('../../src/client/PluginDialog.tsx', import.meta.url), 'utf8')
-  // SSH 也走同一控制面代理 id（officialPluginsPageSourceId = spec.kind + '-' + spec.id = dsh-<id>），
-  // 不再只有 gateway/http 有 sourceId。
-  assert.ok(source.includes('const sshLiveSourceId = isSsh ? officialPluginsPageSourceId(target) : null'),
-    'SSH live 源 id 必须由 officialPluginsPageSourceId 派生')
-  assert.ok(source.includes('loadPluginInventory(sshLiveSourceId)'),
-    'SSH live 必须读 pluginInventory/list（loadPluginInventory）')
-  // 读失败 = 不展示状态（不臆造判词）：catch 分支只能落 null。
-  const catchBlock = source.slice(source.indexOf('loadPluginInventory(sshLiveSourceId)'))
-  assert.match(catchBlock.slice(0, 420), /catch\(\(\) => \{\s*if \(!cancelled\) setSshLive\(null\)/u,
-    'SSH live 读失败必须落 null（不得合成状态）')
-  assert.ok(source.includes('sshLive === null ? null : liveStateCell(installedRowLiveState(sshLive, row))'),
-    '远端行必须按 live 快照展示状态（快照缺失则什么都不显示）')
+test('a replaced connection cancels the in-flight probe and forbids reuse of a stale selection', async () => {
+  const id = 'dsh-plugin-probe'
+  const expectedFingerprint = 'a'.repeat(64)
+  bindInstanceClient(id, expectedFingerprint)
+  try {
+    const origin = 'https://cp.example'
+    let cancelled = false
+    const pending = probeOfficialPluginsPage(id, {
+      expectedFingerprint,
+      origin,
+      fetchImpl: async (_url, init) => {
+        bindInstanceClient(id, 'b'.repeat(64))
+        cancelled = init?.signal?.aborted === true
+        return new Response(JSON.stringify(serverEnvelope({ ok: true, value: { entries: [] } })))
+      },
+    })
+    assert.equal(await pending, 'unknown')
+    assert.equal(cancelled, true)
+    const later = stubFetch(200, JSON.stringify(serverEnvelope({ ok: true, value: { entries: [] } })))
+    assert.equal(await probeOfficialPluginsPage(id, { expectedFingerprint, origin, fetchImpl: later.impl }), 'unknown')
+    assert.equal(later.calls.length, 0)
+  } finally {
+    releaseInstanceClient(id)
+  }
 })

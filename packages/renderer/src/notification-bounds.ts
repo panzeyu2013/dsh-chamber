@@ -11,54 +11,80 @@
  * max 个会话（reload 今天已是同一窗口，故不新增重复通知类别）。
  */
 
+import { isWatermark } from './watermark.ts'
+
 /** 每来源 durable 表上界；落盘与内存的唯一出处。 */
 export const NOTIFICATION_MAX_SESSIONS_PER_SOURCE = 500
 
-/** 会话键表：保留 `Object.keys` 插入序尾部 max 条；未超界返回原引用（零 churn）。 */
-export function tailSessionTable<T>(
-  table: Record<string, Record<string, T>>,
-  maxPerSource: number = NOTIFICATION_MAX_SESSIONS_PER_SOURCE,
-): Record<string, Record<string, T>> {
-  if (maxPerSource <= 0) return {}
-  if (!Object.values(table).some(sessions => Object.keys(sessions).length > maxPerSource)) return table
-  const next: Record<string, Record<string, T>> = {}
-  let changed = false
-  for (const [sourceId, sessions] of Object.entries(table)) {
-    const keys = Object.keys(sessions)
-    if (keys.length === 0) continue
-    if (keys.length <= maxPerSource) {
-      next[sourceId] = sessions
-      continue
-    }
-    changed = true
-    const kept: Record<string, T> = {}
-    for (const key of keys.slice(keys.length - maxPerSource)) kept[key] = sessions[key]!
-    next[sourceId] = kept
-  }
-  return changed ? next : table
+type Rows<T> = Record<string, T>
+type Table<T> = Record<string, Rows<T>>
+
+function tailSessions<T>(sessions: Rows<T>, limit: number, keys: string[]): Rows<T> {
+  return Object.fromEntries(keys.slice(-limit).map(key => [key, sessions[key]!]))
 }
 
-/** outcomes 表：每来源按水位降序 + goalId 升序 tie-break 保留前 max 条；未超界返回原引用。 */
-export function tailOutcomeTable(
-  table: Record<string, Record<string, number>>,
-  maxPerSource: number = NOTIFICATION_MAX_SESSIONS_PER_SOURCE,
-): Record<string, Record<string, number>> {
-  if (maxPerSource <= 0) return {}
-  if (!Object.values(table).some(outcomes => Object.keys(outcomes).length > maxPerSource)) return table
-  const next: Record<string, Record<string, number>> = {}
-  let changed = false
-  for (const [sourceId, outcomes] of Object.entries(table)) {
-    const entries = Object.entries(outcomes)
-    if (entries.length === 0) continue
-    if (entries.length <= maxPerSource) {
-      next[sourceId] = outcomes
-      continue
-    }
-    changed = true
-    entries.sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
-    const kept: Record<string, number> = {}
-    for (const [goalId, watermark] of entries.slice(0, maxPerSource)) kept[goalId] = watermark
-    next[sourceId] = kept
+function topOutcomes(outcomes: Rows<number>, limit: number): Rows<number> {
+  const entries = Object.entries(outcomes)
+  entries.sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
+  return Object.fromEntries(entries.slice(0, limit))
+}
+
+/** 装载与落盘时检查所有来源。只有实际裁剪才换引用、收掉空来源。 */
+function boundSources<T>(
+  table: Table<T>,
+  limit: number,
+  trim: (rows: Rows<T>, limit: number, keys: string[]) => Rows<T>,
+): Table<T> {
+  if (limit <= 0) return {}
+  let next: Table<T> | undefined
+  const empty: string[] = []
+  for (const [id, rows] of Object.entries(table)) {
+    const keys = Object.keys(rows)
+    if (!keys.length) empty.push(id)
+    if (keys.length <= limit) continue
+    next ??= { ...table }
+    next[id] = trim(rows, limit, keys)
   }
-  return changed ? next : table
+  if (!next) return table
+  for (const id of empty) delete next[id]
+  return next
+}
+
+export function tailSessionTable<T>(table: Table<T>, maxPerSource = NOTIFICATION_MAX_SESSIONS_PER_SOURCE): Table<T> {
+  return boundSources(table, maxPerSource, tailSessions)
+}
+
+export function tailOutcomeTable(
+  table: Table<number>,
+  maxPerSource = NOTIFICATION_MAX_SESSIONS_PER_SOURCE,
+): Table<number> {
+  return boundSources(table, maxPerSource, topOutcomes)
+}
+
+/** 内存表在装载时已收界。覆盖旧键不改变容量，新增键只裁本来源。 */
+export function putSession<T>(table: Table<T>, sourceId: string, sessionId: string, value: T): Table<T> {
+  const current = table[sourceId]
+  const rows = { ...current, [sessionId]: value }
+  if (current && !Object.hasOwn(current, sessionId)) {
+    // 已收界的来源最多只溢出一行。保留 Object.keys 对整数键的既有次序。
+    const keys = Object.keys(rows)
+    if (keys.length > NOTIFICATION_MAX_SESSIONS_PER_SOURCE) delete rows[keys[0]!]
+  }
+  return { ...table, [sourceId]: rows }
+}
+
+/** outcome 按水位单调推进，裁剪顺序与持久化完全一致。 */
+export function advanceOutcome(
+  table: Table<number>,
+  sourceId: string,
+  goalId: string,
+  watermark: number,
+): Table<number> {
+  if (!isWatermark(watermark)) return table
+  const current = table[sourceId]?.[goalId]
+  if (current !== undefined && current >= watermark) return table
+  const rows = { ...table[sourceId], [goalId]: watermark }
+  const overLimit = current === undefined && Object.keys(rows).length > NOTIFICATION_MAX_SESSIONS_PER_SOURCE
+  const kept = overLimit ? topOutcomes(rows, NOTIFICATION_MAX_SESSIONS_PER_SOURCE) : rows
+  return { ...table, [sourceId]: kept }
 }

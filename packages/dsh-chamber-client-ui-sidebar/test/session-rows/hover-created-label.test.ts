@@ -1,3 +1,4 @@
+import { readServerSection } from '../support/server-section-source.ts'
 /**
  * The official "Created {time}" hover line: createdLabel composes date.ymd + a 24-hour
  * HH:MM inside hover.created (copied verbatim from upstream ui-workspace Rows.tsx).
@@ -30,7 +31,7 @@ test('the card only mounts on a FINITE creation fact (sparse wire + second-write
   // 上游同门（WS `if (row.createdAt === void 0) return ownRow;`）：没有创建事实就不挂卡，
   // 因为 createdLabel 对任意 number 逐字格式化 ⇒ NaN 会渲染成「NaN年NaN月NaN日」。
   // derive 的稀疏契约只保证现有写入点；第二个写入点可能带 NaN/Infinity，故门判有限数。
-  const component = readFileSync(new URL('../../src/client/ServerSection.tsx', import.meta.url), 'utf8')
+  const component = readServerSection(name => readFileSync(new URL(name, import.meta.url), 'utf8'))
   assert.match(component, /!hasCreationFact\(workspace\.createdAt\)/u,
     'the workspace card mounts only when the projection carries a finite creation time')
 })

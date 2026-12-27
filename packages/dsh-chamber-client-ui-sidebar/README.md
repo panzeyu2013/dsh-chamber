@@ -228,11 +228,11 @@ This package drives the page-wide open-intent slot (the module itself is client-
 same vite-shared singleton discipline as `pending-click.ts`, because the target
 instance's own ctx must read it too) together with the pure rules the App layer
 consumes, plus the workspace-echo ledger rules (`packages/dsh-chamber-client-core/src/workspace-echo.ts`,
-placement anchors included), the pre-create placement intent ledger that holds a
-new worktree row at its anchor from the first frame it appears
-(`packages/dsh-chamber-client-core/src/workspace-placement.ts`) and their publish site (`packages/dsh-chamber-client-core/src/workspace-mutations.ts`
-— the single funnel every in-app workspace mutation goes through: the sidebar
-dialogs and the Git worktree plugin's create/adopt/recovery alike), plus the pre-delete removal intent — the placement intent's dual — that drops the observed trailing pending run so a removed row unmounts where it stands (`packages/dsh-chamber-client-core/src/workspace-removal.ts`, published by the same funnel before the delete wire and withdrawn when the delete does not commit), plus the
+placement anchors included). The optional pre-create intent in
+`packages/dsh-chamber-client-core/src/workspace-placement.ts` positions a new
+workspace from the first push. `packages/dsh-chamber-client-core/src/workspace-mutations.ts`
+publishes these facts. A deletion intent in `packages/dsh-chamber-client-core/src/workspace-removal.ts`
+keeps a pending deletion from sliding to the end of the list. The same pattern applies to the
 session-echo ledger (`packages/dsh-chamber-client-core/src/session-echo.ts`) and its own single funnel
 (`packages/dsh-chamber-client-core/src/session-mutations.ts`). Three user-visible surfaces follow:
 
@@ -245,28 +245,13 @@ session-echo ledger (`packages/dsh-chamber-client-core/src/session-echo.ts`) and
   (`shouldHoldViewVeil`) — a view that already shows it (idempotent re-open, or
   the boot-time early-open arm `client/early-open.ts` having preempted the
   runtime) is never veiled, and a failed shell never holds.
-- **Echoed workspace row.** A workspace created from this sidebar renders in
-  the list immediately, before any mounted baseline can carry it: the row
-  carries the real host id (never `synthetic`, so workspace-level actions stay
-  available), replaces a same-path synthetic group in place, and is handed over
-  to the authoritative row once that source's push lists it (05 §2.2.1). A Git
-  worktree creation carries the placement anchor (`afterWorkspaceId` = its main
-  checkout), so the row lands directly below that checkout instead of at the
-  tail. On a MOUNTED source the anchor alone is one RPC too late: the host
-  PREPENDS, so the push carrying the row arrives before the create answers — the
-  funnel therefore publishes a **placement intent BEFORE the wire**
-  (`reportWorkspacePlacement`, keyed by the requested path, upgraded with the
-  host id by the echo), and the projection holds that row at its anchor from the
-  first frame that carries it (05 §2.2.1). Its git flags are published by the funnel's `beforePublish` hook —
-  BEFORE the echo fact, not after it — so the row is born in its worktree shape
-  and never renders as a plain workspace first; the adopt path also carries its
-  branch title as a hint, so the row is born with its final label. The
-  same channel carries the withdraw/patch halves — `reportWorkspaceRemoved`
-  after a successful `workspace.delete` (without it a create → delete on an
-  unmounted source leaves a real-id ghost row until the TTL) and
-  `reportWorkspaceRenamed` with the new title after a successful
-  `workspace.rename` (an echo row's title is the path basename, so the rename
-  otherwise looks like a no-op) — and the App applies both to that one ledger.
+- **Echoed workspace row.** A successful creation immediately displays an actionable
+  row with the host workspace ID. Only a unique directory match replaces a temporary
+  group. Workspaces sharing the same main directory keep their own IDs. The next
+  authoritative row with that ID takes over. Rename and delete update the same
+  pending row. For anchored creations, the request path bridges the interval before
+  the host returns the ID. A snapshot missing that ID cannot confirm the new order.
+  Git checkout rows derive from the Git layout independently (05 §2.2.1, 08 §3).
 - **Echoed session row.** The workspace row's `+` and a session row's `fork` /
   `archive` verbs mint and mutate sessions through that source's own unary
   client, so a new row reaches the projection only through the host's

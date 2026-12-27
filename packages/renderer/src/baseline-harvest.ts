@@ -148,3 +148,11 @@ export function pickPrewarmTarget(
   }
   return undefined
 }
+
+/** Preserve hover priority and insert fresh candidates in plan (roster) order. */
+export function reconcilePrewarmQueue(queue: readonly string[], eligible: ReadonlySet<string>): string[] {
+  const next = new Set<string>()
+  for (const id of queue) if (eligible.has(id)) next.add(id)
+  for (const id of eligible) next.add(id)
+  return [...next]
+}

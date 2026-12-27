@@ -158,7 +158,7 @@ export function resolveBundleRowDisables(input: BundleRowDisableInput): CordisDi
   assertBundleRowDisableTargets(targets)
   const enabled = new Set(input.enabledBundles)
   const log = input.log ?? (() => {})
-  const reads = new Map<string, BundlePatchRead>()
+  const rowsByBundle = new Map<string, ReturnType<typeof parsePatchRows>>()
   const claimed = new Set<string>()
   const disables: CordisDisablePatch[] = []
   for (const target of targets) {
@@ -168,18 +168,18 @@ export function resolveBundleRowDisables(input: BundleRowDisableInput): CordisDi
       )
       continue
     }
-    let read = reads.get(target.bundle)
-    if (read === undefined) {
-      read = input.readBundlePatches(target.bundle)
-      reads.set(target.bundle, read)
+    let allRows = rowsByBundle.get(target.bundle)
+    if (!allRows) {
+      const read = input.readBundlePatches(target.bundle)
+      if (!read.ok) {
+        throw new Error(
+          `bundle row disable: bundle '${target.bundle}' is enabled but its patch could not be read (${read.reason}); ` +
+            `cannot prove row '${target.id}' — refusing to start (fail-closed)`,
+        )
+      }
+      allRows = parsePatchRows(read.patches.join('\n'))
+      rowsByBundle.set(target.bundle, allRows)
     }
-    if (!read.ok) {
-      throw new Error(
-        `bundle row disable: bundle '${target.bundle}' is enabled but its patch could not be read (${read.reason}); ` +
-          `cannot prove row '${target.id}' — refusing to start (fail-closed)`,
-      )
-    }
-    const allRows = parsePatchRows(read.patches.join('\n'))
     const rows = allRows.filter(row => row.id === target.id)
     if (rows.length === 0) {
       // Absent target id = an older runtime/pin whose bundle does not mount the row yet

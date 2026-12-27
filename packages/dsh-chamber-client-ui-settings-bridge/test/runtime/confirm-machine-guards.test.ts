@@ -1,3 +1,4 @@
+import { readRuntimeSectionSource } from './runtime-section-source.ts'
 /**
  * Armed-confirmation machine + LIVE-fact guard tests: the confirm state machine
  * and the guards that re-validate an armed request at accept time. Plain node, no DOM, no React. The machine's own
@@ -7,7 +8,6 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { acceptConfirm, armConfirm, cancelConfirm, IDLE_CONFIRM, type ConfirmRunner, type ConfirmState } from '../../src/client/confirm-machine.ts';
 import { applyNowStillValid, cleanupVersionStillValid, gatewayConfirmGates, preRollbackOfferable, recoverMetadataStillValid, restoreBuiltinStillValid, restorePreRollbackStillValid, retryApplyStillValid, retryRestoreStillValid, type GatewayConfirmFacts } from '../../src/client/runtime-confirm-guards.ts';
 import { remoteStatus as status } from '../support/runtime-fixtures.ts';
@@ -316,7 +316,7 @@ test('F2: the re-validation projection is literally the render’s gate function
 
 /** The section source, comments included: the locks read wiring, never runtime. */
 function sectionSource(): string {
-  return readFileSync(new URL('../../src/client/DshRuntimeSection.tsx', import.meta.url), 'utf8');
+  return readRuntimeSectionSource();
 }
 
 test('merge parity: both runtime shapes share ONE armed-confirmation controller', () => {
@@ -358,7 +358,7 @@ test('merge parity: action-runner policies stay per-shape by design (NOT unified
   // synchronous single-flight fence, our deadline reported in localized copy and a
   // superseded abort kept silent.
   assert.match(section, /const REMOTE_ACTION_TIMEOUT_MS = REMOTE_STATUS_POLL_TIMEOUT_MS \+ 60_000/);
-  assert.match(section, /if \(actionInFlight\.current \|\| checkIntent\.current\) return/);
+  assert.match(section, /if \(actionInFlight\.current \|\| checkIntent\.current \|\| registryInFlight\.current\) return/);
   assert.match(section, /timedOut = true\s+controller\.abort\(\)\n    \s*\}, REMOTE_ACTION_TIMEOUT_MS\)/);
   assert.match(section, /if \(timedOut\) \{\s+if \(componentActive\.current\) setActionError\(tRef\.current\('dshRuntimeActionTimeout'\)\)/);
   assert.match(section, /else if \(!controller\.signal\.aborted && componentActive\.current\)/);
@@ -367,8 +367,9 @@ test('merge parity: action-runner policies stay per-shape by design (NOT unified
   // remaining merge blocker — it is pinned, not silently dropped.
   const start = section.indexOf('const runRuntimeAction = useCallback');
   assert.notEqual(start, -1, 'the local action runner exists');
-  const localRunner = section.slice(start, section.indexOf('}, [])', start));
-  assert.match(localRunner, /setBusy\(true\)/);
+  const localRunner = section.slice(start, section.indexOf('const canRestartDsh =', start));
+  assert.match(localRunner, /if \(inFlight\.current\) return false\s+inFlight\.current = true\s+setOperation\(kind\)/);
+  assert.match(localRunner, /finally \{\s+inFlight\.current = false\s+setOperation\(null\)/);
   assert.doesNotMatch(localRunner, /AbortController|setTimeout/);
 });
 ;

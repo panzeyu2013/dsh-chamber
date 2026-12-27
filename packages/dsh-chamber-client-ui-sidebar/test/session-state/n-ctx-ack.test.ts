@@ -129,7 +129,7 @@ test('chamber performs no synthesized ack: the single reading write is the expli
   assert.equal((SESSIONS.match(/markSessionForSource\(/gu) ?? []).length, 1,
     'only the explicit onMarkSessionRead funnel calls the mark')
   assert.match(SESSIONS, /const onMarkSessionRead = /u)
-  assert.equal(/hasFocus|visibilitychange|addEventListener/iu.test(SESSIONS), false,
+  assert.equal(/hasFocus|visibilitychange|addEventListener/iu.test(SESSIONS.replace("lifetime.addEventListener('abort', finish, { once: true })", '')), false,
     'no focus/visibility listener drives the mark: the ack path is vendor-owned, not chamber-owned')
   // (4) The arm table's writers: the pure step's exit in the hook, plus the explicit
   // user-mark-read clear routed through the completed-store helper (design 06 §4.9). The

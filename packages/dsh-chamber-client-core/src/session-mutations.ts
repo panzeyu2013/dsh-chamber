@@ -34,9 +34,15 @@ import { assertSingletonModule } from './singleton.ts'
 // drift would silently split it and re-open the same-tick duplicate-title hole.
 assertSingletonModule('session-mutations')
 
-/** Sidebar create has sent its request; the renderer can read ahead for that source. */
-export const sessionCreateStarted = createChannel<[sourceId: string]>(
-  () => '[chamber] session-create-started listener threw',
+/**
+ * A creation spans workspace selection, the real session claim and open. Only the
+ * navigation token crosses the open boundary. Draft contents stay in the frame.
+ */
+export const sessionCreateStarted = createChannel<
+  [sourceId: string, navigation: AbortSignal, workspace: string, fingerprint?: string, operation?: symbol]
+>(() => '[chamber] session-create-started listener threw')
+export const sessionCreateEnded = createChannel<[navigation: AbortSignal]>(
+  () => '[chamber] session-create-ended listener threw',
 )
 
 interface SessionCreationOptions {

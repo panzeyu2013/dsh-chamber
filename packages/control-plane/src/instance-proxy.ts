@@ -677,19 +677,7 @@ export function createInstanceProxy(deps: InstanceProxyDeps): InstanceProxy {
       }
     }
     pendingUpgrades.closeAll(connectionId)
-    for (const stream of [...liveStreams]) {
-      if (stream.ownerId !== connectionId) continue
-      try {
-        stream.downstream.destroy()
-      } catch {
-        /* already closed */
-      }
-      try {
-        stream.upstream.destroy()
-      } catch {
-        /* already closed */
-      }
-    }
+    for (const stream of [...liveStreams]) if (stream.ownerId === connectionId) stream.close()
     // Every revocation path (registerTransport replacement, unregisterTransport)
     // goes through here; the listener must never be able to break the others.
     for (const listener of transportRevokedListeners) {
@@ -1099,7 +1087,7 @@ export function createInstanceProxy(deps: InstanceProxyDeps): InstanceProxy {
         return
       }
       const generation = generationOf(connectionId)
-      const releaseHandshake = pendingUpgrades.acquire(socket, connectionId ?? undefined)
+      const handshake = pendingUpgrades.acquire(socket, connectionId ?? undefined)
       try {
         const forwardTarget = new URL(`${target.baseUrl}${parsed.rest}${parsed.search}`)
         // browser-auth cookie on the mux upgrade — the stream gate authenticates like unary.
@@ -1115,7 +1103,7 @@ export function createInstanceProxy(deps: InstanceProxyDeps): InstanceProxy {
           socket,
           head,
           forwardTarget,
-          releaseHandshake,
+          handshake,
           logger,
           counters,
           {
@@ -1149,7 +1137,7 @@ export function createInstanceProxy(deps: InstanceProxyDeps): InstanceProxy {
           target.socketPath,
         )
       } catch (error) {
-        releaseHandshake()
+        handshake.release()
         counters.failures += 1
         logger.warn(`instance-proxy: upgrade setup failed: ${String(error)}`)
         rejectUpgrade(socket, 502, 'upstream_failed', 'upstream WebSocket setup failed', logger)
@@ -1463,18 +1451,7 @@ export function createInstanceProxy(deps: InstanceProxyDeps): InstanceProxy {
     closeAllStreams(): void {
       for (const connectionId of [...agentPairs.keys()]) releaseConnectionPool(connectionId)
       pendingUpgrades.closeAll()
-      for (const stream of [...liveStreams]) {
-        try {
-          stream.downstream.destroy()
-        } catch {
-          /* already gone */
-        }
-        try {
-          stream.upstream.destroy()
-        } catch {
-          /* already gone */
-        }
-      }
+      for (const stream of [...liveStreams]) stream.close()
     },
   }
 }

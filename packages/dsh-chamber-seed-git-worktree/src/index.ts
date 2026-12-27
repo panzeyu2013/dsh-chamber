@@ -21,10 +21,12 @@ import {
   assertLocalWorktreeSession,
   pickEffectiveCwd,
   readWorkingDirectory,
-  workspaceFactsFromRegistry,
   type WorkingDirectoryReader,
-  type WorkspaceRegistryHostView,
 } from './core-validation.ts'
+import {
+  workspaceFactsFromRegistry,
+  type WorkspaceRegistryHostView,
+} from './host-api/workspace-registry.ts'
 import { enteredWorktreeRecord, rememberEnteredPath } from './enter-record.ts'
 import { appendEnteredWorktreeRecord } from './host-api/session-records.ts'
 import {

@@ -1084,12 +1084,6 @@ export function forgetExplicitInstall(baseDir: string, version: string): void {
   atomicWriteJson(baseDir, filePath, { versions })
 }
 
-function isExplicitInstall(baseDir: string, version: string): boolean {
-  const state = readVersionTimestampMap(explicitInstallsPath(baseDir))
-  if (state.kind !== 'valid') return listVersionTrees(baseDir).includes(version)
-  return Object.prototype.hasOwnProperty.call(state.versions, version)
-}
-
 function knownGoodPath(baseDir: string): string {
   return join(runtimeDirPath(baseDir), 'known-good.json')
 }
@@ -1260,41 +1254,54 @@ export type RuntimeFailuresState =
   | { kind: 'ok'; failures: RuntimeFailureRecord[]; corrupt: RuntimeFailureCorruptEntry[] }
   | { kind: 'unknown'; detail: string }
 
-/** Failure-set material: a non-ENOENT readdir error or an unreadable record makes the whole set
- *  unknowable, never an empty list. Corrupt/unsafe records are reported in `corrupt` and skipped
- *  on both paths; only a non-read-only read quarantines corrupt evidence. */
+type FailureDirectory = { kind: 'ok'; entries: string[] } | { kind: 'unknown'; detail: string }
+
+/** Listing, snapshot retention and automatic eviction must agree on absence.
+ * Only a missing directory is empty. Never accept a link or a swapped directory. */
+function readFailureDirectory(baseDir: string): FailureDirectory {
+  const dir = join(runtimeDirPath(baseDir), 'failures')
+  let before: Stats | undefined
+  try {
+    before = lstatSync(dir)
+    if (before.isSymbolicLink()) return { kind: 'unknown', detail: 'runtime failures 目录不能是符号链接' }
+    if (!before.isDirectory()) return { kind: 'unknown', detail: 'runtime failures 目录不可读：ENOTDIR' }
+    const entries = readdirSync(dir)
+    const after = lstatSync(dir)
+    if (!after.isDirectory() || !sameIdentity(before, after)) {
+      return { kind: 'unknown', detail: 'runtime failures 目录在枚举期间已更换' }
+    }
+    return { kind: 'ok', entries }
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code
+    if (!before && code === 'ENOENT') return { kind: 'ok', entries: [] }
+    return { kind: 'unknown', detail: 'runtime failures 目录不可读：' + String(code ?? 'unknown') }
+  }
+}
+
+/** Only a non-read-only set read quarantines corrupt records. */
 export function listRuntimeFailuresState(baseDir: string, options: { readOnly?: boolean } = {}): RuntimeFailuresState {
   const readOnly = resolveReadOnly(options.readOnly)
-  const dir = join(runtimeDirPath(baseDir), 'failures')
-  let entries
-  try {
-    entries = readdirSync(dir, { withFileTypes: true })
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { kind: 'ok', failures: [], corrupt: [] }
-    return {
-      kind: 'unknown',
-      detail: 'runtime failures 目录不可读：' + String((error as NodeJS.ErrnoException).code ?? 'unknown'),
-    }
-  }
+  const directory = readFailureDirectory(baseDir)
+  if (directory.kind === 'unknown') return directory
   const records: RuntimeFailureRecord[] = []
   const corrupt: RuntimeFailureCorruptEntry[] = []
-  for (const entry of entries) {
-    if (!entry.name.endsWith('.json')) continue
-    const version = entry.name.slice(0, -'.json'.length)
+  for (const name of directory.entries) {
+    if (!name.endsWith('.json')) continue
+    const version = name.slice(0, -'.json'.length)
     if (!isSafeVersion(version)) {
-      corrupt.push({ file: entry.name, version: null, detail: 'failures record name invalid', reason: 'corrupt' })
+      corrupt.push({ file: name, version: null, detail: 'failures record name invalid', reason: 'corrupt' })
       continue
     }
     const filePath = failurePath(baseDir, version)
     const state = readRuntimeFailureState(baseDir, version, { readOnly })
     if (state.kind === 'unknown') return { kind: 'unknown', detail: state.detail }
     if (state.kind === 'unsafe') {
-      corrupt.push({ file: entry.name, version, detail: state.detail, reason: 'unsafe' })
+      corrupt.push({ file: name, version, detail: state.detail, reason: 'unsafe' })
       continue
     }
     if (state.kind === 'corrupt') {
       if (!readOnly) preserveSafeCorruptAuthority(baseDir, filePath, state.identity)
-      corrupt.push({ file: entry.name, version, detail: state.detail, reason: 'corrupt' })
+      corrupt.push({ file: name, version, detail: state.detail, reason: 'corrupt' })
       continue
     }
     if (state.kind === 'valid') records.push(state.record)
@@ -1326,9 +1333,13 @@ export function runtimeFailureSummary(baseDir: string, options: { readOnly?: boo
   }
 }
 
-/** Fail-closed facts for snapshot pruning: every snapshot referenced by recovery/failure metadata
- *  counts, and any unknowable protection class returns corrupt. */
-export function runtimeSnapshotRetentionState(baseDir: string): RuntimeSnapshotRetentionState {
+type RuntimeReferences =
+  | Exclude<RuntimeSnapshotRetentionState, { kind: 'valid' }>
+  | { kind: 'valid'; protectedVersions: Set<string>; protectedSnapshotNames: Set<string> }
+
+/** Collect shared recovery references once for the current synchronous operation.
+ * A tree and a snapshot have different failure-evidence and retention policies. */
+function readRuntimeReferences(baseDir: string): RuntimeReferences {
   const pointer = readCurrentPointerState(baseDir)
   const override = readOverrideState(baseDir)
   const activation = readActivationJournalState(baseDir)
@@ -1372,15 +1383,17 @@ export function runtimeSnapshotRetentionState(baseDir: string): RuntimeSnapshotR
     }
   }
 
-  const failureDir = join(runtimeDirPath(baseDir), 'failures')
-  let failureEntries: string[] = []
-  try {
-    failureEntries = readdirSync(failureDir)
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
-      return { kind: 'unknown', detail: 'runtime failures 目录不可读；拒绝 prune' }
-    }
-  }
+  return { kind: 'valid', protectedVersions, protectedSnapshotNames }
+}
+
+/** Snapshot retention additionally requires valid, readable failure contents. */
+export function runtimeSnapshotRetentionState(baseDir: string): RuntimeSnapshotRetentionState {
+  const references = readRuntimeReferences(baseDir)
+  if (references.kind !== 'valid') return references
+  const { protectedVersions, protectedSnapshotNames } = references
+  const directory = readFailureDirectory(baseDir)
+  if (directory.kind === 'unknown') return directory
+  const failureEntries = directory.entries
   if (failureEntries.some(name => name.includes('.json.corrupt'))) {
     return { kind: 'corrupt', detail: 'failure evidence 已损坏；拒绝 prune' }
   }
@@ -1407,92 +1420,62 @@ export function clearRuntimeFailure(baseDir: string, version: string): void {
   removeRuntimeFileNoFollow(baseDir, failurePath(baseDir, version))
 }
 
-function isKnownGoodProtected(baseDir: string, version: string): boolean {
-  const state = readVersionTimestampMap(knownGoodPath(baseDir))
-  // Corruption or an unreadable ledger makes the protected set unknowable: preserve all trees
-  // rather than evicting a possibly protected version.
-  return (
-    state.kind === 'corrupt' ||
-    state.kind === 'unknown' ||
-    (state.kind === 'valid' && Object.prototype.hasOwnProperty.call(state.versions, version))
-  )
-}
-
-function isKnownGoodCandidateProtected(baseDir: string, version: string): boolean {
-  const filePath = join(runtimeDirPath(baseDir), 'known-good-candidates.json')
-  const read = readAuthorityMetadata(filePath, 256 * 1024)
-  if (read.kind === 'missing') return false
-  // Corrupt or unreadable candidate evidence makes the set unknowable: keep every possibly
-  // candidate-referenced tree.
-  if (read.kind !== 'present') return true
-  let parsed: unknown
+/** Candidate values are health-window records, not timestamp strings.
+ * Only their keys matter here. Malformed or unavailable evidence blocks removal. */
+function knownGoodCandidateKeys(baseDir: string): string[] | null {
+  const read = readAuthorityMetadata(join(runtimeDirPath(baseDir), 'known-good-candidates.json'), 256 * 1024)
+  if (read.kind === 'missing') return []
+  if (read.kind !== 'present') return null
   try {
-    parsed = JSON.parse(read.value.raw)
+    const parsed: unknown = JSON.parse(read.value.raw)
+    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return null
+    const versions = (parsed as Record<string, unknown>).versions
+    return versions !== null && typeof versions === 'object' && !Array.isArray(versions) ? Object.keys(versions) : null
   } catch {
-    return true
-  }
-  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return true
-  const versions = (parsed as Record<string, unknown>).versions
-  if (versions === null || typeof versions !== 'object' || Array.isArray(versions)) return true
-  return Object.prototype.hasOwnProperty.call(versions, version)
-}
-
-function hasFailureEvidence(baseDir: string, version: string): boolean {
-  const prefix = `${version}.json`
-  const failureDir = join(runtimeDirPath(baseDir), 'failures')
-  try {
-    const info = lstatSync(failureDir)
-    // A symlink/non-directory is not an empty evidence set: treat the whole protection class as
-    // unknowable so cleanup and eviction keep every possibly referenced runtime tree.
-    if (info.isSymbolicLink() || !info.isDirectory()) return true
-    return readdirSync(failureDir).some(name => name === prefix || name.startsWith(`${prefix}.corrupt`))
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code !== 'ENOENT'
+    return null
   }
 }
 
-/** Every automatic-eviction protection class, including explicit installs. */
+/** The tree policy requires only failure filenames. Quarantined evidence still
+ * protects its tree. A prerelease can itself contain ".json.corrupt", so retain
+ * every matching prefix instead of assuming the first match is the suffix. */
+function removableVersions(baseDir: string, versions: readonly string[], mode: 'automatic' | 'explicit'): string[] {
+  if (!versions.length) return []
+  const references = readRuntimeReferences(baseDir)
+  if (references.kind !== 'valid') return []
+  const candidates = knownGoodCandidateKeys(baseDir)
+  if (candidates === null) return []
+  const directory = readFailureDirectory(baseDir)
+  if (directory.kind !== 'ok') return []
+  const protectedVersions = references.protectedVersions
+  for (const version of candidates) protectedVersions.add(version)
+  if (mode === 'automatic') {
+    for (const version of listExplicitlyInstalledVersions(baseDir)) protectedVersions.add(version)
+  }
+  for (const name of directory.entries) {
+    if (name.endsWith('.json')) protectedVersions.add(name.slice(0, -'.json'.length))
+    for (let i = name.indexOf('.json.corrupt'); i !== -1; i = name.indexOf('.json.corrupt', i + 1)) {
+      protectedVersions.add(name.slice(0, i))
+    }
+  }
+  const root = runtimeDirPath(baseDir)
+  return versions.filter(version => !protectedVersions.has(version) && !existsSync(join(root, `${version}.failed`)))
+}
+
+/** Read-only settings projection. Explicit deletion always obtains fresh evidence. */
+export function listRemovableRuntimeVersions(baseDir: string): string[] {
+  return removableVersions(baseDir, listExplicitlyInstalledVersions(baseDir), 'explicit')
+}
+
 export function isProtectedVersion(
   baseDir: string,
   version: string,
   options: { ignoreExplicitInstall?: boolean } = {},
 ): boolean {
   if (!isSafeVersion(version)) return false
-  const runtimeDir = runtimeDirPath(baseDir)
-  const activation = readActivationJournalState(baseDir)
-  // Corrupt recovery metadata makes its protected set unknowable: never evict a possibly unique
-  // source/target/rollback tree in that state.
-  if (activation.kind === 'corrupt') return true
-  if (activation.kind === 'valid') {
-    const journal = activation.journal
-    if (
-      journal.targetVersion === version ||
-      journal.sourceVersion === version ||
-      journal.rollbackTarget === version ||
-      journal.knownGoodVersion === version ||
-      journal.nextIntent?.targetVersion === version
-    )
-      return true
-  }
-  const pointer = readCurrentPointerState(baseDir)
-  // unknown is as protective as corrupt: bytes never proven absent/illegal must not be deleted.
-  if (pointer.kind === 'corrupt' || pointer.kind === 'unknown') return true
-  if (pointer.kind === 'valid' && pointer.version === version) return true
-  if (isKnownGoodProtected(baseDir, version)) return true
-  if (isKnownGoodCandidateProtected(baseDir, version)) return true
-  const override = readOverrideState(baseDir)
-  if (override.kind === 'corrupt' || override.kind === 'unknown') return true
-  if (
-    override.kind === 'valid' &&
-    (override.record.pending === version ||
-      override.record.chosenVersion === version ||
-      override.record.resolvedVersion === version)
+  return (
+    removableVersions(baseDir, [version.trim()], options.ignoreExplicitInstall ? 'explicit' : 'automatic').length === 0
   )
-    return true
-  if (hasFailureEvidence(baseDir, version)) return true
-  if (existsSync(join(runtimeDir, `${version}.failed`))) return true
-  if (options.ignoreExplicitInstall !== true && isExplicitInstall(baseDir, version)) return true
-  return false
 }
 
 /** User-authorized cleanup of one explicitly retained tree: every recovery, active, pending,
@@ -1632,12 +1615,12 @@ export function evictVersions(baseDir: string, keep = 3): string[] {
   if (!Number.isInteger(keep) || keep < 0) throw new Error('keep 必须是非负整数')
   const trees = listVersionTrees(baseDir)
   if (trees.length <= keep) return []
-  const removable = trees
-    .filter(version => !isProtectedVersion(baseDir, version))
-    .sort((a, b) => versionTreeMtimeMs(baseDir, a) - versionTreeMtimeMs(baseDir, b))
+  const removable = removableVersions(baseDir, trees, 'automatic')
+    .map(version => ({ version, mtime: versionTreeMtimeMs(baseDir, version) }))
+    .sort((a, b) => a.mtime - b.mtime)
   const evicted: string[] = []
   let total = trees.length
-  for (const version of removable) {
+  for (const { version } of removable) {
     if (total <= keep) break
     const treePath = join(runtimeDirPath(baseDir), version)
     makeOwnedTreeWritable(treePath)

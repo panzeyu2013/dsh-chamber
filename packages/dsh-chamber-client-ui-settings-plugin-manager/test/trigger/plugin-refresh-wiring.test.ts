@@ -30,10 +30,9 @@ test('the embedded manager registers upstream references and forwards update ste
     ),
   )
   assert.ok(pmIndex.includes('installPluginReference(ctx, ctx.locale.bind(MANAGER_NS))'))
-  assert.ok(
-    pmIndex.includes(
-      "ctx.remote.$on( 'plugin-manager/update-state', (progress: Parameters<PluginManagerController['updateProgress']>[0]) => { controller.updateProgress(progress) }, )",
-    ),
+  assert.match(
+    pmIndex,
+    /ctx\.remote\.\$on\(\s*'plugin-manager\/update-state',\s*\(progress: Parameters<PluginManagerController\['updateProgress'\]>\[0\]\) => \{ controller\.updateProgress\(progress\) \s*\}/,
   )
 })
 

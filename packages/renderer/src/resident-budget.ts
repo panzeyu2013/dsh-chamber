@@ -25,6 +25,7 @@ interface InputReadFace {
           phase: string
           draft: string
           attachmentIds: readonly unknown[]
+          chamberUnconfirmed?: unknown
         }
       }
     }
@@ -76,6 +77,7 @@ export function canReleaseIdleView(context: { get(key: string, required: false):
         !session.awaitingFirstTurn &&
         session.pendingSubmissions.length === 0 &&
         input?.phase === 'plain' &&
+        input.chamberUnconfirmed === undefined &&
         input.draft === '' &&
         input.attachmentIds.length === 0
       )

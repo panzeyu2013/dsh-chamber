@@ -57,6 +57,7 @@ import { NOTIFICATION_OUTBOX_KEY, createNotificationOutbox } from '../../src/not
 
 const APP = readFileSync(fileURLToPath(new URL('../../src/App.tsx', import.meta.url)), 'utf8')
 // A6：桥探测 effect 已抽到 app-hook（App.tsx 行数棘轮），其源码锁读 hook 文件。
+const SUBSCRIPTIONS = readFileSync(fileURLToPath(new URL('../../src/app-hooks/use-desktop-subscriptions.ts', import.meta.url)), 'utf8')
 const PROBE = readFileSync(fileURLToPath(new URL('../../src/app-hooks/use-ssh-bridge-probe.ts', import.meta.url)), 'utf8')
 // A6b：registry 簇（三个否决/形态位 + warn-once ref）已逐字抽到 app-hook；位声明与类型
 // 在 hook 源码上，App 只保留接线与唯一调用点。
@@ -138,7 +139,7 @@ test('an earlier render cannot sweep a newer roster, its ready statuses or notif
 })
 
 test('bridge pushes are captured across a roster read and only a missing status needs a separate pull', () => {
-  assert.match(APP, /onStatusChanged[\s\S]*?remotesStore\.receiveStatus\(\{\s*id: payload\.id,\s+projection: payload\.status,\s+push: true/)
+  assert.match(SUBSCRIPTIONS, /onStatusChanged[\s\S]*?remotesStore\.receiveStatus\(\{\s*id: payload\.id,\s+projection: payload\.status,\s+push: true/)
   assert.match(ROSTER_COMMIT, /const finishRead = remotesStore\.beginRosterRead\(\)\s*try \{[\s\S]*?await ssh\.rosterSnapshot\(\)[\s\S]*?remotesStore\.setInstances\(rows, snapshot\?\.status\)[\s\S]*?finally \{\s*finishRead\(\)/)
   assert.match(ROSTER_COMMIT, /if \(!snapshot \|\| !Object\.hasOwn\(remotesStore\.getSnapshot\(\)\.status, instance\.id\)\) \{\s*void refreshRemoteStatus/)
 })
@@ -755,25 +756,11 @@ test('facts-only wiring: clearing runtime facts on notReady withdraws the source
 test('source retirement wiring: the gateway facts teardown drops the facts row and withdraws in the same tick (S2)', () => {
   const lifecycle = readFileSync(
     fileURLToPath(new URL('../../src/app-hooks/use-session-facts-lifecycle.ts', import.meta.url)), 'utf8')
-  const teardown = bracedBlockFrom(lifecycle, 'sessionFactsTeardownRef.current.set(sourceId, () => {')
-  assert.ok(teardown.includes('factsStore.dropSession(sourceId)'),
-    'the gateway facts teardown owns the facts-row drop (retireSources calls it directly)')
-  assert.ok(teardown.includes('withdrawSource(sourceId)'),
-    'the same teardown withdraws the arm memory / observation state')
-  // retireSources 是与 lifecycle effect 的 wanted 收敛并行的第二条路径（源码内有唯一调用点）。
   const retires = bracedBlockFrom(APP, 'const retireSources = useCallback(')
-  assert.ok(retires.includes('sessionFactsTeardownRef.current.get(sourceId)?.()'),
-    'retireSources must reach the teardown (same-id fingerprint replacement)')
-  // mux 观察者 teardown 保持不 drop（既有不对称）：stop() 先发布「保留最后一批行 +
-  // degraded/unavailable/stale」的退役快照（design 19 §3.5），行的最终删除由 App 注册表
-  // 收敛的 pruneSourceRecord(factsStore.session, live) 承担——这里 drop 会把旧化身最后一批
-  // 行误当权威空集。
-  const muxTeardown = bracedBlockFrom(lifecycle, 'sourceMuxTeardownRef.current.set(sourceId, () => {')
-  assert.ok(!muxTeardown.includes('dropSession'),
-    'the mux observer keeps its own convergence path (no factsStore drop in its teardown)')
-  // 单点删除：lifecycle effect 的「不再需要」分支不得再内联第二处 drop。
-  assert.equal(stripComments(lifecycle).split('factsStore.dropSession(').length - 1, 1,
-    'exactly one factsStore.dropSession call site in the lifecycle hook')
+  assert.ok(retires.includes('factsObservers.retire(sourceId)'), 'event-side retirement must release either transport')
+  assert.match(lifecycle, /if \(kind === 'gateway'\) factsStore\.dropSession\(sourceId\)\s*withdrawSource\(sourceId\)/,
+    'only gateway drops the row, mux stop publishes its stale snapshot before the common withdrawal')
+  assert.equal(stripComments(lifecycle).split('factsStore.dropSession(').length - 1, 1)
 })
 
 test('withdrawSource wiring: one withdrawal entity, provenance-scoped (C1) and deduped onto the bridge path (S6)', () => {
@@ -825,7 +812,7 @@ test('withdrawSource wiring: one withdrawal entity, provenance-scoped (C1) and d
   // 事实载体真正换代的三个调用点仍走整代撤回（缺省 scope）——分域不得被接错侧。
   const lifecycle = readFileSync(
     fileURLToPath(new URL('../../src/app-hooks/use-session-facts-lifecycle.ts', import.meta.url)), 'utf8')
-  assert.equal(lifecycle.split('withdrawSource(sourceId)').length - 1, 2,
+  assert.equal(lifecycle.split('withdrawSource(sourceId)').length - 1, 1,
     'gateway facts teardown + mux observer teardown keep the all-scope withdrawal')
   const aggregate = readFileSync(
     fileURLToPath(new URL('../../src/app-hooks/use-aggregate-refresh.ts', import.meta.url)), 'utf8')
@@ -849,7 +836,7 @@ test('R2 wiring: the facts row hint reaches the shared bounded wave through its 
 
 test('facts-health sampling wiring: every observer snapshot reaches the ring recorder', () => {
   const hook = readFileSync(
-    fileURLToPath(new URL('../../src/app-hooks/use-session-facts-lifecycle.ts', import.meta.url)), 'utf8')
+    fileURLToPath(new URL('../../src/session-facts-transports.ts', import.meta.url)), 'utf8')
   // 唯一取样点：观察者快照 → applySessionFacts → sampleFactsHealth → recorder。删掉/断链任一环，
   // 这条锁必须红（它是「观察者一直不可判」落成盘上时间线的唯一通路）。
   const observer = bracedBlockFrom(hook, 'createSourceMuxFacts({')
@@ -857,8 +844,8 @@ test('facts-health sampling wiring: every observer snapshot reaches the ring rec
   assert.ok(observer.includes('applySessionFacts(sourceId, snapshot)'), 'the same tick feeds the decision surface')
   assert.ok(observer.includes('sampleFactsHealth()'), 'the same tick feeds the health ring')
   const sample = bracedBlockFrom(hook, 'const sampleFactsHealth = (): void =>')
-  assert.ok(sample.includes('created!.status()'), 'the sample reads the observer status')
-  assert.ok(sample.includes('factsHealthRef.current?.record(sourceId, {'), 'the sample lands in the one recorder')
+  assert.ok(sample.includes('observer.status()'), 'the sample reads the observer status')
+  assert.ok(sample.includes('health.record(sourceId, {'), 'the sample lands in the one recorder')
   // 采样字段与 FactsHealthSample 对齐：时点进 detail（状态进签名由 recorder 负责）。
   assert.ok(sample.includes('lastTrustedBaselineAt: status.lastTrustedBaselineAt'))
   assert.ok(!sample.includes('edges: status.edges'), 'the retired edge readback must not come back')
@@ -882,12 +869,12 @@ test('never-throw wiring: reconcile / apply / arm and every facts listener bound
   assert.ok(hook.includes('const reconcileCompletionsNow = useCallback('))
   assert.ok(bracedBlockFrom(hook, 'const reconcileCompletions = useCallback(')
     .includes("factsStepGuard.guard(sourceId, 'reconcile-completions'"),
-  'reconcile must stay the inline guarded step: gating it splits the page-level outbox claims write/consume across two stacks')
+  'reconcile must stay the inline guarded step: each snapshot and its own outbox claims must be reconciled together')
   assert.ok(!hook.includes("request('reconcile-completions')"),
     'reconcile must never be requested through a gate (cross-source claims splitting)')
   assert.ok(hook.includes('const applySessionFactsNow = useCallback('))
   assert.ok(bracedBlockFrom(hook, 'const applySessionFacts = useCallback(')
-    .includes('pendingFactsRef.current.set(sourceId, snapshot)'),
+    .includes('pendingFacts.set(sourceId, snapshot)'),
   'apply must register the latest snapshot before requesting the gate')
   assert.ok(bracedBlockFrom(hook, 'const applySessionFacts = useCallback(')
     .includes('applyPoolRef.current?.request(sourceId)'))
@@ -895,7 +882,7 @@ test('never-throw wiring: reconcile / apply / arm and every facts listener bound
   const gateStep = bracedBlockFrom(hook, 'runApplyRef.current = ')
   assert.ok(gateStep.includes("factsStepGuard.guard(sourceId, 'apply-session-facts'"),
     'the apply gate step keeps the never-throw boundary')
-  assert.ok(gateStep.includes('pendingFactsRef.current.take(sourceId)')
+  assert.ok(gateStep.includes('pendingFacts.take(sourceId)')
     && gateStep.includes('slot.found'),
   'apply must drain the latest pending snapshot once (coalesce, never stale)')
   assert.ok(hook.includes('guardStep: factsStepGuard'), 'the hook exposes the one guard to the bridge')
@@ -908,8 +895,11 @@ test('never-throw wiring: reconcile / apply / arm and every facts listener bound
   assert.ok(lifecycle.includes('factsStepGuardRef.current ??= createFactsStepGuard(factsHealthRef.current)'))
   assert.ok(!lifecycle.includes("'facts-snapshot'"),
     'gateway 事实源 listener 不得再叠第二道 guard：apply-session-facts 已是它的边界')
-  for (const step of ['facts-row-hint', 'mux-snapshot']) {
-    assert.ok(lifecycle.includes("factsStepGuard.guard(sourceId, '" + step + "'"),
+  const transports = readFileSync(
+    fileURLToPath(new URL('../../src/session-facts-transports.ts', import.meta.url)), 'utf8')
+  assert.ok(!transports.includes("'facts-snapshot'"))
+  for (const [step, owner] of [['facts-row-hint', lifecycle], ['mux-snapshot', transports]] as const) {
+    assert.ok(owner.includes("factsStepGuard.guard(sourceId, '" + step + "'"),
       'guarded listener boundary: ' + step)
   }
   // ⑤ 策略本体：try/catch → 环 + loud 一次/来源/步骤（错误记账只有这一条出口）。
@@ -925,7 +915,7 @@ test('never-throw wiring: reconcile / apply / arm and every facts listener bound
   const stepOwners = [
     ['completion-arm', hook], ['reconcile-completions', hook], ['apply-session-facts', hook],
     ['runtime-report', bridge],
-    ['facts-row-hint', lifecycle], ['mux-snapshot', lifecycle],
+    ['facts-row-hint', lifecycle], ['mux-snapshot', transports],
   ]
   for (const [step, text] of stepOwners) {
     // 语义计数：绑定 sourceId 与步骤名的 .guard() 调用点恰好一个（不数注释/文案里的字面量）。

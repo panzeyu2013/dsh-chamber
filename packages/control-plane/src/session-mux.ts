@@ -23,21 +23,43 @@ import { call as controlPlaneCall } from './dsh-client.ts'
 import {
   SESSION_STATE_HANDSHAKE_WINDOW_MS,
   type SessionStateGoalActivationEvent,
-  type SessionStateGoalFact,
   type SessionStatePendingKind,
   type SessionTurnEnd,
-  type SessionTurnEndCause,
-  type SessionTurnEndKind,
 } from '@dsh-chamber/dsh-chamber-wire/session-state'
 import {
   REMOTE_EVENT_STREAM_ENDPOINT,
-  REMOTE_STREAM_MUX_PATH,
   buildSessionFollowPayload,
   parseGoalActivationFact,
-  parseProjectedGoalFact,
+  waterfallPendingKind,
 } from '@dsh-chamber/dsh-chamber-wire/mux-frame'
 import { isRecord, isWatermark } from '@dsh-chamber/dsh-chamber-wire/json-guards'
 import { errorMessage } from './error-text.ts'
+import { openRemoteMuxSocket, type MuxSocket, type MuxSocketOpenOptions } from './session-mux-socket.ts'
+import {
+  parseMuxServerFrame,
+  parseRemoteEventFrame,
+  parseSessionListBaselineItem,
+  parseSessionListBaselineItems,
+  turnEndFromRecord,
+  type SessionListBaselineItem,
+} from './session-mux-codec.ts'
+
+export {
+  openRemoteMuxSocket,
+  muxUrlFor,
+  type MuxSocket,
+  type MuxSocketOpenOptions,
+  type MuxSocketReadyState,
+} from './session-mux-socket.ts'
+export {
+  parseMuxServerFrame,
+  parseRemoteEventFrame,
+  parseSessionListBaselineItem,
+  parseSessionListBaselineItems,
+  type MuxServerFrame,
+  type RemoteEventFrame,
+  type SessionListBaselineItem,
+} from './session-mux-codec.ts'
 
 /**
  * Exact WebSocket route carrying every Typert Remote stream. The literals now live in the
@@ -100,23 +122,6 @@ export type MuxUnaryCall = (
   options?: { signal?: AbortSignal; timeoutMs?: number | null; maxResponseBytes?: number },
 ) => Promise<MuxUnaryResult>
 
-/** One white-listed `session/list` row — a privacy whitelist, not a convenience:
- *  title/cwd/agentPreset/todos and every other projection key must never enter
- *  the observer. The one exception is `projections.values.goal`, projected down
- *  to {@link SessionStateGoalFact}'s goalId/revision/phase/updatedAt — never its
- *  `objective` or `blockedReason`. */
-export interface SessionListBaselineItem {
-  sessionId: string
-  running: boolean
-  updatedAt: number
-  parentSessionId: string | null
-  origin: 'subagent' | null
-  /** Projected goal fact. The field is ABSENT when `projections.values.goal`
-   *  was absent or unparsable (unknown — never silently "no goal"); `null`
-   *  when the host explicitly reports no current goal; an object otherwise. */
-  goal?: SessionStateGoalFact | null
-}
-
 /** Client-to-host logical stream frame (mirrors stream-protocol.ts types). */
 export interface MuxOpenFrame {
   readonly type: 'open'
@@ -128,302 +133,6 @@ export interface MuxOpenFrame {
 export interface MuxCancelFrame {
   readonly type: 'cancel'
   readonly streamId: string
-}
-
-/** Host-to-client logical stream frame (validated subset). */
-export type MuxServerFrame =
-  | { readonly type: 'item'; readonly streamId: string; readonly value?: unknown }
-  | { readonly type: 'end'; readonly streamId: string }
-  | {
-      readonly type: 'error'
-      readonly streamId: string
-      readonly error: { readonly code?: string; readonly message?: string }
-    }
-
-/** One parsed `$events` downlink frame; the waterfall `request` payload has NO field here. */
-export type RemoteEventFrame =
-  | { readonly type: 'ready'; readonly clientId: string }
-  | { readonly type: 'emit'; readonly event: string; readonly args: readonly unknown[] }
-  | { readonly type: 'waterfall'; readonly event: string; readonly eventId: string; readonly agentId: string }
-  | { readonly type: 'cancel'; readonly eventId: string }
-  | { readonly type: 'unknown' }
-
-/** Socket readiness, mirroring ws readyState in stream terms. */
-export type MuxSocketReadyState = 'connecting' | 'open' | 'closed'
-
-/**
- * The socket seam: production uses {@link openRemoteMuxSocket}, tests inject a fake with
- * this exact surface. `onOpen` is part of the contract because `ws` throws when `send`
- * runs while CONNECTING.
- */
-export interface MuxSocket {
-  readonly readyState: MuxSocketReadyState
-  send(text: string): void
-  close(code?: number, reason?: string): void
-  onOpen(listener: () => void): () => void
-  onMessage(listener: (text: string) => void): () => void
-  onClose(listener: (info: { code: number; reason: string }) => void): () => void
-  onError(listener: (error: Error) => void): () => void
-}
-
-/** Options of one real socket open. The cookie is fetched per connection by the caller and never cached here. */
-export interface MuxSocketOpenOptions {
-  cookie: string | undefined
-  signal: AbortSignal
-  /** Close the socket when it has not opened in time. */
-  handshakeTimeoutMs?: number
-}
-
-/** Minimal structural view of a ws socket (avoids depending on ws types here). */
-interface WebSocketLike {
-  send(data: string): void
-  close(code?: number, reason?: string): void
-  on(event: 'open', listener: () => void): void
-  on(event: 'message', listener: (data: unknown) => void): void
-  on(event: 'close', listener: (code: number, reason: unknown) => void): void
-  on(event: 'error', listener: (error: unknown) => void): void
-}
-
-/** ws URL for one host base URL. */
-export function muxUrlFor(baseUrl: string): string {
-  const url = new URL(REMOTE_STREAM_MUX_PATH, baseUrl)
-  url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
-  return url.toString()
-}
-
-/**
- * Open the host's /api/remote.mux socket with the real `ws` implementation (lazy import:
- * this module stays loadable without node_modules). The caller owns the cookie and passes
- * one per connection — never cached across spawns.
- */
-export function openRemoteMuxSocket(baseUrl: string, options: MuxSocketOpenOptions): MuxSocket {
-  const { cookie, signal, handshakeTimeoutMs } = options
-  const openListeners = new Set<() => void>()
-  const messageListeners = new Set<(text: string) => void>()
-  const closeListeners = new Set<(info: { code: number; reason: string }) => void>()
-  const errorListeners = new Set<(error: Error) => void>()
-  let state: MuxSocketReadyState = 'connecting'
-  let ws: WebSocketLike | null = null
-  let handshakeTimer: ReturnType<typeof setTimeout> | null = null
-
-  const clearHandshakeTimer = () => {
-    if (handshakeTimer !== null) clearTimeout(handshakeTimer)
-    handshakeTimer = null
-  }
-  const emitClose = (code: number, reason: string) => {
-    if (state === 'closed') return
-    state = 'closed'
-    signal.removeEventListener('abort', onAbort)
-    clearHandshakeTimer()
-    for (const listener of [...closeListeners]) listener({ code, reason })
-  }
-  const emitError = (error: Error) => {
-    for (const listener of [...errorListeners]) listener(error)
-  }
-  const onAbort = () => {
-    try {
-      ws?.close(1001, 'caller-aborted')
-    } catch {
-      /* best-effort */
-    }
-    emitClose(1001, 'caller-aborted')
-  }
-  if (signal.aborted) queueMicrotask(onAbort)
-  else signal.addEventListener('abort', onAbort, { once: true })
-
-  void import('ws')
-    .then(wsModule => {
-      if (state === 'closed') return
-      const namespace = wsModule as { default?: unknown; WebSocket?: unknown }
-      const Ctor = (namespace.default ?? namespace.WebSocket) as
-        | (new (url: string, opts: Record<string, unknown>) => WebSocketLike)
-        | undefined
-      if (Ctor === undefined) {
-        emitError(new Error('session-mux: ws module exposes no WebSocket constructor'))
-        emitClose(1011, 'ws-unavailable')
-        return
-      }
-      ws = new Ctor(muxUrlFor(baseUrl), cookie === undefined ? {} : { headers: { cookie } })
-      ws.on('open', () => {
-        if (state !== 'connecting') return
-        state = 'open'
-        clearHandshakeTimer()
-        for (const listener of [...openListeners]) listener()
-      })
-      ws.on('message', (data: unknown) => {
-        const text = typeof data === 'string' ? data : String(data)
-        for (const listener of [...messageListeners]) listener(text)
-      })
-      ws.on('close', (code: unknown, reason: unknown) => {
-        emitClose(typeof code === 'number' ? code : 1006, typeof reason === 'string' ? reason : String(reason ?? ''))
-      })
-      ws.on('error', (error: unknown) => {
-        emitError(error instanceof Error ? error : new Error(String(error)))
-      })
-      if (typeof handshakeTimeoutMs === 'number' && handshakeTimeoutMs > 0) {
-        handshakeTimer = setTimeout(() => {
-          try {
-            ws?.close()
-          } catch {
-            /* best-effort */
-          }
-          emitClose(4408, 'handshake-timeout')
-        }, handshakeTimeoutMs)
-        handshakeTimer.unref?.()
-      }
-    })
-    .catch((error: unknown) => {
-      emitError(error instanceof Error ? error : new Error(String(error)))
-      emitClose(1011, 'ws-unavailable')
-    })
-
-  return {
-    get readyState(): MuxSocketReadyState {
-      return state
-    },
-    send(text: string): void {
-      if (ws !== null) ws.send(text)
-    },
-    close(code?: number, reason?: string): void {
-      try {
-        ws?.close(code, reason)
-      } catch {
-        /* best-effort */
-      }
-      emitClose(code ?? 1000, reason ?? '')
-    },
-    onOpen(listener: () => void): () => void {
-      openListeners.add(listener)
-      if (state === 'open') queueMicrotask(listener)
-      return () => {
-        openListeners.delete(listener)
-      }
-    },
-    onMessage(listener: (text: string) => void): () => void {
-      messageListeners.add(listener)
-      return () => {
-        messageListeners.delete(listener)
-      }
-    },
-    onClose(listener: (info: { code: number; reason: string }) => void): () => void {
-      closeListeners.add(listener)
-      return () => {
-        closeListeners.delete(listener)
-      }
-    },
-    onError(listener: (error: Error) => void): () => void {
-      errorListeners.add(listener)
-      return () => {
-        errorListeners.delete(listener)
-      }
-    },
-  }
-}
-
-/** Parse one host-to-client text frame; null for anything else. */
-export function parseMuxServerFrame(text: string): MuxServerFrame | null {
-  let decoded: unknown
-  try {
-    decoded = JSON.parse(text)
-  } catch {
-    return null
-  }
-  if (!isRecord(decoded)) return null
-  const streamId = decoded.streamId
-  if (typeof streamId !== 'string' || streamId.length === 0) return null
-  if (decoded.type === 'item') {
-    return Object.hasOwn(decoded, 'value')
-      ? { type: 'item', streamId, value: decoded.value }
-      : { type: 'item', streamId }
-  }
-  if (decoded.type === 'end') return { type: 'end', streamId }
-  if (decoded.type === 'error') {
-    const error = isRecord(decoded.error) ? decoded.error : {}
-    return {
-      type: 'error',
-      streamId,
-      error: {
-        ...(typeof error.code === 'string' ? { code: error.code } : {}),
-        ...(typeof error.message === 'string' ? { message: error.message } : {}),
-      },
-    }
-  }
-  return null
-}
-
-/**
- * Parse one `$events` item value. Known fields are strict, unknown fields are tolerated
- * (upstream may add fields). The waterfall `request` is dropped here.
- */
-export function parseRemoteEventFrame(value: unknown): RemoteEventFrame | null {
-  if (!isRecord(value)) return null
-  if (value.type === 'ready' && typeof value.clientId === 'string' && value.clientId.length > 0) {
-    return { type: 'ready', clientId: value.clientId }
-  }
-  if (value.type === 'emit' && typeof value.event === 'string' && value.event.length > 0) {
-    const args = Array.isArray(value.args) ? (value.args as readonly unknown[]) : []
-    return { type: 'emit', event: value.event, args }
-  }
-  if (
-    value.type === 'waterfall' &&
-    typeof value.event === 'string' &&
-    typeof value.eventId === 'string' &&
-    value.eventId.length > 0 &&
-    typeof value.agentId === 'string' &&
-    value.agentId.length > 0
-  ) {
-    return { type: 'waterfall', event: value.event, eventId: value.eventId, agentId: value.agentId }
-  }
-  if (value.type === 'cancel' && typeof value.eventId === 'string' && value.eventId.length > 0) {
-    return { type: 'cancel', eventId: value.eventId }
-  }
-  return { type: 'unknown' }
-}
-
-/** Project one untrusted `session/list` item through the privacy whitelist. */
-export function parseSessionListBaselineItem(value: unknown): SessionListBaselineItem | null {
-  if (!isRecord(value)) return null
-  const sessionId = value.sessionId
-  if (
-    typeof sessionId !== 'string' ||
-    sessionId.length === 0 ||
-    typeof value.running !== 'boolean' ||
-    !isWatermark(value.updatedAt)
-  )
-    return null
-  const parentSessionId =
-    typeof value.parentSessionId === 'string' && value.parentSessionId.length > 0
-      ? value.parentSessionId
-      : typeof value.parent === 'string' && value.parent.length > 0
-        ? value.parent
-        : null
-  const item: SessionListBaselineItem = {
-    sessionId,
-    running: value.running,
-    updatedAt: value.updatedAt,
-    parentSessionId,
-    origin: value.origin === 'subagent' ? 'subagent' : null,
-  }
-  // The key stays ABSENT for unknown (never `goal: undefined`), so "unknown"
-  // and "explicitly no goal" remain distinguishable downstream.
-  const goal = parseProjectedGoalFact(value)
-  if (goal !== undefined) item.goal = goal
-  return item
-}
-
-/**
- * Parse a full `session/list` result value through the whitelist. A malformed envelope
- * yields an empty list — zero rows is a legitimate state, never a crash.
- */
-export function parseSessionListBaselineItems(value: unknown): SessionListBaselineItem[] | null {
-  if (!isRecord(value) || !Array.isArray(value.items)) return null
-  const items: SessionListBaselineItem[] = []
-  for (const raw of value.items) {
-    const item = parseSessionListBaselineItem(raw)
-    if (item === null) return null
-    items.push(item)
-  }
-  return items
 }
 
 /** Deterministic exponential backoff delay for one reconnect attempt
@@ -568,23 +277,6 @@ interface PendingFollow {
   carrier: MuxSocket
 }
 
-const TURN_END_KINDS: ReadonlySet<string> = new Set<SessionTurnEndKind>([
-  'completed',
-  'aborted',
-  'blocked',
-  'error',
-  'max-tokens',
-  'interrupted',
-])
-const TURN_END_CAUSES: ReadonlySet<string> = new Set<SessionTurnEndCause>([
-  'user',
-  'parent',
-  'hook',
-  'disposed',
-  'legacy',
-])
-const APPROVAL_EVENT = 'approval/request'
-const USER_QUESTIONS_EVENT = 'user-questions/request'
 /** Forwarded goal activation edge (pinned dsh `GoalService.setActivation`):
  *  `{ sessionId, goal?: { id, revision, activation } }`. Its emit-type delivery
  *  has no replay, so a missed edge degrades activation to unknown. */
@@ -699,6 +391,16 @@ export function createSessionMux(deps: SessionMuxDeps): SessionMux {
     }
     controller?.abort()
   }
+  // Endpoint changes can precede the old socket's close or the next host-ready
+  // notification. Retire the entire carrier, including its queued frames and reads,
+  // before consuming any more facts. A late callback must never retire its successor.
+  const ownsEndpoint = (epoch: number): boolean => {
+    if (stopped || epoch !== generation || socket === null) return false
+    if (socketBaseUrl === deps.getBaseUrl()) return true
+    dropSocket(1000, 'base-changed')
+    connect()
+    return false
+  }
   const connect = (): void => {
     if (stopped || !started) return
     const baseUrl = deps.getBaseUrl()
@@ -739,7 +441,7 @@ export function createSessionMux(deps: SessionMuxDeps): SessionMux {
     }
     awaitHandshake('socket')
     opened.onOpen(() => {
-      if (connectGeneration !== generation || stopped) return
+      if (!ownsEndpoint(connectGeneration)) return
       awaitHandshake('events')
       sendFrame({
         type: 'open',
@@ -749,7 +451,7 @@ export function createSessionMux(deps: SessionMuxDeps): SessionMux {
       })
     })
     opened.onMessage(text => {
-      if (connectGeneration !== generation || stopped) return
+      if (!ownsEndpoint(connectGeneration)) return
       handleServerText(text)
     })
     opened.onError(error => {
@@ -903,8 +605,7 @@ export function createSessionMux(deps: SessionMuxDeps): SessionMux {
   const holdWaterfall = (event: string, eventId: string, agentId: string): void => {
     if (heldWaterfalls.has(eventId)) return
     const at = now()
-    const kind: SessionStatePendingKind | null =
-      event === APPROVAL_EVENT ? 'approval' : event === USER_QUESTIONS_EVENT ? 'question' : null
+    const kind = waterfallPendingKind(event)
     const held: HeldWaterfall = { eventId, agentId, event, kind, at, delegated: false, attempts: 0, timer: null }
     heldWaterfalls.set(eventId, held)
     status.heldWaterfalls = heldWaterfalls.size
@@ -940,7 +641,7 @@ export function createSessionMux(deps: SessionMuxDeps): SessionMux {
     emitStatus()
   }
   const tryDelegateHeld = (): void => {
-    if (stopped || !status.ready || status.clientId === null) return
+    if (!heldWaterfalls.size || !status.ready || status.clientId === null || !ownsEndpoint(generation)) return
     const at = now()
     for (const held of [...heldWaterfalls.values()]) {
       if (held.delegated || held.attempts >= 2) continue
@@ -1002,12 +703,12 @@ export function createSessionMux(deps: SessionMuxDeps): SessionMux {
     silenceTimer.unref?.()
   }
   const reconcile = (reason: MuxReconcileReason): void => {
-    if (stopped || !started) return
+    if (!ownsEndpoint(generation)) return
     if (baseline !== null) {
       baseline.refresh = true
       return
     }
-    const baseUrl = deps.getBaseUrl()
+    const baseUrl = socketBaseUrl
     if (baseUrl === null) return
     const baselineGeneration = generation
     const signal = abort?.signal
@@ -1020,7 +721,7 @@ export function createSessionMux(deps: SessionMuxDeps): SessionMux {
           timeoutMs: baselineTimeoutMs,
           maxResponseBytes: SESSION_LIST_MAX_RESPONSE_BYTES,
         })
-        if (baselineGeneration !== generation) return
+        if (!ownsEndpoint(baselineGeneration)) return
         if (response.result.ok !== true) {
           throw new Error(`session/list failed: ${response.result.error?.code ?? 'unknown'}`)
         }
@@ -1030,7 +731,7 @@ export function createSessionMux(deps: SessionMuxDeps): SessionMux {
         if (baseline !== flight) return
         setStatus({ baselineOk: true, lastBaselineAt: now(), baselines: status.baselines + 1 })
       } catch (error) {
-        if (baselineGeneration !== generation) return
+        if (!ownsEndpoint(baselineGeneration)) return
         status.baselineOk = false
         setStatus({ lastError: `session/list failed (${errorMessage(error)})` })
         if (baseline === flight) deps.onBaselineError?.(error, now())
@@ -1058,34 +759,15 @@ export function createSessionMux(deps: SessionMuxDeps): SessionMux {
     }
     if (value.type === 'snapshot' && Array.isArray(value.records)) {
       for (const record of value.records) {
-        const fact = turnEndFromRecord(record)
+        const fact = turnEndFromRecord(record, now)
         if (fact !== null) pending.last = fact
       }
       if (pending.last !== null) settleFollow(streamId, pending.last)
       return
     }
     if (value.type === 'event') {
-      const fact = turnEndFromRecord(value)
+      const fact = turnEndFromRecord(value, now)
       if (fact !== null) settleFollow(streamId, fact)
-    }
-  }
-  const turnEndFromRecord = (record: unknown): SessionTurnEnd | null => {
-    if (!isRecord(record)) return null
-    const event = isRecord(record.event) ? record.event : record
-    if (event.type !== 'turn/end') return null
-    const data = isRecord(event.data) ? event.data : null
-    const reason = data !== null && isRecord(data.reason) ? data.reason : null
-    if (reason === null || typeof reason.kind !== 'string' || !TURN_END_KINDS.has(reason.kind)) return null
-    const nested = isRecord(reason.reason) ? reason.reason : null
-    const cause =
-      nested !== null && typeof nested.kind === 'string' && TURN_END_CAUSES.has(nested.kind)
-        ? (nested.kind as SessionTurnEndCause)
-        : null
-    return {
-      kind: reason.kind as SessionTurnEndKind,
-      cause,
-      at: now(),
-      seq: isWatermark(event.seq) ? event.seq : null,
     }
   }
   const settleFollow = (streamId: string, value: SessionTurnEnd | null): void => {
@@ -1099,7 +781,7 @@ export function createSessionMux(deps: SessionMuxDeps): SessionMux {
     pending.settle(value)
   }
   const followTurnEndOnce = (sessionId: string): Promise<SessionTurnEnd | null> => {
-    if (stopped || !status.ready || socket === null || socket.readyState !== 'open') return Promise.resolve(null)
+    if (!status.ready || socket?.readyState !== 'open' || !ownsEndpoint(generation)) return Promise.resolve(null)
     const carrier = socket
     followSeq += 1
     const streamId = `follow-${followSeq}`

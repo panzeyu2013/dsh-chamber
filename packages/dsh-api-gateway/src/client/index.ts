@@ -39,7 +39,7 @@ import {
   type RemoteStreamCarrierFailure,
 } from './stream-client.ts'
 import { ClientRemoteEvents } from './remote-events.ts'
-import { SESSION_PAGE_RESPONSE_LOST } from './journal-stream.ts'
+import { SESSION_EVENTS_RESPONSE_LOST } from './journal-stream.ts'
 import {
   RemoteStream,
   type RemoteStreamOptions,
@@ -1046,8 +1046,8 @@ function carrierFailure(endpoint: string, error: unknown): Extract<RemoteResult<
   // Only a thrown local carrier error can carry this in-process cause. Never
   // derive it from a Host's wire message, code, or details in rebuiltFailure().
   if (endpoint === 'session/events' && error instanceof Error
-    && 'dshSessionPageResponseLost' in error && error.dshSessionPageResponseLost === true) {
-    return { ok: false, error: new RemoteError('gateway/internal', message, {}, { cause: SESSION_PAGE_RESPONSE_LOST }) }
+    && 'dshSessionEventsResponseLost' in error && error.dshSessionEventsResponseLost === true) {
+    return { ok: false, error: new RemoteError('gateway/internal', message, {}, { cause: SESSION_EVENTS_RESPONSE_LOST }) }
   }
   return internalFailure(message)
 }

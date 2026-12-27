@@ -63,7 +63,7 @@ type JournalStreamItem<Page, Entry, Cursor, Notification> = RemoteStreamItem<
 const MAX_PENDING_TAIL = 4_096
 
 /** Private to the gateway client. A Host error cannot supply this identity. */
-export const SESSION_PAGE_RESPONSE_LOST = Symbol('session page response lost')
+export const SESSION_EVENTS_RESPONSE_LOST = Symbol('session events response lost')
 
 type JournalRead<Page, Item> =
   | { readonly type: 'read-limit'; readonly error: unknown }
@@ -708,7 +708,7 @@ export abstract class RemoteJournalStream<
       if (read.type === 'superseded') return read.item
       if (item.signal.aborted) return
       if (read.type !== 'page') {
-        if (read.type === 'page-error' && remoteErrorOf(read.error)?.cause !== SESSION_PAGE_RESPONSE_LOST) throw read.error
+        if (read.type === 'page-error' && remoteErrorOf(read.error)?.cause !== SESSION_EVENTS_RESPONSE_LOST) throw read.error
         // One fresh opening per unresolved gap. An opening at the old cursor
         // must not replenish the retry and loop on the same missing sequence.
         if (this.retryingGap !== undefined) throw read.error

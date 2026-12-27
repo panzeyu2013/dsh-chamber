@@ -58,14 +58,9 @@ export function createStepPool(run: (id: string) => void, defer?: StepDefer): St
     request(id) {
       let gate = gates.get(id)
       if (gate === undefined) {
-        gate =
-          defer === undefined
-            ? createStepGate(() => {
-                run(id)
-              })
-            : createStepGate(() => {
-                run(id)
-              }, defer)
+        gate = createStepGate(() => {
+          if (gates.get(id) === gate) run(id)
+        }, defer)
         gates.set(id, gate)
       }
       gate.request(id)

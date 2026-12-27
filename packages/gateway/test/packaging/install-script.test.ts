@@ -563,6 +563,67 @@ if switch_local_current "$VERSIONS_DIR/3.0.0"; then printf 'directory-replaced\\
   assert.match(output, /directory-refused/)
 })
 
+test('staging drains tar listings and refuses unreadable lists before extracting', () => {
+  const output = runLibrary(`
+tar() {
+  case "$1" in
+    -tzf)
+      case "$2" in
+        bad-path) printf 'pkg/../outside\\n'; awk 'BEGIN { for(i=0;i<40000;i++) print "pkg/file" i }' ;;
+        truncated) printf 'pkg/file\\n'; return 2 ;;
+      esac ;;
+    -tvzf) printf 'lrwxrwxrwx pkg/link -> /outside\\n' ;;
+    *) echo extracted; return 1 ;;
+  esac
+}
+for archive in bad-path truncated bad-link; do
+  if stage_local_version "$archive" 1.0.0; then exit 1; fi
+done
+[[ -z "$(ls -A "$VERSIONS_DIR")" ]]
+`)
+  assert.doesNotMatch(output, /extracted/)
+  assert.match(output, /越界路径成员.*bad-path/)
+  assert.match(output, /不可读.*truncated/)
+  assert.match(output, /越界符号链接成员.*bad-link/)
+})
+
+test('offline update validates separately, stops the old tree before publication and rolls back a failed restart', () => {
+  const base = mkdtempSync(join(tmpdir(), 'gateway-offline-'))
+  const versions = join(base, 'gateway', 'versions')
+  const oldTree = join(versions, 'local')
+  try {
+    writeGatewayTree(oldTree, '1.0.0')
+    const result = runLibraryResult(`
+ln -s "$VERSIONS_DIR/local" "$GATEWAY_DIR/current"
+mkdir -p "$BASE_DIR/package/dist/pnpm/bin" "$BASE_DIR/run"
+cp "$VERSIONS_DIR/local/package.json" "$BASE_DIR/package/"
+echo new > "$BASE_DIR/package/dist/cli.js"
+: > "$BASE_DIR/package/dist/pnpm/bin/pnpm.cjs"
+OFFLINE_TGZ="$BASE_DIR/repacked.tgz"
+tar -czf "$OFFLINE_TGZ" -C "$BASE_DIR" package
+NONINTERACTIVE=1
+DSH_UPGRADE=0
+load_conf() { VERSION=local; INSTALL_METHOD=local; SERVICE_MODE=foreground; }
+launch_identity() { printf old-boot; }
+write_config() { :; }
+foreground_record_file() { printf '%s/run/gateway.pid' "$BASE_DIR"; }
+: > "$(foreground_record_file)"
+trace_tree() { cat "$GATEWAY_DIR/current/dist/cli.js" >> "$BASE_DIR/trace"; }
+stop_foreground() { trace_tree; }
+start_foreground() { trace_tree; ! grep -q new "$GATEWAY_DIR/current/dist/cli.js"; }
+cmd_update
+`, { DSH_CHAMBER_BASE_DIR: base })
+    assert.equal(result.status, 1, result.stderr)
+    assert.match(result.stdout + result.stderr, /已回滚到/)
+    assert.deepEqual(readFileSync(join(base, 'trace'), 'utf8').trim().split('\n'), [
+      '#!/usr/bin/env node', 'new', 'new', '#!/usr/bin/env node',
+    ])
+    assert.deepEqual(readdirSync(versions), ['local'])
+  } finally {
+    rmSync(base, { recursive: true, force: true })
+  }
+})
+
 test('local staging validates a fresh artifact and switches current atomically', () => {
   const output = runLibrary(`
 BASE_DIR="$(mktemp -d)"
@@ -573,6 +634,7 @@ tar() {
   while [[ $# -gt 0 ]]; do
     if [[ "$1" == "-C" ]]; then destination="$2"; shift 2; else shift; fi
   done
+  [[ -n "$destination" ]] || return 0
   mkdir -p "$destination/dist/pnpm/bin"
   printf '%s\\n' '{"name":"@dsh-chamber/gateway","version":"2.0.0"}' > "$destination/package.json"
   printf '%s\\n' '#!/usr/bin/env node' > "$destination/dist/cli.js"
@@ -595,6 +657,7 @@ tar() {
   while [[ $# -gt 0 ]]; do
     if [[ "$1" == "-C" ]]; then destination="$2"; shift 2; else shift; fi
   done
+  [[ -n "$destination" ]] || return 0
   mkdir -p "$destination/dist"
   printf '%s\\n' '{"name":"@dsh-chamber/gateway","version":"2.0.0"}' > "$destination/package.json"
   printf '%s\\n' '#!/usr/bin/env node' > "$destination/dist/cli.js"

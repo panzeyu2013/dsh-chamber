@@ -343,12 +343,12 @@ export function createNotificationOutbox(
     due(at = now()): PendingNotification[] {
       return [...pending.values()].filter(entry => !entry.blocked && !inFlight.has(entry.key) && dueAt(entry, at) <= at)
     },
-    nextDueAt(): number | null {
+    nextDueAt(waitingForSource?: ReadonlySet<string>): number | null {
       const at = now()
       let earliest: number | null = null
       for (const entry of pending.values()) {
         if (entry.blocked || inFlight.has(entry.key)) continue
-        const due = dueAt(entry, at)
+        const due = waitingForSource?.has(entry.key) ? Math.max(at + 5000, dueAt(entry, at)) : dueAt(entry, at)
         earliest = earliest === null ? due : Math.min(earliest, due)
       }
       return earliest

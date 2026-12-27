@@ -8,9 +8,8 @@
  * anchor from that first frame, that the ledger NEVER invents or loses a row, that it only corrects
  * the create-prepend transient (the head), and that every path out — the authoritative order moving
  * the row, anchor loss, delete, source retirement, TTL — retires or drops the entry. Identity
- * preservation is checked explicitly (the projection publish is signature-gated). The last case is
- * a source-text wiring lock: the funnel, the App and the projection chain cannot be imported by a
- * node test.
+ * preservation is checked explicitly. The bridge and its store run together
+ * in the renderer's echo-store.test.ts.
  */
 
 import { test } from 'node:test'
@@ -21,7 +20,6 @@ import {
   reconcilePendingPlacements,
   recordWorkspacePlacement,
   removePendingPlacement,
-  removeUnclaimedPlacements,
   sweepPendingPlacements,
   withWorkspacePlacements,
   type PendingWorkspacePlacement,
@@ -60,6 +58,12 @@ test('only the list HEAD is corrected: an authoritative position other than the 
   assert.equal(withWorkspacePlacements(appended, pending), appended, 'identity preserved, no move')
 })
 
+test('a pre-create path intent only matches the real list head, never a same-path row elsewhere', () => {
+  const before = aggregate([row('other', '/other'), row('same', '/repo/wt'), row('main', '/repo')])
+  assert.equal(withWorkspacePlacements(before, pending), before,
+    'another workspace sharing the requested path is not the create-prepend transient')
+})
+
 test('the projection is identity-preserving whenever no intent applies', () => {
   const placed = aggregate([row('main', '/repo'), row('wt', '/repo/wt')])
   assert.equal(withWorkspacePlacements(placed, pending), placed, 'already immediately after its anchor')
@@ -94,22 +98,43 @@ test('one entry per action: the pre-create record is upgraded in place and refre
   assert.equal(ledger.s?.length, 1, 'the id-keyed upgrade is the same action')
   assert.equal(ledger.s?.[0]?.workspaceId, 'host-id')
   assert.equal(ledger.s?.[0]?.at, 3_000)
-  // A host-canonicalized path (symlink resolution) cannot match the pre-create key, so the upgrade
-  // lands as a SECOND entry for the same row: the id match does the holding and the path-keyed one
-  // stays a projection no-op until its TTL — documented, bounded, never a duplicate row.
-  ledger = recordWorkspacePlacement(ledger, 's', { path: '/private/repo/wt', afterWorkspaceId: 'main', workspaceId: 'host-id-2' }, 4_000)
-  assert.equal(ledger.s?.length, 2)
-  assert.equal(ledger.s?.[1]?.workspaceId, 'host-id-2')
+  ledger = recordWorkspacePlacement(ledger, 's', { path: '/other', afterWorkspaceId: 'main', workspaceId: 'host-id' }, 4_000)
+  assert.equal(ledger.s.length, 1, 'a changed host path keeps one intent for the same id')
 })
 
-test('retirement: the intent lives until the authoritative order moves the row off the head', () => {
+test('same-path placement requests never overwrite or withdraw another confirmed workspace', () => {
+  const request = { path: '/repo/wt', afterWorkspaceId: 'main' }
+  const a = recordWorkspacePlacement({}, 's', { ...request, workspaceId: 'a' }, 1)
+  const inFlight = recordWorkspacePlacement(a, 's', { ...request, afterWorkspaceId: 'tail' }, 2)
+  assert.deepEqual(removePendingPlacement(inFlight, 's', { path: request.path }), a)
+  const both = recordWorkspacePlacement(inFlight, 's', { ...request, workspaceId: 'b' }, 3)
+  assert.deepEqual(both.s.map(entry => entry.workspaceId), ['a', 'b'])
+  const before = aggregate([row('a', request.path), row('main', '/repo'), row('tail', '/tail')])
+  assert.deepEqual(withWorkspacePlacements(before, inFlight.s).workspaces.map(w => w.workspaceId),
+    ['main', 'a', 'tail'], 'the confirmed id takes precedence over a path hint for the same head')
+})
+
+test('a delayed push cannot retire an id before the workspace first appears', () => {
+  const ledger = recordWorkspacePlacement({}, 's', { path: '/repo/wt', afterWorkspaceId: 'main', workspaceId: 'new' }, 1)
+  const stale = [row('old', '/repo/wt'), row('main', '/repo')]
+  const waiting = reconcilePendingPlacements(ledger, 's', stale)
+  assert.equal(waiting, ledger)
+  const next = withWorkspacePlacements(aggregate([row('new', '/repo/wt'), ...stale]), waiting.s)
+  assert.deepEqual(next.workspaces.map(w => w.workspaceId), ['old', 'main', 'new'])
+})
+
+test('an id-less intent lives until the create id upgrade, anchor loss, delete, TTL or source leave', () => {
   const ledger = recordWorkspacePlacement({}, 's', { path: '/repo/wt', afterWorkspaceId: 'main' }, 1_000)
   const head = [row('wt', '/repo/wt'), row('main', '/repo')]
   assert.equal(reconcilePendingPlacements(ledger, 's', head), ledger, 'still the head = still correcting')
   const notListed = [row('main', '/repo')]
   assert.equal(reconcilePendingPlacements(ledger, 's', notListed), ledger, 'not listed yet = the job is ahead')
   const moved = [row('other', '/other'), row('main', '/repo'), row('wt', '/repo/wt')]
-  assert.deepEqual(reconcilePendingPlacements(ledger, 's', moved), {}, 'off the head = the host order moved on')
+  assert.equal(reconcilePendingPlacements(ledger, 's', moved), ledger,
+    'id-less off-head path is not proof: the create answer may not have upgraded the entry yet')
+  const samePath = [row('other', '/repo/wt'), row('main', '/repo')]
+  assert.equal(reconcilePendingPlacements(ledger, 's', samePath), ledger,
+    'another workspace sharing the path does not retire the pre-create intent')
   const anchorless = [row('wt', '/repo/wt'), row('other', '/other')]
   assert.deepEqual(reconcilePendingPlacements(ledger, 's', anchorless), {}, 'no anchor left to hold the row below')
   assert.equal(reconcilePendingPlacements(ledger, 'other-source', head), ledger, 'per-source')
@@ -159,6 +184,17 @@ test('withdrawal, TTL and source retirement are the other three ways out', () =>
   assert.deepEqual(removePendingPlacement(ledger, 's', { path: '/repo/wt' }), {}, 'by canonical path')
   assert.deepEqual(removePendingPlacement(ledger, 's', { workspaceId: 'other', path: '/other' }), ledger,
     'identity preserved when nothing matches (the path-keyed entry carries no host id yet)')
+  const sharedPath: WorkspacePlacementLedger = {
+    s: [
+      { path: '/repo/wt', afterWorkspaceId: 'main', workspaceId: 'host-a', at: 1 },
+      { path: '/repo/wt', afterWorkspaceId: 'main', workspaceId: 'host-b', at: 2 },
+    ],
+  }
+  assert.deepEqual(removePendingPlacement(sharedPath, 's', { workspaceId: 'host-a', path: '/repo/wt' }).s?.map(row => row.workspaceId),
+    ['host-b'], 'a host id withdraws only its own same-path intent')
+  const unclaimed: WorkspacePlacementLedger = { s: [{ path: '/repo/wt', afterWorkspaceId: 'main', at: 1 }] }
+  assert.equal(removePendingPlacement(unclaimed, 's', { workspaceId: 'host-a', path: '/repo/wt' }), unclaimed,
+    'an id-bearing delete does not withdraw an unclaimed same-path intent')
   assert.equal(sweepPendingPlacements(ledger, 1_000 + PENDING_PLACEMENT_TTL_MS - 1), ledger, 'inside the TTL')
   assert.deepEqual(sweepPendingPlacements(ledger, 1_000 + PENDING_PLACEMENT_TTL_MS), {}, 'at the TTL')
   assert.deepEqual(forgetPendingPlacements(ledger, new Set(['s'])), {}, 'source leave')
@@ -180,34 +216,11 @@ test('the tail anchor puts the row at the end from the first frame (no-main adop
   assert.equal(withWorkspacePlacements(settled, tailAnchor), settled)
 })
 
-test('unclaimed intents are dropped when a create answers WITHOUT an anchor', () => {
-  // 拼写分歧留下的路径条目既认领不到 id、也退不掉 ⇒ 无锚创建（宿主序即最终序）必须清掉它，
-  // 否则它会认领同路径的下一次创建并把新行搬到旧锚点后。
-  const ledger: WorkspacePlacementLedger = {
-    s1: [
-      { path: '/repo/wt', afterWorkspaceId: 'main', at: 1 },
-      { path: '/repo/wt2', afterWorkspaceId: 'main', workspaceId: 'wt2', at: 1 },
-    ],
-  }
-  const cleaned = removeUnclaimedPlacements(ledger, 's1')
-  assert.deepEqual(cleaned.s1, [{ path: '/repo/wt2', afterWorkspaceId: 'main', workspaceId: 'wt2', at: 1 }])
-  // 只动该来源 + 只动未被认领的条目；无匹配时保持同一引用。
-  assert.equal(removeUnclaimedPlacements(cleaned, 's1'), cleaned)
-  assert.equal(removeUnclaimedPlacements(cleaned, 's2'), cleaned)
-})
-
 test('an empty authoritative list is not evidence that the anchor is gone', () => {
   // 部分/瞬时基线下判不了 ⇒ 保留（TTL 兜底）；非空列表里锚点缺席才算锚点消失。
   const ledger: WorkspacePlacementLedger = { s1: [{ path: '/repo/wt', afterWorkspaceId: 'main', at: 1 }] }
   assert.equal(reconcilePendingPlacements(ledger, 's1', []), ledger)
   assert.deepEqual(reconcilePendingPlacements(ledger, 's1', [row('a', '/a')]).s1, undefined)
-})
-
-test('the App voids a placement intent through the ledger withdrawal combinator', () => {
-  const read = (rel: string): string => readFileSync(new URL(rel, import.meta.url), 'utf8').replace(/\s+/g, ' ')
-  const subscriptions = read('../../../renderer/src/app-hooks/use-bridge-subscriptions.ts')
-  assert.match(subscriptions, /chamberBridge\.onWorkspacePlacementFailed\(/, 'the App voids the entry')
-  assert.match(subscriptions, /removePendingPlacement\(/, 'through the ledger withdrawal combinator')
 })
 
 test('wiring: the intent is published before the wire, consumed by the App, applied in the projection', () => {
@@ -217,11 +230,7 @@ test('wiring: the intent is published before the wire, consumed by the App, appl
   const wireAt = funnel.indexOf('await createWorkspace(client, path)')
   assert.notEqual(intentAt, -1, 'the funnel publishes the intent (every create site is covered by one producer)')
   assert.ok(intentAt < wireAt, 'BEFORE the wire: the mounted push renders the row before the create answers')
-  const subscriptions = read('../../../renderer/src/app-hooks/use-bridge-subscriptions.ts')
-  assert.match(subscriptions, /chamberBridge\.onWorkspacePlacement\(/, 'the App records intents')
-  assert.match(subscriptions, /reconcilePendingPlacements\(/, 'the mounted push is the convergence point')
-  assert.match(subscriptions, /removeUnclaimedPlacements\(/,
-    'a no-anchor create drops the unclaimed entries — the spelling-divergence twin\'s only routine retirement')
+  // The renderer's bridge integration exercises recording, withdrawal and convergence.
   const servers = read('../../../renderer/src/host/servers.ts')
   assert.match(servers, /withWorkspacePlacements\(/, 'the single projection pass applies the hold')
   // 缓存键分量不在这里锁：行为测在 renderer/test/aggregate/servers-projection-cache.test.ts

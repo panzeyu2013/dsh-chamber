@@ -20,15 +20,15 @@
  * The record's wall-clock `startedAt` is compared with the process' actual
  * start time (Linux: /proc/<pid>/stat starttime + /proc/stat btime; macOS:
  * `ps -o lstart=`). A mismatch or an unreadable start time is NOT our process:
- * the pid is skipped (never killed) and only the stale record is removed.
+ * mismatched records are removed and unverifiable ones are retained for retry.
  * Windows has no ssh UDS tunnel shape here, so record/sweep are no-ops.
  *
  * Pure Node (fs + child_process); no electron, no dependency.
  */
-import { execFileSync } from 'node:child_process'
+import { processIsAlive, readProcessStartedAt, usablePid } from './ssh-process-identity.ts'
 import { mkdirSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from 'node:fs'
-import { uptime as osUptime } from 'node:os'
 import { join } from 'node:path'
+export { readProcessStartedAt } from './ssh-process-identity.ts'
 
 /** Subdirectory of the control-plane state root holding one record per ssh child. */
 export const SSH_CHILDREN_DIR_NAME = 'ssh-children'
@@ -39,9 +39,6 @@ export const SSH_CHILDREN_DIR_NAME = 'ssh-children'
  * unlikely and a false negative only leaves a stale record behind (no kill).
  */
 export const SSH_ORPHAN_START_TOLERANCE_MS = 10_000
-/** Linux USER_HZ for /proc/<pid>/stat field 22 (fixed at 100 on every mainstream arch). */
-const LINUX_CLOCK_TICKS_PER_SECOND = 100
-
 /** One crash-ledger entry; `target` is non-secret diagnostics (user@host:port). */
 export interface SshChildRecord {
   pid: number
@@ -51,7 +48,7 @@ export interface SshChildRecord {
   target: string
 }
 
-/** Per-sweep outcome; `kept` = alive but its start time could not be read (left for the next sweep). */
+/** `kept` counts live records awaiting proof of identity or exit after a signal. */
 export interface SshOrphanSweepResult {
   killed: number
   removed: number
@@ -92,10 +89,6 @@ export function sshChildrenDir(stateDir: string): string {
   return join(stateDir, SSH_CHILDREN_DIR_NAME)
 }
 
-function usablePid(pid: unknown): pid is number {
-  return typeof pid === 'number' && Number.isSafeInteger(pid) && pid > 0
-}
-
 /** Record one spawned child. Returns the record path, or null when unsupported/not-a-real-pid. */
 export function recordSshChild(
   stateDir: string,
@@ -128,98 +121,7 @@ export function clearSshChild(stateDir: string, pid: number, platform: NodeJS.Pl
   }
 }
 
-/**
- * Read a live process' start time (epoch ms). Linux: `btime` + `starttime/CLK_TCK`;
- * macOS: `ps -o lstart=`; anything else (or unreadable/hidepid) = null, and the
- * sweep keeps the record instead of guessing.
- */
-export function readProcessStartedAt(pid: number, platform: NodeJS.Platform = process.platform): number | null {
-  if (!usablePid(pid)) return null
-  if (platform === 'linux') return linuxProcessStartedAt(pid)
-  if (platform === 'darwin') return darwinProcessStartedAt(pid)
-  return null
-}
-
-function linuxProcessStartedAt(pid: number): number | null {
-  let text: string
-  try {
-    text = readFileSync(`/proc/${String(pid)}/stat`, 'utf8')
-  } catch {
-    return null
-  }
-  // comm (field 2) may contain spaces/')': the LAST ')' is the field boundary;
-  // the first field after it is state (3), starttime is field 22 → rest index 19.
-  const close = text.lastIndexOf(')')
-  if (close < 0) return null
-  const rest = text
-    .slice(close + 1)
-    .trim()
-    .split(/\s+/u)
-  if (rest.length < 20) return null
-  const startTicks = Number(rest[19])
-  if (!Number.isSafeInteger(startTicks) || startTicks < 0) return null
-  const bootMs = linuxBootEpochMs()
-  if (bootMs === null) return null
-  return bootMs + (startTicks * 1000) / LINUX_CLOCK_TICKS_PER_SECOND
-}
-
-function linuxBootEpochMs(): number | null {
-  try {
-    for (const line of readFileSync('/proc/stat', 'utf8').split('\n')) {
-      if (!line.startsWith('btime ')) continue
-      const seconds = Number(line.slice('btime '.length).trim())
-      return Number.isSafeInteger(seconds) && seconds > 0 ? seconds * 1000 : null
-    }
-  } catch {
-    /* fall through to the uptime estimate */
-  }
-  // Same estimate the state-root lease uses when btime is unreadable. The sweep
-  // tolerance absorbs the jiffy/precision error.
-  const uptimeSeconds = osUptime()
-  return Number.isFinite(uptimeSeconds) && uptimeSeconds >= 0 ? Date.now() - uptimeSeconds * 1000 : null
-}
-
-function darwinProcessStartedAt(pid: number): number | null {
-  try {
-    const text = execFileSync('ps', ['-o', 'lstart=', '-p', String(pid)], {
-      encoding: 'utf8',
-      timeout: 2_000,
-      stdio: ['ignore', 'pipe', 'ignore'],
-    }).trim()
-    if (text === '') return null
-    const parsed = Date.parse(text)
-    return Number.isFinite(parsed) ? parsed : null
-  } catch {
-    return null
-  }
-}
-
-function processIsAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch (error) {
-    // EPERM = a same-numbered process exists but is not ours to signal. It cannot
-    // be our ssh child (same uid), so "alive" here is conservative but safe: the
-    // start-time check still rejects it.
-    return (error as NodeJS.ErrnoException).code === 'EPERM'
-  }
-}
-
-function syncSleep(ms: number): void {
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
-}
-
-/** Poll a signalled pid until `deadlineMs` elapses or it is gone (sync, short steps). */
-function waitForProcessExit(
-  pid: number,
-  deadlineMs: number,
-  isAlive: (pid: number) => boolean,
-  sleepMs: (ms: number) => void,
-): void {
-  const deadline = Date.now() + deadlineMs
-  while (Date.now() < deadline && isAlive(pid)) sleepMs(25)
-}
+const sleeper = new Int32Array(new SharedArrayBuffer(4))
 
 function readRecord(path: string): SshChildRecord | null {
   let parsed: unknown
@@ -241,8 +143,8 @@ function readRecord(path: string): SshChildRecord | null {
  * socket directory is removed, so a reclaimed child cannot keep forwarding into a
  * path that is about to disappear. A record is removed in every terminal case:
  * dead pid, malformed record, or a live pid whose start time proves it is a
- * DIFFERENT process (pid reuse → never signalled). Only a live pid whose start
- * time cannot be read is kept (measured, never guessed).
+ * DIFFERENT process (pid reuse → never signalled). Keep records for processes
+ * still alive or unverified after the shared exit deadline.
  */
 export function sweepSshOrphans(options: SshOrphanSweepOptions): SshOrphanSweepResult {
   const result: SshOrphanSweepResult = { killed: 0, removed: 0, kept: 0 }
@@ -263,77 +165,76 @@ export function sweepSshOrphans(options: SshOrphanSweepOptions): SshOrphanSweepR
   const readStartedAt = options.readStartedAt ?? ((pid: number) => readProcessStartedAt(pid, options.platform))
   const toleranceMs = options.toleranceMs ?? SSH_ORPHAN_START_TOLERANCE_MS
   const exitWaitMs = options.exitWaitMs ?? 1_000
-  const sleepMs = options.sleepMs ?? syncSleep
-  for (const entry of entries) {
-    if (!entry.endsWith('.json')) continue
-    const path = join(dir, entry)
-    const record = readRecord(path)
-    if (record === null) {
-      // A torn/corrupt record names no process we can prove: drop it.
-      try {
-        unlinkSync(path)
-        result.removed += 1
-      } catch {
-        /* raced */
-      }
-      continue
-    }
-    if (!isAlive(record.pid)) {
-      try {
-        unlinkSync(path)
-        result.removed += 1
-      } catch {
-        /* raced */
-      }
-      continue
-    }
-    const actualStartedAt = readStartedAt(record.pid)
-    if (actualStartedAt === null) {
-      result.kept += 1
-      continue
-    }
-    if (Math.abs(actualStartedAt - record.startedAt) > toleranceMs) {
-      // The pid now belongs to another process: never signal it, just retire the record.
-      try {
-        unlinkSync(path)
-        result.removed += 1
-      } catch {
-        /* raced */
-      }
-      continue
-    }
-    try {
-      signal(record.pid, 'SIGTERM')
-      result.killed += 1
-      // Wait out the child's own exit before the caller removes the socket
-      // directory: ssh unlinks its -L path on exit, so a still-alive orphan could
-      // delete the NEXT child's freshly bound socket. SIGKILL is the bound.
-      if (exitWaitMs > 0) {
-        waitForProcessExit(record.pid, exitWaitMs, isAlive, sleepMs)
-        if (isAlive(record.pid)) {
-          try {
-            signal(record.pid, 'SIGKILL')
-          } catch {
-            /* raced with exit */
-          }
-          waitForProcessExit(record.pid, Math.min(exitWaitMs, 500), isAlive, sleepMs)
-        }
-      }
-    } catch (error) {
-      // ESRCH (exited between the liveness probe and the signal) is the expected race;
-      // any other failure leaves the record for the NEXT sweep instead of looping here.
-      if ((error as NodeJS.ErrnoException).code !== 'ESRCH') {
-        options.log?.(`ssh orphan ${String(record.pid)} could not be signalled: ${String(error)}`)
-        continue
-      }
-    }
+
+  const pending = new Map<number, { path: string; startedAt: number }>()
+  function retire(path: string) {
     try {
       unlinkSync(path)
-      result.removed += 1
+      result.removed++
     } catch {
       /* raced */
     }
   }
+  function signalOwned(pid: number, sig: NodeJS.Signals, path: string) {
+    try {
+      signal(pid, sig)
+      return true
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ESRCH') retire(path)
+      else options.log?.(`ssh orphan ${pid} could not be signalled: ${String(error)}`)
+      return false
+    }
+  }
+  for (const entry of entries) {
+    if (!entry.endsWith('.json')) continue
+    const path = join(dir, entry)
+    const record = readRecord(path)
+    if (!record || entry !== String(record.pid) + '.json' || !isAlive(record.pid)) {
+      retire(path)
+      continue
+    }
+    const startedAt = readStartedAt(record.pid)
+    if (startedAt === null) {
+      result.kept++
+      continue
+    }
+    if (Math.abs(startedAt - record.startedAt) > toleranceMs) {
+      retire(path)
+      continue
+    }
+    if (!signalOwned(record.pid, 'SIGTERM', path)) continue
+    result.killed++
+    if (exitWaitMs > 0) pending.set(record.pid, { path, startedAt })
+    else retire(path)
+  }
+  // Every child gets TERM before waiting. The synchronous startup cost is
+  // bounded by one grace period for the entire roster and one escalation.
+  function waitForExit(ms: number) {
+    const until = performance.now() + ms
+    while (pending.size) {
+      for (const [pid, { path }] of pending) {
+        if (isAlive(pid)) continue
+        pending.delete(pid)
+        retire(path)
+      }
+      const remaining = until - performance.now()
+      if (!pending.size || remaining <= 0) return
+      const delay = Math.min(25, Math.ceil(remaining))
+      if (options.sleepMs) options.sleepMs(delay)
+      else Atomics.wait(sleeper, 0, 0, delay)
+    }
+  }
+  waitForExit(exitWaitMs)
+  for (const [pid, child] of pending) {
+    // The PID may have been recycled while the rest of the roster exited.
+    const live = readStartedAt(pid)
+    if (live !== null && live === child.startedAt && signalOwned(pid, 'SIGKILL', child.path)) continue
+    pending.delete(pid)
+    if (live === null) result.kept++
+    else if (live !== child.startedAt) retire(child.path)
+  }
+  waitForExit(Math.min(exitWaitMs, 500))
+  result.kept += pending.size
   if (result.killed > 0) options.log?.(`reclaimed ${String(result.killed)} orphaned ssh tunnel child(ren)`)
   return result
 }

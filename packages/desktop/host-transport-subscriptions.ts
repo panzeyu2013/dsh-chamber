@@ -9,33 +9,20 @@
  * The factory is called once at the composition root's original position and
  * registers BOTH subscriptions synchronously (registration timing unchanged).
  *
- * The module owns no lifecycle: the four shared closure states (audit transition
- * maps and the auth-recovery controller + its context map) stay owned by the
- * composition root and arrive as dependencies because the exit leg reads them too.
  * The registry is THE commit entry: no plane register/unregister/health call is
  * made here (I1), so the fail-closed branch no longer early-returns over the
  * committed status push (C7).
  */
 import type { AuditEvent } from './audit-log.ts'
 import type { ActiveRegistrationRegistry } from './active-registration.ts'
-import type { AuthRecoveryController } from './auth-recovery.ts'
+import type { createGatewayRecovery } from './host-gateway-recovery.ts'
 import { getGatewayPassword, getGatewayToken } from './gateway-provider.ts'
 import type { GatewaySessionRefresh } from './gateway-session-refresh.ts'
 import type { ReadyPhaseEdges } from './plugin-sync.ts'
 import type { TransportManager } from './transport-manager.ts'
 
-/** The shared closure states the pair reads/writes. Owned by the composition root
- *  (the exit leg and the auth-recovery wiring also read them); injected so the
- *  factory captures ONE closure instead of splitting the pair. */
-export interface TransportSubscriptionState {
-  lastAuditedPhase: Map<string, string>
-  auditRegistered: Set<string>
-  authRecovery: AuthRecoveryController
-  authRecoveryContext: Map<string, { url: string; scope: string | undefined }>
-}
-
-/** Every handle/effect the pair needs, all injected (the module owns no state). */
-export interface TransportSubscriptionsDeps extends TransportSubscriptionState {
+export interface TransportSubscriptionsDeps {
+  authRecovery: Pick<ReturnType<typeof createGatewayRecovery>, 'notifyFailure' | 'cancel'>
   sm: TransportManager
   /** The ONE commit entry (register/health/revoke); records are its only truth. */
   registrations: ActiveRegistrationRegistry
@@ -43,14 +30,7 @@ export interface TransportSubscriptionsDeps extends TransportSubscriptionState {
   sessionRefresh: Pick<GatewaySessionRefresh, 'arm' | 'disarm'>
   readySeedEdges: Pick<ReadyPhaseEdges, 'observe'>
   startAutomaticHostSeed: (id: string) => void
-  /** Best-effort chamber host-package sync over the committed record (null = no
-   *  live registration / not a gateway; id rides; the shared execution leg re-reads
-   *  the record and fences the dial binding + incarnation). */
-  syncGatewayChamberPluginsFor: (
-    id: string,
-  ) => Promise<{ uploaded: boolean; skipped: boolean; failed?: boolean; error?: string } | null>
-  /** G-11.3: optional bounded-retry scheduler hook for the automatic ready edge; absent = direct leg. */
-  scheduleGatewayPluginSyncFor?: (id: string) => void
+  scheduleGatewayPluginSyncFor: (id: string) => void
   audit: (event: AuditEvent) => void
   logTag: string
 }
@@ -67,16 +47,14 @@ export function createTransportSubscriptions(deps: TransportSubscriptionsDeps): 
     sessionRefresh,
     readySeedEdges,
     startAutomaticHostSeed,
-    syncGatewayChamberPluginsFor,
     scheduleGatewayPluginSyncFor,
     audit,
     logTag,
-    lastAuditedPhase,
-    auditRegistered,
     authRecovery,
-    authRecoveryContext,
   } = deps
 
+  const lastAuditedPhase = new WeakMap<object, string>()
+  const auditRegistered = new WeakSet<object>()
   /** Fail-closed commit outcome → the bounded auth recovery (the driver owns the
    *  throttle arithmetic; a throttled attempt is DEFERRED, never dropped). */
   const handleAuthFailed = (
@@ -84,8 +62,7 @@ export function createTransportSubscriptions(deps: TransportSubscriptionsDeps): 
     outcome: Extract<ReturnType<ActiveRegistrationRegistry['commit']>, { action: 'revoked' }>,
   ): void => {
     sessionRefresh.disarm(id)
-    if (outcome.recovery !== null) authRecoveryContext.set(id, outcome.recovery)
-    authRecovery.notifyFailure(id)
+    authRecovery.notifyFailure(id, outcome.recovery)
   }
 
   // —— sm.onStatusChanged 订阅：audit transition（非秘密 phase 转换一次）+ 唯一提交入口
@@ -94,9 +71,10 @@ export function createTransportSubscriptions(deps: TransportSubscriptionsDeps): 
   // committed push。窗口门 = edges.mainWindowAlive()。
   sm.onStatusChanged((id, status) => {
     // Audit transition：仅 phase TRANSITIONS；requiresUserAction 终态分类同源；绝不落凭据/cookie/会话体。
-    const prevPhase = lastAuditedPhase.get(id)
+    const attempt = sm.getAttemptFacts(id)
+    const prevPhase = attempt === null ? undefined : lastAuditedPhase.get(attempt.state)
     if (prevPhase !== status.phase) {
-      lastAuditedPhase.set(id, status.phase)
+      if (attempt) lastAuditedPhase.set(attempt.state, status.phase)
       audit({
         ts: new Date().toISOString(),
         event: 'transport_phase',
@@ -107,22 +85,23 @@ export function createTransportSubscriptions(deps: TransportSubscriptionsDeps): 
       })
     }
     // Non-secret auth-mode marker（存在性投影）。
-    const auditAuth =
-      status.kind === 'gateway'
-        ? getGatewayToken(id) !== null && getGatewayPassword(id) !== null
-          ? 'token+password'
-          : getGatewayToken(id) !== null
-            ? 'token'
-            : getGatewayPassword(id) !== null
-              ? 'password'
-              : 'none'
-        : 'none'
-    const auditDetail = `auth:${auditAuth}${status.insecureHttp ? ',http_plaintext' : ''}`
+    function auditRegistration(event: 'transport_registered' | 'transport_unregistered') {
+      const token = status.kind === 'gateway' && getGatewayToken(id) !== null
+      const password = status.kind === 'gateway' && getGatewayPassword(id) !== null
+      const auth = token ? (password ? 'token+password' : 'token') : password ? 'password' : 'none'
+      audit({
+        ts: new Date().toISOString(),
+        event,
+        sourceId: id,
+        kind: status.kind,
+        transport: status.transport,
+        detail: `auth:${auth}${status.insecureHttp ? ',http_plaintext' : ''}`,
+      })
+    }
     // Active registration：ready → commit register（同 targetKey 自动退化为 health-only）；
     // 认证 fail-closed → 提交内 revoke；离开 ready → 幂等 revoke。注册参数（URL/UDS/authority/
     // SPKI/认证头）只在提交内从 live 事实派生，本模块不再现读任何一项。
     if (status.phase === 'ready') {
-      const attempt = sm.getAttemptFacts(id)
       const outcome =
         attempt === null
           ? { ok: false as const, reason: 'not-ready' as const }
@@ -134,16 +113,9 @@ export function createTransportSubscriptions(deps: TransportSubscriptionsDeps): 
         // 在间隙被逐/失效而无头注册。撤销已完成；仍要发本次 committed status push。
         handleAuthFailed(id, outcome)
       } else {
-        if (!auditRegistered.has(id)) {
-          auditRegistered.add(id)
-          audit({
-            ts: new Date().toISOString(),
-            event: 'transport_registered',
-            sourceId: id,
-            kind: status.kind,
-            transport: status.transport,
-            detail: auditDetail,
-          })
+        if (attempt && !auditRegistered.has(attempt.state)) {
+          auditRegistered.add(attempt.state)
+          auditRegistration('transport_registered')
         }
         // A REAL registration edge starts the pre-expiry session refresh and the
         // best-effort gateway seed sync; a health-only projection update must not
@@ -151,9 +123,7 @@ export function createTransportSubscriptions(deps: TransportSubscriptionsDeps): 
         if (outcome.action === 'registered' && status.kind === 'gateway') {
           sessionRefresh.arm(id)
           authRecovery.cancel(id)
-          authRecoveryContext.delete(id)
-          if (scheduleGatewayPluginSyncFor === undefined) void syncGatewayChamberPluginsFor(id)
-          else scheduleGatewayPluginSyncFor(id)
+          scheduleGatewayPluginSyncFor(id)
         }
       }
     } else {
@@ -164,19 +134,9 @@ export function createTransportSubscriptions(deps: TransportSubscriptionsDeps): 
         registrations.commit({ kind: 'revoke', id, reason: 'leave-ready' })
       }
       authRecovery.cancel(id)
-      authRecoveryContext.delete(id)
       // Leaving ready cancels the pre-expiry refresh.
       sessionRefresh.disarm(id)
-      if (auditRegistered.delete(id)) {
-        audit({
-          ts: new Date().toISOString(),
-          event: 'transport_unregistered',
-          sourceId: id,
-          kind: status.kind,
-          transport: status.transport,
-          detail: auditDetail,
-        })
-      }
+      if (attempt && auditRegistered.delete(attempt.state)) auditRegistration('transport_unregistered')
     }
     // Remote chamber host-package seed ready 边缘：kind dsh + transport ssh 才 seed（走 ssh
     // exec；http-direct/gateway 排除）；幂等 + 失败随下次 ready 重试；observe = ready 边沿恰一次门。
@@ -206,7 +166,6 @@ export function createTransportSubscriptions(deps: TransportSubscriptionsDeps): 
     // Same rule as the ready registration: a session re-established by the probe ends
     // any deferred auth recovery (it would otherwise disconnect a healthy link).
     authRecovery.cancel(id)
-    authRecoveryContext.delete(id)
     sessionRefresh.arm(id)
     sm.appendLog(id, 'info', 'gateway session re-established — proxy registration refreshed with the new session')
   })

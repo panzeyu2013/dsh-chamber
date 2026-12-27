@@ -12,7 +12,7 @@
  */
 
 import { handleGatewayLogin, GATEWAY_LOGIN_PATH } from './account-login.ts'
-import { type ApiRequest, type ApiResponse, type Logger, type PlaneMiddlewareContext } from '@dsh-chamber/control-plane'
+import type { ApiRequest, ApiResponse, Logger, PlaneMiddlewareContext } from '@dsh-chamber/control-plane'
 import type { Duplex } from 'node:stream'
 import { PAGE_CHANNEL_PATH } from '@dsh-chamber/dsh-chamber-wire/page-channel'
 import type { AuthChangeProof, AuthPrincipal, AuthProvider, ChangePasswordInput, ChangeTokenInput } from './auth.ts'
@@ -38,6 +38,12 @@ import {
   type WarmupHttpResponse,
   type WarmupLinks,
 } from './warmup.ts'
+import { createRejectionAudit, type AuthRejectionDebounce } from './auth-rejection-audit.ts'
+export {
+  AUTH_REJECTION_DEBOUNCE_MS,
+  MAX_AUTH_REJECTION_WINDOWS,
+  type AuthRejectionDebounce,
+} from './auth-rejection-audit.ts'
 
 function isPublicRequest(method: string | undefined, pathname: string): boolean {
   // HEAD is the no-body twin of GET, so a monitoring HEAD /health stays public.
@@ -47,44 +53,6 @@ function isPublicRequest(method: string | undefined, pathname: string): boolean 
   // (stale cookie, disabled warm-up controller, plain plugin route) keeps its
   // 401/session verdict, never an unauthenticated fallthrough.
   return pathname === '/auth/login' && (method === 'GET' || method === 'HEAD' || method === 'POST')
-}
-
-/** Path CATEGORY for audit details: a target may carry a capability token or a
- * session query, so only the coarse class is recorded — never path or query. */
-function auditPathCategory(pathname: string): string {
-  if (pathname === '/api' || pathname.startsWith('/api/')) return 'api'
-  if (pathname === '/plugins' || pathname.startsWith('/plugins/')) return 'plugins'
-  if (pathname === '/chamber' || pathname.startsWith('/chamber/')) return 'chamber'
-  if (pathname.startsWith('/auth/')) return 'auth'
-  return 'root'
-}
-
-/** Debounce window (ms) for repeated IDENTICAL auth-boundary rejections. Each
- * `appendAuditEvent` is an append + fsync, so a credential-less burst would pin
- * the event loop on disk I/O; the MECHANISM, not a measurement, motivates it. */
-export const AUTH_REJECTION_DEBOUNCE_MS = 1000
-
-/** Cap on simultaneously open debounce windows, keyed by (client, code, path
- * category). Client identities are unbounded, so at the cap the oldest window
- * is published early — its aggregate record still lands. */
-export const MAX_AUTH_REJECTION_WINDOWS = 256
-
-/** Seam for the auth-rejection debounce: the window state belongs to ONE
- * `createGatewayDispatch` instance, never a module-global singleton. */
-export interface AuthRejectionDebounce {
-  /** Milliseconds since epoch (default `Date.now`). */
-  now?: () => number
-  /** Window override; defaults to `AUTH_REJECTION_DEBOUNCE_MS`. */
-  windowMs?: number
-  /** One-shot window-end scheduler returning its cancel handle; default is an
-   * unref'd `setTimeout` (a flush timer must never hold the process open). */
-  schedule?: (flush: () => void, ms: number) => () => void
-}
-
-/** The non-secret client identifier for login/credential events: the
- * boundary-derived client address, falling back to the socket peer (both IPs). */
-function clientIdent(clientAddress: string | undefined, socketAddr: string | undefined): string {
-  return clientAddress !== undefined && clientAddress !== '' ? clientAddress : (socketAddr ?? '')
 }
 
 function shouldRedirectToLogin(req: ApiRequest, pathname: string, auth: AuthProvider): boolean {
@@ -302,6 +270,7 @@ export function createGatewayDispatch(
    * claim), so every /plugins target keeps its usual 401/session verdict. */
   warmupDeps: WarmupDeps | null = null,
 ): GatewayDispatch {
+  const { auditAuthRejection, flushAuditWindows } = createRejectionAudit(auditFile, rejectionDebounce)
   const warmup = warmupDeps === null ? null : createWarmupController(warmupDeps)
   /** warn-once latch for an unexpected warm-up links() rejection: links()
    *  fails soft by contract, so an exception here is a visible contract break. */
@@ -393,13 +362,7 @@ export function createGatewayDispatch(
     }
     // The debounce counts live in memory — publish every open window
     // before ownership is released, or a mid-window stop loses them.
-    flushRejectionWindows()
-  }
-  /** Publish every still-open auth-rejection window after the HTTP listener
-   * closes (a rejection arriving between the fence drain and the close opens a
-   * window the first drain could not see). Idempotent. */
-  function flushAuditWindows(): void {
-    flushRejectionWindows()
+    flushAuditWindows()
   }
   function rejectStaleHttp(res: ApiResponse, principal: AuthPrincipal | null): boolean {
     if (principal === null || principalIsCurrent(principal)) return false
@@ -408,107 +371,6 @@ export function createGatewayDispatch(
       jsonResponse(res, 401, { error: 'unauthorized', code: 'unauthorized' })
     }
     return true
-  }
-
-  const rejectionWindowMs = rejectionDebounce.windowMs ?? AUTH_REJECTION_DEBOUNCE_MS
-  const rejectionNow = rejectionDebounce.now ?? Date.now
-  const scheduleRejectionFlush =
-    rejectionDebounce.schedule ??
-    ((flush: () => void, ms: number) => {
-      const timer = setTimeout(flush, ms)
-      timer.unref?.()
-      return (): void => {
-        clearTimeout(timer)
-      }
-    })
-  /** One open debounce window: start, identical-refusal count, detail, cancel. */
-  interface RejectionWindow {
-    start: number
-    count: number
-    detail: string
-    cancel: () => void
-  }
-  /** Open windows keyed by client + code + path category: identical refusals
-   * coalesce, different keys never do. Bounded — distinct clients (a proxied or
-   * IPv6 source can mint many) must not grow the map without limit, so at the
-   * cap the OLDEST window is published early. */
-  const rejectionWindows = new Map<string, RejectionWindow>()
-
-  /** Close one window, appending its coalesced record when suppressed refusals
-   * exist. `expected` pins the entry so a late timer cannot flush a successor. */
-  function closeRejectionWindow(key: string, expected: RejectionWindow): void {
-    const open = rejectionWindows.get(key)
-    if (open === undefined || open !== expected) return
-    rejectionWindows.delete(key)
-    open.cancel()
-    if (open.count < 2 || auditFile === undefined || auditFile === null) return
-    appendAuditEvent(auditFile, {
-      ts: new Date(rejectionNow()).toISOString(),
-      event: 'auth_rejected',
-      kind: 'gateway',
-      detail: `${open.detail},count:${open.count}`,
-    })
-  }
-
-  /** Publish the oldest window when the map is at its cap (Map insertion order;
-   * every window lives <= one window width). */
-  function evictOldestRejectionWindow(): void {
-    for (const [key, open] of rejectionWindows) {
-      closeRejectionWindow(key, open)
-      return
-    }
-  }
-
-  /** Close every still-open window (the `quiesce()` fence drain and the
-   * post-listener-close `flushAuditWindows`): the counts live in memory. */
-  function flushRejectionWindows(): void {
-    for (const [key, open] of [...rejectionWindows]) closeRejectionWindow(key, open)
-  }
-
-  /**
-   * Authentication-face audit: one NON-SECRET event per auth-boundary rejection —
-   * machine code, client identifier and a path CATEGORY; never a credential/header
-   * value, never the concrete path or query.
-   *
-   * Each append is one synchronous fsync, so refusals identical in
-   * (client, code, path category) coalesce inside `AUTH_REJECTION_DEBOUNCE_MS`: the
-   * first lands immediately, the rest are counted and ONE aggregate record carrying
-   * `count:<n>` lands at window close (a burst of N writes 2 lines). Client verdicts
-   * never change; login_* / credential_* keep one record each; the 302 to the login
-   * page, 503 auth_busy and the stale 401 of a revoked generation are NOT audited.
-   */
-  function auditAuthRejection(
-    code: string,
-    clientAddress: string | undefined,
-    socketAddr: string | undefined,
-    pathname?: string,
-  ): void {
-    if (auditFile === undefined || auditFile === null) return
-    const client = `client:${clientIdent(clientAddress, socketAddr)}`
-    const category = pathname === undefined ? '' : auditPathCategory(pathname)
-    const detail = category === '' ? `code:${code},${client}` : `code:${code},${client},path:${category}`
-    const key = `${client}\u0000${code}\u0000${category}`
-    const at = rejectionNow()
-    const open = rejectionWindows.get(key)
-    if (open !== undefined) {
-      if (at - open.start < rejectionWindowMs) {
-        // In-window duplicate: coalesced into the count, no append.
-        open.count += 1
-        return
-      }
-      // Window elapsed but its timer has not run: publish its count first.
-      closeRejectionWindow(key, open)
-    }
-    appendAuditEvent(auditFile, {
-      ts: new Date(at).toISOString(),
-      event: 'auth_rejected',
-      kind: 'gateway',
-      detail,
-    })
-    const entry: RejectionWindow = { start: at, count: 1, detail, cancel: () => {} }
-    if (rejectionWindows.size >= MAX_AUTH_REJECTION_WINDOWS) evictOldestRejectionWindow()
-    rejectionWindows.set(key, entry)
-    entry.cancel = scheduleRejectionFlush(() => closeRejectionWindow(key, entry), rejectionWindowMs)
   }
 
   const middleware: GatewayDispatch['middleware'] = async (req, res, url, ctx) => {

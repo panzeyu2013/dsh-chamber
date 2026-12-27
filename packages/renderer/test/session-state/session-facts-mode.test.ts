@@ -10,12 +10,13 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
+import { SOURCE_PHASE_UNKNOWN } from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
 import { sourceSessionFactsMode } from '../../src/session-facts-mode.ts'
 
 // 投影本体（deriveServers/entry 字面量）已迁到 host/servers.ts；锁跟随实现落点。
 const SERVERS = readFileSync(fileURLToPath(new URL('../../src/host/servers.ts', import.meta.url)), 'utf8')
 const SIDEBAR = readFileSync(
-  fileURLToPath(new URL('../../../dsh-chamber-client-core/src/aggregate-store.ts', import.meta.url)),
+  fileURLToPath(new URL('../../../dsh-chamber-client-core/src/aggregate-contracts.ts', import.meta.url)),
   'utf8',
 )
 
@@ -60,7 +61,7 @@ test('the source projection maps the mode onto every aggregate entry, after the 
 })
 
 test('投影缺席不得折成 idle：App 必须发布侧栏的 SOURCE_PHASE_UNKNOWN（跨包单源）', () => {
-  assert.match(SIDEBAR, /export const SOURCE_PHASE_UNKNOWN = 'unknown'/, '常量必须由侧栏 shared 单源导出')
+  assert.equal(SOURCE_PHASE_UNKNOWN, 'unknown', '常量必须由侧栏 shared 单源导出')
   assert.match(SERVERS, /SOURCE_PHASE_UNKNOWN,/, '投影模块必须 import 该常量，而不是本地再写一个字面量')
   assert.match(
     SERVERS,

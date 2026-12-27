@@ -11,7 +11,7 @@
  *   (`workingDirectory ?? cwd`, path boundaries, never a string prefix);
  * - the row skeleton (title/kind/repoKey/familyMainId/path, no `synthetic`).
  *
- * WHY it is a leaf: derive.ts consumes it for the sidebar projection, view-prefs
+ * WHY it is a leaf: workspace-projection.ts consumes it for the sidebar projection, view-prefs
  * consumes only the key helpers, and the sidebar drag code may consume
  * {@link orderCheckoutRows}. It must stay free of derive/store imports so no
  * module cycle (placement) can form.
@@ -140,6 +140,10 @@ export interface CheckoutPlacementInput {
   layouts: readonly RepoGitLayout[]
 }
 
+type IndexedPlacementInput = Omit<CheckoutPlacementInput, 'sessions'> & {
+  sessionsById: ReadonlyMap<string, CheckoutPlacementInput['sessions'][number]>
+}
+
 /** Longest path-segment prefix match across one family's checkouts. */
 function longestPrefixMatch(
   candidates: readonly { readonly placement: CheckoutPlacement; readonly segments: readonly string[] }[],
@@ -171,15 +175,16 @@ function longestPrefixMatch(
  * PURE and order-preserving: rows keep the layout's worktree order; placed
  * sessions keep the MAIN workspace's host membership order. The result is
  * deliberately a plan (no rendered rows, no visibility decisions) so
- * derive.ts owns the one session-row builder.
+ * workspace-projection.ts owns the one session-row builder.
  */
-export function planCheckoutPlacements(input: CheckoutPlacementInput): CheckoutPlacementResult {
+export function planCheckoutPlacements(input: CheckoutPlacementInput | IndexedPlacementInput): CheckoutPlacementResult {
   const rowsByMainWorkspaceId = new Map<string, CheckoutPlacement[]>()
   const placedSessionIds = new Set<string>()
   if (input.layouts.length === 0) return { rowsByMainWorkspaceId, placedSessionIds }
 
   const workspaceById = new Map(input.workspaces.map(workspace => [workspace.workspaceId, workspace]))
-  const sessionById = new Map(input.sessions.map(session => [session.sessionId, session]))
+  const sessionById =
+    'sessionsById' in input ? input.sessionsById : new Map(input.sessions.map(session => [session.sessionId, session]))
   // A checkout path that is ALREADY a registered workspace must stay that
   // workspace row: no second row and no cross-row session move (design 08 I3).
   const registeredPaths = new Set(input.workspaces.map(workspace => checkoutPathKey(workspace.path)))
@@ -237,7 +242,7 @@ export function planCheckoutPlacements(input: CheckoutPlacementInput): CheckoutP
  * `synthetic`/`ungrouped` marker, no `createdAt` (the layout has no creation
  * fact) and no `reusableBlankSessionId` ("+" belongs to the main row).
  * `sessionRowOf` returns undefined for a session the derive's visibility gate
- * hid, so the ONE session-row rule stays in derive.ts.
+ * hid, so the ONE session-row rule stays in workspace-projection.ts.
  */
 export function checkoutWorkspaceOf(
   placement: CheckoutPlacement,

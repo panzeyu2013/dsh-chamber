@@ -1,39 +1,40 @@
 /**
- * Pure sidebar workspace-list derivation from a per-instance snapshot. Mirrors
- * the official dsh workspace browser rules (vendor ui-workspace tree.ts):
- * subagent-origin and archived sessions never surface, blank rows surface only
- * while current (the active source's provisional New Session row), real
- * workspaces keep wire membership order, and stray sessions trail in one
- * synthetic ungrouped bucket.
- * Deliberate mutable exceptions, single-instance via assertSingletonModule:
- * the create membership grace and the fork first-observation grace.
- * All only ever SUPPRESS a row placement; derives stay deterministic for a
- * given (snapshot, current, now) plus the grace maps.
+ * Shared snapshot, runtime, search and ordering projections. Workspace rows
+ * are composed separately and re-exported here for ./derive consumers.
  */
 import { chamberRunId } from '@dsh-chamber/dsh-stream-state'
-import type { InstanceSnapshot, SearchRow, SessionRow, WorkspaceRow } from './instance-api.ts'
+import type { InstanceSnapshot, SearchRow, SessionRow } from './instance-api.ts'
 import {
   resolveSessionRunning,
   type GoalFact,
   type SessionRunningStatus,
   type SubagentActivity,
 } from './session-row-state.ts'
-import type {
-  ChamberServerAggregate,
-  ChamberServerWorkspace,
-  InstanceRuntimeReport,
-  ServerBootGap,
-} from './aggregate-store.ts'
+import type { ChamberServerAggregate, InstanceRuntimeReport } from './aggregate-store.ts'
 import { assertSingletonModule } from './singleton.ts'
 import type { ArchivedSessionMetaRow } from './aggregate-types.ts'
-import { basenameOf, isHiddenSessionOrigin, sessionDisplayTitle, workingDirectoryOf } from './session-display.ts'
 import type { ProjectionSessionBaseline, ProjectionWorkspaceBaseline } from './instance-projection-input.ts'
-// Checkout row synthesis (design 08) is a pure leaf; derive owns visibility
-// and the ONE session-row builder, the leaf owns placement/identity.
-import { checkoutWorkspaceOf, planCheckoutPlacements } from './checkout-placement.ts'
-import type { RepoGitLayout } from './workspace-git-flags.ts'
-import { forkMembershipGraceActive, membershipGraceActive, retainForkMembershipCandidates } from './membership-grace.ts'
-
+import {
+  archivedRowAdmitted,
+  basenameOf,
+  byRecency,
+  compareRecency,
+  isHiddenSessionOrigin,
+  sessionDisplayTitle,
+  workingDirectoryOf,
+  type ArchivedFilter,
+} from './session-display.ts'
+import { UNGROUPED_WORKSPACE_ID } from './workspace-projection.ts'
+export { deriveServerWorkspaces, findReusableBlankSession, UNGROUPED_WORKSPACE_ID } from './workspace-projection.ts'
+export {
+  instanceSnapshotSignature,
+  factAtSignatureBucket,
+  runtimeReportSignature,
+  gapSignature,
+  factRecordSignature,
+  serversProjectionSignature,
+} from './projection-signature.ts'
+export type { ArchivedFilter } from './session-display.ts'
 export { basenameOf, sessionDisplayTitle } from './session-display.ts'
 export {
   MEMBERSHIP_GRACE_MS,
@@ -46,9 +47,6 @@ export type { ArchivedSessionMetaRow } from './aggregate-types.ts'
 
 // Projection grace and diagnostics are shared by the renderer and client plugins.
 assertSingletonModule('derive')
-
-/** Synthetic id of the trailing group that collects sessions outside every workspace. */
-export const UNGROUPED_WORKSPACE_ID = '__ungrouped__'
 
 /**
  * One-shot diagnostic flag for a malformed `goal` projection value (design 19
@@ -218,10 +216,6 @@ export function sanitizeSearchQuery(query: string): string {
   return cleaned.trim()
 }
 
-/** archivedFilter 三态的行准入（上游 tree.ts 230-257）：default 藏归档、show 原槽位、only 只留归档。 */
-function archivedRowAdmitted(filter: ArchivedFilter, isArchived: boolean): boolean {
-  return filter === 'show' || (filter === 'only' ? isArchived : !isArchived)
-}
 /**
  * Merge a stored ungrouped order with the wire order: wire-known ids come in
  * stored order first, then the remaining wire ids in wire order; ids unknown
@@ -574,8 +568,6 @@ export function projectInstanceSnapshot(
     sessionIds: item.sessionIds.map(String),
     createdAt: item.createdAt,
     updatedAt: item.updatedAt,
-    // D5 workspace/environment-identity placeholder: carried only when the host supplies it.
-    ...(item.defaultEnvironmentId === undefined ? {} : { defaultEnvironmentId: String(item.defaultEnvironmentId) }),
   }))
   return {
     workspaces: items,
@@ -774,59 +766,6 @@ export function applyGoalActivation(
 }
 
 /**
- * Content signature of one instance snapshot (workspaces + sessions + archive /
- * pin sets). The App layer uses it to keep aggregate state identity-preserving: an
- * update whose rows are byte-identical must NOT mint a new state object (it
- * would re-derive servers, re-publish the chamber bridge and re-render every
- * sidebar on every fallback tick). Key order is fixed by the wire row
- * constructors, so JSON.stringify is deterministic across updates.
- */
-export function instanceSnapshotSignature(
-  snapshot: Pick<
-    InstanceSnapshot,
-    'workspaces' | 'sessions' | 'archivedSessionIds' | 'archiveSetKnown' | 'pinnedSessionIds' | 'pinSetKnown'
-  >,
-): string {
-  return JSON.stringify({
-    w: snapshot.workspaces.map(w => ({
-      id: w.workspaceId,
-      path: w.path,
-      title: w.title,
-      createdAt: w.createdAt,
-      updatedAt: w.updatedAt,
-      s: w.sessionIds,
-      y: w.synthetic === true,
-      // Derived-row identity (checkout rows are normally synthesized AFTER the
-      // snapshot, but a producer that carries them must not be frozen).
-      k: w.kind,
-      rk: w.repoKey,
-    })),
-    s: snapshot.sessions.map(row => ({
-      id: row.sessionId,
-      at: row.updatedAt,
-      r: row.running,
-      // The display label MUST ride the signature: it lands asynchronously, so
-      // a label-only change has to republish or the dedupe gate freezes the row
-      // at its first-seen label.
-      d: row.displayTitle,
-      b: row.blank,
-      o: row.origin,
-      t: row.title,
-      c: row.cwd,
-      // The PLACEMENT input (design 08): a working-directory move alone must
-      // republish, or the App's dedupe freezes the session in its old row.
-      wd: row.workingDirectory,
-      p: row.parentSessionId,
-    })),
-    a: snapshot.archivedSessionIds,
-    k: snapshot.archiveSetKnown === true,
-    // 置顶集必须参与签名：只变更置顶的推入否则字节相同，去重门会把标记冻住。
-    n: snapshot.pinnedSessionIds,
-    nk: snapshot.pinSetKnown === true,
-  })
-}
-
-/**
  * Sidebar running-ring visibility: the ring shows ONLY from the aggregate snapshot
  * field; the channel's bit is IGNORED (`channelRunning` is accepted so the
  * contract stays testable) — the renderer never OR/precedence merges the two
@@ -836,286 +775,6 @@ export function instanceSnapshotSignature(
  */
 export function runningRingVisible(_channelRunning: boolean | undefined, polledRunning: boolean | undefined): boolean {
   return polledRunning === true
-}
-
-/**
- * factAt 进签名前的量化桶宽（毫秒）。签名只回答「是否重发布」：同一秒内的连续观测
- * 是同一份新鲜度读数，按原始值签名会让去重门永不命中（实机风暴约 27 次/秒）。原始
- * factAt 仍原样进入 report 供渲染（行的 `data-chamber-fact-at` 数据不变），桶只粗化
- * 发布判据，不产生第二个持久化的时间值。
- */
-const FACT_AT_SIGNATURE_BUCKET_MS = 1_000
-
-/** Shared by runtime report identity and the renderer's source observer. */
-export function factAtSignatureBucket(factAt: number): number | '' {
-  return factAt > 0 ? Math.floor(factAt / FACT_AT_SIGNATURE_BUCKET_MS) : ''
-}
-
-/** Content signature of one runtime-facts report (current + per-session facts;
- *  `running` always, `completed`/`failed`/`pending`/`runningSubagents` as sparse extras).
- *  `failed` is a RENDERED fact (the sidebar's `Failed` label / `.stateFailed` red dot /
- *  `data-chamber-session-failed`), so both signatures must encode it: leaving it out
- *  froze the first-seen failure presentation whenever only the official
- *  `completionFailed` bit moved (alpha.1 `sessionStatus.completionFailed`).
- *
- * `onlyIds` restricts the signature to the sessions actually rendered: a
- * hidden session flipping its bits must NOT re-render the list, while the
- * App's identity check needs the full report. `includeRunning=false` is the
- * PROJECTION signature — the ring renders from the polled wire bit, so a
- * channel-only running flip must not re-publish. `listComplete` is a JUDGMENT
- * input, but it must move the App's identity signature too, or a "facts
- * unchanged, list became authoritative" report is deduplicated away and the
- * pruning gate freezes.
- *
- * GOAL RIDES THE ROW ENCODING — OUTSIDE the `includeRunning` branch: every goal
- * field is encoded by `goalFactSignature` for BOTH consumers (the projection path
- * must re-publish on a goal move, the App identity path must see every activation
- * transition, including a durable-state-free `armed` landing). Unknown (absent),
- * explicit `null` and an object are three DISTINCT encodings.
- */
-export function runtimeReportSignature(
-  report: InstanceRuntimeReport | undefined,
-  onlyIds?: ReadonlySet<string>,
-  includeRunning = true,
-): string {
-  if (report === undefined) return ''
-  const current = report.current ?? ''
-  const rows = Object.entries(report.sessions)
-    .filter(([id]) => onlyIds === undefined || onlyIds.has(id))
-    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-    .map(([id, facts]) => {
-      // Only the freshness signature is quantized. The DOM anchor retains the
-      // raw timestamp. Like running, correction provenance only affects identity.
-      const factAtBucket = factAtSignatureBucket(facts.factAt ?? 0)
-      return `${id}:${includeRunning && facts.running === true ? 'r' : ''}${includeRunning && facts.corrected === true ? 'x' : ''}${facts.completed === true ? 'c' : ''}${facts.failed === true ? 'f' : ''}${facts.pending ?? ''}:${facts.runningSubagents ?? 0}:${facts.subagentActivity ?? ''}:${factAtBucket}${goalFactSignature(facts.goal)}`
-    })
-  // L1 对账回执也是事实内容的一部分，必须进签名——App 的运行时事实提交按本签名
-  // 去重：回执若不入签名，一次「事实没变、只有回执结算」的上报会被整个丢弃，守卫
-  // 随后误判「对账通道无回执」并升级 reconnect/L3。`runningSince` 被升级阶梯当
-  // `symptomSinceMs` 消费（症状年龄），只随它变化的上报同样不能被去重吞掉。
-  // 只签在 `includeRunning` 路径；**投影**签名不得因回执变化而重发布（侧边栏不渲染
-  // 回执，回执变化对它是 churn）。
-  const authority = report.sessionAuthority
-  const receipt =
-    !includeRunning || authority === undefined
-      ? ''
-      : `#a:${authority.settledAt === undefined ? 'p' : String(authority.settledAt)}:${authority.ok ? '1' : '0'}:${String(authority.progressStamp)}:${authority.stuckSince === undefined ? '-' : String(authority.stuckSince)}:${authority.runningSince === undefined ? '-' : String(authority.runningSince)}`
-  // listComplete：官方 session list 的 arrival phase（pending → ready 后不回退）
-  // 是「缺席即删除」的权威门，属判定输入；只签在 includeRunning（App 身份校验）
-  // 路径，投影签名不得因它单独翻转而重发布，否则一次「事实未变、只有 listComplete
-  // 翻到 ready」的上报会被去重吞掉，派生层永远看不到权威缺席门。
-  const listComplete =
-    !includeRunning || report.listComplete === undefined ? '' : `#l:${report.listComplete ? '1' : '0'}`
-  // `stale` 是**渲染事实**（侧栏 `server.runtime?.stale` → data-chamber-stale /
-  // sessionStateLabel 的离线读数；mergeRuntimeFacts 把它 OR 进合并报告并把残留
-  // 子代理计数降为 unknown），与回执/listComplete 这两类"只签在身份路径"的判定
-  // 输入不同：两条签名路径都必须签它——投影路径漏签会让「行不变、仅 stale 翻转」
-  // 的上报不重发布，身份路径漏签会让 App 的去重（use-bridge-subscriptions 的
-  // runtimeReportSignature 守卫）直接吞掉它，mergeRuntimeFacts 的 stale OR 永远
-  // 失效（断连来源的残留事实被当成 live）。false 与缺席同义（no-op 旗标），只签 true。
-  const stale = report.stale === true ? '#s:1' : ''
-  // A report whose only rows were filtered out (no visible session, no current)
-  // is indistinguishable from "no runtime attached" unless it carries a
-  // receipt, listComplete or a stale bit — 回执/权威门/断连标记本身就是内容，
-  // 不得被去重吞掉（会话清空那一瞬的回执结算与首份 ready 列表同理）。
-  if (rows.length === 0 && current === '' && receipt === '' && listComplete === '' && stale === '') return ''
-  return `${current}|${rows.join(',')}${receipt}${listComplete}${stale}`
-}
-
-/**
- * Goal row encoding of {@link runtimeReportSignature} (v5 §2.1): unknown
- * (absent field), explicit `null` and an object are three distinct encodings,
- * and every durable AND volatile field participates (a state-free `armed`
- * landing must move the signature or the App identity freezes it).
- */
-function goalFactSignature(goal: GoalFact | null | undefined): string {
-  if (goal === undefined) return ''
-  if (goal === null) return '|g:n'
-  return `|g:${JSON.stringify([goal.goalId, goal.revision, goal.phase, goal.activation ?? null, goal.updatedAt ?? null])}`
-}
-
-/**
- * Field-GENERIC identity of a settled-boot gap for publish signatures: every
- * payload field takes part (so a field added to the fact later cannot freeze a
- * subscription), fields are order-normalized, array order is preserved — and
- * "no payload" is one thing (an absent field, an empty array, `null` and an
- * empty string all encode to nothing), so a producer that omits vs
- * materializes an empty field cannot churn the gate.
- */
-export function gapSignature(gap: ServerBootGap | undefined): string | null {
-  return gap === undefined ? null : factRecordSignature(gap)
-}
-
-function encodeFactValue(value: unknown): string | null {
-  if (value === undefined || value === null || value === '') return null
-  if (Array.isArray(value)) return value.length === 0 ? null : `[${value.map(item => String(item)).join('\u0000')}]`
-  return JSON.stringify(value)
-}
-
-/**
- * The `key=value` identity of a fact record: components sorted, `\u0001`-joined,
- * empty values dropped, and `omit` keys never entering. The single encoder for
- * every settled-boot signature.
- */
-export function factRecordSignature(record: object, omit: readonly string[] = []): string {
-  return Object.entries(record)
-    .filter(([key]) => !omit.includes(key))
-    .flatMap(([key, value]) => {
-      const encoded = encodeFactValue(value)
-      return encoded === null ? [] : [`${key}=${encoded}`]
-    })
-    .sort()
-    .join('\u0001')
-}
-
-/**
- * Render-relevant projection signature of the merged multi-source projection: everything the
- * sidebar (and the settings bridge) renders or uses as a lifecycle boundary, and nothing else.
- * - sourceFingerprint is not visible UI, but a same-id replacement must publish so source-owned child contexts retire synchronously;
- * - `updatedAt` is part of the session row, so a last-activity tick re-publishes the projection;
- * - the runtime portion is restricted to sessions visible in the projection; the App gates
- *   chamberBridge.publish on this signature and each sidebar reader compares its own snapshot.
- */
-
-export function serversProjectionSignature(servers: readonly ChamberServerAggregate[]): string {
-  // JSON encoding (not delimiter concatenation): titles/labels are
-  // user-controlled and could otherwise make two projections collide.
-  return JSON.stringify(
-    servers.map(server => {
-      const visibleSessionIds = new Set<string>()
-      for (const workspace of server.workspaces) {
-        for (const session of workspace.sessions) visibleSessionIds.add(session.id)
-      }
-      // Empty reports normalize to null. Exclude running because the ring
-      // renders from the polled wire bit.
-      const runtime =
-        server.runtime === undefined ? '' : runtimeReportSignature(server.runtime, visibleSessionIds, false)
-      return {
-        id: server.id,
-        sourceFingerprint: server.sourceFingerprint,
-        kind: server.kind,
-        transport: server.transport,
-        insecureHttp: server.insecureHttp ?? null,
-        rawId: server.rawId ?? null,
-        label: server.label,
-        connected: server.connected,
-        phase: server.phase,
-        // RENDERED/DECIDED: the sidebar's search merge and the source capture gate read
-        // `aggregateReady`; an ok→undefined cache transient can flip it alone, so it must
-        // move the publish gate (only reachable while connected=false, but that is exactly
-        // the disconnected-pull race the field exists for).
-        aggregateReady: server.aggregateReady === true,
-        // Render-relevant: the source dot/label and the deferred-boot overlay branch on the link
-        // facts; a link-only flip must re-publish or a ready-but-down source keeps its green face.
-        linkUp: server.linkUp ?? null,
-        linkState: server.linkState ?? null,
-        // Render-relevant: the source header's managed-down note branches on it.
-        managedRuntimeDown: server.managedRuntimeDown === true,
-        dshVersion: server.dshVersion ?? null,
-        aggregateError: server.aggregateError ?? null,
-        // sessionFacts is RENDERED (the source header's capability note,
-        // data-chamber-facts-mode): a facts-source markStale() flips it without any
-        // other signature field moving, so omitting it froze the note.
-        sessionFacts: server.sessionFacts ?? null,
-        // pluginDiagnostic STAYS in the publish gate: the sidebar does not
-        // renders it, but the settings-bridge derives the connections page's
-        // pluginDiagnostics from the same chamberBridge channel, so a
-        // diagnostic-only flip must still re-publish.
-        pluginDiagnostic:
-          server.pluginDiagnostic === undefined
-            ? null
-            : {
-                state: server.pluginDiagnostic.state,
-                message: server.pluginDiagnostic.message ?? null,
-                pluginId: server.pluginDiagnostic.pluginId ?? null,
-              },
-        // bootGap is RENDERED (the source row's warning line) AND consumed by the
-        // settings-bridge, and is encoded field-generically so a payload field
-        // added later cannot silently freeze the sidebar.
-        bootGap: gapSignature(server.bootGap),
-        // 置顶集（最新在前）与出处门：pin 分区的输入，集合或顺序变化必须重新发布。
-        pinnedSessionIds: server.pinnedSessionIds ?? null,
-        pinSetKnown: server.pinSetKnown === true,
-        runtime: runtime === '' ? null : runtime,
-        workspaces: server.workspaces.map(w => ({
-          id: w.id,
-          title: w.title,
-          ungrouped: w.ungrouped === true,
-          // Synthetic rows disable their mutation affordances in the sidebar.
-          synthetic: w.synthetic === true,
-          // Checkout row identity/placement (design 08): the discriminator,
-          // the family anchor and the drag-anchor space are RENDERED/DECIDED by
-          // the sidebar, so they move the publish gate. `dirty`/`locked` stay out
-          // on purpose: the Git occupant reads them from its own layout facts, and
-          // a status flip must never republish the whole projection.
-          kind: w.kind ?? null,
-          repoKey: w.repoKey ?? null,
-          familyMainId: w.familyMainId ?? null,
-          allSessionIds: w.allSessionIds ?? null,
-          // The workspace hover card RENDERS both facts (official
-          // WorkspaceHoverContent), so a path/creation change alone must
-          // republish; non-sparse on purpose — this is a change detector, never
-          // persisted.
-          path: w.path ?? null,
-          createdAt: w.createdAt ?? null,
-          // "+" reads this RENDERED-BEHAVIOUR fact to decide between reopening the
-          // existing blank row and creating one; a candidate appearing or
-          // disappearing alone must republish, or both publish gates drop it and
-          // "+" mints the very empty session this field prevents.
-          reusableBlankSessionId: w.reusableBlankSessionId ?? null,
-          hasUnarchivedMember: w.hasUnarchivedMember === true,
-          sessions: w.sessions.map(x => ({
-            id: x.id,
-            title: x.title,
-            // The resolved label is what the row RENDERS, so it must move this
-            // signature: a healed predecessor row can flip id -> directory name
-            // with no durable-title change, and that flip must republish.
-            displayTitle: x.displayTitle,
-            running: x.running === true,
-            blank: x.blank === true,
-            // Render-relevant: updated-mode ordering derives from it.
-            updatedAt: x.updatedAt ?? null,
-            // A pin-only change must reach the bridge, or the sidebar's
-            // pin marker freezes on its previous roster snapshot.
-            pinned: x.pinned === true,
-            // 归档筛选把归档行放进/移出投影：这一位变化必须移动发布闸，否则切到
-            // show/only 后壳里仍是旧行集（design 06 §3.4）。
-            archived: x.archived === true,
-          })),
-        })),
-        // Archived rows ride the publish gate too (an open manager dialog derives
-        // from them). Change detection needs only identity + recency: a row's
-        // title/cwd/workspace cannot change through any UI surface, and every
-        // host-side archive/purge/content path also moves the workspace block. The
-        // archive-set PROVENANCE flag rides along — a mounted↔fallback transition
-        // must re-publish, since the dialog's degraded branch depends on it.
-        archivedSessions:
-          server.archivedSessions === undefined
-            ? null
-            : server.archivedSessions.map(row => ({
-                sessionId: row.sessionId,
-                updatedAt: row.updatedAt ?? null,
-              })),
-        archiveSetKnown: server.archiveSetKnown === undefined ? null : server.archiveSetKnown,
-      }
-    }),
-  )
-}
-
-/**
- * Match upstream tree.ts: only the current blank can be listed, and its
- * archive membership still follows the selected filter. Only the painted
- * source passes a current session id.
- */
-function sessionVisible(
-  session: Pick<SessionRow, 'sessionId' | 'blank' | 'origin'>,
-  currentSessionId: string | undefined,
-  archived: ReadonlySet<string>,
-  archivedFilter: ArchivedFilter = 'default',
-): boolean {
-  if (isHiddenSessionOrigin(session.origin)) return false
-  if (session.blank && session.sessionId !== currentSessionId) return false
-  return archivedRowAdmitted(archivedFilter, archived.has(session.sessionId))
 }
 
 /**
@@ -1142,22 +801,6 @@ export function relativeTimeBucket(updatedAt: number, now: number): RelativeTime
   return { unit: 'years', n: Math.floor(diff / (365 * DAY)) }
 }
 
-/**
- * Recency comparator core: newest first, key ascending as the deterministic
- * tiebreak; a missing wire updatedAt sorts as 0.
- */
-function compareRecency(aKey: string, aAt: number | undefined, bKey: string, bAt: number | undefined): number {
-  const atA = aAt ?? 0
-  const atB = bAt ?? 0
-  if (atB !== atA) return atB - atA
-  return aKey < bKey ? -1 : 1
-}
-
-/** Recency comparator for wire session rows (sessionId-keyed). */
-function byRecency(a: { sessionId: string; updatedAt?: number }, b: { sessionId: string; updatedAt?: number }): number {
-  return compareRecency(a.sessionId, a.updatedAt, b.sessionId, b.updatedAt)
-}
-
 /** Per-workspace session ordering preference (orderBy). */
 export type SessionOrderBy = 'manual' | 'updated'
 
@@ -1168,9 +811,6 @@ export type SessionOrderBy = 'manual' | 'updated'
  * the level (design 06 §3.4). `flat` renders one session list per source.
  */
 export type SessionGroupBy = 'workspace' | 'workspace-tree' | 'flat'
-
-/** Per-source archived-row visibility (upstream ui-workspace ArchivedFilter). */
-export type ArchivedFilter = 'default' | 'show' | 'only'
 
 /**
  * Recency-sort an id array by updatedAt (newest first, id ascending
@@ -1371,12 +1011,10 @@ export function deriveArchivedSessions(snapshot: InstanceSnapshot): ArchivedSess
   const rows = snapshot.sessions.filter(session => archived.has(session.sessionId))
   if (rows.length === 0) return []
   rows.sort((left, right) => (right.updatedAt ?? 0) - (left.updatedAt ?? 0))
-  // Attribution is built only from the SNAPSHOT's authoritative workspace rows
-  // (the full membership view, not the nav projection, which drops archived
-  // rows): memberOf indexes sessionIds by host workspaceId only, never by path.
-  // Built only when rows exist (the fast paths above returned already).
+  // A degraded snapshot can retain archived ids alongside display-only cwd groups.
   const memberOf = new Map<string, { id: string; title: string }>()
   for (const workspace of snapshot.workspaces) {
+    if (workspace.synthetic === true || workspace.kind === 'checkout') continue
     const meta = { id: workspace.workspaceId, title: workspace.title }
     for (const sessionId of workspace.sessionIds) memberOf.set(sessionId, meta)
   }
@@ -1447,223 +1085,4 @@ export function groupArchivedRows(rows: readonly ArchivedSessionMetaRow[]): Arch
     entry.group.rows.sort((left, right) => (right.updatedAt ?? 0) - (left.updatedAt ?? 0))
   }
   return entries.map(entry => entry.group)
-}
-
-/**
- * The official reuse-or-create predicate for one workspace ("+"/boot): the
- * FIRST session that is blank, belongs to this workspace, lives in the
- * workspace's own directory and is not archived; only when none exists is one
- * created. The chamber's "+" resolves the same way instead of issuing an
- * unconditional session/create, one of the paths that mint invisible empty
- * sessions.
- * Readings come from the RAW snapshot, never the visibility-filtered derived
- * rows: a blank row is visible only while it is current, so a derived-row
- * search could never find the reusable row the predicate is about. Hardening
- * on top of upstream: subagent and fork children are never reusable.
- */
-export function findReusableBlankSession(
-  workspace: Pick<WorkspaceRow, 'path' | 'sessionIds'>,
-  sessions: readonly SessionRow[],
-  archived: ReadonlySet<string>,
-): string | undefined {
-  for (const session of sessions) {
-    if (session.blank !== true) continue
-    // Effective directory (design 08): a blank session the user sent into a
-    // checkout is NOT the main directory's blank, so "+" on the source row must
-    // create instead of reopening a row that now lives in a checkout.
-    if ((session.workingDirectory ?? session.cwd) !== workspace.path) continue
-    if (session.origin !== undefined || session.parentSessionId !== undefined) continue
-    if (!workspace.sessionIds.includes(session.sessionId)) continue
-    if (archived.has(session.sessionId)) continue
-    return session.sessionId
-  }
-  return undefined
-}
-
-/**
- * ONE rendered session row, shared by workspace-member, checkout and stray
- * groups. The row shape must not drift by parent (the sidebar renders the same
- * component): display label, blank/archived/pinned facts are computed here for
- * every caller.
- */
-function sessionProjectionRow(
-  session: SessionRow,
-  archivedIds: ReadonlySet<string>,
-  pinnedIds: ReadonlySet<string>,
-  pinSetKnown: boolean,
-): ChamberServerWorkspace['sessions'][number] {
-  return {
-    id: session.sessionId,
-    title: session.title ?? '',
-    // Official display label: project directory name when no title.
-    displayTitle: sessionDisplayTitle({
-      displayTitle: session.displayTitle,
-      title: session.title,
-      ...(session.cwd === undefined ? {} : { cwdBasename: basenameOf(session.cwd) }),
-      sessionId: session.sessionId,
-    }),
-    running: session.running,
-    updatedAt: session.updatedAt,
-    // Sparse: only blank (provisional new-session) rows carry it, so the
-    // sidebar can render the localized New Session label.
-    ...(session.blank ? { blank: true } : {}),
-    // 归档行在 show/only 下进入投影（default 已被 sessionVisible 滤掉）；稀疏标记，
-    // 行形态与动作（置灰/不可开/归档钮翻转为恢复）由侧栏消费（design 06 §3.4）。
-    ...(archivedIds.has(session.sessionId) ? { archived: true as const } : {}),
-    ...(pinSetKnown && pinnedIds.has(session.sessionId) && !archivedIds.has(session.sessionId)
-      ? { pinned: true as const }
-      : {}),
-  }
-}
-
-/**
- * Compute the sidebar workspace list for one instance snapshot.
- *
- * `serverId` scopes the membership-grace lookup (grace entries are
- * source-keyed — host session ids mint from per-process counters and could
- * collide). `currentSessionId` is the source's current session, which is what
- * makes a blank row surface. Membership graces use the injected `now`, so it makes the
- * derive deterministic. Fork children of workspace-accounted parents get a
- * bounded first-observation grace and surface ungrouped if membership never
- * lands. Archived rows follow `archivedFilter` (upstream ArchivedFilter): hidden
- * by default, mixed back into their accounting slot on `show`, and the only
- * visible rows on `only` (a workspace without a visible archived member is
- * dropped there).
- *
- * `layouts` (workspace-git-flags `RepoGitLayout[]`) adds the DERIVED Git
- * checkout rows (design 08): each family main keeps its host membership and
- * rows, while sessions observed at `workingDirectory ?? cwd` inside one of its
- * checkouts move into that checkout row (placement). The main row carries
- * `allSessionIds` (the pre-placement order) whenever it has checkout rows.
- * Without layouts (unmounted/unary source) the projection is byte-identical to
- * the create/enter derive. `_layoutVersion` is the caller's memo key only.
- *
- * @returns real workspaces in wire order, plus one synthetic trailing ungrouped
- * group when visible strays exist; [] for an empty snapshot.
- */
-export function deriveServerWorkspaces(
-  snapshot: InstanceSnapshot,
-  serverId: string,
-  ungroupedTitle: string,
-  currentSessionId?: string,
-  now = Date.now(),
-  archivedFilter: ArchivedFilter = 'default',
-  layouts?: readonly RepoGitLayout[],
-  /**
-   * The layout store's monotonic version. POSITIONAL contract only: the App
-   * rebinds its projection memo on it, while this pure derive reads `layouts`
-   * by value (the version adds no fact to the output).
-   */
-  _layoutVersion?: number,
-): ChamberServerWorkspace[] {
-  const sessionsById = new Map(snapshot.sessions.map(session => [session.sessionId, session]))
-  const archivedIds = new Set(snapshot.archivedSessionIds)
-  // 上游把置顶当集合事实（tree.ts row.pinned）：由集合求得行标记，未知集合不宣称任何事实。
-  const pinnedIds = new Set(snapshot.pinnedSessionIds ?? [])
-  const pinSetKnown = snapshot.pinSetKnown === true
-  const accounted = new Set<string>()
-  // Checkout rows/placement (design 08). No layouts = an unmounted source
-  // (the unary fallback carries none): the create/enter projection is unchanged.
-  const checkoutPlacements =
-    layouts === undefined || layouts.length === 0
-      ? undefined
-      : planCheckoutPlacements({ workspaces: snapshot.workspaces, sessions: snapshot.sessions, layouts })
-  const placedSessionIds = checkoutPlacements?.placedSessionIds
-  // The checkout row's own visibility pass: ONE row rule (sessionProjectionRow)
-  // and ONE visibility rule (sessionVisible), never a second copy.
-  const visibleSessionRow = (sessionId: string): ChamberServerWorkspace['sessions'][number] | undefined => {
-    const session = sessionsById.get(sessionId)
-    if (session === undefined) return undefined
-    if (!sessionVisible(session, currentSessionId, archivedIds, archivedFilter)) return undefined
-    return sessionProjectionRow(session, archivedIds, pinnedIds, pinSetKnown)
-  }
-  const workspaces: ChamberServerWorkspace[] = []
-  for (const workspace of snapshot.workspaces) {
-    const sessions: ChamberServerWorkspace['sessions'] = []
-    // Family continuity: a placed-only main must not vanish under `only` (checkout rows lose their anchor).
-    let hasVisibleMember = false
-    for (const sessionId of workspace.sessionIds) {
-      const session = sessionsById.get(sessionId)
-      if (session === undefined) continue
-      accounted.add(sessionId)
-      if (!sessionVisible(session, currentSessionId, archivedIds, archivedFilter)) continue
-      hasVisibleMember = true
-      // Placed sessions render in their checkout row, not here. The host
-      // `sessionIds` are NOT rewritten (I3).
-      if (placedSessionIds?.has(sessionId) === true) continue
-      sessions.push(sessionProjectionRow(session, archivedIds, pinnedIds, pinSetKnown))
-    }
-    // only：无可见成员的 workspace 不渲染（上游 groupByWorkspace 同规则）；放置到
-    // checkout 的可见成员同样算「本族有可见成员」。
-    if (archivedFilter === 'only' && !hasVisibleMember) continue
-    const checkoutRows = checkoutPlacements?.rowsByMainWorkspaceId.get(workspace.workspaceId)
-    // Requires an AUTHORITATIVE archive set: with the unary fallback's unknown
-    // set an archived blank row would look reusable, so degrade to create.
-    const reusableBlankSessionId =
-      snapshot.archiveSetKnown === true && workspace.synthetic !== true
-        ? findReusableBlankSession(workspace, snapshot.sessions, archivedIds)
-        : undefined
-    // Hover-card facts: the official card shows the display path and the
-    // absolute creation time (vendor ui-workspace Rows WorkspaceHoverContent;
-    // the group builder parses the same wire string with Date.parse). Sparse on
-    // purpose: an unparseable wire value ('' — the cwd-derived fallback groups
-    // fetchInstanceSnapshot mints) carries no creation fact, and the official
-    // card unmounts on `createdAt === undefined`; keeping NaN would render the
-    // verbatim createdLabel as "NaN年NaN月NaN日".
-    const createdMs = Date.parse(workspace.createdAt)
-    workspaces.push({
-      id: workspace.workspaceId,
-      title: workspace.title,
-      path: workspace.path,
-      ...(Number.isFinite(createdMs) ? { createdAt: createdMs } : {}),
-      hasUnarchivedMember: workspace.sessionIds.some(id => !archivedIds.has(id)),
-      sessions,
-      ...(reusableBlankSessionId === undefined ? {} : { reusableBlankSessionId }),
-      // Display-only cwd-derived fallback groups keep their marker, so the
-      // sidebar disables their mutation affordances.
-      ...(workspace.synthetic === true ? { synthetic: true as const } : {}),
-      // Session-drag anchors (design 08 §3.3): the PRE-placement host order.
-      // Never rendered; the sidebar uses it to resolve before/after anchors for
-      // a session drag inside the family while `sessionIds` stays the rendered
-      // subset. Present only when this family actually has derived rows.
-      ...(checkoutRows === undefined ? {} : { allSessionIds: [...workspace.sessionIds] }),
-    })
-    // Checkout rows follow their MAIN row (same family block, same tree level);
-    // they are display-only and deliberately never `synthetic`.
-    if (checkoutRows !== undefined) {
-      for (const placement of checkoutRows) workspaces.push(checkoutWorkspaceOf(placement, visibleSessionRow))
-    }
-  }
-  const forkCandidates = new Set<string>()
-  const stray = snapshot.sessions
-    .filter(session => {
-      if (accounted.has(session.sessionId)) return false
-      // 与上面的 workspace 成员分支同一过滤参数：漏掉它会让未分组归档行在 show/only
-      // 下永不出现（上游 tree.ts 的 ungrouped 分支同样传 filter，review 修正）。
-      if (!sessionVisible(session, currentSessionId, archivedIds, archivedFilter)) return false
-
-      // Fork responses can arrive after the host's session-added frame, so the UI
-      // cannot pre-arm a child-id grace: arm it on first observation instead,
-      // bounded — an attach failure after publication surfaces the child at expiry.
-      const parentAccounted = session.parentSessionId !== undefined && accounted.has(session.parentSessionId)
-      if (parentAccounted) {
-        forkCandidates.add(session.sessionId)
-        if (forkMembershipGraceActive(serverId, session.sessionId, now)) return false
-      }
-
-      // Armed only by create-with-workspaceId, so genuine strays are unaffected.
-      return !membershipGraceActive(serverId, session.sessionId, now)
-    })
-    .sort(byRecency)
-  retainForkMembershipCandidates(serverId, forkCandidates)
-  if (stray.length > 0) {
-    workspaces.push({
-      id: UNGROUPED_WORKSPACE_ID,
-      title: ungroupedTitle,
-      ungrouped: true,
-      // Same row rule as every other parent (one builder, no drift).
-      sessions: stray.map(session => sessionProjectionRow(session, archivedIds, pinnedIds, pinSetKnown)),
-    })
-  }
-  return workspaces
 }

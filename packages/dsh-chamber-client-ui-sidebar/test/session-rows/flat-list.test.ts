@@ -1,3 +1,4 @@
+import { readServerSection } from '../support/server-section-source.ts'
 /**
  * 单列表 flat（design 06 §3.4，per-source）：账号键、无表头渲染分支、拖拽本地提交与
  * updated 账号推导的接线锁。
@@ -11,7 +12,7 @@ import { stripComments } from '../../../../scripts/dev/test-support/source-text.
 import { FLAT_ACCOUNT_KEY } from '@dsh-chamber/dsh-chamber-client-core/flat-account'
 
 const read = (rel: string): string => stripComments(readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8'))
-const SECTION = read('../../src/client/ServerSection.tsx')
+const SECTION = readServerSection(read)
 const ORDER = read('../../src/client/server-section-order.ts')
 const DRAG = read('../../src/client/sidebar-root-drag.ts')
 const PROJ = read('../../src/client/sidebar-root-projection.ts')
@@ -32,7 +33,7 @@ test('the section renders flat as one header-less list over the flat account (so
     && SECTION.includes('browseWorkspaces.map(workspace => {'),
     'the flat pseudo account replaces the workspace list')
   assert.ok(SECTION.includes('const flatAccount = flatGroupBy && workspace.id === FLAT_ACCOUNT_KEY'))
-  assert.ok(SECTION.includes('{flatAccount ? null : !hasCreationFact(workspace.createdAt) ? ('),
+  assert.ok(SECTION.includes('{flatAccount ? null : renderWorkspaceHeader(section, row)}'),
     'the pseudo account renders no workspace header (nor hover card)')
   const gateCount = (SECTION.match(/flatAccount \|\| workspace\.ungrouped === true/gu) ?? []).length
   assert.equal(gateCount, 2, 'both workspace drag gates stand down for the flat pseudo account')

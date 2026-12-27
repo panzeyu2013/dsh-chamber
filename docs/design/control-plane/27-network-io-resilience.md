@@ -20,7 +20,7 @@
 - **I3** `suspect` 正常转发；只有 `down` 快速失败（新请求与新订阅，沿用 `instance_unavailable`）；**已建立**的页面订阅在 down 边沿不失败，交给确认窗到期后的 teardown（unregister/替换）撤销；health 更新经活动注册单一提交入口的 `health-only` 路径，绝不 re-register，也不直接 revoke 在途；撤销经幂等 `revoke` + 墓碑。
 - **I4** 页面通道在 link epoch 变化且路由可转发时，撤销待发退避并恢复订阅的全页排队资格；**不清重试阶梯**（阶梯跨 epoch 继续爬升，只有稳定运行 30s 才归零，避免 flapping 时每次恢复都把退避打回 3s）。普通 `ready` 保留 30s 稳定窗。epoch 的递增点有两处且只有两处：任何进入 `ready` 的新化身（含重连），以及 ready 期内的 down→healthy 恢复；suspect→healthy 不递增。
 - **I5** 复用现有 `RemoteStream`/mux 重试道；v1 **不**新增 `$events` 软重试。
-- **I6** 链路阈值在 desktop-only 的 `transport-health.ts`（唯一消费者是 transport-manager）；代理侧阈值留在 `proxy-forward.ts`；不建共享策略包、不改 `dsh-stream-state` 的流表。唯一的跨 owner **契约**是上传/头窗/mutation 预算的推导（`dsh-chamber-wire/src/net-budget.ts`）：它不是策略包，而是代理与页面客户端必须共同守住的一条不等式（客户端预算 ≥ 代理最坏情形 + 余量）。
+- **I6** 链路阈值在 desktop-only 的 `transport-health.ts`（唯一消费者是 transport-manager）；代理侧阈值由 `proxy-forward.ts` 及其请求体、上传和升级模块持有；不建共享策略包、不改 `dsh-stream-state` 的流表。唯一的跨 owner **契约**是上传/头窗/mutation 预算的推导（`dsh-chamber-wire/src/net-budget.ts`）：它不是策略包，而是代理与页面客户端必须共同守住的一条不等式（客户端预算 ≥ 代理最坏情形 + 余量）。
 - **I7** mutation 不自动重试：分类是 **opt-in**（已知 mutation 表 + 调用点显式声明），默认端点按读处理。body 已发出后上游超时/断流返回 `details.phase=after-body`；mutation 映射 `MutationOutcomeUnknownError`，非 mutation 映射 `ResponseLostError`（可重试）。已派发后的传输级丢失（超时/截断/连接失败）在客户端同样归为 unknown；调用方主动 abort 除外。
 - **I8** SPKI pin 路径继续 `agent:false`；非 pin 使用显式 keep-alive agent。
 - **I9** 观测复用现有 counters/logs；不新增 HTTP 诊断面。
@@ -98,6 +98,7 @@ flowchart LR
 - **命名空间**：控制面的 transport 面**一律用 connectionId**（`dsh:<raw>`，与 unregister/health 同一命名空间），raw id（manager/registry 的 `<raw>`）与 connectionId 的换算只允许走 `packages/desktop/transport-identity.ts`（sourceId `dsh-<raw>` 归渲染器的 `transport-source.ts`，desktop 不需要）——两侧自洽但命名空间错配会让 seam 静默 no-op。
 - **心跳两级**：稳定链路 30s（旧值 60s 会让「零业务流量」的半开盲窗长达 ≈62s；30s 是成本与盲窗的折中，每实例每半分钟一次小 RPC）；**ready 边沿或任何健康迁移后的 120s 观察窗内收紧到 10s**（刚重连/刚抖过的路径最容易掉 NAT 状态），两档都带 ±10% jitter。显式注入 `readyVerifyIntervalMs` 时固定单档（测试确定性 seam）。
 - [身份复验](../../../packages/desktop/transport-link-loop.ts) 成功后，从本次响应完成时重新安排下一次心跳。按需复验与周期心跳遵循相同规则。前台请求复用近期健康结果时保留原定时器。网络切换发生在探针派发之后时，仍允许在该探针结束后复验新路径。
+- [唤醒调度](../../../packages/desktop/transport-link-schedule.ts)在收到 online 或 resume 时固定就绪实例对象与隧道代次，优先处理当前来源。离开 ready 同步撤销该实例尚未派发的工作。失败复探的冷却、前台证明和在途探测共享同一代记录。前台加入已排队或正在执行的探测时等待实际完成。down 确认窗允许在途探测收尾，最迟到 `downGraceDeadlineAt`。
 - **探针可取消**：探针超时或传输断开、改绑时，`verifyUp(spec, endpoint, signal?)` 的信号取消直连和 SSH 上的身份探针，也会取消本次 Gateway 初次登录或重登。已取消的登录结果失去缓存与退避写权限，见 [Gateway 设计](../gateway/17-server-side-gateway.md) §9.3。
 - Swift 页面随选择变化通知 sidecar 当前来源，浏览器 online 通过一次桥调用送达。系统唤醒和 online 先提交当前来源，再提交其余合格项。实际建连按 §3.1.1 放行，已就绪端点的复验单独错峰。健康心跳在稳定期 30s、观察窗 10s 的基础上加 ±10% 抖动。
 - **down 确认窗**：连续两次网络失败进入 down 后保留 `downGraceMs`（默认 **30s**，覆盖设计目标里的 10–30s 黑洞）ready 确认窗：窗内新请求/新订阅快速失败，已建立的页面订阅与在途请求继续；**每次进入 down 都重开窗口**（down→可达失败→down 不得继承旧截止点）；窗内继续按 suspect 节奏探针，恢复即取消 grace；窗满仍 down 才交给 reconnect。到期时若有在途探针，最多顺延到「窗口 + 该 provider 的探针预算」这个硬截止点。
@@ -114,6 +115,8 @@ flowchart LR
 - `suspect` 不改变转发；`down` 新请求/新升级 503 `instance_unavailable`（与既有错误体同形，无新增字段），**新**的 page-channel 订阅在定址时快速失败；已建立的订阅不随 down 边沿失败——它们由确认窗到期后的 teardown（unregister/替换）以同一错误撤销。理由：down 边沿立刻失败订阅会让 30s 确认窗对页面完全空转，而恢复即热重订阅；把失败落到 teardown 后，「窗内恢复」不再产生任何页面抖动。
 - desktop 在 down 后保留 `ready` 一个 `downGraceMs`（默认 30s）确认窗：期间 health-only 更新不 revoke 在途；窗满仍 down 才进入既有 reconnect，phase 离开 ready 时 unregister 并 revoke。
 - **撤销覆盖请求体缓冲阶段**。HTTP 请求从进入代理时就归属当时的传输注册。传输撤销会取消请求体读取或已派发的请求。下游提前关闭或错误也会先执行取消，再清理跟踪记录。正常响应完成后直接清理。迟到的关闭事件只清理原注册的数据。
+- **下游背压**。HTTP 和 SSE 写入受阻时暂停上游读取，单独限制等待下游可写的时间。`drain` 到达后重开完整的上游空闲窗口。下游超时会释放本次请求的配额，不触发来源复探。普通下载使用普通请求窗口，SSE 已配置空闲窗口时沿用该值。
+- **WebSocket 交接**。每个待升级套接字持有独立的取消信号。撤销时先同步取消该连接的握手和已建立的流，再等待系统关闭套接字。迟到的 101 只关闭旧上游，不能占用继任连接的流配额。
 - **after-body 标记**：撤销时若请求 body 已完成，代理先写 502 `upstream_failed` + `details.phase='after-body'` 再结束响应，避免客户端拿到裸网络错误而误重试；body 未完成的请求不写该标记（bodyless 的 GET/HEAD 在转发前即视为「未写」，但带 framing body 的 GET/HEAD 与 POST 同规则）。**没有标记的 502/504 对 mutation 仍按「可能已生效」处理**：body 未完成只证明代理没写完，不能证明宿主没收到前半个请求，保守归类宁可让用户多刷新一次，也不把一个可能已执行的操作报成「未转发」。
 - 超过 grace 的在途仍由 reconnect 收尾——这不是无限期保护。
 - **注册提交与健康更新**：同 `targetKey` 仅更新健康；普通注册的 `targetKey` 变化会替换传输，同目标预过期续签只更新后续请求的 Cookie（[17](../gateway/17-server-side-gateway.md) §9.3）。撤销写墓碑并拒绝同一或更旧代的迟到提交。键/指纹的比较编码仍由 `transport-registration.ts` 单源提供；手动同步等读面用 `snapshotForSync(id, recordGen)` 取同一注册代（读面一致性），执行期按目标绑定围栏（`transportGen` + 拨号绑定 + `InstanceState` 身份；进网络前/GET 后/每个 PUT 后）复验、不用 `recordGen`（同目标续签不得中止，[21](../gateway/21-gateway-plugin-parity.md) §6.5）。
@@ -162,7 +165,9 @@ Swift 托管远端把持久来源指纹放入本机代理路径 `/api/i/<id>/_so
 | `packages/desktop/transport-registration` | 纯 registration key/fingerprint/decision 单测，锁住 health-only 边沿 |
 | `packages/control-plane/src/instance-proxy` | health 记录/快速失败；`setInstanceTransportHealth`；每连接 keep-alive 池与生命周期销毁；`isLinkBusy`（≥256KiB 上传窗口 + 2s 下游字节窗口）；上游失败缝（connectionId） |
 | `packages/control-plane/src/http-limits` | Node 31min 死手/5s 检查周期、应用层 10s 头窗、192 软上限 raw 503/256 硬帽 |
-| `packages/control-plane/src/proxy-forward` | 上传总预算/IDLE（预算取值来自 wire 契约）、buffered/streaming 双形态（8MiB 声明阈值）、每 owner agent 池、body-transfer 信号、after-body details（只对真正发过体的请求） |
+| `packages/control-plane/src/proxy-forward` | HTTP 生命周期、长 RPC、请求体发送完成标记、响应头和 HTML 注入 |
+| `packages/control-plane/src/proxy-upstream`、`proxy-upgrade` | HTTP 与 WS 共用上游连接池和证书校验，WS 升级、撤销及心跳由升级模块负责 |
+| `packages/control-plane/src/proxy-request-body`、`proxy-upload`、`proxy-response-flow` | 进程缓冲预算、两种上传模式和下游背压 |
 | `packages/dsh-chamber-wire/src/net-budget` | 上传/头窗/mutation 预算的唯一推导 + 排序不变量 |
 | `packages/dsh-chamber-client-core` | page-channel link selector/epoch 唤醒/等待/错峰释放；`link-projection`（ready/epoch 投影的唯一解读）；`MutationOutcomeUnknownError`/`ResponseLostError` |
 | `packages/dsh-client-connection`（vendor fork） | `[patch-mod]`：502/504 + after-body 的官方 unary 分类文案 |
@@ -193,14 +198,14 @@ Swift 托管远端把持久来源指纹放入本机代理路径 `/api/i/<id>/_so
 5. 宿主 mux 2s×2 心跳可能误杀；可 vendor patch 调宽，不在代理代答 pong。
 6. gateway 移动入口不消费 page-channel link；本设计为 desktop 形态。
 7. 大 session list 仍受 page-channel 4MiB 单帧/256KiB 信用窗约束；需另案分片。
-8. 入站死线不靠 Node 的 `requestTimeout`：Node 的有效死线是 `max(headersTimeout, requestTimeout)`，扫描周期取**构造期** `connectionsCheckingInterval`；两个字段都设为 31min 只作死手（5s 扫描粒度），真实窗口在用户态——连接级 10s 头计时器（upgrade 清除、keep-alive 响应 `finish` 后重臂）与 `readBody` 的体总预算（含 30s 空闲）。慢上传的真风险因此只在应用层头窗/体预算。
+8. 入站死线不靠 Node 的 `requestTimeout`：Node 的有效死线是 `max(headersTimeout, requestTimeout)`，扫描周期取**构造期** `connectionsCheckingInterval`；两个字段都设为 31min 只作死手（5s 扫描粒度），真实窗口在用户态——[连接级 10s 头计时器](../../../packages/control-plane/src/http-header-deadline.ts)（最后一个响应结束后才为 keep-alive 重新计时，连接关闭、协议升级或服务释放时撤销）与 `readBody` 的体总预算（含 30s 空闲）。慢上传的真风险因此只在应用层头窗/体预算。
 9. down grace 默认 30s；超过该窗的在途仍会被 reconnect revoke（不是无限期保护）。确认窗到期时若有在途探针，最多顺延一个 provider 预算。
 10. 「尚未判 down 的半开」仍无服务端 idle watchdog（sessionFacts SSE 无 keepalive 契约），只能靠探针/重订阅收敛；down 边沿不再失败已建立订阅，半开 SSE 在确认窗内保持安静。
 11. mutation 客户端预算 = 代理总最坏（buffered：inbound + flush + 45s 头窗；streaming：`max(inbound, flush)` + 45s 头窗）+ 5s 余量（buffered 下限 170s、上限 60min50s；streaming 下限 110s、上限 30min50s），由 wire 契约唯一推导；上传 flush 慢于 128KiB/s 假设时客户端仍可能先 abort（客户端侧已把该传输丢失归为 unknown）。
 12. 单次连接的实际完成时间仍由远端链路决定。已派发的后台握手可以先完成。前台优先约束可派发尝试的顺序。
 13. `linkEpoch` 有两处递增点（进入 ready 的新化身、ready 期内的 down→healthy）；suspect→healthy 不 bump。down 恢复仍会让页面通道立即重置，这是「恢复即唤醒」与「30s 稳定窗防抖」的取舍。
 14. manager 的兜底分类会从 detail 的 `HTTP nnn` 取 statusCode；shipped provider 的普通失败都显式声明 `failureKind`（gateway 口令 401 的终态走 `terminal:true`，不声明 failureKind），该兜底只对旧/自定义 provider 生效（防御性双写）。
-15. auth 恢复接线：可测驱动器 `auth-recovery.ts`（节流/延迟/取消/取消后重试，注入时钟的组装态用例）与纯守卫 `authRecoveryStillApplies`（phase/readyUrl/kind/口令/scope 五轴 fail-closed 用例）；**每个注册边沿**（状态推送 register / sessionRefresh.register / onVerified）都会取消待发的延迟恢复，尝试本身延后一个 microtask 以避开 onStatusChanged 重入。装配侧只剩观测取值，没有 fake plane+sm 的整链集成用例。
+15. [网关认证恢复](../../../packages/desktop/host-gateway-recovery.ts)对每个实例限频，微任务和延迟重试均绑定失败时的实例对象、隧道代次、地址和认证作用域。重连前复查传输阶段和口令是否存在。离开 ready 或成功重新注册会取消尚未执行的恢复。断开操作触发的同步监听器若已换掉实例或发起新连接，恢复流程就此结束。
 16. 下载拥塞已有第二信号：下游字节（实例代理的 HTTP chunk / remote.mux 的 WS 帧 / page-channel SSE 经 `onDownlink`）进入 2s busy 窗口，窗口内探针失败只记录不计判；残余是 2s 窗口本身的代价——真死链路在下游停流后最多 2s 才恢复计数，且任何活跃流量都会短暂抑制判定。
 17. `file-budgets.json` 的 `lines` 只降不升（棘轮；`--update-budget` 拒绝上调）；`target` 是人工判定的收口目标，下调直接改，**上调必须在该行 `note` 写出边界理由**。`kind: ceiling` 标「不指望缩」，`FROZEN` 是「已登记为有意保留的边界」；`proxy-forward` 与 client `page-channel` 未上棘轮。行数与各行 `note` 以 `scripts/gates/registry/file-budgets.json` 为准，不在此手抄。design 28 的零净增裁决：`remote-forward-*` 五个新根模块承载全部新增逻辑，`host-assembly.ts`、`host-exit.ts`、`transport-provider.ts` **一行不加**，故 design 28 本身没有 budget raise、没有 `--force`、也没有本条 note 重写。**传输层加固的显式例外**的行数与各行 `note` 以 `scripts/gates/registry/file-budgets.json` 为准（不手抄条数与行名单）。代价是退出顺序不再由 `HostExitDeps` 统一编排：`installForwardQuit` 在 Windows Electron 腿 `main.ts` 与 Swift sidecar 的 `sidecar-entry.ts` 各自的退出链各挂一次（3s 硬顶 + `Promise.allSettled`），source delete/retarget 走 `instances_changed` 订阅；若将来证明 sidecar 退出链必须让 forward 关闭早于 `transportManager.disposeAsync()`，才回退到 +3/+1 行的 raise 方案。
 18. 页面的 `reverify(reason)` 是提示而非授权：IPC 边界把非枚举值归一为 `user`，shim 原样转发；这是信任边界上的规范化，不做跨进程校验。
@@ -230,6 +235,9 @@ Swift 托管远端把持久来源指纹放入本机代理路径 `/api/i/<id>/_so
 验收观察应用调用外部动作的时间，覆盖整批来源到期、快速失败归还名额、异步准备同时完成、休眠后定时器补发、手动请求与换选、撤销与同名换源。分别核对最小启动间隔、在途峰值、当前优先和后台最长等待。原生窗口验收在一次长时间隐藏后模拟双来源断线及恢复，记录同一轮的滚动帧、当前对话可操作耗时与后台来源进展。
 
 ## 8. Rejected alternatives
+
+- 只按实例 ID 或相同回环地址恢复，会让旧任务操作刚重建的隧道。只等待套接字关闭事件释放握手，也会在撤销与关闭之间留下旧响应接管流的窗口。调度和代理分别在各自拥有的生命周期内同步撤销。
+- 下游背压期间继续计算上游空闲时间，会将慢客户端误报为远端故障。暂停全部超时又会无限占用共享配额，因此下游等待有独立上限。
 
 - 按需复验成功后保留旧心跳，会在同一健康窗口内向刚应答的端点重复发请求。每次复用缓存都顺延心跳，又会让频繁切换来源掩盖链路故障。下一次采样以实际完成的身份复验为准。
 

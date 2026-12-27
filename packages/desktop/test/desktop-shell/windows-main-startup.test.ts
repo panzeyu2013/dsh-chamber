@@ -30,6 +30,9 @@ const REPO_ROOT = join(DESKTOP, '..', '..')
 const read = (file: string): string => readFileSync(file, 'utf8')
 const code = (file: string): string => stripComments(read(file))
 const main = code(join(DESKTOP, 'electron', 'main.ts'))
+const visibility = code(join(DESKTOP, 'electron', 'window-visibility.ts'))
+const winSource = code(join(DESKTOP, 'electron', 'main-window.ts'))
+const recoverySource = code(join(DESKTOP, 'electron', 'startup-recovery.ts'))
 const readyAt = main.search(/app\s*\.whenReady\(\)\s*\.then\(async \(\) => \{/)
 const ready = balancedBlock(main, readyAt)
 const browserGuestsSource = code(join(DESKTOP, 'electron', 'browser-guests.ts'))
@@ -97,7 +100,7 @@ test('startup host attempts: main reconciles remote sources after plane start an
 })
 
 test('shell visibility: main dispatches dsh-chamber:shell-visibility with the Swift/renderer detail shape and replays after load', () => {
-  assert.match(main, /const SHELL_VISIBILITY_EVENT = 'dsh-chamber:shell-visibility';?$/m)
+  assert.match(visibility, /const SHELL_VISIBILITY_EVENT = 'dsh-chamber:shell-visibility';?$/m)
   const rendererVisibility = code(join(REPO_ROOT, 'packages', 'renderer', 'src', 'shell-visibility.ts'))
   assert.match(rendererVisibility, /export const SHELL_VISIBILITY_EVENT = 'dsh-chamber:shell-visibility'/)
   assert.match(rendererVisibility, /typeof raw\.visible !== 'boolean'/)
@@ -108,34 +111,35 @@ test('shell visibility: main dispatches dsh-chamber:shell-visibility with the Sw
     'Swift and Electron share the event literal')
   assert.ok(swiftController.includes('{detail: {visible: \\(facts.visible), occluded: \\(facts.occluded), active: \\(facts.active)}}'),
     'Swift detail carries visible/occluded/active (no focused key)')
-  assert.match(main, /new CustomEvent\('\$\{SHELL_VISIBILITY_EVENT\}', \{detail: \{visible: \$\{visible\}, occluded: \$\{occluded\}, active: \$\{active\}\}\}\)/)
-  assert.match(main, /function currentShellVisibilityFacts\(win: BrowserWindow\): ShellVisibilityFacts/)
-  assert.match(main, /const visible = win\.isVisible\(\) && !win\.isMinimized\(\);?$/m)
-  assert.match(main, /return \{ visible, occluded: false, active: visible && win\.isFocused\(\) \};?$/m)
-  assert.match(main, /win\.webContents\.executeJavaScript\(shellVisibilityScript\(facts\)\)/)
-  assert.match(main, /const SHELL_VISIBILITY_RETRY_DELAYS_MS = \[100, 400, 1_600\] as const;?$/m,
+  assert.match(visibility, /new CustomEvent\('\$\{SHELL_VISIBILITY_EVENT\}', \{detail: \{visible: \$\{visible\}, occluded: \$\{occluded\}, active: \$\{active\}\}\}\)/)
+  assert.match(visibility, /function currentShellVisibilityFacts\(win: BrowserWindow\): ShellVisibilityFacts/)
+  assert.match(visibility, /const visible = win\.isVisible\(\) && !win\.isMinimized\(\);?$/m)
+  assert.match(visibility, /return \{ visible, occluded: false, active: visible && win\.isFocused\(\) \};?$/m)
+  assert.match(visibility, /win\.webContents\.executeJavaScript\(shellVisibilityScript\(facts\)\)/)
+  assert.match(visibility, /const SHELL_VISIBILITY_RETRY_DELAYS_MS = \[100, 400, 1_600\] as const;?$/m,
     'bounded retry cadence mirrors Swift ShellVisibilityDelivery (0.1 / 0.4 / 1.6s)')
-  assert.match(main, /ticket !== shellVisibilityRevision || !facts\.visible \|\| number >= SHELL_VISIBILITY_RETRY_DELAYS_MS\.length/,
+  assert.match(visibility, /ticket !== shellVisibilityRevision || !facts\.visible \|\| number >= SHELL_VISIBILITY_RETRY_DELAYS_MS\.length/,
     'only the latest revision and foreground facts retry (stale/replay tickets are dropped)')
-  assert.match(main, /shellVisibilityRevision \+= 1;?$/m)
-  assert.match(main, /const measureSlowReturn = !force && previous !== null && facts\.active && facts\.visible;?$/m,
+  assert.match(visibility, /shellVisibilityRevision \+= 1;?$/m)
+  assert.match(visibility, /const measureSlowReturn = !force && previous !== null && facts\.active && facts\.visible;?$/m,
     'slow-return measurement is limited like Swift ShellVisibilityDelivery')
-  assert.match(main, /if \(elapsed >= 150\)/, 'slow foreground visibility returns log a diagnostic')
-  assert.match(main, /retries=\$\{number\} dispatch=\$\{listenerMs\}/, 'the diagnostic carries retry count and listener cost')
-  for (const event of ['show', 'hide', 'minimize', 'restore', 'focus', 'blur']) {
-    assert.match(main, new RegExp(String.raw`win\.on\('${event}', \(\) => \{\s*dispatchShellVisibility\(\);?\s*\}\)`),
-      event + ' must push visibility facts')
+  assert.match(visibility, /if \(elapsed >= 150\)/, 'slow foreground visibility returns log a diagnostic')
+  assert.match(visibility, /retries=\$\{number\} dispatch=\$\{listenerMs\}/, 'the diagnostic carries retry count and listener cost')
+  for (const event of ['show', 'hide', 'minimize', 'restore', 'focus']) {
+    assert.ok(visibility.includes("win.on('" + event + "', changed)"))
   }
-  assert.match(main, /win\.webContents\.on\('did-finish-load', \(\) => \{[\s\S]*?lastShellVisibilityFacts = null;?[\s\S]*?dispatchShellVisibility\(true\);?[\s\S]*?\}\);?$/m,
+  assert.match(visibility, /win\.on\('blur', \(\) => dispatchShellVisibility\(\)\)/)
+  assert.match(winSource, /const dispatchShellVisibility = installWindowVisibility\(win, reconcileKeepAwake\)/)
+  assert.match(visibility, /win\.webContents\.on\('did-finish-load', \(\) => \{[\s\S]*?lastShellVisibilityFacts = null;?[\s\S]*?dispatchShellVisibility\(true\);?[\s\S]*?\}\);?$/m,
     'navigation replay clears dedupe and force-pushes the current facts')
-  const closeStart = main.indexOf("win.on('close', event => {")
+  const closeStart = winSource.indexOf("win.on('close', event => {")
   assert.notEqual(closeStart, -1, 'main-window close handler is gone')
-  const closeHandler = balancedBlock(main, closeStart)
+  const closeHandler = balancedBlock(winSource, closeStart)
   assert.match(closeHandler, /win\.hide\(\);?\s*dispatchShellVisibility\(\);?$/m, 'hide-to-tray pushes hidden after hide')
   assert.match(closeHandler, /dispatchShellVisibility\(true, \{ visible: false, occluded: false, active: false \}\);?$/m,
     'a committed close force-pushes hidden like Swift willClose')
-  assert.equal(main.match(/dsh-chamber:shell-visibility/g)?.length, 1,
-    'main.ts keeps exactly one event literal (the cross-language contract)')
+  assert.equal(visibility.match(/dsh-chamber:shell-visibility/g)?.length, 1,
+    'window-visibility.ts keeps exactly one event literal (the cross-language contract)')
 })
 
 test('focusMainWindow: electron-edges implements the D3 focus edge and main passes the edges object to core', () => {
@@ -161,7 +165,7 @@ test('Electron browser guest wiring: six invoke handlers, four push sinks, attac
       key + ' must be referenced exactly once in main.ts (manifest direction/dead-key lock)')
   }
   assert.match(main, /import \{ ElectronBrowserGuests \} from '\.\/browser-guests\.ts';?$/m)
-  assert.match(main, /new ElectronBrowserGuests\(\{\s*ctx: assembly\.ctx,\s*window: \(\) => mainWindow,\s*controlPlaneOrigin: \(\) => rendererOrigin,/)
+  assert.match(main, /new ElectronBrowserGuests\(\{\s*ctx: assembly\.ctx,\s*window: \(\) => getMainWindow\(\),\s*controlPlaneOrigin: \(\) => rendererOrigin,/)
   for (const method of ['acquire', 'release', 'navigate', 'command', 'frame', 'keymap']) {
     assert.ok(main.includes('guests.' + method + '(payload)'), method + ' invoke handler must reach the guest registry')
   }
@@ -173,27 +177,27 @@ test('Electron browser guest wiring: six invoke handlers, four push sinks, attac
   assert.match(browserGuestsSource, /if \(this\.options\.isEditingInput\?\.\(contents\) === true\) \{\s*contents\.setIgnoreMenuShortcuts\(true\)\s*return\s*\}/,
     'browser guest before-input-event skips the site keymap for injected editing keys (upstream editingInput)')
   assert.match(main, /browserGuests\?\.attachWindow\(win\);?$/m, 'createMainWindow attaches the fresh window')
-  assert.match(main, /Promise\.resolve\(\)\.then\(\(\) => \{\s*guests\?\.dispose\(\);?\s*\}\)/,
+  assert.match(main, /createQuitCleanup\(\{[\s\S]*?const guests = browserGuests\s*browserGuests = null[\s\S]*?label: 'browser-guests', run: \(\) => guests\?\.dispose\(\)/,
     'quit cleanup chain disposes browser guests before exit')
 })
 
 test('recovery exit/relaunch legs release the host-root lease (L2); no macOS Electron L1 directory lock remains', () => {
-  const relaunchStart = main.indexOf('async function relaunchForRecovery')
+  const relaunchStart = recoverySource.indexOf('async function relaunchForRecovery')
   assert.notEqual(relaunchStart, -1)
-  const relaunch = main.slice(relaunchStart, main.indexOf('function runQuitCleanupChain', relaunchStart))
-  const l2 = relaunch.indexOf('hostRootLeaseHandle?.release()')
+  const relaunch = recoverySource.slice(relaunchStart)
+  const l2 = relaunch.indexOf('releaseHostRootLease(')
   assert.ok(l2 >= 0, 'relaunch releases the host-root lease after the cleanup chain')
   assert.ok(relaunch.indexOf('app.exit(0)') > l2, 'the lease release precedes app.exit(0)')
-  const exitStart = main.indexOf('async function performRecoveryAction(')
+  const exitStart = recoverySource.indexOf('async function performRecoveryAction(')
   assert.notEqual(exitStart, -1)
-  const exitLeg = balancedBlock(main, main.indexOf('): Promise<RecoveryActionOutcome> {', exitStart))
+  const exitLeg = balancedBlock(recoverySource, recoverySource.indexOf('): Promise<RecoveryActionOutcome> {', exitStart))
   assert.ok(exitLeg.indexOf('await runQuitCleanupChain()') >= 0,
     'the exit recovery leg runs the shared quit cleanup chain (state-root lease released)')
   assert.ok(exitLeg.indexOf("releaseHostRootLease('恢复退出')") > exitLeg.indexOf('await runQuitCleanupChain()'),
     'the exit recovery leg releases the host-root lease after cleanup')
   assert.ok(exitLeg.indexOf('app.exit(1)') > exitLeg.indexOf("releaseHostRootLease('恢复退出')"),
     'the exit recovery leg releases the host-root lease before app.exit(1)')
-  assert.ok(!main.includes('applyStartupRecoveryAction'), 'no recovery action bypasses protection/cleanup')
+  assert.ok(!recoverySource.includes('applyStartupRecoveryAction'), 'no recovery action bypasses protection/cleanup')
   assert.ok(!main.includes('chamberLockHandle'), 'the macOS Electron O_EXLOCK L1 handle is gone')
   assert.ok(!main.includes('acquireChamberLock'), 'main no longer acquires the removed L1 directory lock')
 })
@@ -224,7 +228,7 @@ test('Windows single instance, protocol registration and second-instance argv de
   const second = balancedBlock(main, secondAt)
   assert.match(second, /const urls = scanDeepLinkUrls\(commandLine\);?$/m)
   assert.match(second, /if \(urls\.length === 0\) \{\s*showMainWindow\(\);?\s*return;?\s*\}/)
-  assert.match(second, /if \(quitRequested\) return;?$/m)
+  assert.match(second, /if \(quit\.requested\) return;?$/m)
   assert.match(second, /for \(const url of urls\) enqueueDeepLink\(url\);?$/m)
   assert.match(second, /showMainWindow\(\);?$/m)
   const register = balancedBlock(main, main.indexOf('function registerDeepLinkProtocol(): void {'))

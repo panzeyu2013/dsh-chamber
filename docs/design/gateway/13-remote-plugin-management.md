@@ -30,6 +30,10 @@
 4. 包文件全部成功后，才对 patch 做**一次**合并写。去重必须在同一 loader row 内精确匹配 id/name pair，不能把两条交叉 row 误判为已存在；用户已有顶层 list 保留，只追加缺失的 chamber rows。
 5. SSH transport 每次进入 `ready` 都在实例单飞守卫下重跑该幂等流程；重连是廉价 hash-skip，不持久化可能漂移的 "seeded" 标记。
 
+[配置索引](../../../packages/control-plane/src/cordis-inserts.ts)只在本次读取内复用。直接插入行决定某个 id 和包名是否成对存在，整份配置的字段计数用于发现重复及冲突。本地清单各读一次 profile 与覆盖层，远端探测和合并写入共用[同一套判断](../../../packages/desktop/plugin-patch.ts)。空数组模板替换时保留前后及行尾注释。
+
+**Rejected alternatives（配置归属）** 只用全局字段计数会误配来自不同行的 id 与包名，只看能解析的插入行又会漏掉未知结构里的冲突。跨次缓存索引也会漏掉用户在两次读取之间的修改。
+
 自动 seed **不替用户重启远端 dsh**：已运行实例的宿主行须重启后才装载新增 row，日志标注「重启后生效」。这些包全是 host-only（无 `dsh.client` 半身、不进活图），页面侧无需窗口重载；[09](../client/09-client-plugin-runtime-loading.md) §3.7 的 live 热同步只承运 client 行，与本段无关。唯一的页面侧跟随是**图回归**：`client-graph` 本身就是图端点，装它之前该来源取图是 `not-injected`（boot 无图、不 arm）⇒ seed 生效后 App 按 09 §3.7 的有界探测（每来源每 60s 至多一次；ssh 重启不动隧道相位，世代计数在此不成立）发现图已就绪并重挂该实例一次（重新取图、装 profile 的 client 行、arm），仍不需要整页重载；插件管理器/配置编辑路径另见 09 §3.7，原始文件编辑不触发 `applied` 帧。
 
 该通道只复制 chamber 自有构建产物。

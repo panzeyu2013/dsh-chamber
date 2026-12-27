@@ -127,3 +127,26 @@ test('ready-edge retry: target-fingerprint drift drops stale retries; removal/qu
   assert.equal(calls, 3, 'quitting suppresses scheduled retries')
   f.scheduler.dispose()
 })
+
+test('queued gateway sync cannot cross replacement, cancellation or exit before dispatch', async () => {
+  const started: string[] = []
+  const scheduler = createReadyEdgeRetryScheduler({
+    isQuitting: () => false,
+    sync: async (id, fingerprint) => {
+      started.push(id + '/' + fingerprint)
+      return { ok: true, targetFingerprint: fingerprint }
+    },
+  })
+  scheduler.trigger('a', 'old')
+  scheduler.trigger('b', 'removed')
+  scheduler.trigger('c', 'live')
+  scheduler.cancel('b')
+  scheduler.trigger('a', 'new')
+  await flush()
+  assert.deepEqual(started, ['c/live', 'a/new'])
+  scheduler.trigger('a', 'closing')
+  scheduler.dispose()
+  await flush()
+  assert.equal(started.length, 2)
+  assert.equal(scheduler.pendingCount(), 0)
+})

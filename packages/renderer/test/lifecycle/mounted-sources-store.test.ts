@@ -14,7 +14,6 @@ import { createMountedSourcesStore } from '../../src/host/mounted-sources-store.
 import {
   planSessionFactsSources,
   readA3SkipMountedFacts,
-  sessionFactsSpecSignature,
 } from '../../src/app-hooks/use-session-facts-lifecycle.ts'
 
 test('mark/withdraw publish one snapshot to render and callbacks alike', () => {
@@ -101,29 +100,19 @@ test('A3 flag: default OFF — only an explicit boolean true enables (missing/fa
   assert.equal(readA3SkipMountedFacts('globalThis'), false)
 })
 
-test('A3 flag OFF: the plan and spec signatures are byte-identical to the pre-flag inline formulas', () => {
+test('A3 flag OFF: preserve gateway ownership and open only connected local/dsh observers', () => {
   const servers = [
     factsServer('g1', 'gateway', true),
     factsServer('l1', 'local', false),
     factsServer('d1', 'dsh', true),
     factsServer('g2', 'gateway', false),
   ]
-  // 改动前两个 useMemo 的内联公式（逐字复刻）：开关关时必须产出同一份签名字节。
-  const legacyGateway = servers
-    .filter(server => server.kind === 'gateway')
-    .map(server => server.id + ':' + server.sourceFingerprint + ':' + (server.connected ? '1' : '0'))
-    .join('|')
-  const legacyMux = servers
-    .filter(server => ['local', 'dsh'].includes(server.kind))
-    .map(server => server.id + ':' + server.sourceFingerprint + ':' + (server.connected ? '1' : '0'))
-    .join('|')
-  const plan = planSessionFactsSources(servers) // mounted === undefined = 开关关
-  assert.equal(sessionFactsSpecSignature(plan.gateway), legacyGateway)
-  assert.equal(sessionFactsSpecSignature(plan.mux), legacyMux)
-  assert.equal(legacyGateway, 'g1:fp-g1:1|g2:fp-g2:0', 'format/order pinned (id:fingerprint:connected, | joined)')
-  assert.equal(legacyMux, 'l1:fp-l1:0|d1:fp-d1:1')
-  assert.deepEqual(plan.gateway.map(entry => entry.id), ['g1', 'g2'], 'every gateway source subscribes when the flag is off')
-  assert.deepEqual(plan.mux.map(entry => entry.id), ['l1', 'd1'], 'every dsh-protocol source is observed when the flag is off')
+  const plan = planSessionFactsSources(servers)
+  assert.deepEqual([...plan], [
+    ['g1', { kind: 'gateway', fingerprint: 'fp-g1', connected: true }],
+    ['d1', { kind: 'mux', fingerprint: 'fp-d1', connected: true }],
+    ['g2', { kind: 'gateway', fingerprint: 'fp-g2', connected: false }],
+  ])
   // 空 mounted 表（开关开但没有已挂来源）与开关关同效。
   assert.deepEqual(planSessionFactsSources(servers, {}), plan)
 })
@@ -136,16 +125,15 @@ test('A3 flag ON: mounted sources leave the facts plan; unmounted sources stay; 
     factsServer('g2', 'gateway', false),
   ]
   const plan = planSessionFactsSources(servers, { g1: true, l1: true })
-  assert.deepEqual(plan.gateway.map(entry => entry.id), ['g2'], 'a mounted gateway source must not get a facts source')
-  assert.deepEqual(plan.mux.map(entry => entry.id), ['d1'], 'a mounted local source must not get a mux observer')
-  assert.equal(sessionFactsSpecSignature(plan.gateway), 'g2:fp-g2:0', 'remaining spec keeps the legacy format')
-  assert.equal(sessionFactsSpecSignature(plan.mux), 'd1:fp-d1:1')
+  assert.deepEqual([...plan], [
+    ['d1', { kind: 'mux', fingerprint: 'fp-d1', connected: true }],
+    ['g2', { kind: 'gateway', fingerprint: 'fp-g2', connected: false }],
+  ])
   // 未知 id 的挂载位不改变任何期望态（mounted 表是全局表，服务器清单才是权威域）。
   assert.deepEqual(planSessionFactsSources(servers, { 'never-listed': true }), planSessionFactsSources(servers))
   // 已挂来源消失（退订）后：mounted 位清掉 ⇒ 重新进入期望态 = 订阅复活（A/B 的挂载边沿语义）。
   const revived = planSessionFactsSources(servers, {})
-  assert.deepEqual(revived.gateway.map(entry => entry.id), ['g1', 'g2'])
-  assert.deepEqual(revived.mux.map(entry => entry.id), ['l1', 'd1'])
+  assert.deepEqual([...revived.keys()], ['g1', 'd1', 'g2'])
 })
 
 test('A3 planner is pure: same inputs -> same output; input servers are never mutated', () => {

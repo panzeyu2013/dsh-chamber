@@ -11,11 +11,7 @@ import {
   getInstanceClient,
   instanceSnapshotSignature,
   isInstanceUnavailable,
-  reconcilePendingSessions,
-  refreshPendingArchives,
   type InstanceAggregate,
-  type SessionArchiveLedger,
-  type SessionEchoLedger,
 } from '@dsh-chamber/dsh-chamber-client-core'
 import type { SourceLedger } from '../host/source-ledger.ts'
 import type { EchoStore } from '../host/echo-store.ts'
@@ -75,11 +71,6 @@ export interface AggregateRefreshDeps {
   // callbacks
   clearAggregateRetry: (sourceId: string) => void
   refreshHealth: () => Promise<void>
-  sweepSessionArchive: () => void
-  sweepSessionEcho: () => void
-  sweepWorkspaceEcho: () => void
-  updateSessionArchive: (next: SessionArchiveLedger) => void
-  updateSessionEcho: (next: SessionEchoLedger) => void
   // refs
   aggregateFailuresRef: { current: Record<string, number> }
   aggregatePollSeqRef: { current: Record<string, number> }
@@ -138,11 +129,6 @@ export function useAggregateRefresh(deps: AggregateRefreshDeps): AggregateRefres
     factsStore,
     clearAggregateRetry,
     refreshHealth,
-    sweepSessionArchive,
-    sweepSessionEcho,
-    sweepWorkspaceEcho,
-    updateSessionArchive,
-    updateSessionEcho,
     aggregateFailuresRef,
     aggregatePollSeqRef,
     aggregateRefreshQueue,
@@ -233,30 +219,7 @@ export function useAggregateRefresh(deps: AggregateRefreshDeps): AggregateRefres
           if (!stillCurrent()) return
           delete aggregateFailuresRef.current[instanceId]
           clearAggregateRetry(instanceId)
-          // 工作区回声 TTL 挂在同一条 unary 兜底链上：未挂载来源没有 push，30s 兜底是其
-          // 唯一周期时钟，否则永不被权威列表覆盖的回声会一直留在投影里。
-          sweepWorkspaceEcho()
-          // 会话回声同理；未推送来源在列表归属到该会话时立即收敛。已推送来源刻意不做：
-          // mounted merge 保留权威工作区行，用兜底合成行收敛会把行抛进未分组桶（位置跳动）。
-          sweepSessionEcho()
-          if (mountedSources.getSnapshot()[instanceId] !== true) {
-            const reconciled = reconcilePendingSessions(
-              echoStore.getSnapshot().session,
-              instanceId,
-              snapshot.workspaces,
-              snapshot.sessions,
-            )
-            updateSessionEcho(reconciled)
-          }
-          // 归档墓碑租约挂同一条兜底时钟：只要视图还在列该会话就继续藏着；权威归档集只
-          // 可能来自挂载 push，这里绝不用兜底空集收敛。顺序是契约：**先续租、再回收**——
-          // 回收是全账本的，先回收会让离线来源重连后墓碑被别的来源清掉、归档行回浮。
-          {
-            const listed = new Set(snapshot.sessions.map(session => session.sessionId))
-            const leased = refreshPendingArchives(echoStore.getSnapshot().archive, instanceId, listed, Date.now())
-            updateSessionArchive(leased)
-          }
-          sweepSessionArchive()
+          echoStore.reconcilePull(instanceId, snapshot, mountedSources.getSnapshot()[instanceId] === true, Date.now())
           // identity-preserving：快照内容未变（兜底/手动刷新常态）则复用旧 state 对象，
           // 避免恒新对象触发全量侧边栏重渲染；错误分支仍无条件覆盖。兜底只贡献 sessions，
           // 工作区分组/归档集保持权威（否则 30s 空闲重拉会造成 archived-resurfacing）。
@@ -370,11 +333,6 @@ export function useAggregateRefresh(deps: AggregateRefreshDeps): AggregateRefres
       setUnverified,
       clearAggregateRetry,
       refreshHealth,
-      sweepSessionArchive,
-      sweepSessionEcho,
-      sweepWorkspaceEcho,
-      updateSessionArchive,
-      updateSessionEcho,
       aggregateFailuresRef,
       aggregatePollSeqRef,
       aggregateRequestOwnersRef,

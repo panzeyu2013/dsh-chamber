@@ -18,7 +18,7 @@ import type { HostEdges } from './host-edges.ts'
 import type { NotificationSourceIncarnations, BoundedRateLimiter, ShownReceiptsSeam } from './notifications.ts'
 import type { NotificationSourceToken } from './notifications.ts'
 import type { OpenInLaunchContext } from './open-in.ts'
-import type { ChamberHostPackageSeed, PluginProtectionFacts } from './plugin-sync.ts'
+import type { PluginProtectionFacts } from './plugin-sync.ts'
 import type { ProjectedRegistryInstance } from './registry-projection.ts'
 import type { IpcRegistrar, ShellAssemblyCtx } from './shell-assembly-ctx.ts'
 import type { TransportInstanceSpec } from './transport-provider.ts'
@@ -96,7 +96,6 @@ export interface ShellIpcCtx {
   quittingLeaf: () => boolean
   reconcileBadgeCount: () => void
   runRuntimeCheck: () => Promise<ReturnType<DshRuntimeController['getState']>>
-  portableHostSeeds: () => readonly ChamberHostPackageSeed[]
   version: string
   state: ShellMutableState
 }

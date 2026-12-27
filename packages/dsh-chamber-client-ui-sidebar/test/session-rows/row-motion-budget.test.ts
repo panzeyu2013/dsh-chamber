@@ -1,3 +1,4 @@
+import { readServerSection } from '../support/server-section-source.ts'
 /** The row-motion budget and its delegation to the upstream animator. */
 import assert from 'node:assert/strict'
 import { existsSync, readFileSync } from 'node:fs'
@@ -15,7 +16,7 @@ const read = (rel: string): string => stripComments(readFileSync(fileURLToPath(n
 
 const BUDGET = read('../../src/client/rows/motion-budget.ts')
 const MOTION = read('../../src/client/rows/animated-rows-motion.tsx')
-const SECTION = read('../../src/client/ServerSection.tsx')
+const SECTION = readServerSection(read)
 const VENDOR_ANIMATOR = '../../../../vendor/harness-packages/@deepseek-ai/dsh-client-ui-primitives/src/client/AnimatedRows.tsx'
 const skipVendor = process.env.DSH_CHAMBER_VENDOR_ABSENT === 'skip'
   && !existsSync(new URL(VENDOR_ANIMATOR, import.meta.url))

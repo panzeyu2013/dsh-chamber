@@ -1,21 +1,7 @@
 /**
- * 工作区变更的**唯一事实出口**——与会话出口（session-mutations.ts）同构件。
- * WHY 收口：工作区回声是未挂载来源工作区集合的**唯一非挂载读通道**——unary 兜底
- * 按会话 cwd 反推分组，刚建好的空工作区（0 会话）结构上不可见；已推送来源的工作
- * 区集合又由 mounted merge 冻结（commitAggregatePull），连轮询都不再发生。应用内
- * 其他生产者（Git worktree 插件的 workspace.create：create/adopt/两类 recovery 共
- * 四处）建出的行同样不可见，必须点开那个服务器。
- * 因此**任何** chamber 界面上的工作区变更都走这三个包装：各做一次 wire 调用，再
- * 发布对应的一次性事实（创建 / 撤销 / 改名回声）。包装刻意薄：无状态、无重试、
- * 不是第二事实源；投影唯一写者仍是 App 层，权威仍是挂载壳的 workspace/follow 基线。
- * createWorkspaceForSource 另带可选位置锚点 afterWorkspaceId：投影若先追加尾部、
- * 等挂载后再跳上去就是一次可见跳动（连续家族不变式按渲染序成立）。
- * 删除侧同理有一条 **wire 之前**的删除意图（reportWorkspaceRemoving / 失败侧
- * reportWorkspaceRemovingFailed，见 workspace-removal.ts）：宿主删除的 order 帧会把被删
- * 行沉到列表尾部，等 RPC 返回再发事实就晚了一帧。
- * 带锚点时，该出口在 **wire 之前**先发布一条位置意图（reportWorkspacePlacement）：
- * 宿主 create 无条件 PREPEND，挂载来源的权威 push 会在 create 返回之前就把新行渲染在
- * 列表头部——那是 id 键回声结构上覆盖不到的一窗（见 workspace-placement.ts）。
+ * Workspace mutation funnel (design 05 §2.2.1). Announce provisional placement
+ * and removal before the host can push a new order. Publish durable identities
+ * only after a successful reply from the same source generation.
  */
 import { chamberBridge } from './aggregate-store.ts'
 import {
@@ -27,18 +13,18 @@ import {
 } from './instance-api.ts'
 
 export interface WorkspaceCreationPlacement {
-  /** 该新建工作区在投影里紧跟其后的宿主 workspace id（Git 插件主 checkout）；缺省 = 追加到列表尾部。 */
+  /** 该新建工作区在投影里紧跟其后的宿主 workspace id；缺省 = 追加到列表尾部。 */
   afterWorkspaceId?: string
 }
 
 export interface WorkspaceCreationOptions extends WorkspaceCreationPlacement {
   expectedFingerprint?: string
-  /** 该次创建**意图**写入的标题（Git adopt 会把宿主标题改成分支名）：回声行生来
+  /** 该次创建**意图**写入的标题：回声行生来
    *  就是最终标签；缺省 = 账本的路径 basename；权威 follow 基线始终压过两者。 */
   title?: string
   /**
    * 在**事实发布之前**、与 wire 结果同一个同步续体里运行：把"回声行首帧就必须
-   * 成立"的事实先写好（Git 工作树 flag / 未注册块收敛）。顺序是契约不是优化——
+   * 成立"的事实先写好。顺序是契约不是优化——
    * 事实一到 App 立刻重派生，此刻行必须已是最终形态。抛错只记录、不中止：宿主上
    * 的创建**已经提交**，渲染期装饰绝不能把成功变成失败（saga 会走进补偿分支）。
    */
@@ -51,14 +37,19 @@ export async function createWorkspaceForSource(
   path: string,
   options: WorkspaceCreationOptions = {},
 ): Promise<CreateWorkspaceResult> {
-  // 顺序是契约：意图必须在 create 之前落到 App，权威 push 一到就能把行按在锚点后。创建失败
-  // 由失败侧作废（reportWorkspacePlacementFailed）；该路径永远不会成为投影里的真实行，意图最多
-  // 是空操作，TTL 只是"一个信号都没到"的兜底。
   const client = getInstanceClient(sourceId, options.expectedFingerprint)
   if (options.afterWorkspaceId !== undefined) {
     chamberBridge.reportWorkspacePlacement({ sourceId, path, afterWorkspaceId: options.afterWorkspaceId })
   }
-  const created = await createWorkspace(client, path)
+  let created: CreateWorkspaceResult
+  try {
+    created = await createWorkspace(client, path)
+  } catch (error) {
+    if (options.afterWorkspaceId !== undefined && !client.signal.aborted) {
+      chamberBridge.reportWorkspacePlacementFailed({ sourceId, path })
+    }
+    throw error
+  }
   client.signal.throwIfAborted()
   if (options.beforePublish !== undefined) {
     try {
@@ -71,6 +62,7 @@ export async function createWorkspaceForSource(
     sourceId,
     workspaceId: created.workspaceId,
     path: created.path,
+    ...(options.afterWorkspaceId !== undefined && path !== created.path ? { requestedPath: path } : {}),
     ...(options.afterWorkspaceId === undefined ? {} : { afterWorkspaceId: options.afterWorkspaceId }),
     ...(options.title === undefined ? {} : { title: options.title }),
   })

@@ -366,8 +366,10 @@ test('App wires bounded listener-before-ready retry for deep-link and notificati
     new URL('../../src/app-hooks/use-notification-open-replay.ts', import.meta.url),
     'utf8',
   )
-  const source = app + '\n' + bridge + '\n' + replay
-  assert.match(app, /const unsubscribeNotifications = notifications\?\.onOpen[\s\S]*bindDeliveryReadiness\(window, 'notifications', \(\) => notifications\.ready\(\)\)[\s\S]*stopNotificationReady\?\.\(\)/)
+  const subscriptions = readFileSync(new URL('../../src/app-hooks/use-desktop-subscriptions.ts', import.meta.url), 'utf8')
+  assert.match(app, /useDesktopSubscriptions\(\{/)
+  const source = [app, subscriptions, bridge, replay].join('\n')
+  assert.match(subscriptions, /const unsubscribeNotifications = notifications\?\.onOpen[\s\S]*bindDeliveryReadiness\(window, 'notifications', \(\) => notifications\.ready\(\)\)[\s\S]*stopNotificationReady\?\.\(\)/)
   assert.match(bridge, /const unsubscribe = deepLink\.onIntent[\s\S]*bindDeliveryReadiness\(window, 'deep-link', \(\) => deepLink\.ready\(\)\)[\s\S]*stopDeepLinkReady\(\)/)
   assert.match(source, /subscribeRosterBeforeRefresh/)
   assert.match(source, /enqueueNotificationOpen\(open, 'live'\)/)

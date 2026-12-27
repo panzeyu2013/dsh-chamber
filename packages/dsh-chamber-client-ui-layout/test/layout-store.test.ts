@@ -452,6 +452,24 @@ test('selectPanel writes the active panel id and retainMainPanels clears an unre
 
 // ---- right-panel geometry (alpha.2) ----
 
+test('explicit instant reports suppress transitions even when presentation is unchanged', () => {
+  const { env } = makeEnv()
+  const instance = createLayoutStore(env).create()
+  const instant = () => instance.getSnapshot().layoutInfo.rightbarInstant
+  instance.actions.closeRightbar(true)
+  assert.equal(instant(), true, 'restoring a closed panel can suppress a transition')
+  instance.actions.setRightbar(420)
+  instance.actions.openRightbar(false, true, true)
+  assert.equal(instant(), true, 'explicit instant wins on fullscreen entry')
+  instance.actions.setRightbar(430)
+  instance.actions.openRightbar(false, true, false)
+  assert.equal(instant(), false)
+  instance.actions.openRightbar(false, true, true)
+  assert.equal(instant(), true, 'a repeated presentation can arm the flag')
+  instance.actions.setRightbar(440)
+  assert.equal(instant(), false, 'the next geometry gesture clears the flag')
+})
+
 test('rightbar actions clamp into the vendor range; open/close report presentation', () => {
   const { env } = makeEnv()
   const instance = createLayoutStore(env).create()

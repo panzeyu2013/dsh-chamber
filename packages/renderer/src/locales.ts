@@ -147,6 +147,11 @@ export const zh = {
   'source.local': '本地实例',
   /** Session title fallback used by the notification body. */
   'session.untitled': '未命名会话',
+  'composer.modelUnconfirmed': '模型切换未确认，消息未发送。请检查当前模型。',
+  'composer.unconfirmed': '消息未确认，展开可复制原文',
+  'composer.discard': '丢弃这份草稿',
+  'composer.preparing': '新会话准备中，可以先写草稿',
+  'composer.preserved': '草稿未转入会话，请复制后再关闭',
   'sessionOpen.switching': '正在打开所选会话…',
   'sessionOpen.waiting': '仍在载入会话内容。若主机迟迟没有响应，可继续等待。',
   'sessionOpen.failed': '会话内容未载入。若主机无响应，重试也无法生成缺失的历史内容。',
@@ -235,6 +240,11 @@ export const en: Record<FrameKey, string> = {
   'fatal.harvestTimeout': 'Instance boot timed out: no response within {seconds}s of mounting (retry or switch source)',
   'source.local': 'Local instance',
   'session.untitled': 'Untitled session',
+  'composer.modelUnconfirmed': 'Model switch unconfirmed. Check the model before sending again.',
+  'composer.unconfirmed': 'Message unconfirmed. Expand to copy your text.',
+  'composer.discard': 'Discard this draft',
+  'composer.preparing': 'Start a draft while the new conversation opens',
+  'composer.preserved': 'Draft not transferred. Copy it before closing.',
   'sessionOpen.switching': 'Opening the selected conversation…',
   'sessionOpen.waiting': 'Still loading this conversation. You can keep waiting for the host.',
   'sessionOpen.failed':

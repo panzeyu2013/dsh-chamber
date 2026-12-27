@@ -1,15 +1,13 @@
 /**
  * Gateway managed-dsh runtime gates and result helpers (design 21 §5.1/§6.3/§6.8 r1): pure,
  * node-testable classification shared by the connection-card restart/start flows and the plugin
- * dialog's read-side gateway fence. Four projections, each mirroring a core gate the UI cannot
+ * dialog's read-side gateway fence. Three projections, each mirroring a core gate the UI cannot
  * import (the gateway route table and control plane are Node-side):
  * 1. RESTART gate — /chamber/runtime/restart accepts `ready`/`degraded` only; every other probed
  *    state is a guaranteed 409, so the button is disabled instead of offered.
- * 2. PROBE projection — one answer per source; an unavailable answer (non-200, missing field,
- *    transport error) DELETES the entry rather than leaving a stale value behind.
- * 3. 409 refusal — {error, code} bodies from the runtime routes are localized; serverRefusalText
+ * 2. 409 refusal — {error, code} bodies from the runtime routes are localized; serverRefusalText
  *    projects body.error verbatim for everything else.
- * 4. READ-side fence — the read/write fence's 409 on a gateway READ is a retryable busy state
+ * 3. READ-side fence — the read/write fence's 409 on a gateway READ is a retryable busy state
  *    (classifyGatewayReadFence + gatewayReadFenceText), never a read failure.
  * The restart action is 202 + readiness polling; classifyRestartError only distinguishes the
  * timeout so the caller can show the accepted-but-recovering copy. The refusal projection is
@@ -51,29 +49,6 @@ export function classifyRestartError(error: unknown): { kind: 'failed' | 'accept
  */
 export function runtimeBlocksRestart(state: string | null | undefined): boolean {
   return typeof state === 'string' && state !== '' && !RESTARTABLE_RUNTIME_STATES.has(state)
-}
-
-/**
- * Apply one runtime-probe answer to the per-source projection.
- * @param prev - the current source-id → connectionState map.
- * @param state - the probed connectionState, or null when the probe is unavailable.
- * @returns the same object when nothing changed (no needless re-render); the entry is written for
- *   a known state and DELETED for an unavailable probe — keeping the old value would let a stale
- *   `stopped` keep「启动实例」alive and turn every click into another 409.
- */
-export function applyRuntimeProbe(
-  prev: Record<string, string | undefined>,
-  specId: string,
-  state: string | null,
-): Record<string, string | undefined> {
-  if (state === null) {
-    if (!(specId in prev)) return prev
-    const next = { ...prev }
-    delete next[specId]
-    return next
-  }
-  if (prev[specId] === state) return prev
-  return { ...prev, [specId]: state }
 }
 
 /** Locale keys the connections dictionary owns for those refusals. */

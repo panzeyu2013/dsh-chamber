@@ -1,3 +1,4 @@
+import { readServerSection } from '../support/server-section-source.ts'
 /**
  * Panel-axis placement lock (design 05 §2 / design 06 §4.7) — TWO wide forms since
  * the N-ctx foreign-source axis landed (the foreign form is truth-tiered: page-level
@@ -45,7 +46,7 @@ const root = read('../../src/client/SidebarRoot.tsx')
 const navigation = read('../../src/client/SidebarNavigation.tsx')
 const header = read('../../src/client/ServerSectionHeader.tsx')
 const chrome = read('../../src/client/sidebar-root-chrome.tsx')
-const section = read('../../src/client/ServerSection.tsx')
+const section = readServerSection(read)
 
 // The WHOLE client tree (not just the four named files): a new file must not be
 // able to add a LITERAL mount site or hand-roll a slot binding without this lock

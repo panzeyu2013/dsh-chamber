@@ -38,6 +38,8 @@ export const CLEAR_GATEWAY_PASSWORD: ClearCredentialTarget = {
 /** 组件注入的状态写入面（React setter 的结构化最小类型，便于纯单测）。 */
 export interface ClearCredentialDeps {
   bridge: DesktopSshSurface | null
+  owns: (spec: SshInstanceSpec) => boolean
+  valueAtDispatch: string | undefined
   editing: SshInstanceSpec | 'new' | null
   setDraft: (update: (prev: HostDraft | null) => HostDraft | null) => void
   setInstances: (update: (prev: SshInstanceSpec[]) => SshInstanceSpec[]) => void
@@ -53,13 +55,17 @@ export interface ClearCredentialDeps {
  */
 export async function clearCredential(target: ClearCredentialTarget, deps: ClearCredentialDeps): Promise<void> {
   const { bridge, editing } = deps
-  if (bridge === null || editing === null || editing === 'new') return
+  if (bridge === null || editing === null || editing === 'new' || !deps.owns(editing)) return
   const result = await bridge[target.method](editing.id, null)
+  if (!deps.owns(editing)) return
   if ('error' in result) {
     deps.setFormError(result.error)
     return
   }
-  deps.setDraft(prev => (prev === null ? prev : { ...prev, [target.draftKey]: '' }))
+  // A user may already have typed a replacement while the clear was in flight.
+  deps.setDraft(prev =>
+    prev === null || prev[target.draftKey] !== deps.valueAtDispatch ? prev : { ...prev, [target.draftKey]: '' },
+  )
   deps.setInstances(prev =>
     prev.map(instance => (instance.id === editing.id ? { ...instance, [target.projectionKey]: false } : instance)),
   )

@@ -12,6 +12,9 @@
  */
 export const MAIN_SIDE_FILES = [
   'electron/main.ts',
+  'electron/desktop-tray.ts',
+  'electron/windows-menu.ts',
+  'electron/renderer-recovery.ts',
   'shell-core.ts',
   'electron/electron-edges.ts',
   // shell-core 的 installIpcHandlers 注册体按域分布在 shell-ipc-*.ts；

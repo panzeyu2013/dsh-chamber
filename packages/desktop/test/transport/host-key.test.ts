@@ -16,7 +16,7 @@ import {
   createHostKeyGuard, ensureKnownHostsFile, fingerprintSha256, formatKnownHostsLine,
   globalKnownHostsFileFor, hostPatternFor, isHostKeyKnown, knownHostsPathFor, lastHostKeyProbe,
   parseKnownHosts, parseKnownHostsLine, probeHostKey, recordHostKeyProbe,
-  toHostKeyProjection, withKnownHostsMutex, writeTrustedHostKey,
+  toHostKeyProjection, withKnownHostsMutex,
 } from '../../host-key.ts'
 import type { HostKeyProbeOutcome, HostKeyTarget } from '../../host-key.ts'
 import type { SpawnedProcess } from '../../transport-provider.ts'
@@ -216,11 +216,12 @@ test('the module mutex serializes read-modify-write tasks (and survives a reject
 
 test('concurrent trust writes never lose a row (file mutex + atomic replace)', async (t) => {
   const store = tempStore(t)
-  const options = { knownHostsFile: store.knownHostsFile }
-  await Promise.all(Array.from({ length: 8 }, (_value, index) => {
+  const guard = createHostKeyGuard(store)
+  await Promise.all(Array.from({ length: 8 }, async (_value, index) => {
     const target = { host: 'host' + String(index) + '.example.com', sshPort: null }
     const key = { type: 'ssh-ed25519', blob: Buffer.from('key-' + String(index)).toString('base64') }
-    return writeTrustedHostKey(options, target, key, false)
+    recordHostKeyProbe(store.knownHostsFile, target, okOutcome('unknown', key))
+    assert.equal((await guard.trust(target, key)).ok, true)
   }))
   const text = readFileSync(store.knownHostsFile, 'utf8')
   assert.equal(text.trim().split('\n').length, 8)
@@ -481,4 +482,44 @@ test('@revoked is a denial marker: never known, never erased by a trust write (P
   const ca = '@cert-authority ' + lineFor(TARGET, ED25519_A)
   assert.equal(classifyPresentedHostKey(ca, TARGET, ED25519_A).state, 'unknown', 'a CA key is not a host key')
   assert.match(applyTrustedHostKey(ca, TARGET, ED25519_B).text, /^@cert-authority /m, 'the CA row is preserved')
+})
+
+test('a queued trust decision cannot publish over a newer probe for the same target', async t => {
+  const store = tempStore(t)
+  const guard = createHostKeyGuard({ knownHostsFile: store.knownHostsFile, now: () => 1000 })
+  const record = (key: typeof ED25519_A) => recordHostKeyProbe(store.knownHostsFile, TARGET,
+    { ...okOutcome('unknown', key), probedAt: 1000 })
+  record(ED25519_A)
+  const pending = guard.trust(TARGET, ED25519_A)
+  record(ED25519_B)
+  assert.equal((await pending).ok, false)
+  assert.equal(guard.isKnown(TARGET), false)
+  assert.equal((await guard.trust(TARGET, ED25519_B)).ok, true)
+})
+
+test('two connections probing one endpoint cannot restore an earlier key by finishing last', async t => {
+  const store = tempStore(t)
+  const children: Array<() => void> = []
+  const guard = createHostKeyGuard({
+    ...store,
+    now: () => 1000,
+    spawnFn(_command, args) {
+      const child = new FakeProbeChild()
+      const key = children.length === 0 ? ED25519_A : ED25519_B
+      children.push(() => {
+        writeFileSync(optionFile(args, 'UserKnownHostsFile'), lineFor(TARGET, key))
+        child.emit('exit', 255, null)
+      })
+      return child as unknown as SpawnedProcess
+    },
+  })
+  const first = guard.probe({ ...TARGET, user: 'one' })
+  const second = guard.probe({ ...TARGET, sshPort: 22, user: 'two' })
+  children[1]!()
+  await second
+  children[0]!()
+  await first
+  assert.equal(lastHostKeyProbe(store.knownHostsFile, TARGET, 1000)?.blob, ED25519_B.blob)
+  assert.equal((await guard.trust(TARGET, ED25519_A)).ok, false)
+  assert.equal((await guard.trust(TARGET, ED25519_B)).ok, true)
 })

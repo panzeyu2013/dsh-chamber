@@ -56,6 +56,7 @@ export {
   evictVersions,
   isProtectedVersion,
   listExplicitlyInstalledVersions,
+  listRemovableRuntimeVersions,
   listKnownGoodVersionsState,
   listRuntimeFailures,
   listRuntimeFailuresState,

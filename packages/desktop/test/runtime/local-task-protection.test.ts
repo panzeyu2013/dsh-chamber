@@ -46,6 +46,10 @@ import {
   type LocalFileDragResourceChannel,
 } from '../../../dsh-chamber-seed-client-graph/src/local-file-drag-resource.ts'
 
+// The wire accepts only already-folded booleans; the seed folds the upstream
+// 'session' | 'background' | null result in
+// packages/dsh-chamber-seed-client-graph/src/local-task-protection.ts and the
+// fork integration in test/runtime/local-profile-recovery.test.ts exercises that mapping.
 test('wire task facts reject the upstream update-task tri-state', () => {
   assert.equal(isLocalTaskFacts({ activeTasks: true, scheduledTasks: false }), true)
   assert.equal(isLocalTaskFacts({ activeTasks: 'session', scheduledTasks: false }), false)

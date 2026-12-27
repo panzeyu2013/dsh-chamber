@@ -35,7 +35,7 @@ export type LayoutInfo = {
   rightbarFullscreen: boolean
   /**
    * The vendor signal suppresses grid and handle transitions on the whole frame.
-   * Docked toggles on either side and a right-panel fullscreen exit set it.
+   * Docked toggles, fullscreen exits and explicit instant reports set it.
    * Drawer and panel transform transitions are independent of the grid signal.
    */
   rightbarInstant: boolean
@@ -58,8 +58,8 @@ export type LayoutActions = {
   toggleSidebar: (draft: LayoutState) => void
   setViewportWidth: (draft: LayoutState, width: number) => void
   setRightbar: (draft: LayoutState, px: number) => void
-  openRightbar: (draft: LayoutState, track: boolean, fullscreen: boolean) => void
-  closeRightbar: (draft: LayoutState) => void
+  openRightbar: (draft: LayoutState, track: boolean, fullscreen: boolean, instant?: boolean) => void
+  closeRightbar: (draft: LayoutState, instant?: boolean) => void
 }
 
 export type LayoutInstance = EngineStoreInstance<LayoutState, LayoutActions>
@@ -336,8 +336,9 @@ export function createLayoutStore(env: LayoutStoreEnvironment): EngineStoreHandl
           Math.max(columns.RIGHTBAR_MIN, d.layoutInfo.viewportWidth * columns.RIGHTBAR_MAX_RATIO),
         )
       },
-      openRightbar: (d, track: boolean, fullscreen: boolean) => {
-        if (
+      openRightbar: (d, track: boolean, fullscreen: boolean, instant?: boolean) => {
+        if (instant === true) d.layoutInfo.rightbarInstant = true
+        else if (
           !d.layoutInfo.rightbarShown ||
           d.layoutInfo.rightbarTrack !== track ||
           d.layoutInfo.rightbarFullscreen !== fullscreen
@@ -359,9 +360,9 @@ export function createLayoutStore(env: LayoutStoreEnvironment): EngineStoreHandl
         d.layoutInfo.rightbarTrack = track
         d.layoutInfo.rightbarFullscreen = fullscreen
       },
-      closeRightbar: d => {
+      closeRightbar: (d, instant?: boolean) => {
         // Any close (docked or fullscreen) lands the track in one frame; see openRightbar.
-        if (d.layoutInfo.rightbarShown) d.layoutInfo.rightbarInstant = true
+        if (instant === true || d.layoutInfo.rightbarShown) d.layoutInfo.rightbarInstant = true
         d.layoutInfo.rightbarShown = false
         d.layoutInfo.rightbarTrack = false
         d.layoutInfo.rightbarFullscreen = false

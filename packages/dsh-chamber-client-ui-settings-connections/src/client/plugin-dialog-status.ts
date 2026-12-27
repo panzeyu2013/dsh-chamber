@@ -9,9 +9,6 @@ import type { PluginRowRoleShape } from './plugin-model.ts'
 import type { ChamberBadgeTone } from './plugin-inventory-text.ts'
 import css from './ConnectionsSection.module.css'
 
-/** Phase of one read surface (ssh manifest load / Loader inventory load). */
-export type ViewPhase = 'loading' | 'error' | 'ready'
-
 /** A LocalPluginManifest row's display category: active bundle layer / client plugin / plain dependency. */
 export type InstalledCategory = 'bundle' | 'client' | 'plain'
 

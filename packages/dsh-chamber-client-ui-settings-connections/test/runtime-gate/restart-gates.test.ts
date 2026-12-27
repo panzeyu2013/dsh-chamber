@@ -1,3 +1,4 @@
+import { watchGatewayRuntime } from '../../src/client/gateway-runtime-probe.ts'
 /**
  * Gateway restart surface tests (design 21 §5.1/§5.3/§6.3/§6.8 r1):
  * managed-restart.ts result/refusal classification plus the connections-card
@@ -9,7 +10,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { classifyRestartError, serverRefusalText, applyRuntimeProbe, classifyGatewayReadFence, classifyRuntimeRefusal, gatewayReadFenceText, runtimeBlocksRestart, runtimeRefusalText } from '../../src/client/managed-restart.ts';
+import { classifyRestartError, serverRefusalText, classifyGatewayReadFence, classifyRuntimeRefusal, gatewayReadFenceText, runtimeBlocksRestart, runtimeRefusalText } from '../../src/client/managed-restart.ts';
 import { classifyRuntimeRefusal as coreClassifyRuntimeRefusal, serverRefusalText as coreServerRefusalText } from '@dsh-chamber/dsh-chamber-client-core';
 import { en, zh } from '../../src/locales.ts';
 import { FENCE_BODY } from '../support/fixtures.ts';
@@ -69,25 +70,45 @@ test('runtimeBlocksRestart: only ready/degraded pass, an absent probe never bloc
 
 /* ---- 2. The probe projection: an unavailable probe DELETES the entry ---- */
 
-test('applyRuntimeProbe: a known state writes the entry, an unchanged state keeps the same object', () => {
-  const start: Record<string, string | undefined> = {}
-  const probed = applyRuntimeProbe(start, 'a', 'stopped')
-  assert.deepEqual(probed, { a: 'stopped' })
-  assert.notEqual(probed, start, 'a new state must produce a new object (React re-render)')
-  assert.equal(applyRuntimeProbe(probed, 'a', 'stopped'), probed, 'a same-value probe must not re-render')
-  assert.deepEqual(applyRuntimeProbe(probed, 'b', 'ready'), { a: 'stopped', b: 'ready' },
-    'per-card entries never alias another card')
+test('card probes publish only changes, clear a stale stopped state and do not affect another card', async () => {
+  const a: Array<string | undefined> = []
+  const b: Array<string | undefined> = []
+  let value: string | null = 'stopped'
+  const left = watchGatewayRuntime(async () => value, answer => a.push(answer))
+  const right = watchGatewayRuntime(async () => 'ready', answer => b.push(answer))
+  try {
+    await Promise.resolve()
+    await left.refresh()
+    assert.deepEqual(a, ['stopped'])
+    value = null
+    await left.refresh()
+    await left.refresh()
+    assert.deepEqual(a, ['stopped', undefined])
+    assert.deepEqual(b, ['ready'])
+  } finally {
+    left.close()
+    right.close()
+  }
 })
 
-test('applyRuntimeProbe: an unavailable probe (null) DELETES the entry instead of keeping a stale value', () => {
-  const stale: Record<string, string | undefined> = { a: 'stopped', b: 'ready' }
-  const cleared = applyRuntimeProbe(stale, 'a', null)
-  assert.deepEqual(cleared, { b: 'ready' },
-    'a failed probe must clear the card: a stale stopped/error kept「启动实例」alive and every click 409ed')
-  assert.notEqual(cleared, stale)
-  assert.equal(applyRuntimeProbe(cleared, 'a', null), cleared,
-    'deleting a missing entry is a no-op (same object, no re-render)')
-  assert.equal(applyRuntimeProbe({}, 'a', null).a, undefined)
+test('a replaced probe cannot publish late results or restart polling after unmount', async () => {
+  const answers: Array<string | undefined> = []
+  const reads: Array<{ signal: AbortSignal; reply: (state: string) => void }> = []
+  const observer = watchGatewayRuntime(signal => new Promise(resolve => reads.push({ signal, reply: resolve })), v => answers.push(v))
+  const next = observer.refresh()
+  assert.equal(reads[0]?.signal.aborted, true)
+  reads[1]!.reply('ready')
+  await next
+  reads[0]!.reply('stopped')
+  await Promise.resolve()
+  const last = observer.refresh()
+  observer.close()
+  assert.equal(reads[2]?.signal.aborted, true)
+  reads[2]!.reply('stopped')
+  await last
+  await observer.refresh()
+  assert.deepEqual(answers, ['ready'])
+  assert.equal(reads.length, 3)
 })
 
 /* ---- 3. 409 refusals: classified, then localized ---- */

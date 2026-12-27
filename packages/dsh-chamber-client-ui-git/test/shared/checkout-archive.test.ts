@@ -10,6 +10,21 @@ import { archiveBeforeRemove, isInsideCheckout, planCheckoutArchive } from '../.
 
 const CHECKOUT = '/repo/.agents/worktrees/feat'
 
+test('closure preserves root and sibling order through blank rows, cycles and overlapping roots', () => {
+  const plan = planCheckoutArchive([
+    { sessionId: 'a', cwd: CHECKOUT, blank: false, parentSessionId: 'c' },
+    { sessionId: 'b', cwd: CHECKOUT, blank: false, parentSessionId: 'a' },
+    { sessionId: 'blank', cwd: '/repo', parentSessionId: 'a', blank: true },
+    { sessionId: 'sibling', cwd: '/repo', blank: false, parentSessionId: 'a' },
+    { sessionId: 'c', cwd: '/repo', blank: false, parentSessionId: 'blank' },
+    { sessionId: 'd', cwd: '/repo', blank: false, parentSessionId: 'b' },
+    { sessionId: 'rewind', cwd: '/repo', blank: false, parentSessionId: 'a', origin: 'rewind' },
+  ], CHECKOUT, new Set(['b']))
+  assert.deepEqual(plan.roots, ['a', 'b'])
+  assert.deepEqual(plan.closure, ['a', 'b', 'sibling', 'd', 'c'])
+  assert.deepEqual(plan.toArchive, ['a', 'sibling', 'd', 'c'])
+})
+
 test('isInsideCheckout matches the checkout itself and descendants on segment boundaries', () => {
   assert.equal(isInsideCheckout(CHECKOUT, CHECKOUT), true)
   assert.equal(isInsideCheckout(`${CHECKOUT}/pkg`, CHECKOUT), true)

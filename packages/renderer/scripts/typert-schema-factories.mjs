@@ -27,8 +27,7 @@ export function factorRemoteSchemas(source) {
   // Only descend through literal data and method chains on the module-level
   // z binding. A closure, a computed key or a reference to another codec is
   // outside this grammar and cannot be moved out of its original scope.
-  const counts = new Map()
-  const candidates = []
+  const roots = []
   function visit(node) {
     if (!node) return false
     if (node.type === 'Literal') return true
@@ -38,6 +37,7 @@ export function factorRemoteSchemas(source) {
       return node.properties.every(
         prop => prop.type === 'Property' && prop.kind === 'init' && !prop.computed && !prop.method && visit(prop.value),
       )
+    const firstChild = roots.length
     if (
       node.type !== 'CallExpression' ||
       node.callee.type !== 'MemberExpression' ||
@@ -47,9 +47,8 @@ export function factorRemoteSchemas(source) {
     )
       return false
     if (node.callee.object.name === 'z' && node.end - node.start >= MIN_LENGTH) {
-      const text = source.slice(node.start, node.end)
-      counts.set(text, (counts.get(text) ?? 0) + 1)
-      candidates.push({ start: node.start, end: node.end, text })
+      // Post-order traversal leaves this call's direct candidates at the end.
+      roots.push({ start: node.start, end: node.end, children: roots.splice(firstChild) })
     }
     return true
   }
@@ -62,35 +61,45 @@ export function factorRemoteSchemas(source) {
         !init.params.length &&
         init.body.type === 'AssignmentExpression' &&
         init.body.operator === '??='
-      )
-        visit(init.body.right)
+      ) {
+        const before = roots.length
+        if (!visit(init.body.right)) roots.length = before
+      }
     }
   }
 
-  // Select outermost repeats; a child already covered by a parent must not
-  // be emitted again or count towards the savings at a different call site.
-  const selected = new Map()
-  let coveredUntil = 0
-  for (const item of candidates.sort((a, b) => a.start - b.start)) {
-    if (item.start < coveredUntil || counts.get(item.text) < 2) continue
-    if (!selected.has(item.text)) selected.set(item.text, [])
-    selected.get(item.text).push(item)
-    coveredUntil = item.end
-  }
-  const edits = []
+  // Count a shared parent's body only once. Descendants can still be shared
+  // within that body, across different parents or with a top-level codec.
+  const definitions = new Map()
   const factories = []
-  for (const [text, matches] of selected) {
-    if (matches.length < 2) continue
-    const name = PREFIX + factories.length
-    factories.push(`function ${name}() { return ${text} }\n`)
-    for (const { start, end } of matches) edits.push({ start, end, name })
+  function index(nodes) {
+    for (const node of nodes) {
+      const text = source.slice(node.start, node.end)
+      const first = definitions.get(text)
+      if (first === undefined) {
+        definitions.set(text, node)
+        index(node.children)
+        continue
+      }
+      if (first.name === undefined) {
+        first.name = PREFIX + factories.length
+        factories.push(first)
+      }
+      node.name = first.name
+    }
   }
-  let offset = 0
-  let output = ''
-  for (const { start, end, name } of edits.sort((a, b) => a.start - b.start)) {
-    output += source.slice(offset, start) + name + '()'
-    offset = end
-  }
+  index(roots)
   if (!factories.length) return source
-  return output + source.slice(offset) + '\n' + factories.join('')
+
+  function render({ start, end, children }) {
+    let offset = start
+    let result = ''
+    for (const child of children) {
+      result += source.slice(offset, child.start) + (child.name ? child.name + '()' : render(child))
+      offset = child.end
+    }
+    return result + source.slice(offset, end)
+  }
+  const declarations = factories.map(node => `function ${node.name}() { return ${render(node)} }\n`)
+  return render({ start: 0, end: source.length, children: roots }) + '\n' + declarations.join('')
 }

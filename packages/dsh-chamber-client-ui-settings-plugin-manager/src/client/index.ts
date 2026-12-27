@@ -30,7 +30,7 @@ import {
   followCompletedUpgrades,
   followRemovedPackages,
 } from '@deepseek-ai/dsh-client-ui-plugin-manager/src/client/removed-package-selection.ts'
-import { createNavigationStore } from '@deepseek-ai/dsh-client-ui-plugin-manager/src/client/navigation-store.ts'
+import { createPluginPageStore } from './plugin-page-store.ts'
 import { installPluginReference } from '@deepseek-ai/dsh-client-ui-plugin-manager/src/client/plugin-reference.ts'
 import type { PluginManagerFace } from '@deepseek-ai/dsh-client-ui-plugin-manager/src/client/manager-store.ts'
 import type { PluginManagerLocaleKey } from '@deepseek-ai/dsh-client-ui-plugin-manager/src/client/locales.ts'
@@ -322,9 +322,8 @@ export function apply(ctx: ClientContext): void {
     'settings-plugin-manager: navigation service',
   )
   ctx.slots.inject('settings.section', function* () {
-    const handle = createNavigationStore()
-    const instance = handle.create()
-    const store: typeof handle = { ...handle, create: () => instance }
+    const { store, instance, dispose } = createPluginPageStore()
+    yield dispose
     const applyNavigation = (target: PluginNavigationTarget): void => {
       // The page has tabs: any programmatic open lands on Installed first. A bundle
       // open also preselects its settings detail tab (upstream openBundle behavior).

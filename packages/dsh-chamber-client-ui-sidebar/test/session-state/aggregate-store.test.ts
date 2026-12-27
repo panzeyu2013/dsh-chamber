@@ -362,3 +362,75 @@ test('retireInstanceProducers drops the source plugin diagnostic with its produc
     off()
   }
 })
+
+test('all old state is detached before a retirement listener can register the same source again', t => {
+  const id = 'ssh-retirement-reentry'
+  const seen: string[] = []
+  const initial = chamberBridge.registerInstanceSnapshotProducer(id, firstProof, 1)
+  initial.report(snapshot('old'))
+  chamberBridge.reportPluginDiagnostic(id, { state: 'graph-unreachable', updatedAt: 1 })
+  let detached = false
+  const unsubscribe = chamberBridge.onRuntimeReport((source, value) => {
+    if (source !== id || value !== undefined) return
+    detached = !chamberBridge.getInstanceSnapshots()[id] && !chamberBridge.getPluginDiagnostics()[id]
+    chamberBridge.registerInstanceSnapshotProducer(id, firstProof, 2).report(snapshot('new'))
+    chamberBridge.reportPluginDiagnostic(id, { state: 'ok', updatedAt: 2 })
+  })
+  const stop = chamberBridge.onInstanceSnapshot((source, value) => {
+    if (source === id) seen.push(value?.sessions[0]?.sessionId ?? 'clear')
+  })
+  t.after(() => { unsubscribe(); stop(); chamberBridge.retireInstanceProducers(id) })
+  chamberBridge.retireInstanceProducers(id)
+  initial.clear()
+  assert.ok(detached)
+  assert.equal(chamberBridge.getPluginDiagnostics()[id]?.state, 'ok')
+  assert.equal(seen.at(-1), 'new')
+})
+
+test('snapshot replay never pairs an old value with the replacement fingerprint', t => {
+  const a = 'ssh-replay-a', b = 'ssh-replay-b'
+  chamberBridge.registerInstanceSnapshotProducer(a, firstProof).report(snapshot('a'))
+  chamberBridge.registerInstanceSnapshotProducer(b, firstProof).report(snapshot('old'))
+  const seen: unknown[] = []
+  const off = chamberBridge.onInstanceSnapshot((source, value, fingerprint) => {
+    if (source === a) chamberBridge.registerInstanceSnapshotProducer(b, secondProof).report(snapshot('new'))
+    if (source === b && value) seen.push([value.sessions[0]?.sessionId, fingerprint])
+  })
+  t.after(() => { off(); chamberBridge.retireInstanceProducers(a); chamberBridge.retireInstanceProducers(b) })
+  assert.deepEqual(seen, [['new', secondProof]])
+})
+
+test('nested replacement during notification cannot roll another subscriber back', t => {
+  const id = 'ssh-reentrant-update'
+  const seen: string[] = []
+  const initial = chamberBridge.registerInstanceRuntimeProducer(id, firstProof, 1)
+  const off = chamberBridge.onRuntimeReport((source, value) => {
+    if (source === id && value?.current === 'old') {
+      chamberBridge.registerInstanceRuntimeProducer(id, secondProof, 2).report({ current: 'new', sessions: {} })
+    }
+  })
+  const stop = chamberBridge.onRuntimeReport((source, value) => {
+    if (source === id) seen.push(value?.current ?? 'clear')
+  })
+  t.after(() => { off(); stop(); chamberBridge.retireInstanceProducers(id) })
+  initial.report({ current: 'old', sessions: {} })
+  assert.deepEqual(seen, ['clear', 'new'])
+})
+
+test('reusing an immutable snapshot cannot re-emit a retired fingerprint after nested publication', t => {
+  const id = 'ssh-reused-snapshot'
+  const shared = snapshot('same')
+  const seen: unknown[] = []
+  const initial = chamberBridge.registerInstanceSnapshotProducer(id, firstProof)
+  const first = chamberBridge.onInstanceSnapshot((source, value, proof) => {
+    if (source === id && value && proof === firstProof) {
+      chamberBridge.registerInstanceSnapshotProducer(id, secondProof).report(shared)
+    }
+  })
+  const second = chamberBridge.onInstanceSnapshot((source, value, proof) => {
+    if (source === id && value) seen.push(proof)
+  })
+  t.after(() => { first(); second(); chamberBridge.retireInstanceProducers(id) })
+  initial.report(shared)
+  assert.deepEqual(seen, [secondProof])
+})

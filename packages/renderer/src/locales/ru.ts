@@ -46,6 +46,11 @@ export const ru = {
   'fatal.harvestTimeout': 'Нет ответа при запуске в течение {seconds} с. Повторите попытку или смените источник.',
   'source.local': 'Локальный экземпляр',
   'session.untitled': 'Сеанс без названия',
+  'composer.modelUnconfirmed': 'Смена модели не подтверждена. Проверьте модель перед отправкой.',
+  'composer.unconfirmed': 'Отправка не подтверждена. Разверните, чтобы скопировать текст.',
+  'composer.discard': 'Удалить черновик',
+  'composer.preparing': 'Начните писать, пока открывается новый чат',
+  'composer.preserved': 'Черновик не перенесён. Скопируйте его перед закрытием.',
   'sessionOpen.switching': 'Открытие выбранной беседы…',
   'sessionOpen.waiting': 'Беседа загружается. Можно дождаться ответа хоста.',
   'sessionOpen.failed':

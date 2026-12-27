@@ -36,11 +36,11 @@ export interface InstanceIdentityRow {
 
 /** manager -> plane: resolve the raw id to its connectionId, or "not busy". */
 export function linkBusyAdapter(
-  listInstances: () => readonly InstanceIdentityRow[],
+  getInstance: (id: string) => InstanceIdentityRow | undefined,
   isBusy: (connectionId: string) => boolean,
 ): (id: string) => boolean {
   return id => {
-    const spec = listInstances().find(instance => instance.id === id)
+    const spec = getInstance(id)
     if (spec === undefined) return false
     return isBusy(connectionIdForRawInstance(id, spec.kind))
   }

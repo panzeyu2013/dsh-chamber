@@ -1,3 +1,4 @@
+import { readRuntimeSectionSource } from './runtime-section-source.ts'
 /**
  * N1 (design 18 §3.4 compatibility floor): the version picker must WARN when the
  * selected version sits below the projected compatibility baseline — the boot
@@ -50,7 +51,7 @@ test('selectedBelowBaselineNotice: localized sentence carries the version, other
 })
 
 test('the runtime section renders the warning row and tags the below-baseline option (source lock)', () => {
-  const section = readFileSync(new URL('../../src/client/DshRuntimeSection.tsx', import.meta.url), 'utf8')
+  const section = readRuntimeSectionSource()
   assert.match(section, /const belowBaselineNotice = selectedBelowBaselineNotice\(versions, chosen, t\)/u,
     'the LOCAL managed-runtime branch computes the notice from the projected version list')
   assert.match(section,

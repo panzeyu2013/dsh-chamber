@@ -49,17 +49,7 @@ export {
   createChamberSessionState,
 } from './session-state/sse.ts'
 
-export type {
-  ChamberSessionState,
-  ChamberSessionStateDeps,
-  CompletionEdge,
-  SessionStateObserver,
-  SessionStateObserverDeps,
-  SessionStateObserverStatus,
-  SessionStateStore,
-  SessionStateStoreDeps,
-  SessionStateStoreStatus,
-} from './session-state-types.ts'
+export type * from './session-state-types.ts'
 
 export interface SessionStateServiceDeps {
   stateDir: string
@@ -112,6 +102,11 @@ export function createSessionStateService(deps: SessionStateServiceDeps): Sessio
     enabled: deps.enabled,
   })
   if (!deps.enabled) store.setMode('off')
+  function stop() {
+    if (!deps.enabled) return
+    observer.stop()
+    store.setMode('poll')
+  }
   return {
     surface,
     store,
@@ -119,17 +114,15 @@ export function createSessionStateService(deps: SessionStateServiceDeps): Sessio
       if (!deps.enabled) return
       observer.start()
     },
-    stop(): void {
-      if (!deps.enabled) return
-      observer.stop()
-      store.setMode('poll')
-    },
+    stop,
     async shutdown(): Promise<void> {
       surface.closeAllStreams()
-      observer.stop()
-      if (deps.enabled) store.setMode('poll')
-      await store.flush()
-      store.dispose()
+      stop()
+      try {
+        await store.flush()
+      } finally {
+        store.dispose()
+      }
     },
   }
 }

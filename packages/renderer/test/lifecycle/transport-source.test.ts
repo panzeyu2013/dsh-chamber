@@ -58,11 +58,11 @@ test('App and the extracted hooks gate all three local-source seams through the 
   // design 04 §4.2: `degraded` must not park the local page-channel link, must not
   // wake it as a real change, and must not reach createLocal (startImpl would tear
   // a serving child down). The leaf helper alone cannot lock those three call sites.
-  // The seams now live in App.tsx (link.ready) and the two extracted app-hooks; the
+  // The seams now live in the page-channel link hook and the two related hooks; the
   // lock follows the call sites instead of pinning them to one file.
   const read = (rel: string): string => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8')
   const sites = [
-    ['App.tsx', read('../../src/App.tsx'), 'isServiceableLocalStatus(healthRef.current?.dsh?.status)',
+    ['use-page-channel-link.ts', read('../../src/app-hooks/use-page-channel-link.ts'), 'isServiceableLocalStatus(healthRef.current?.dsh?.status)',
       'page-channel link.ready must read the helper (degraded stays subscribed)'],
     ['use-page-channel-link-notify.ts', read('../../src/app-hooks/use-page-channel-link-notify.ts'),
       'isServiceableLocalStatus(health.dsh?.status)',
@@ -182,10 +182,10 @@ test('partitionSourceReachability: ready+down is parked; suspect refreshes; notR
 test('push and pull publish transport status to the store observed by page recovery', () => {
   const read = (rel: string): string => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8')
   const pull = read('../../src/app-hooks/use-remote-refresh.ts')
-  const app = read('../../src/App.tsx')
+  const push = read('../../src/app-hooks/use-desktop-subscriptions.ts')
   const recovery = read('../../src/source-recovery.ts')
   assert.match(pull, /remotesStore\.receiveStatus\(\{\s*id,\s*projection,\s*expectedSourceId,\s*live: liveServerIdsRef\.current,\s*ownerHeld: sourceLifecyclesRef\.current!\.owns\(sourceOwner\)/)
-  assert.match(app, /ssh\.onStatusChanged\(payload => \{\s*remotesStore\.receiveStatus\(\{\s*id: payload\.id,\s+projection: payload\.status/)
+  assert.match(push, /ssh\.onStatusChanged\(payload => \{\s*remotesStore\.receiveStatus\(\{\s*id: payload\.id,\s+projection: payload\.status/)
   assert.match(recovery, /remotes\.subscribe\(project\)/)
 })
 

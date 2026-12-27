@@ -299,6 +299,13 @@ test('parsePatchRows ignores comments, config keys and rows without exactly one 
 // insertConflict — the shared classification both consumers map to wording
 // ---------------------------------------------------------------------------
 
+test('identity counts respect spaced YAML keys, nested conflicts and package boundaries', () => {
+  const patch = `- insert:\n    - id : client-graph\n      name : '${CLIENT_GRAPH.name}'\n`
+  assert.equal(insertConflict(patch, CLIENT_GRAPH), null)
+  assert.equal(insertConflict(patch + "      config:\n        id : client-graph\n", CLIENT_GRAPH), 'duplicate-identity')
+  assert.equal(insertConflict(patch + `- name: '${CLIENT_GRAPH.name}-extras'\n`, CLIENT_GRAPH), null)
+})
+
 test('insertConflict returns null for an exactly-present row and for a clean patch', () => {
   const exact = `- insert:
     - id: client-graph

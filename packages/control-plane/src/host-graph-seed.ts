@@ -25,8 +25,7 @@ import { dirname, join } from 'node:path'
 // The loader `insert` row render/parse/conflict logic is single-sourced in
 // cordis-inserts.ts; only the fail-loud message wording stays here.
 import {
-  hasExactInsert,
-  insertConflict,
+  indexCordisPatch,
   renderCordisInserts,
   renderCordisOverlay,
   type CordisDisablePatch,
@@ -267,10 +266,12 @@ export function missingHostPackageInserts(
   renderCordisInserts(inserts)
   if (profilePatch === null) return inserts.map(entry => ({ ...entry }))
 
+  const patch = indexCordisPatch(profilePatch)
   const missing: HostPackageInsert[] = []
   for (const insert of inserts) {
-    const conflict = insertConflict(profilePatch, insert)
-    if (conflict !== null) {
+    const conflict = patch.classify(insert)
+    if (conflict === 'present') continue
+    if (conflict !== 'missing') {
       if (conflict === 'duplicate-identity') {
         throw new Error(
           `host package seed: profile patch contains duplicate loader identity for id '${insert.id}' or package '${insert.name}'`,
@@ -281,8 +282,7 @@ export function missingHostPackageInserts(
       }
       throw new Error(`host package seed: package '${insert.name}' is already mounted under a different loader id`)
     }
-    // No conflict: the row is exactly present (reused) or has no trace at all (still missing).
-    if (!hasExactInsert(profilePatch, insert)) missing.push({ ...insert })
+    missing.push({ ...insert })
   }
   return missing
 }

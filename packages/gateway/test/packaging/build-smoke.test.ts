@@ -1,15 +1,8 @@
 /**
- * Build-level smoke test (design 17 §9.4 regression): the gateway esbuild
- * bundle must carry the createRequire banner and import cleanly. The ws-based
- * session-index / approval-stream transports are not part of the bundle;
- * `ws` itself is present for the gateway's
- * read-only session-state watcher (design 17 §10.7), which attaches the local
- * dsh mux through control-plane's session-mux — that module and none of the
- * stripped transports must be present. The banner stays as belt-and-braces for
- * any remaining bundled CJS dep with static requires.
+ * Check the emitted gateway entry points as installed. A clean build also
+ * checks the esbuild dependency graph. These checks must catch stale dist/.
  */
-
-import { test } from 'node:test'
+import { before, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
@@ -20,28 +13,29 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 const packageDir = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const distIndex = join(packageDir, 'dist', 'index.js')
 
-test('gateway dist bundle carries the createRequire banner and imports cleanly', async () => {
-  // dist/ is gitignored: build on demand so the smoke test works from a
-  // clean checkout (the build is a fast esbuild step).
-  if (!existsSync(distIndex)) {
-    execFileSync(process.execPath, ['scripts/build.mjs'], { cwd: packageDir, stdio: 'ignore' })
+const bundles = new Map<string, string>()
+
+before(async () => {
+  // Bootstrap a clean checkout once. Never rebuild a partially packaged
+  // gateway between assertions: every test must see the same two outputs.
+  if (!existsSync(join(packageDir, 'dist'))) {
+    execFileSync(process.execPath, ['scripts/build.mjs'], { cwd: packageDir, stdio: 'pipe' })
   }
-  const source = await readFile(distIndex, 'utf8')
-  // The banner (scripts/build.mjs) installs a module-scoped require shim so
-  // any bundled CJS dep's static requires resolve node builtins normally.
-  assert.match(source, /import \{ createRequire \} from 'node:module';/, 'the createRequire banner import is present')
-  assert.match(source, /const require = createRequire\(import\.meta\.url\);/, 'the banner require shim is installed')
-  // The session-index / approval-stream transports must stay out of the
-  // bundle. `ws` ITSELF is expected — the
-  // gateway's session-state watcher attaches the local dsh mux through
-  // control-plane's session-mux, whose real opener lazily imports `ws`, and the
-  // shipped tarball carries no node_modules (design 18 §9.2), so the library
-  // must be bundled. Assert the mux is present and the stripped transports are
-  // not.
-  assert.equal(source.includes('control-plane/src/session-mux.ts'), true,
-    'the session-state mux transport must be bundled')
-  for (const removed of ['session-index', 'approval-stream']) {
-    assert.equal(source.includes(removed), false, `the stripped orchestration transport ${removed} must not be bundled`)
+  for (const file of [distIndex, join(packageDir, 'dist', 'cli.js')]) {
+    bundles.set(file, await readFile(file, 'utf8'))
+  }
+})
+
+test('gateway dist bundle carries the createRequire banner and imports cleanly', async () => {
+  for (const [file, source] of bundles) {
+    assert.match(source, /import \{ createRequire \} from 'node:module';/, 'the createRequire banner import is present')
+    assert.match(source, /const require = createRequire\(import\.meta\.url\);/, 'the banner require shim is installed')
+    assert.ok(source.includes('control-plane/src/session-mux.ts'), `missing session mux in ${file}`)
+    // Both outputs must carry the current neutral index. No other module,
+    // endpoint or transport literal may use the retired names.
+    const references = source.split('\n').filter(line => /session-index|approval-stream/.test(line))
+    assert.equal(references.length, 1, `unexpected session transport references in ${file}`)
+    assert.match(references[0]!, /^\/\/ (?:.*\/)?dsh-chamber-wire\/src\/session-index\.ts\r?$/)
   }
   // And the bundle must import cleanly (no "Dynamic require") and expose the
   // public API surface the control plane consumes.
@@ -52,12 +46,7 @@ test('gateway dist bundle carries the createRequire banner and imports cleanly',
 })
 
 test('dist bundles the pinned pnpm the installer local path relies on (design 18 §9.2 D1)', async () => {
-  // dist/ is gitignored: build on demand so the smoke test works from a
-  // clean checkout (same as the banner test above).
   const pnpmBin = join(packageDir, 'dist', 'pnpm', 'bin', 'pnpm.cjs')
-  if (!existsSync(pnpmBin)) {
-    execFileSync(process.execPath, ['scripts/build.mjs'], { cwd: packageDir, stdio: 'ignore' })
-  }
   assert.ok(existsSync(pnpmBin), 'scripts/build.mjs must copy the pinned pnpm into dist/pnpm')
   // Dynamic assertion: the bundled pnpm version must equal the gateway
   // manifest's dependencies.pnpm (build.mjs enforces the same guard at build
@@ -85,7 +74,7 @@ test('dist bundles the pinned pnpm the installer local path relies on (design 18
 
 // ---- protected-set verifier freshness (design 21 §6.11) ----
 
-test('dist carries the CURRENT protected-set READ projection (a stale bundle silently ships an outdated row classification)', async () => {
+test('dist carries the CURRENT protected-set READ projection (a stale bundle silently ships an outdated row classification)', () => {
   // Every other check in this file survives a stale dist: the banner, the
   // bundled pnpm pin and the public API all look identical in an OLD build —
   // and the gateway's behaviour tests import `src/`, never this bundle — so a
@@ -104,16 +93,10 @@ test('dist carries the CURRENT protected-set READ projection (a stale bundle sil
     // never be published as an empty protected set.
     'chamber seed registry cannot form a protected set',
   ]
-  // A MISSING dist (clean checkout) is built on demand — that is not staleness.
-  // An EXISTING dist without the current markers IS staleness and must fail
-  // loudly: silently rebuilding it would let an operator (or CI) believe the
-  // shipped artifact was checked when the guard actually healed it.
-  if (!existsSync(distIndex)) {
-    execFileSync(process.execPath, ['scripts/build.mjs'], { cwd: packageDir, stdio: 'ignore' })
-  }
-  const source = await readFile(distIndex, 'utf8')
-  for (const marker of markers) {
-    assert.ok(source.includes(marker),
-      `the gateway bundle in dist/ is stale: missing ${JSON.stringify(marker)} — rebuild with \`pnpm run build:gateway\``)
+  for (const [file, source] of bundles) {
+    for (const marker of markers) {
+      assert.ok(source.includes(marker),
+        `stale gateway bundle ${file}: missing ${JSON.stringify(marker)} — rebuild with pnpm run build:gateway`)
+    }
   }
 })

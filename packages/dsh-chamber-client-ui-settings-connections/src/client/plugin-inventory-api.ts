@@ -20,23 +20,18 @@
  * this repo and are dropped at parse.
  */
 
-import { getInstanceClient } from '@dsh-chamber/dsh-chamber-client-core/instance-api'
+import { readPluginRpc } from './plugin-read.ts'
+import type { ConnectionReadOptions } from './connection-read.ts'
 
 import {
   errorMessage,
   isInstanceUnavailable,
   isRecord,
-  postUnary,
   throwIfInstanceUnavailable,
   wrapWireError,
   type UnaryPostOutcome,
 } from '@dsh-chamber/dsh-chamber-client-core'
-import {
-  HttpBudgetUnscheduledError,
-  httpBudgetLaneFor,
-  httpBudgetLeaseFor,
-  runWithHttpBudget,
-} from '@dsh-chamber/dsh-chamber-client-core/http-budget'
+import { HttpBudgetUnscheduledError } from '@dsh-chamber/dsh-chamber-client-core/http-budget'
 import type { SettingsConnectionsKey } from '../locales.ts'
 
 /** The proxy's not-ready 503 reaches this package through TWO carriers: the typed
@@ -170,32 +165,16 @@ function parseRemoteResult(
  * failures both throw loud errors — never a silent empty list.
  * @param sourceId - the proxy source id (`dsh-<id>` / `gateway-<id>`).
  */
-export async function loadPluginInventory(sourceId: string): Promise<PluginInventorySnapshot> {
+export async function loadPluginInventory(
+  sourceId: string,
+  options: ConnectionReadOptions = {},
+): Promise<PluginInventorySnapshot> {
   // Shared transport byte (postUnary): bounded unary on the official 30s budget — the proxy
   // forwards without an upstream timeout, so a silently hung host would otherwise leave the view
   // loading forever; fail loud instead. The bare crypto.randomUUID() rpcId stays inside this try.
   let outcome: UnaryPostOutcome
   try {
-    const { basePath } = getInstanceClient(sourceId)
-    outcome = await runWithHttpBudget(
-      {
-        sourceId,
-        kind: 'unary',
-        lane: httpBudgetLaneFor(sourceId),
-        leaseMs: httpBudgetLeaseFor(30_000),
-        queueDeadlineAt: Date.now() + 10_000,
-        label: 'plugin-inventory',
-      },
-      () =>
-        postUnary(
-          basePath,
-          'pluginInventory/list',
-          {},
-          {
-            rpcId: crypto.randomUUID(),
-          },
-        ),
-    )
+    outcome = await readPluginRpc(sourceId, 'pluginInventory/list', options)
   } catch (error) {
     // A page-dispatch refusal keeps its provenance: wrapWireError would fold every
     // error into "实例不可达", which is exactly the wrong fact for a request that

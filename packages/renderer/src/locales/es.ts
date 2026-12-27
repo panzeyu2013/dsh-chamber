@@ -47,6 +47,11 @@ export const es = {
   'fatal.harvestTimeout': 'La instancia no respondió en {seconds} s. Reintenta o cambia de origen.',
   'source.local': 'Instancia local',
   'session.untitled': 'Sesión sin título',
+  'composer.modelUnconfirmed': 'Cambio de modelo sin confirmar. Comprueba el modelo antes de enviar.',
+  'composer.unconfirmed': 'Mensaje sin confirmar. Despliega para copiarlo.',
+  'composer.discard': 'Descartar borrador',
+  'composer.preparing': 'Escribe mientras se abre la nueva conversación',
+  'composer.preserved': 'No se transfirió el borrador. Cópialo antes de cerrar.',
   'sessionOpen.switching': 'Abriendo la conversación seleccionada…',
   'sessionOpen.waiting': 'La conversación sigue cargándose. Puedes esperar al host.',
   'sessionOpen.failed':

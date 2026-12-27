@@ -84,24 +84,23 @@ export function workspaceFlagOf(sourceId: string, workspace: CheckoutRowShape): 
   return getWorkspaceGitFlag(sourceId, workspace.id) ?? derivedCheckoutFlag(workspace)
 }
 
-/** One repository's unregistered worktrees for a source ([] when git facts are not published yet). */
-export function checkoutLayoutEntries(
-  sourceId: string,
-  layouts?: readonly RepoGitLayout[],
-): readonly UnregisteredWorktreeInfo[] {
-  return (layouts ?? getSourceRepoLayouts(sourceId)).flatMap(layout => layout.unregistered)
-}
+// A publication replaces the layout array. Index its canonical paths once
+// for every row in that snapshot, retaining the first matching layout entry.
+const byLayout = new WeakMap<readonly RepoGitLayout[], Map<string, UnregisteredWorktreeInfo>>()
 
-/** The layout entry a checkout row was derived from (canonical-path identity).
- *  Package-internal: only checkoutBranchOf (this file) calls it. */
-function checkoutLayoutEntry(
-  sourceId: string,
-  path: string | undefined,
-  layouts?: readonly RepoGitLayout[],
-): UnregisteredWorktreeInfo | undefined {
-  if (path === undefined) return undefined
-  const key = canonicalPathKey(path)
-  return checkoutLayoutEntries(sourceId, layouts).find(entry => canonicalPathKey(entry.path) === key)
+function checkoutLayoutEntry(layouts: readonly RepoGitLayout[], path: string): UnregisteredWorktreeInfo | undefined {
+  let entries = byLayout.get(layouts)
+  if (entries === undefined) {
+    entries = new Map()
+    for (const layout of layouts) {
+      for (const entry of layout.unregistered) {
+        const key = canonicalPathKey(entry.path)
+        if (!entries.has(key)) entries.set(key, entry)
+      }
+    }
+    byLayout.set(layouts, entries)
+  }
+  return entries.get(canonicalPathKey(path))
 }
 
 /** Branch label of a checkout row (detached/unborn → the derived title stands). */
@@ -110,8 +109,9 @@ export function checkoutBranchOf(
   workspace: CheckoutRowShape,
   layouts?: readonly RepoGitLayout[],
 ): string | undefined {
-  const entry = checkoutLayoutEntry(sourceId, checkoutPathOf(workspace), layouts)
-  const branch = entry?.branch ?? undefined
+  const path = checkoutPathOf(workspace)
+  if (path === undefined) return undefined
+  const branch = checkoutLayoutEntry(layouts ?? getSourceRepoLayouts(sourceId), path)?.branch ?? undefined
   return branch === undefined || branch === '' ? undefined : branch
 }
 
@@ -180,22 +180,19 @@ export function insertCheckoutRows(
     if (group === undefined) byMain.set(mainId, [row])
     else group.push(row)
   }
-  const output = [...orderedRealRows]
-  const orphans: ChamberServerWorkspace[] = []
-  for (const [mainId, rows] of byMain) {
-    const main = orderedRealRows.find(row => row.id === mainId)
-    if (main === undefined) {
-      // A family whose main row vanished mid-frame: keep the rows reachable at
-      // the tail for one frame instead of dropping the sessions they hold (no
-      // order key exists without a main path, so the derived order stands).
-      orphans.push(...rows)
-      continue
-    }
-    const ordered = main.path === undefined ? [...rows] : applyCheckoutOrder(sourceId, rows, main.path, stored)
-    const at = output.indexOf(main)
-    output.splice(at + 1, 0, ...ordered)
+  const output: ChamberServerWorkspace[] = []
+  for (const main of orderedRealRows) {
+    output.push(main)
+    const id = main.id
+    const group = byMain.get(id)
+    if (!group) continue
+    byMain.delete(id)
+    const ordered = main.path !== undefined && stored ? applyCheckoutOrder(sourceId, group, main.path, stored) : group
+    for (const row of ordered) output.push(row)
   }
-  return [...output, ...orphans]
+  // A main may vanish mid-frame. Its rows stay reachable in derived order.
+  for (const group of byMain.values()) for (const row of group) output.push(row)
+  return output
 }
 
 /**

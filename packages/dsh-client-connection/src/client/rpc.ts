@@ -15,9 +15,8 @@ export interface WebConnectionRpcOptions {
   openStream?: RpcStreamOpen
 }
 
-/** The proxy's after-body marker, read with a hard byte cap WHILE streaming (a
- *  hostile/oversized error body is cancelled, never buffered). */
-async function afterBodyMarker(response: Response): Promise<'lost' | 'unknown' | undefined> {
+/** Bound bytes while reading either a proxy marker or the Host's route-miss response. */
+async function readErrorBody(response: Response): Promise<string | undefined> {
   const body = response.body
   if (body === null) return undefined
   const reader = body.getReader()
@@ -40,8 +39,14 @@ async function afterBodyMarker(response: Response): Promise<'lost' | 'unknown' |
   const bytes = new Uint8Array(received)
   let offset = 0
   for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength }
+  return new TextDecoder().decode(bytes)
+}
+
+async function afterBodyMarker(response: Response): Promise<'lost' | 'unknown' | undefined> {
+  const body = await readErrorBody(response)
+  if (body === undefined) return undefined
   try {
-    const parsed = JSON.parse(new TextDecoder().decode(bytes)) as { code?: unknown; details?: { phase?: unknown } } | null
+    const parsed = JSON.parse(body) as { code?: unknown; details?: { phase?: unknown } } | null
     if (parsed?.details?.phase !== 'after-body') return undefined
     return (response.status === 502 && parsed.code === 'upstream_failed')
       || (response.status === 504 && parsed.code === 'upstream_timeout') ? 'lost' : 'unknown'
@@ -60,14 +65,21 @@ export function createWebConnectionRpc(options: WebConnectionRpcOptions = {}): C
     const response = await send(input, init)
     if (!response.ok) {
       const mediaType = response.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase()
+      // The shared RPC handler returns plain "not found" for an unmounted route.
+      // A proxy's structured 404 (e.g. retired source) has a different meaning.
+      const history = route === 'api/session/events'
+      if (history && response.status === 404 && mediaType === 'text/plain' && await readErrorBody(response) === 'not found') {
+        init.signal?.throwIfAborted()
+        throw new Error('HTTP 404 for /api/session/events. Check that the dsh host is up to date and provides session history.')
+      }
       const phase = (response.status === 502 || response.status === 504) && mediaType === 'application/json'
         ? await afterBodyMarker(response) : undefined
       init.signal?.throwIfAborted()
       if (phase !== undefined) {
         // Only this idempotent session/events (history page) read can ask its journal for a fresh follow.
         // The generic RPC transport never retries a request, including this one.
-        if (phase === 'lost' && route === 'api/session/events') {
-          throw Object.assign(new Error('the host did not answer /api/session/events'), { dshSessionPageResponseLost: true })
+        if (phase === 'lost' && history) {
+          throw Object.assign(new Error('the host did not answer /api/session/events'), { dshSessionEventsResponseLost: true })
         }
         throw new Error(`the host did not answer /${route} after the request was sent; the call may have applied — refresh before retrying`)
       }

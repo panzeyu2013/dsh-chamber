@@ -151,6 +151,13 @@ export type RuntimeAction =
   | 'restore-pre-rollback'
   | 'restart-dsh'
 
+const maintenanceActions: readonly RuntimeAction[] = [
+  'select-version',
+  'install',
+  'cleanup-version',
+  'reset-builtin',
+  'restart-dsh',
+]
 /**
  * 终态门：pending 是待执行事务——[立即应用]（当前会话执行激活事务）＋唯一逃生
  * [恢复内建]；applying 是持久事务临界区，只允许「恢复内建」逃生；idle/available/
@@ -166,66 +173,30 @@ export function allowedActions(
   } = {},
 ): RuntimeAction[] {
   switch (state) {
-    case 'idle': {
-      const base: RuntimeAction[] = [
-        'check',
-        'restore-pre-rollback',
-        'select-version',
-        'install',
-        'cleanup-version',
-        'reset-builtin',
-        'restart-dsh',
-      ]
-      if (capabilities.canRecoverMetadata === true && capabilities.canRetryRestore !== true) {
-        base.unshift('recover-metadata')
-      }
-      return base
-    }
-    case 'available':
-      return ['check', 'select-version', 'install', 'cleanup-version', 'reset-builtin', 'restart-dsh']
     case 'checking':
     case 'downloading':
     case 'installing':
       return []
     case 'pending':
-      // pending 是待执行事务：与下次启动共用 apply-start 事件 + [恢复内建]（逃生）。
       return ['apply-now', 'reset-builtin']
     case 'applying':
       return ['reset-builtin']
-    case 'applied':
-      return ['check', 'select-version', 'install', 'cleanup-version', 'reset-builtin', 'restart-dsh']
-    case 'rollback': {
-      const base: RuntimeAction[] = [
-        'check',
-        'restore-pre-rollback',
-        'select-version',
-        'install',
-        'cleanup-version',
-        'reset-builtin',
-        'restart-dsh',
-      ]
-      return capabilities.canRetryRestore === true ? ['retry-restore', ...base] : base
-    }
-    case 'failed': {
-      const base: RuntimeAction[] = [
-        'check',
-        'restore-pre-rollback',
-        'select-version',
-        'install',
-        'cleanup-version',
-        'reset-builtin',
-        'restart-dsh',
-      ]
-      if (capabilities.canRetryRestore === true) base.unshift('retry-restore')
-      else if (capabilities.canRecoverMetadata === true) base.unshift('recover-metadata')
-      if (capabilities.canRetryApply === true) base.unshift('retry-apply')
-      return base
-    }
     case 'snapshot-failed':
-      // 快照失败（当前树仍好，未切指针）：[重试应用]（直入 applying）或 [恢复内建]；不自动每启重试。
       return capabilities.canRetryApply === true ? ['retry-apply', 'reset-builtin'] : ['reset-builtin']
+    case 'available':
+    case 'applied':
     case 'error':
-      return ['check', 'select-version', 'install', 'cleanup-version', 'reset-builtin', 'restart-dsh']
+      return ['check', ...maintenanceActions]
+    case 'idle':
+    case 'rollback':
+    case 'failed': {
+      const actions: RuntimeAction[] = []
+      if (state === 'failed' && capabilities.canRetryApply === true) actions.push('retry-apply')
+      if (capabilities.canRetryRestore === true) {
+        if (state !== 'idle') actions.push('retry-restore')
+      } else if (state !== 'rollback' && capabilities.canRecoverMetadata === true) actions.push('recover-metadata')
+      return [...actions, 'check', 'restore-pre-rollback', ...maintenanceActions]
+    }
   }
 }
 

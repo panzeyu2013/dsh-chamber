@@ -19,6 +19,7 @@
  * keyboard-interactive sub-prompt with nothing, so ssh fails loudly instead of looping.
  */
 
+import { verifySshDirectory } from './ssh-private-directory.ts'
 import { spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import {
@@ -46,17 +47,9 @@ const ASKPASS_DIR_PREFIX = 'dsh-chamber-ssh-'
 const LEGACY_ASKPASS_DIR_NAME = 'dsh-chamber-ssh'
 let processAskpassDir: string | null = null
 
-/**
- * The ephemeral askpass helper body: a sh script answering ssh's non-TTY prompts — password/
- * passphrase prompts with the stored password, and EVERYTHING ELSE with NO answer (fail-closed).
- * Host-key confirmations are NOT answered: the app never auto-accepts a host key (P0-3); an
- * unknown/changed host must fail the tunnel and go through the app-owned known_hosts trust flow.
- * ssh passes the prompt as argv[1]; prompts are matched textually.
- *
- * Legacy transport: the password is embedded (sh-safely quoted) in this 0700 file.
- */
-export function buildAskpassScript(password: string): string {
-  const escaped = password.replace(/'/g, "'\\''")
+// Both transports must recognize exactly the same SSH prompts. Only the
+// password/passphrase branch may run the transport-specific answer.
+function askpassScript(answer: string): string {
   return [
     '#!/bin/sh',
     '# dsh-chamber ssh password helper (ephemeral, 0700, deleted after child exit)',
@@ -71,7 +64,7 @@ export function buildAskpassScript(password: string): string {
     '    exit 0',
     '    ;;',
     '  *"password:"*|*"password for "*|*"passphrase"*)',
-    "    printf '%s\\n' '" + escaped + "'",
+    answer,
     '    ;;',
     '  *)',
     '    # Fail closed: any prompt that is not a password/passphrase prompt',
@@ -85,32 +78,14 @@ export function buildAskpassScript(password: string): string {
   ].join('\n')
 }
 
-/**
- * FIFO transport helper body: identical prompt classification, but the answer is read from the
- * private FIFO the parent writes into. The file itself carries no secret; the prompt is only
- * answered when a password/passphrase prompt is classified, so a host-key/OTP prompt never
- * causes the parent to write at all.
- */
+/** Legacy fallback for filesystems without FIFO support. */
+export function buildAskpassScript(password: string): string {
+  const escaped = password.replace(/'/g, "'\\''")
+  return askpassScript("    printf '%s\\n' '" + escaped + "'")
+}
+
 export function buildAskpassFifoScript(): string {
-  const fifoReference = '"$' + ASKPASS_PASSWORD_FIFO_ENV + '"'
-  return [
-    '#!/bin/sh',
-    '# dsh-chamber ssh password helper (ephemeral, 0700, deleted after child exit)',
-    '# The password is NOT in this file: the parent answers through the private 0600 FIFO',
-    '# named by ' + ASKPASS_PASSWORD_FIFO_ENV + ' only for a classified password prompt.',
-    'case "$(printf "%s" "$1" | tr "A-Z" "a-z")" in',
-    '  *"one-time password"*|*"otp:"*|*"otp "*|*"verification code"*|*"new password"*|*"change your password"*)',
-    '    exit 0',
-    '    ;;',
-    '  *"password:"*|*"password for "*|*"passphrase"*)',
-    '    cat ' + fifoReference,
-    '    ;;',
-    '  *)',
-    '    exit 0',
-    '    ;;',
-    'esac',
-    '',
-  ].join('\n')
+  return askpassScript('    cat "$' + ASKPASS_PASSWORD_FIFO_ENV + '"')
 }
 
 /** One created askpass credential pair: the executable ssh runs plus the optional secret FIFO. */
@@ -134,33 +109,10 @@ export interface AskpassArtifactOptions {
 /** Fail-closed ownership/type/mode gate for an askpass directory: a helper is password-bearing
  *  executable code, so chmod-ing a directory pre-created by another OS user is not enough and EPERM
  *  must never degrade into continuing inside it. The before/after inode check detects replacement. */
-export function chmodAskpassDirOwnerOnly(dir: string): void {
-  const before = lstatSync(dir)
-  if (!before.isDirectory() || before.isSymbolicLink()) {
-    throw new Error(`SSH askpass path must be a private directory (symlinks/non-directories are refused): ${dir}`)
-  }
-  const currentUid = typeof process.getuid === 'function' ? process.getuid() : null
-  if (currentUid !== null && before.uid !== currentUid) {
-    throw new Error(`SSH askpass directory is owned by uid ${before.uid}, expected ${currentUid}: ${dir}`)
-  }
-  // Deliberately let EPERM propagate: continuing would let the directory owner
-  // replace our helper between creation and OpenSSH execution.
-  chmodSync(dir, 0o700)
-  const after = lstatSync(dir)
-  if (
-    !after.isDirectory() ||
-    after.isSymbolicLink() ||
-    after.dev !== before.dev ||
-    after.ino !== before.ino ||
-    (currentUid !== null && after.uid !== currentUid) ||
-    (after.mode & 0o077) !== 0
-  ) {
-    throw new Error(`SSH askpass directory failed owner-only inode verification: ${dir}`)
-  }
+export function chmodAskpassDirOwnerOnly(dir: string) {
+  verifySshDirectory(dir, 'SSH askpass')
 }
 
-/** Create one unguessable process-private leaf (the global `<tmpdir>/dsh-chamber-ssh` is never
- *  reused, so another OS user cannot pre-claim the directory). */
 function processAlive(pid: number): boolean {
   try {
     process.kill(pid, 0)
@@ -170,6 +122,8 @@ function processAlive(pid: number): boolean {
   }
 }
 
+/** Create one unguessable process-private leaf (the global `<tmpdir>/dsh-chamber-ssh` is never
+ *  reused, so another OS user cannot pre-claim the directory). */
 function privateAskpassDir(): string {
   if (processAskpassDir !== null) {
     try {
@@ -316,86 +270,7 @@ export function askpassLeaseEnvironment(artifact: AskpassArtifact): NodeJS.Proce
   return env
 }
 
-/** A running FIFO writer: one per ssh child, stopped by the auth lease at child exit. */
-export interface AskpassFifoWriter {
-  stop(): void
-}
-
-const FIFO_WRITER_INITIAL_DELAY_MS = 25
-const FIFO_WRITER_MAX_DELAY_MS = 1000
-
-/**
- * Answer askpass invocations for one live ssh child without ever writing the password to disk.
- * The FIFO is opened O_WRONLY|O_NONBLOCK: ENXIO simply means ssh has not run the helper yet, so
- * the writer retries with backoff (unref'd timer). Once a reader appears the payload is written
- * and the writer keeps polling for a later prompt (ssh may retry authentication). The lease stops
- * it at child exit; the payload is bounded by MAX_SSH_PASSWORD_CHARS and handled with a
- * partial-write loop so a non-blocking pipe can never truncate a long password.
- */
-export function startAskpassFifoWriter(fifo: string, password: string): AskpassFifoWriter {
-  const payload = Buffer.from(`${password}\n`, 'utf8')
-  let stopped = false
-  let fd: number | null = null
-  let offset = 0
-  let timer: ReturnType<typeof setTimeout> | null = null
-  let delay = FIFO_WRITER_INITIAL_DELAY_MS
-  const closeFd = (): void => {
-    if (fd === null) return
-    try {
-      closeSync(fd)
-    } catch {
-      /* best effort */
-    }
-    fd = null
-  }
-  const schedule = (): void => {
-    if (stopped) return
-    timer = setTimeout(attempt, delay)
-    timer.unref?.()
-  }
-  const attempt = (): void => {
-    timer = null
-    if (stopped) return
-    try {
-      if (fd === null) {
-        fd = openSync(fifo, fsConstants.O_WRONLY | fsConstants.O_NONBLOCK)
-        offset = 0
-      }
-      while (offset < payload.length) {
-        const written = writeSync(fd, payload, offset, payload.length - offset)
-        if (written <= 0) throw Object.assign(new Error('askpass FIFO write returned no progress'), { code: 'EAGAIN' })
-        offset += written
-      }
-      closeFd()
-      offset = 0
-      delay = FIFO_WRITER_INITIAL_DELAY_MS
-    } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code
-      if (fd !== null && (code === 'EAGAIN' || code === 'EINTR')) {
-        // The reader is alive but the pipe is momentarily full: keep the fd and finish next tick.
-        delay = FIFO_WRITER_INITIAL_DELAY_MS
-      } else {
-        // ENXIO (no askpass reader yet) / EPIPE (reader exited before reading) / ENOENT:
-        // start over for the next reader. The lease, not an individual attempt, owns the lifetime.
-        closeFd()
-        offset = 0
-        delay = Math.min(delay * 2, FIFO_WRITER_MAX_DELAY_MS)
-      }
-    }
-    schedule()
-  }
-  schedule()
-  return {
-    stop() {
-      stopped = true
-      if (timer !== null) {
-        clearTimeout(timer)
-        timer = null
-      }
-      closeFd()
-    },
-  }
-}
+export { type AskpassFifoWriter, startAskpassFifoWriter } from './ssh-askpass-fifo.ts'
 
 /** Remove password-bearing helpers/FIFOs left by a hard crash before transports start. */
 export function cleanupStaleAskpassHelpers(tempRoot: string = tmpdir()): string | null {
@@ -433,16 +308,7 @@ export function cleanupStaleAskpassHelpers(tempRoot: string = tmpdir()): string 
           if (/^askpass-[a-zA-Z0-9_-]{1,64}-[0-9a-f-]+\.sh$/i.test(name)) rmSync(join(dir, name), { force: true })
           continue
         }
-        const pid = Number(current[1])
-        let ownerAlive = false
-        try {
-          process.kill(pid, 0)
-          ownerAlive = true
-        } catch (probeError) {
-          // EPERM means a live process we may not signal; only ESRCH makes deletion safe.
-          ownerAlive = (probeError as NodeJS.ErrnoException).code !== 'ESRCH'
-        }
-        if (!ownerAlive) rmSync(join(dir, name), { force: true })
+        if (!processAlive(Number(current[1]))) rmSync(join(dir, name), { force: true })
       }
       // Reclaim an empty crash directory, but keep this process's private leaf stable.
       if (dir !== processAskpassDir && readdirSync(dir).length === 0) {

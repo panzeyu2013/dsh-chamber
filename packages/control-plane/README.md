@@ -15,10 +15,11 @@
 
 - `index.ts` — `createControlPlane()`：服务器装配、REST 分发、reaper/闩锁接线、安全头与 CSP。
 - `oauth-callback.ts` — 官方 web 账号登录的根 `/oauth/callback` 转发校验（仅 GET、loopback Host、query 上限，fail-closed）。
-- `spawn-dsh.ts` — `dsh --profile web` 的 spawn、端口递增重试、pid 记录、`resolveNodeExecutable` 与 P5b-0 的 string-only `resolvePlainNodeExecutable`。
+- `spawn-dsh.ts` — `dsh --profile web` 的 spawn、端口递增重试和 pid 记录。
+- `node-executable.ts` — 选择宿主与独立子进程的 Node 解释器，提供 `resolveNodeExecutable` 和 `resolvePlainNodeExecutable`。
 - [`forge-profile-compat.ts`](./src/forge-profile-compat.ts) — 托管 dsh 的 Forge 与独立 Worktree 组合包合并。上游读取锚点由 C12 核对。[Forge 接入设计](../../docs/design/plugins/08-git-worktree-plugin.md#72-p5bforge-审阅与-node)
 - `local-connection.ts` — 健康/重启状态机（30s 探测、1s→60s 退避、窗口内重启上限）。
-- `proxy-forward.ts` — 与 gateway 共用的转发核心：上限、白名单、长 RPC 豁免、WS 心跳。
+- `proxy-forward.ts` 负责 HTTP 转发和响应契约。`proxy-request-body.ts`、`proxy-upload.ts` 与 `proxy-response-flow.ts` 分别负责缓冲预算、上传和响应背压。`proxy-upgrade.ts` 管理 WebSocket 握手及双向流。两条路径通过 `proxy-upstream.ts` 共用连接池、请求头过滤和证书校验。
 - `page-channel.ts` — 页面级多路复用通道（design 26）：页面唯一的长活 WS，health/sessionFacts 两族逻辑订阅按 `instanceId` 定址、每订阅信用窗口与上游拆除（pluginGraph 族已退役：HMR 改 per-instance Remote 流，design 09 §3.7）。
 - `host-logs.ts` / `catalog.ts` / `json-store.ts` / `private-file.ts` — 滚动日志、连接目录、原子 JSON、私有文件原语。
 - `rpc-envelope.ts` / `dsh-client.ts` — RPC 信封与统一身份探针：身份方法名/顺序/代次唯一来源是零依赖 `@dsh-chamber/dsh-chamber-wire/host-identity` 叶子；`rpc-envelope.ts` 只保留兼容 re-export，探针按叶子 arm 表走 current→previous→legacy 并以 role 报告激活结果。

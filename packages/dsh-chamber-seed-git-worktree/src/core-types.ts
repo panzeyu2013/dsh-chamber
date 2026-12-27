@@ -7,6 +7,8 @@ export type MaybePromise<T> = T | Promise<T>
 export interface WorkspaceFact {
   readonly workspaceId: string
   readonly path: string
+  /** Protected during removal, never used for discovery or checkout ownership. */
+  readonly additionalPaths?: readonly string[]
   readonly sessionIds: readonly string[]
 }
 
@@ -19,8 +21,8 @@ export interface AgentFact {
    *  directory still blocks removal of the worktree it moved into. */
   readonly cwd?: string
   /** The recorded parent session (`session.header.parentSession`). Loaded for EVERY
-   *  agent (any status): the archived-aware running guard walks the chain from a running
-   *  descendant up to an archived ancestor. */
+   *  agent (any status): the deletion guard follows delegation edges from archived
+   *  ancestors through idle intermediates to running descendants. */
   readonly parentSessionId?: string
   /** Coarse durable child origin (`session.header.origin`). `'subagent'` marks a
    *  DELEGATION child; ABSENT means the `parentSessionId` edge is FORK lineage. Only

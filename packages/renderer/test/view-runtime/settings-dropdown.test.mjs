@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { test } from 'node:test'
-import { Window } from 'happy-dom'
+import { createTestRoot } from '../support/react-root.mjs'
 import * as React from 'react'
 import * as selector from '../../../dsh-chamber-client-ui-settings-bridge/src/client/server-selector.ts'
 import * as faces from '../../../dsh-chamber-client-ui-settings-bridge/src/client/settings-source-face.ts'
@@ -22,26 +22,7 @@ function between(start, end) {
 }
 
 async function mount(t) {
-  const window = new Window()
-  const globals = {
-    window,
-    document: window.document,
-    HTMLElement: window.HTMLElement,
-    Node: window.Node,
-    IS_REACT_ACT_ENVIRONMENT: true,
-  }
-  const saved = new Map(Object.keys(globals).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]))
-  Object.assign(globalThis, globals)
-  let cleanup = async () => {}
-  t.after(async () => {
-    await cleanup()
-    window.close()
-    for (const [key, descriptor] of saved) {
-      if (descriptor) Object.defineProperty(globalThis, key, descriptor)
-      else delete globalThis[key]
-    }
-  })
-  const { createRoot } = await import('react-dom/client')
+  const { root, window, disposers, query } = await createTestRoot(t)
   const { createPortal } = await import('react-dom')
   const { useState, useEffect, useLayoutEffect, useCallback, useRef, useId, useSyncExternalStore } = React
   const deps = {
@@ -71,9 +52,6 @@ async function mount(t) {
     }`
   const { code } = transformSync(component, { loader: 'tsx', target: 'es2022' })
   const Harness = Function(...Object.keys(deps), code + '\nreturn Harness')(...Object.values(deps))
-  const root = createRoot(document.body.appendChild(document.createElement('div')))
-  const query = css => document.querySelector(css)
-  const disposers = []
   const publish = (id, sourceFingerprint, label) => {
     disposers.push(faces.publishSettingsSourceRuntime(id, { sourceFingerprint, slots: { label } }))
     disposers.push(faces.publishSettingsSourceSeats(id, {}))
@@ -84,10 +62,6 @@ async function mount(t) {
   ]
   publish('a', 'a1', 'initial')
   publish('b', 'b1', 'stale')
-  cleanup = async () => {
-    await React.act(() => root.unmount())
-    for (const dispose of disposers.reverse()) dispose()
-  }
   await React.act(() => root.render(React.createElement(Harness, { servers: rows })))
   return { query, publish, trigger: query('[aria-haspopup="listbox"]'), window }
 }

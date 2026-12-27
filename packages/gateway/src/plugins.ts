@@ -15,16 +15,33 @@ import { existsSync, mkdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import {
   CHAMBER_HOST_PACKAGES,
-  HOST_PACKAGE_SEED_FILES,
   assertHostSeedInsertNaming,
   atomicWritePrivateFileNoFollow,
   ensurePrivateDirectoryNoFollow,
   ownerPrivateReadOptions,
 } from '@dsh-chamber/control-plane'
-import type { HostPackageSeedFile, Logger } from '@dsh-chamber/control-plane'
+import type { Logger } from '@dsh-chamber/control-plane'
 import { HOST_DOMAIN_PROBE_NAMES } from '@dsh-chamber/dsh-runtime'
 import { readPrivateTextOrNull } from './private-read.ts'
 import { publishOrder } from './seed-publish.ts'
+import {
+  invalidInput,
+  unsyncableMessage,
+  validateUpload,
+  MANIFEST_SEED_FILE,
+  SYNCED_FILE_MAX_BYTES,
+  SYNCED_PACKAGE_MAX_BYTES,
+  SYNCED_PLUGIN_FILES,
+  type SyncedPluginFiles,
+} from './plugin-upload.ts'
+export {
+  SYNCED_PACKAGE_MAX_BYTES,
+  SYNCED_ARTIFACT_MAX_BYTES,
+  SYNCED_VERSION_MAX_CHARS,
+  SYNCED_PLUGIN_FILES,
+  SYNCED_FILE_MAX_BYTES,
+  type SyncedPluginFiles,
+} from './plugin-upload.ts'
 
 /** Cache root under the gateway stateDir. */
 export const SYNCED_PLUGIN_DIR = 'chamber-plugins'
@@ -54,25 +71,6 @@ if (
   )
 }
 
-export const SYNCED_PACKAGE_MAX_BYTES = 64 * 1024
-export const SYNCED_ARTIFACT_MAX_BYTES = 4 * 1024 * 1024
-export const SYNCED_VERSION_MAX_CHARS = 128
-
-/** The upload/cache file set — DERIVED from the control-plane seed tuple (`HOST_PACKAGE_SEED_FILES`). */
-export const SYNCED_PLUGIN_FILES: readonly HostPackageSeedFile[] = HOST_PACKAGE_SEED_FILES
-
-/** Wire shape of one upload, keyed by package-relative seed path (a new tuple member without a carrier fails to compile). */
-export type SyncedPluginFiles = { [K in HostPackageSeedFile]: string }
-
-/** Per-file cache size bound: a new declared file with no bound here is a compile error. */
-export const SYNCED_FILE_MAX_BYTES: Record<HostPackageSeedFile, number> = {
-  'package.json': SYNCED_PACKAGE_MAX_BYTES,
-  'dist/index.js': SYNCED_ARTIFACT_MAX_BYTES,
-}
-
-/** The declared member carrying the manifest (name/version anchor); dropping package.json is a compile error. */
-const MANIFEST_SEED_FILE: HostPackageSeedFile = 'package.json'
-
 export interface ChamberPlugins {
   /** Non-secret cached projection: name + version per synced host package. */
   list(): Array<{ name: string; version: string | null }>
@@ -84,23 +82,6 @@ export interface ChamberPlugins {
 function slugFor(name: string): string | null {
   const entry = SYNCABLE_HOST_PACKAGES.find(candidate => candidate.name === name)
   return entry === null || entry === undefined ? null : name.slice('@dsh-chamber/'.length)
-}
-
-/** Validation failure (route 400); persistence failures map to 500. `keep` hands
- * the route's sanitizer the caller's vocabulary so a scoped name is not redacted. */
-function invalidInput(
-  message: string,
-  keep: readonly string[] = [],
-): Error & { code: 'invalid_input'; keep?: readonly string[] } {
-  const error = new Error(message) as Error & { code: 'invalid_input'; keep?: readonly string[] }
-  error.code = 'invalid_input'
-  if (keep.length > 0) error.keep = keep
-  return error
-}
-
-/** Shared unsyncable-package refusal message (echoed back sanitized, so an older gateway says why). */
-function unsyncableMessage(name: string): string {
-  return `unsyncable package ${JSON.stringify(name)} (this gateway release cannot cache it — it may predate the package; update the gateway to match the connecting desktop)`
 }
 
 /** Read one cache file (0600 no-follow on POSIX / ACL boundary on Windows, bounded); null when absent. */
@@ -135,45 +116,9 @@ export function createChamberPlugins(stateDir: string, logger: Logger): ChamberP
     },
 
     async put(name, files) {
-      const slug = slugFor(name)
-      if (slug === null) throw invalidInput(unsyncableMessage(name), [name])
-      // Presence + size validation over the SHARED seed file set: a missing member is refused, not dropped.
-      const declared: Array<{ relative: HostPackageSeedFile; text: string }> = []
-      for (const relative of SYNCED_PLUGIN_FILES) {
-        const text = files[relative]
-        if (typeof text !== 'string') {
-          throw invalidInput(`plugin upload must carry ${SYNCED_PLUGIN_FILES.join(' and ')}`)
-        }
-        declared.push({ relative, text })
-      }
-      for (const { relative, text } of declared) {
-        if (Buffer.byteLength(text) > SYNCED_FILE_MAX_BYTES[relative]) {
-          throw invalidInput(
-            relative === MANIFEST_SEED_FILE
-              ? 'plugin package.json exceeds the size bound'
-              : `plugin ${relative} exceeds the size bound`,
-          )
-        }
-      }
-      const manifestText = files[MANIFEST_SEED_FILE]
-      let manifest: { name?: unknown; version?: unknown }
-      try {
-        manifest = JSON.parse(manifestText) as { name?: unknown; version?: unknown }
-      } catch {
-        throw invalidInput('plugin package.json is not valid JSON')
-      }
-      if (manifest.name !== name) {
-        throw invalidInput('plugin package.json name does not match the requested package')
-      }
-      if (
-        typeof manifest.version !== 'string' ||
-        manifest.version.length === 0 ||
-        manifest.version.length > SYNCED_VERSION_MAX_CHARS
-      ) {
-        throw invalidInput('plugin package.json version is missing or oversized')
-      }
       const dir = packageDir(name)
       if (dir === null) throw invalidInput(unsyncableMessage(name), [name])
+      const { declared, version } = validateUpload(name, files)
       // Atomic 0600 publication under the 0700 cache root (no-follow; the pnpm profile tree is never touched).
       mkdirSync(cacheRoot, { recursive: true, mode: 0o700 })
       ensurePrivateDirectoryNoFollow(cacheRoot, 0o700, { existingMode: 'preserve' })
@@ -195,7 +140,7 @@ export function createChamberPlugins(stateDir: string, logger: Logger): ChamberP
       for (const entry of publishOrder(targets)) {
         atomicWritePrivateFileNoFollow(entry.target, entry.text, { mode: 0o600 })
       }
-      logger.log(`chamber-plugins: synced ${name} v${manifest.version}`)
+      logger.log(`chamber-plugins: synced ${name} v${version}`)
       return { changed }
     },
   }

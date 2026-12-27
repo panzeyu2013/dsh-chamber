@@ -1,3 +1,4 @@
+import { readServerSection } from '../support/server-section-source.ts'
 /**
  * Source lock for the KEYBOARD-REVEAL reachability fix (design 08 §3.2).
  *
@@ -30,7 +31,7 @@ import { normalize, stripComments } from '../../../../scripts/dev/test-support/s
 const source = (relative: string): string =>
   stripComments(readFileSync(new URL(relative, import.meta.url), 'utf8'))
 
-const section = source('../../src/client/ServerSection.tsx')
+const section = readServerSection(source)
 const header = source('../../src/client/ServerSectionHeader.tsx')
 const sidebarCss = source('../../src/client/sidebar-chamber.module.css')
 const model = source('../../src/client/server-section-model.ts')

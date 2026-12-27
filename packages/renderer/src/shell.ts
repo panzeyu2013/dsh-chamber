@@ -1544,6 +1544,34 @@ export function mayReleaseIdleInstance(instanceId: string): boolean {
   return ctx !== undefined && canReleaseIdleView(ctx)
 }
 
+/** Only the official input resolver may initialize the real, retained session editor. */
+export function offerInstanceDraft(
+  target: { sourceId: string; fingerprint: string; navigation: AbortSignal },
+  sessionId: string,
+  text: string,
+): boolean {
+  try {
+    const ctx = entries.get(target.sourceId)?.entry.runtimeCtx
+    if (!ctx || ctx.get('chamberSourceFingerprint', false) !== target.fingerprint) return false
+    const sessions = ctx.get('sessions', false) as { binding(id: string): unknown } | undefined
+    const binding = sessions?.binding(sessionId)
+    const conversation = ctx.get('conversation', false) as
+      | {
+          input: {
+            requestDraftInitialization(binding: unknown, options: { prompt: string; whenDraftExists: 'keep' }): string
+          }
+        }
+      | undefined
+    return (
+      !!binding &&
+      !target.navigation.aborted &&
+      conversation?.input.requestDraftInitialization(binding, { prompt: text, whenDraftExists: 'keep' }) === 'applied'
+    )
+  } catch {
+    return false
+  }
+}
+
 /** Session data kept by the current shell can present with its composer. */
 export function sourceRetainsOpenSession(instanceId: string, fingerprint: string, sessionId: string): boolean {
   const holder = entries.get(instanceId)

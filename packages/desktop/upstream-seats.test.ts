@@ -143,17 +143,17 @@ test('Windows caption seat: upstream preload-caption mark + hidden-titlebar wind
   assert.match(preload, /const syncWindowsAppearance = \(\): void => \{/, 'upstream syncWindowsAppearance is inlined')
   assert.match(preload, /markWindowsTitlebar\(\);?$/m)
   // Mirrored constants must stay equal (preload cannot import across the CJS boundary).
-  const main = read(join(DESKTOP, 'electron', 'main.ts'))
+  const mainWindow = read(join(DESKTOP, 'electron', 'main-window.ts'))
   const shippedLayout = read(join(DESKTOP, 'electron', 'windows-layout.ts'))
   const layoutHeight = shippedLayout.match(/export const WINDOWS_TITLEBAR_HEIGHT = (\d+)/)?.[1]
   const preloadHeight = preload.match(/const WINDOWS_TITLEBAR_HEIGHT = (\d+);?$/m)?.[1]
   assert.equal(layoutHeight, '40', 'windows-layout.ts mirrors upstream windows-layout.ts:4')
   assert.equal(preloadHeight, layoutHeight, 'preload mirrors the caption height (self-contained CJS copy)')
-  assert.match(main, /import \{ WINDOWS_TITLEBAR_HEIGHT \} from '\.\/windows-layout\.ts'/,
-    'main imports the shipped single-source caption height')
-  assert.match(main, /height: WINDOWS_TITLEBAR_HEIGHT,/, 'overlay dimensions use the imported constant')
-  assert.match(main, /titleBarStyle: 'hidden' as const/, 'upstream main.ts:118-122 win32 branch')
-  assert.match(main, /titleBarOverlay: \{/)
+  assert.match(mainWindow, /import \{ WINDOWS_TITLEBAR_HEIGHT \} from '\.\/windows-layout\.ts'/,
+    'main-window imports the shipped single-source caption height')
+  assert.match(mainWindow, /height: WINDOWS_TITLEBAR_HEIGHT,/, 'overlay dimensions use the imported constant')
+  assert.match(mainWindow, /titleBarStyle: 'hidden' as const/, 'upstream main.ts:118-122 win32 branch')
+  assert.match(mainWindow, /titleBarOverlay: \{/)
   assert.match(preload, /markWindowsTitlebar\(\);?$/m, 'bootstrap installs the mark')
 })
 
@@ -213,18 +213,20 @@ test('S-54: Electron window options have no darwin/Linux branch; Swift keeps the
   // macOS and Linux Electron support are removed (2026-12 rulings): Electron supports
   // Windows only (titleBarStyle hidden + titleBarOverlay caption). There is no
   // hiddenInset/traffic-light/vibrancy or Linux first-frame fallback left.
-  const main = read(join(DESKTOP, 'electron', 'main.ts'))
-  assert.doesNotMatch(main, /process\.platform === 'darwin'/, 'Electron main must not carry a darwin branch')
-  assert.doesNotMatch(main, /titleBarStyle: 'hiddenInset' as const/, 'hiddenInset is gone with macOS Electron')
-  assert.doesNotMatch(main, /trafficLightPosition:/, 'traffic-light inset is Swift-only now')
-  assert.doesNotMatch(main, /vibrancy: 'sidebar' as const/)
-  assert.doesNotMatch(main, /visualEffectState: 'active' as const/)
-  assert.doesNotMatch(main, /backgroundColor: '#00000000'/)
-  assert.doesNotMatch(main, /acceptFirstMouse/)
-  // Windows keeps its overlay caption and opaque chrome fill; no Linux fallback remains.
-  assert.doesNotMatch(main, /: \{ backgroundColor: '#0f1115' \}/, 'the removed Linux Electron first-frame fallback is gone')
-  assert.doesNotMatch(main, /process\.platform === 'linux'/, 'no Linux Electron branch remains in main')
-  assert.match(main, /titleBarStyle: 'hidden' as const/, 'the Windows caption branch stays')
+  const mainWindow = read(join(DESKTOP, 'electron', 'main-window.ts'))
+  for (const main of [read(join(DESKTOP, 'electron', 'main.ts')), mainWindow]) {
+    assert.doesNotMatch(main, /process\.platform === 'darwin'/, 'Electron main must not carry a darwin branch')
+    assert.doesNotMatch(main, /titleBarStyle: 'hiddenInset' as const/, 'hiddenInset is gone with macOS Electron')
+    assert.doesNotMatch(main, /trafficLightPosition:/, 'traffic-light inset is Swift-only now')
+    assert.doesNotMatch(main, /vibrancy: 'sidebar' as const/)
+    assert.doesNotMatch(main, /visualEffectState: 'active' as const/)
+    assert.doesNotMatch(main, /backgroundColor: '#00000000'/)
+    assert.doesNotMatch(main, /acceptFirstMouse/)
+    // Windows keeps its overlay caption and opaque chrome fill; no Linux fallback remains.
+    assert.doesNotMatch(main, /: \{ backgroundColor: '#0f1115' \}/, 'the removed Linux Electron first-frame fallback is gone')
+    assert.doesNotMatch(main, /process\.platform === 'linux'/, 'no Linux Electron branch remains in main')
+  }
+  assert.match(mainWindow, /titleBarStyle: 'hidden' as const/, 'the Windows caption branch stays')
   // Swift shell retains its own macOS chrome seats (hiddenInset equivalent + sidebar material).
   const swiftController = readFileSync(
     join(REPO_ROOT, 'macos', 'Sources', 'DSHChamber', 'MainWindowController.swift'),
@@ -277,19 +279,19 @@ test('S-53: the Electron flavor mirrors the fullscreen mark like the Swift shell
   // Electron flavor has no preload equivalent, so main pushes the same expression on
   // enter/leave and replays it after every load (the Swift shell does it natively in
   // ShellWindowFullscreenMark.swift — same spelling, same dataset form).
-  const main = read(join(DESKTOP, 'electron', 'main.ts'))
+  const mainWindow = read(join(DESKTOP, 'electron', 'main-window.ts'))
   const swift = readFileSync(
     join(REPO_ROOT, 'macos', 'Sources', 'DSHChamber', 'ShellWindowFullscreenMark.swift'),
     'utf8',
   )
-  for (const [name, text] of [['main', main], ['swift', swift]] as const) {
+  for (const [name, text] of [['main-window', mainWindow], ['swift', swift]] as const) {
     assert.match(text, /document\.documentElement\.dataset\.fullscreen = 'true'/, name + ' must set the fullscreen mark')
     assert.match(text, /delete document\.documentElement\.dataset\.fullscreen/, name + ' must clear the fullscreen mark')
   }
   for (const event of ['enter-full-screen', 'leave-full-screen']) {
-    assert.ok(main.includes("'" + event + "'"), 'main must listen to ' + event)
+    assert.ok(mainWindow.includes("'" + event + "'"), 'main must listen to ' + event)
   }
-  assert.match(main, /did-finish-load/, 'main must replay the mark after a load')
+  assert.match(mainWindow, /did-finish-load/, 'main must replay the mark after a load')
 })
 
 test('item 71: both flavors read the questionnaire machine description from the info payload', () => {

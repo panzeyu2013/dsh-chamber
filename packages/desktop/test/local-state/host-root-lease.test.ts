@@ -149,7 +149,8 @@ test('desktop main：single-instance + host-root 租约 → plane，quit 释放 
   assert.match(main, /reportFatalStartupFailure\(\s*\{ title: conflict \? copy\.alreadyRunningTitle : copy\.startupFailedTitle, detail \},\s*conflict \? 'already-running' : 'startup',/u,
     '活属主租约冲突必须 loud 到受限 already-running 恢复框（标题经 shell-locale，不写死语言）')
   assert.ok(main.includes('app.exit(1)'), '租约冲突必须 exit 1（fail-closed，不继续装配）')
-  assert.match(main, /app\.on\('quit', \(\) => \{ try \{ hostRootLease\?\.release\(\);? \} catch/u,
+  assert.match(main, /function releaseHostRootLease\(reason: string\): void \{ try \{ hostRootLeaseHandle\?\.release\(\)/u)
+  assert.match(main, /app\.on\('quit', \(\) => releaseHostRootLease\('quit'\)\)/u,
     'quit 必须释放 host-root 租约（清理链 settle 之后）')
 })
 

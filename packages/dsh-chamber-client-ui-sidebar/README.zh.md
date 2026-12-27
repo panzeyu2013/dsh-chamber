@@ -171,10 +171,10 @@ chamber 自研侧边栏插件（设计 05 §2）：拷贝官方 ui-sidebar 外�
 本包驱动页面级打开意图槽（模块本体在 client-core）（`packages/dsh-chamber-client-core/src/open-intent.ts`——与 `pending-click.ts` 同款
 vite shared 单例纪律，因为目标实例自己的 ctx 也要读它）及其供 App 层消费的纯
 规则，工作区回声账本规则（`packages/dsh-chamber-client-core/src/workspace-echo.ts`，含位置锚点）、
-pre-create 位置意图账本（`packages/dsh-chamber-client-core/src/workspace-placement.ts`——让新 worktree 行从它出现的
-第一帧就按在锚点后）与
-**唯一**上报点（`packages/dsh-chamber-client-core/src/workspace-mutations.ts`——应用内任何工作区变更都经它：
-侧栏对话框与 Git worktree 插件的 create/adopt/recovery 同路），以及 pre-delete 删除意图账本（位置意图的对偶：`packages/dsh-chamber-client-core/src/workspace-removal.ts`，由同一出口在 delete 线前发布、未提交即撤回；投影按上一投影的真实尾部摘掉观察到下沉的 pending 段，让被删行就地卸载），以及会话回声账本
+可选的创建前位置意图（`packages/dsh-chamber-client-core/src/workspace-placement.ts`）从首次推送起定位新工作区。
+`packages/dsh-chamber-client-core/src/workspace-mutations.ts` 统一发布这些事实。删除前意图
+（`packages/dsh-chamber-client-core/src/workspace-removal.ts`）让待删除行就地卸载，避免先滑到末尾。
+会话回声账本
 （`packages/dsh-chamber-client-core/src/session-echo.ts`）与它自己的唯一出口（`packages/dsh-chamber-client-core/src/session-mutations.ts`）。
 由此有三个用户可见面：
 
@@ -184,21 +184,11 @@ pre-create 位置意图账本（`packages/dsh-chamber-client-core/src/workspace-
   目标视图侧，boot 遮罩在干净 settle 之后继续持有的唯一情形是壳体**尚未**
   显示请求的会话（`shouldHoldViewVeil`）——已经显示它的视图（幂等重开、或
   boot 期早开臂 `client/early-open.ts` 已抢先）永不被遮，失败的壳也永不持有。
-- **回声工作区行**：从本侧栏新建的工作区立刻出现在列表里，不等任何挂载基线
-  带来它：该行带真实宿主 id（**不带 `synthetic`**，故工作区级动作照常可用）、
-  与同路径合成组相遇时原位替换后者，并在该来源 push 列出它后交由权威行接管
-  （05 §2.2.1）。Git 创建 worktree 的那次事实带位置锚点（`afterWorkspaceId` = 其主
-  checkout），行因此落在主 checkout 之后而不是列表尾部。**挂载来源**上锚点单独来晚一步：
-  宿主 create 无条件 PREPEND，带该行的 push 在 create 回答之前就到——出口因此在
-  **wire 之前**先发一条**位置意图**（`reportWorkspacePlacement`，按请求路径键控、随回声升级
-  为宿主 id），投影从第一帧就把该行按在锚点后（05 §2.2.1）。它的 git flag 由出口的
-  `beforePublish` 在**事实之前**写好，行因此生来就是 worktree 形态，不会先渲染成
-  普通 workspace 再翻转；adopt 另带分支名标题提示，行生来就是最终标签。
-  同一通道还承载撤销/改名两半：`workspace.delete` 成功后
-  `reportWorkspaceRemoved`（没有它，未挂载来源上的 create → delete 会留下一个
-  带真 id 的幽灵行直到 TTL 到期）、`workspace.rename` 成功后
-  `reportWorkspaceRenamed` 带新标题（回声行标题是路径 basename，否则改名前
-  看起来完全没生效）——两者都由 App 施加到同一个账本。
+- **回声工作区行**。创建成功后立即显示带宿主工作区 ID 的可操作行。
+  目录只匹配一个候选时才原位替换临时分组。共享主目录的工作区各自保留 ID。
+  权威记录按同一 ID 接管，改名和删除也按 ID 更新回声。带锚点创建时，先用请求路径
+  临时定位，收到回包后改用宿主 ID。尚未列出该 ID 的快照无法确认新顺序。
+  Git checkout 行由 Git 布局独立派生（05 §2.2.1、08 §3）。
 - **回声会话行**：workspace 行的「+」与会话行的 fork / archive 动词经**该来源
   自己的 unary client** 建改会话，新行因此只能靠宿主 `api-session/added` 的
   **异步**广播进投影——该来源的壳未挂载时（基线收割后的稳态：推送过的工作区行仍是

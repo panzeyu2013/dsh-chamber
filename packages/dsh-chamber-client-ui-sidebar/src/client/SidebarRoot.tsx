@@ -396,7 +396,7 @@ export function SidebarRoot({
           带与 logo 行都打上游同款 data-window-drag 标记（与 CHROME_ROWS 清单同形）：
           Swift 壳据此把按下的行转成原生窗口拖拽（ShellWindowDrag.swift）；Windows
           Electron 的窗口拖拽面是自有标题栏（[data-windows-titlebar]/AppFrame），不读该标记。 */}
-      {darwinDesktop && <div className={css.topStrip} data-window-drag>{toggle}</div>}
+      {darwinDesktop && <div className={css.topStrip} data-window-drag={!collapsed || drawer || undefined}>{toggle}</div>}
 
       <div className={css.logoRow} data-window-drag>
         {/* 展开时 wordmark 兼作 New Session 快捷方式（rail 的展开入口在 toggle 内）。

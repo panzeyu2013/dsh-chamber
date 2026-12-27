@@ -1,4 +1,5 @@
 import { useCallback, useLayoutEffect, useRef, type RefObject } from 'react'
+import { newSessionDraft } from '../composer/new-session-draft.ts'
 import { chamberBridge } from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
 import {
   armOpenIntent,
@@ -68,7 +69,7 @@ export function useSessionNavigation({
     committedShells.current = shellStates
   }, [deferredBootReasons, shellStates])
   return useCallback(
-    async (sourceId: string, sessionId: string, fromSidebar = false) => {
+    async (sourceId: string, sessionId: string, fromSidebar = false, creation?: AbortSignal) => {
       const report = (message?: string) => {
         if (fromSidebar) {
           chamberBridge.reportOpenSessionOutcome({ sourceId, sessionId, ...(message === undefined ? {} : { message }) })
@@ -92,6 +93,7 @@ export function useSessionNavigation({
       const signal = beginSessionNavigation(
         showPendingSelection ? { sourceId, sourceFingerprint: owner.fingerprint, sessionId } : undefined,
       )
+      newSessionDraft.opening(creation, sourceId, owner.fingerprint, signal)
       const owns = () => !signal.aborted && lifecycles.owns(owner)
       const deadline = monotonicNow() + PRESENTATION_THRESHOLDS.surfaceMaxHoldMs
       const restorePainted = () => {
@@ -154,8 +156,12 @@ export function useSessionNavigation({
         return report(frameText(readDocumentLocale(), 'open.failed.detail', { detail: errorMessage(error) }))
       } finally {
         signal.removeEventListener('abort', abandonReveal)
+        if (!owns()) newSessionDraft.end(signal)
       }
-      if (owns()) report()
+      if (owns()) {
+        newSessionDraft.opened(signal, sessionId)
+        report()
+      }
     },
     [factsStore, viewStore, sourceLifecyclesRef, selectView, retryView, stepCompletionArmFor],
   )

@@ -66,25 +66,17 @@ export async function recheckPluginGraphDiagnostic(
 
   const now = deps.now ?? (() => Date.now())
 
-  // Verdict write-back. Recency gate: the store is re-read at WRITE time (no
-  // await between) so a boot record that landed mid-flight is never clobbered;
-  // only a STATE change writes (a message-only drift would ping-pong).
+  // The same id can reappear with an identical verdict and timestamp. Only
+  // the exact object and client that initiated the read may accept its reply.
+  let lifetime: AbortSignal | undefined
   const report = (state: PluginGraphDiagnostic['state'], message?: string): PluginGraphRecheckOutcome => {
-    const recorded = chamberBridge.getPluginDiagnostics()[sourceId]
-    if (
-      recorded === undefined ||
-      recorded.state !== current.state ||
-      recorded.message !== current.message ||
-      recorded.updatedAt !== current.updatedAt ||
-      recorded.pluginId !== current.pluginId
-    )
-      return 'unchanged'
-    if (state === recorded.state) return 'unchanged'
+    if (lifetime?.aborted || chamberBridge.getPluginDiagnostics()[sourceId] !== current) return 'unchanged'
+    if (state === current.state) return 'unchanged'
     chamberBridge.reportPluginDiagnostic(sourceId, {
       state,
       message,
       updatedAt: now(),
-      ...(recorded.pluginId === undefined ? {} : { pluginId: recorded.pluginId }),
+      ...(current.pluginId === undefined ? {} : { pluginId: current.pluginId }),
     })
     return state === 'ok'
       ? 'reported-ok'
@@ -98,11 +90,13 @@ export async function recheckPluginGraphDiagnostic(
   // randomUUID() would throw → graph-unreachable).
   let outcome: UnaryPostOutcome
   try {
-    const { basePath } = getInstanceClient(sourceId)
+    const { basePath, signal } = getInstanceClient(sourceId)
+    lifetime = signal
     outcome = await runWithHttpBudget(
       {
         sourceId,
         kind: 'unary',
+        signal,
         lane: httpBudgetLaneFor(sourceId, 'background'),
         leaseMs: httpBudgetLeaseFor(30_000),
         queueDeadlineAt: Date.now() + 10_000,
@@ -115,6 +109,7 @@ export async function recheckPluginGraphDiagnostic(
           {},
           {
             fetchImpl: deps.fetchImpl,
+            signal,
             origin: deps.origin,
           },
         ),

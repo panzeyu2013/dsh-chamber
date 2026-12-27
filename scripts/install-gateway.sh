@@ -1623,6 +1623,76 @@ process.stdout.write(manifest.version)
 ' "$tree/package.json"
 }
 
+# 必须读完整个列表，避免 pipefail 下提前退出的 grep 令 tar 收到 SIGPIPE，
+# 也让截断或不可读的列表与越界路径一样直接失败。
+archive_paths_safe() {
+  LC_ALL=C awk '/(^|\/)\.\.(\/|$)|^\// { bad=1 } END { exit bad }'
+}
+
+# 三条 local 安装路径都只发布完整树。local 不再安装依赖，pnpm 必须随包提供。
+unpack_gateway_tree() {
+  local tgz="$1" stage="$2" expected="$3" version
+  if ! tar -tzf "$tgz" | archive_paths_safe; then
+    warn "资产列表不可读或包含越界路径成员：$tgz"
+    return 1
+  fi
+  if ! tar -tvzf "$tgz" | sed -nE 's/^.* -> //p' | archive_paths_safe; then
+    warn "资产列表不可读或包含越界符号链接成员：$tgz"
+    return 1
+  fi
+  tar --no-same-owner --no-same-permissions -xzf "$tgz" -C "$stage" --strip-components=1 || return 1
+  if [[ ! -f "$stage/dist/pnpm/bin/pnpm.cjs" ]]; then
+    warn "gateway 资产缺少内嵌 pnpm（dist/pnpm/bin/pnpm.cjs），local 安装无法运行，拒绝发布"
+    return 1
+  fi
+  version=$(gateway_tree_version "$stage" || true)
+  if [[ -z "$version" || ( "$expected" != "local" && "$version" != "$expected" ) ]]; then
+    warn "gateway 资产版本不匹配：期望 ${expected}，得到 ${version:-未知}"
+    return 1
+  fi
+}
+
+# 仅创建候选树。确认、停服等前置操作完成之前，current 指向的树保持原样。
+prepare_gateway_tree() {
+  local tgz="$1" version="$2" candidate
+  mkdir -p "$VERSIONS_DIR" || return 1
+  candidate=$(mktemp -d "$VERSIONS_DIR/.${version}.stage.XXXXXX") || return 1
+  if ! unpack_gateway_tree "$tgz" "$candidate" "$version"; then
+    rm -rf "$candidate"
+    return 1
+  fi
+  assign_var "$3" "$candidate"
+}
+
+# 重装与 update --tgz 共用同版本重打包判定，只有内容相同才跳过替换。
+prepare_offline_replacement() {
+  local staged old_fp new_fp
+  prepare_gateway_tree "$1" local staged || die "离线包解包或校验失败：$1"
+  old_fp=$(tree_fingerprint "$VERSIONS_DIR/local" || true)
+  new_fp=$(tree_fingerprint "$staged" || true)
+  if [[ -n "$old_fp" && "$old_fp" == "$new_fp" ]]; then
+    rm -rf "$staged"
+    staged=""
+    log "离线包与当前 local 树内容一致，无需更新"
+  fi
+  assign_var "$2" "$staged"
+}
+
+# 旧树保留到服务通过健康检查。调用方在第一步移动前就知道退避位置，
+# 这样中断处理和健康检查失败都能走同一条回滚路径。
+publish_offline_replacement() {
+  local staged="$1" previous="$2" target="$VERSIONS_DIR/local"
+  if ! mv_T "$target" "$previous"; then
+    rm -rf "$staged"
+    return 1
+  fi
+  if ! mv_T "$staged" "$target"; then
+    mv_T "$previous" "$target" || warn "旧 local 树还原失败，请核对 $previous"
+    rm -rf "$staged"
+    return 1
+  fi
+}
+
 # Extract into a brand-new sibling and publish only after validating the
 # package identity. Existing version trees are immutable: refusing them avoids
 # tar overlay retaining files removed by the new artifact.
@@ -1633,46 +1703,8 @@ stage_local_version() {
     warn "目标版本目录已存在，拒绝覆盖：$target"
     return 1
   }
-  mkdir -p "$VERSIONS_DIR"
   local stage
-  stage=$(mktemp -d "$VERSIONS_DIR/.${version}.stage.XXXXXX")
-  # 解包前显式拒绝越界成员：../ 路径与绝对路径（无论 tar 实现是否原生拦截）
-  if tar -tzf "$tgz" 2>/dev/null | grep -qE '(^|/)\.\.(/|$)|^/'; then
-    warn "离线包包含越界路径成员，拒绝解包：$tgz"
-    rm -rf "$stage"
-    return 1
-  fi
-  # 拒绝指向包外/绝对路径的符号链接成员（防"链接成员 + 后续成员穿透写入"）
-  if tar -tvzf "$tgz" 2>/dev/null | sed -nE 's/^.* -> //p' | grep -qE '^/|(^|/)\.\.(/|$)'; then
-    warn "离线包包含越界符号链接成员，拒绝解包：$tgz"
-    rm -rf "$stage"
-    return 1
-  fi
-  # 抗遍历 + 不保留属主（防恶意 tgz 覆盖任意路径/篡改属主）；旧 tar 不支持
-  # 这些标志时降级重试普通解包（release 资产受 .sha256 保护，风险可控）。
-  if ! tar --no-same-owner --no-same-permissions --no-absolute-names -xzf "$tgz" -C "$stage" --strip-components=1 2>/dev/null; then
-    if ! tar -xzf "$tgz" -C "$stage" --strip-components=1; then
-      rm -rf "$stage"
-      return 1
-    fi
-    warn "tar 安全标志不可用（--no-same-owner/--no-absolute-names），已降级为普通解包"
-  fi
-  # local 路径「解包即用」从不安装 gateway 依赖（与 global 的 npm install -g
-  # 不同），运行期 pnpm 只能来自包内 dist/pnpm 副本（scripts/build.mjs 构建时
-  # 打入，design 18 §9.2）。缺失时启动即报 Cannot find module 'pnpm'，
-  # 在解包阶段就显式拒绝，而不是等 `gateway current` 启动才炸。
-  if [[ ! -f "$stage/dist/pnpm/bin/pnpm.cjs" ]]; then
-    warn "gateway 资产缺少内嵌 pnpm（dist/pnpm/bin/pnpm.cjs），local 安装无法运行，拒绝发布"
-    rm -rf "$stage"
-    return 1
-  fi
-  local artifact_version
-  artifact_version=$(gateway_tree_version "$stage" || true)
-  if [[ -z "$artifact_version" || ( "$version" != "local" && "$artifact_version" != "$version" ) ]]; then
-    warn "gateway 资产版本不匹配：期望 ${version}，得到 ${artifact_version:-未知}"
-    rm -rf "$stage"
-    return 1
-  fi
+  prepare_gateway_tree "$tgz" "$version" stage || return 1
   if ! mv_T "$stage" "$target"; then
     rm -rf "$stage"
     return 1
@@ -2611,6 +2643,7 @@ wizard() {
   done
 }
 do_install() {
+  local do_prev=""
   # 先建布局再取锁:全新安装 BASE_DIR 尚不存在,锁目录 mkdir 会失败
   ensure_private_layout
   acquire_lock
@@ -2687,51 +2720,16 @@ do_install() {
     log "本地安装到 $GATEWAY_DIR/versions/${VERSION} …"
     if [[ -e "$VERSIONS_DIR/${VERSION}" || -L "$VERSIONS_DIR/${VERSION}" ]]; then
       if [[ "$VERSION" == "local" ]]; then
-        # 既有 local 树（重装/同版本重打包测试循环）：临时解包→内容指纹比较。
-        # 一致→复用不动；不同→退避替换（与 update --tgz 语义一致）。
-        local l_stage="" l_ver="" l_oldfp="" l_newfp="" l_prev=""
-        l_stage=$(mktemp -d "$VERSIONS_DIR/.offline.XXXXXX")
-        if tar -tzf "$tgz_src" 2>/dev/null | grep -qE '(^|/)\.\.(/|$)|^/'; then
-          rm -rf "$l_stage"
-          die "离线包包含越界路径成员，拒绝解包：$tgz_src"
-        fi
-        if tar -tvzf "$tgz_src" 2>/dev/null | sed -nE 's/^.* -> //p' | grep -qE '^/|(^|/)\.\.(/|$)'; then
-          rm -rf "$l_stage"
-          die "离线包包含越界符号链接成员，拒绝解包：$tgz_src"
-        fi
-        if ! tar --no-same-owner --no-same-permissions --no-absolute-names -xzf "$tgz_src" -C "$l_stage" --strip-components=1 2>/dev/null \
-          && ! tar -xzf "$tgz_src" -C "$l_stage" --strip-components=1; then
-          rm -rf "$l_stage"
-          die "离线包解包失败：$tgz_src"
-        fi
-        l_ver=$(gateway_tree_version "$l_stage" || true)
-        [[ -n "$l_ver" ]] || { rm -rf "$l_stage"; die "离线包不是有效 gateway 资产（缺 package.json/dist/cli.js）：$tgz_src"; }
-        # 与 stage_local_version/cmd_update 同款:拒绝缺内嵌 pnpm 的资产
-        [[ -f "$l_stage/dist/pnpm/bin/pnpm.cjs" ]] || { rm -rf "$l_stage"; die "离线包缺少内嵌 pnpm（dist/pnpm/bin/pnpm.cjs），local 安装无法运行：$tgz_src"; }
-        l_oldfp=$(tree_fingerprint "$VERSIONS_DIR/local" || true)
-        l_newfp=$(tree_fingerprint "$l_stage" || true)
-        if [[ -n "$l_oldfp" && "$l_oldfp" == "$l_newfp" ]]; then
-          rm -rf "$l_stage"
-          log "离线包与既有 local 树内容一致，复用（v${l_ver}，无需重装程序版本）"
-        else
-          log "离线包内容与既有 local 树不同：替换 local 树（v${l_ver}）"
-          l_prev="$VERSIONS_DIR/.local.prev.$$"
-          rm -rf "$l_prev"
-          if ! mv_T "$VERSIONS_DIR/local" "$l_prev"; then
-            rm -rf "$l_stage" 2>/dev/null || true
-            die "旧 local 树退避失败（原安装未改动）"
-          fi
-          if ! mv_T "$l_stage" "$VERSIONS_DIR/local"; then
-            mv_T "$l_prev" "$VERSIONS_DIR/local" 2>/dev/null || true
-            rm -rf "$l_stage" 2>/dev/null || true
-            die "local 树替换失败（旧树已还原）"
-          fi
-          do_prev="$l_prev"    # 服务健康确认前保留退避旧树,失败时尽力还原
+        local replacement
+        prepare_offline_replacement "$tgz_src" replacement
+        if [[ -n "$replacement" ]]; then
+          do_prev="$replacement.prev"
+          publish_offline_replacement "$replacement" "$do_prev" || die "替换 local 树失败"
         fi
       else
         local existing_version
         existing_version=$(gateway_tree_version "$VERSIONS_DIR/${VERSION}" || true)
-        [[ -n "$existing_version" && ( "$VERSION" == "local" || "$existing_version" == "$VERSION" ) ]] \
+        [[ "$existing_version" == "$VERSION" ]] \
           || die "既有 gateway 版本目录无法验证，拒绝 tar overlay：$VERSIONS_DIR/${VERSION}"
         log "复用已验证的不可变 gateway 版本树：$VERSIONS_DIR/${VERSION}"
       fi
@@ -3327,20 +3325,16 @@ cmd_update() {
     if ! confirm "$confirm_label" "y"; then die "已取消——未做任何修改"; fi
   fi
 
-  # --tgz 离线路径：锚同步所需 npm 必须在离线树交换（不可逆点）之前确认存在
-  # ——否则缺 npm 的 die 会留下已交换树，而内容指纹短路让重跑跳过锚决策，
-  # 锚永不收敛。在线路径的同一检查在锚决策块内（切换前，同样
-  # 早于任何变更）。
-  if [[ "$DSH_UPGRADE" == "1" && "$offline_replace" == "1" ]] \
-    && controlled_anchor_present && ! have npm; then
-    die "缺少 npm：dsh 锚同步需要 npm（可加 --no-dsh-upgrade 跳过锚同步后重试；离线服务器请先预装 npm）"
-  fi
-
   # ---- 目标资产准备 ----
   local target_tgz="$GATEWAY_DIR/dsh-chamber-gateway-${target_version}.tgz"
   local old_tgz="$GATEWAY_DIR/dsh-chamber-gateway-${old_version}.tgz"
+  local offline_stage=""
   if [[ "$offline_replace" == "1" ]]; then
     new_local_target="$VERSIONS_DIR/local"
+    [[ "$old_local_target" == "$new_local_target" ]] || die "gateway/current 未指向 local，拒绝离线替换"
+    prepare_offline_replacement "$OFFLINE_TGZ" offline_stage
+    [[ -n "$offline_stage" ]] || return 0
+    offline_prev="$offline_stage.prev"
   elif [[ "$INSTALL_METHOD" == "global" ]]; then
     # A global npm install mutates in place. Secure an exact rollback artifact
     # before touching it; otherwise this cannot honestly be called a
@@ -3350,7 +3344,6 @@ cmd_update() {
     # Re-fetch and verify the exact rollback release before mutating the
     # global npm tree. A stale/tampered cached tgz is not transaction proof.
     VERSION="$old_version"
-    write_config >/dev/null 2>&1 || rollback_ok=0    # 回滚同步还原已提交的 conf
     download_verify "$GATEWAY_DIR"
     VERSION="$target_version"
   else
@@ -3369,70 +3362,15 @@ cmd_update() {
     fi
   fi
 
-  # ---- 离线 local→local 替换：临时解包 → 版本必须不同 → 交换 ----
-  if [[ "$offline_replace" == "1" ]]; then
-    local offline_stage=""
-    offline_stage=$(mktemp -d "$VERSIONS_DIR/.offline.XXXXXX")
-    if tar -tzf "$OFFLINE_TGZ" 2>/dev/null | grep -qE '(^|/)\.\.(/|$)|^/'; then
-      rm -rf "$offline_stage"
-      die "离线包包含越界路径成员，拒绝解包：$OFFLINE_TGZ"
-    fi
-    # 与 stage_local_version 同款：拒绝越界符号链接成员
-    if tar -tvzf "$OFFLINE_TGZ" 2>/dev/null | sed -nE 's/^.* -> //p' | grep -qE '^/|(^|/)\.\.(/|$)'; then
-      rm -rf "$offline_stage"
-      die "离线包包含越界符号链接成员，拒绝解包：$OFFLINE_TGZ"
-    fi
-    if ! tar --no-same-owner --no-same-permissions --no-absolute-names -xzf "$OFFLINE_TGZ" -C "$offline_stage" --strip-components=1 2>/dev/null \
-      && ! tar -xzf "$OFFLINE_TGZ" -C "$offline_stage" --strip-components=1; then
-      rm -rf "$offline_stage"
-      die "离线包解包失败：$OFFLINE_TGZ"
-    fi
-    [[ -f "$offline_stage/dist/pnpm/bin/pnpm.cjs" ]] || { rm -rf "$offline_stage"; die "离线包缺少内嵌 pnpm（dist/pnpm/bin/pnpm.cjs）"; }
-    local offline_new_version
-    offline_new_version=$(gateway_tree_version "$offline_stage" || true)
-    [[ -n "$offline_new_version" ]] || { rm -rf "$offline_stage"; die "离线包不是有效 gateway 资产（缺 package.json/dist/cli.js）"; }
-    if [[ "$offline_new_version" == "$old_tree_version" ]]; then
-      # 同版本不拒绝（重打包修复/测试循环常态）：内容一致→幂等完成；
-      # 内容不同→允许替换。
-      local old_fp="" new_fp=""
-      old_fp=$(tree_fingerprint "$new_local_target" || true)
-      new_fp=$(tree_fingerprint "$offline_stage" || true)
-      if [[ -n "$old_fp" && "$old_fp" == "$new_fp" ]]; then
-        rm -rf "$offline_stage"
-        log "离线包与当前 local 树内容一致（v${offline_new_version}），无需更新"
-        return 0
-      fi
-      log "同版本离线包内容有差异：将替换 local 树（v${offline_new_version}）"
-    fi
-    # 事务：旧树退避保留（回滚用），新树就位
-    offline_prev="$VERSIONS_DIR/.local.prev.$$"
-    rm -rf "$offline_prev"
-    if ! mv_T "$new_local_target" "$offline_prev"; then
-      rm -rf "$offline_stage" 2>/dev/null || true
-      die "离线版本树交换失败：旧树无法退避（旧版本未改动）"
-    fi
-    if ! mv_T "$offline_stage" "$new_local_target"; then
-      # 第二 mv 失败：先把退避旧树还原，再清理新 stage，current 不会悬空
-      mv_T "$offline_prev" "$new_local_target" 2>/dev/null || true
-      rm -rf "$offline_stage" 2>/dev/null || true
-      die "离线版本树交换失败：新树无法就位（旧树已还原）"
-    fi
-    staged_fresh=1
-  fi
-
   # ---- dsh 内建锚同步（--dsh-upgrade 默认开启；--no-dsh-upgrade pin 旧版）----
   # 目标基线 = 目标 gateway 资产携带的 dshAnchorVersion（权威：随 tarball 走，
   # 自复制的旧脚本常量不可信）；旧资产无该字段时回退本脚本常量（与运行脚本
   # 同代，诚实降级）。受控锚不存在（env/外部锚部署、--skip-dsh）时跳过。
-  # 交互确认与 npm 前置检查都在 gateway 指针切换 / 停旧服务之前完成——失败
-  # 即中止，在线路径旧部署未动。例外：--tgz 离线替换的版本树交换发生在资产
-  # 准备阶段、早于本块——此处缺 npm 的 die 会留下已交换树与 .local.prev：
-  # 服务未重启仍运行旧进程，重跑同包更新按内容指纹幂等收敛，退避目录由下次
-  # acquire_lock 清理（本块之后的锚执行阶段由 INT/TERM trap 复原）。
+  # 交互确认和 npm 前置检查均在停服、交换版本树、切换指针之前完成。
   local dsh_upgrade_target="" anchor_dir="$GATEWAY_DIR/dsh-anchor" anchor_prev="" anchor_stage="" current_anchor=""
   if [[ "$DSH_UPGRADE" == "1" ]] && controlled_anchor_present; then
     if [[ "$INSTALL_METHOD" == "local" ]]; then
-      dsh_upgrade_target=$(dsh_baseline_of_tree "$new_local_target" || true)
+      dsh_upgrade_target=$(dsh_baseline_of_tree "${offline_stage:-$new_local_target}" || true)
     else
       dsh_upgrade_target=$(dsh_baseline_of_tgz "$target_tgz" || true)
     fi
@@ -3446,7 +3384,10 @@ cmd_update() {
       fi
       dsh_upgrade_target=""
     else
-      have npm || die "缺少 npm：dsh 锚同步需要 npm（可加 --no-dsh-upgrade 跳过锚同步后重试）"
+      if ! have npm; then
+        if [[ -n "$offline_stage" ]]; then rm -rf "$offline_stage"; fi
+        die "缺少 npm：dsh 锚同步需要 npm（可加 --no-dsh-upgrade 跳过锚同步后重试）"
+      fi
       local _anchor_direction=""
       if [[ -n "$current_anchor" ]] && version_lt "$dsh_upgrade_target" "$current_anchor"; then
         _anchor_direction="（低于当前锚版本，属降级——锚可能是运行期面板/手动升过的）"
@@ -3465,7 +3406,7 @@ cmd_update() {
     if [[ -f "$(foreground_record_file)" ]]; then
       if ! stop_foreground; then
         if [[ "$staged_fresh" == "1" && -n "$new_local_target" ]]; then rm -rf "$new_local_target"; fi
-        if [[ -n "$offline_prev" && -e "$offline_prev" ]]; then mv_T "$offline_prev" "$new_local_target" 2>/dev/null || true; fi
+        if [[ -n "$offline_stage" ]]; then rm -rf "$offline_stage"; fi
         die "无法安全停止旧 foreground gateway"
       fi
     fi
@@ -3487,7 +3428,7 @@ cmd_update() {
   # 指针切换 ↔ 配置提交窗口的信号防护：中断先复原指针再退出
   if [[ "$INSTALL_METHOD" == "local" ]]; then
     if [[ "$offline_replace" == "1" ]]; then
-      # 离线替换指针未动（同路径）：中断时把退避旧树 mv 回，不留 .local.prev
+      # 离线替换指针未动，先装好信号处理再发布候选树。
       trap 'restore_anchor_on_interrupt; if [[ -n "$offline_prev" && -e "$offline_prev" ]]; then mv_T "$offline_prev" "$new_local_target" >/dev/null 2>&1 || true; fi; die "升级被中断，gateway 版本树与 dsh 锚已尽力复原"' INT TERM
     else
       # 中断可能落在 conf 提交点（成功分支写 VERSION=target）之后、trap
@@ -3507,7 +3448,11 @@ cmd_update() {
   if [[ "$INSTALL_METHOD" == "global" ]]; then
     npm install -g --no-audit --no-fund "$target_tgz" || failure_reason="npm 安装新版本失败"
   else
-    switch_local_current "$new_local_target" || failure_reason="原子切换 gateway/current 失败"
+    if [[ -n "$offline_stage" ]]; then
+      publish_offline_replacement "$offline_stage" "$offline_prev" || failure_reason="替换 local 树失败"
+    else
+      switch_local_current "$new_local_target" || failure_reason="原子切换 gateway/current 失败"
+    fi
     # 解释器与树同批更新：切换成功后重写启动器（失败时旧启动器仍指向 current，回滚不受影响）。
     if [[ -z "$failure_reason" ]]; then
       write_local_launcher || failure_reason="重写 local 启动器失败"

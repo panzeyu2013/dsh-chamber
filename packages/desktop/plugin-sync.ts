@@ -12,11 +12,9 @@
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-// Insert render/parse/conflict logic is single-sourced in control-plane
-// (cordis-inserts.ts via control-plane-module.ts); only fold semantics and
-// message wording stay here.
-import { hasExactInsert, insertConflict, renderCordisInserts } from './control-plane-module.ts'
-import type { CordisInsert, InsertConflictKind } from './control-plane-module.ts'
+import { indexCordisPatch } from './control-plane-module.ts'
+import { computeCordisPatchUpdate, inspectRemotePatch } from './plugin-patch.ts'
+export { computeCordisPatchUpdate, type CordisPatchUpdate } from './plugin-patch.ts'
 // Whitelists are single-sourced in control-plane plugin-spec.ts (via the
 // facade) so the orchestration-side re-validation, the exec-side argv whitelist
 // and the gateway executor can never drift.
@@ -43,7 +41,6 @@ import {
   HOST_GRAPH_PATCH_FILENAME,
   HOST_PACKAGE_SEED_FILES,
   type ChamberHostPackageDescriptor,
-  type HostPackageInsert,
   type HostPackageSeedFile,
 } from './control-plane-module.ts'
 // ENOENT_PATTERN is shared the same way: ssh-provider classifies the RAW stderr
@@ -502,6 +499,8 @@ export function localPluginList(localDshHome: string, facts?: PluginProtectionFa
       }
     })(),
   })
+  const profile = readPatchIndex(join(profileDir, 'cordis.patch.yml'))
+  const overlay = readPatchIndex(join(dirname(localDshHome), HOST_GRAPH_PATCH_FILENAME))
   return {
     dependencies,
     bundles,
@@ -523,7 +522,7 @@ export function localPluginList(localDshHome: string, facts?: PluginProtectionFa
         installed: SEED_FILES.every(relative =>
           existsSync(join(localDshHome, 'profiles', 'node_modules', descriptor.insert.name, relative)),
         ),
-        patched: localChamberRowPatched(localDshHome, descriptor.insert),
+        patched: profile?.has(descriptor.insert) === true || overlay?.has(descriptor.insert) === true,
         version: readManifestVersion(
           readDependencyManifest(join(localDshHome, 'profiles', 'node_modules'), descriptor.insert.name),
         ),
@@ -581,46 +580,13 @@ export function redactRemotePluginManifest(manifest: RemotePluginManifest): Remo
   return { ...manifest, dependencies }
 }
 
-/**
- * Whether the local `--patch` overlay carries one chamber loader row. The filename is
- * control-plane own export (`HOST_GRAPH_PATCH_FILENAME`, via the facade) and lives
- * next to the dsh home (`dirname(localDshHome)`), so reading it reads the mount set of
- * the spawn that wrote it (written when `--patch` is passed, removed otherwise);
- * judged per package. Unreadable/absent → false, never a guessed patched.
- */
-function localOverlayCarriesInsert(localDshHome: string, insert: HostPackageInsert): boolean {
-  const overlayPath = join(dirname(localDshHome), HOST_GRAPH_PATCH_FILENAME)
-  if (!existsSync(overlayPath)) return false
+/** Per inventory read, never cached across a host repair or reseed. */
+function readPatchIndex(path: string) {
   try {
-    return hasExactInsert(readFileSync(overlayPath, 'utf8'), registryInsertToCordis(insert))
+    return indexCordisPatch(readFileSync(path, 'utf8'))
   } catch {
-    return false
+    return null
   }
-}
-
-/**
- * Whether the LOCAL profile own patch layer carries the row: the SECOND mount source
- * (the control plane reuses an exact row here instead of repeating it in the overlay —
- * duplicate loader identities across layers fail the boot), so an overlay-only check
- * would report a mounted row as 未注入. Unreadable/absent → false.
- */
-function localProfilePatchCarriesInsert(localDshHome: string, insert: HostPackageInsert): boolean {
-  const patchPath = join(localDshHome, 'profiles', WEB_PROFILE, 'cordis.patch.yml')
-  if (!existsSync(patchPath)) return false
-  try {
-    return hasExactInsert(readFileSync(patchPath, 'utf8'), registryInsertToCordis(insert))
-  } catch {
-    return false
-  }
-}
-
-/**
- * Whether one chamber loader row is in the LOCAL composed tree: the profile patch
- * layer OR the `--patch` overlay — both are exact-insert checks; neither alone is the
- * whole mount set, and the probe never infers from time or mere file presence.
- */
-function localChamberRowPatched(localDshHome: string, insert: HostPackageInsert): boolean {
-  return localProfilePatchCarriesInsert(localDshHome, insert) || localOverlayCarriesInsert(localDshHome, insert)
 }
 
 /** Read `<modulesDir>/<name>/package.json`; null when absent/unreadable. */
@@ -715,6 +681,7 @@ async function probeRemoteChamber(
     return { ok: false, error: `chamber host-package probe failed: ${patchRes.error}` }
   }
 
+  const patch = patchContent === null ? null : inspectRemotePatch(patchContent)
   const packages: ChamberHostPackageState[] = []
   for (const descriptor of CHAMBER_HOST_PACKAGES) {
     // Local-shape-only rows are not part of a remote instance contract: report the
@@ -752,12 +719,9 @@ async function probeRemoteChamber(
     // One boot row can predate another in the same cordis.patch.yml (a machine seeded
     // before a package existed carries the older rows only); each row is judged
     // against its own insert, and a conflict in any row is a loud probe error.
-    let patched = false
-    if (patchContent !== null) {
-      const update = computeCordisPatchUpdate(patchContent, [registryInsertToLocal(descriptor.insert)])
-      if ('error' in update) return { ok: false, error: update.error }
-      patched = update.write === false
-    }
+    const result = patch?.inspect(descriptor.insert)
+    if (result && 'error' in result) return { ok: false, error: result.error }
+    const patched = result?.patched ?? false
 
     // Live only when BOTH halves are present AND a probe was supplied: a
     // half-injected package cannot be live, and with no ready tunnel the result is
@@ -871,90 +835,6 @@ export function builtChamberHostPackageSeeds(
   })
 }
 
-type ChamberHostInsert = Pick<ChamberHostPackageSeed, 'insertId' | 'packageName'>
-
-/** Adapt the local {insertId, packageName} pair to the shared CordisInsert
- * ({id, name}); the insert logic is single-sourced in control-plane. */
-function toCordisInsert(insert: ChamberHostInsert): CordisInsert {
-  return { id: insert.insertId, name: insert.packageName }
-}
-
-/** The registry row is already the shared {id, name} shape; the named helper
- * keeps call sites symmetric with the local pair. */
-function registryInsertToCordis(insert: HostPackageInsert): CordisInsert {
-  return { id: insert.id, name: insert.name }
-}
-
-/** Registry row → the desktop-local {insertId, packageName} pair the overlay
- * writers/renderers take. */
-function registryInsertToLocal(insert: HostPackageInsert): ChamberHostInsert {
-  return { insertId: insert.id, packageName: insert.name }
-}
-
-export type CordisPatchUpdate = { write: false } | { write: true; content: string } | { error: string }
-
-/**
- * Decide how to fold the chamber loader inserts into an existing
- * cordis.patch.yml (design 13 §3): dedup when already present; deterministic
- * rewrite for the `initProfile` template (comments + `[]`); append for a user
- * block-sequence list (never overwriting user rows); fail-loud for a non-list.
- * The inserts are REQUIRED (the registry is the source of the rows, and a
- * silent client-graph fallback would seed a row the caller never asked for).
- * A row whose loader id is already bound to a different package fails loud
- * (the shared conflict classification).
- *
- * The insert render/parse/conflict classification is single-sourced in
- * control-plane (cordis-inserts.ts, consumed through control-plane-module.ts);
- * the fold semantics and message wording stay here.
- * @param existing - the file content, or null when the file does not exist
- *   (profile not initialized).
- * @param inserts - the loader rows to ensure, in order.
- */
-
-/** The cordis.patch.yml conflict wording for one desired insert (the shared
- * insertConflict classification mapped onto this module error surface). */
-function cordisConflictMessage(conflict: InsertConflictKind, insert: ChamberHostInsert): string {
-  if (conflict === 'duplicate-identity') {
-    return `cordis.patch.yml contains duplicate chamber loader identity for id '${insert.insertId}' or package '${insert.packageName}'`
-  }
-  if (conflict === 'id-bound') {
-    return `cordis.patch.yml loader id '${insert.insertId}' is already bound to a different package`
-  }
-  return `cordis.patch.yml package '${insert.packageName}' is already mounted under a different loader id`
-}
-
-export function computeCordisPatchUpdate(
-  existing: string | null,
-  inserts: readonly ChamberHostInsert[],
-): CordisPatchUpdate {
-  if (existing === null) {
-    return { error: 'remote profile is not initialized (cordis.patch.yml missing) — run a plugin add first' }
-  }
-  const foldedPatch = existing
-  for (const insert of inserts) {
-    const conflict = insertConflict(foldedPatch, toCordisInsert(insert))
-    if (conflict !== null) return { error: cordisConflictMessage(conflict, insert) }
-  }
-  const missing = inserts.filter(insert => !hasExactInsert(foldedPatch, toCordisInsert(insert)))
-  if (missing.length === 0) return { write: false }
-  const rendered = renderCordisInserts(missing.map(toCordisInsert))
-  const significant = foldedPatch
-    .split('\n')
-    .map(line => line.trim())
-    .filter(line => line !== '' && !line.startsWith('#'))
-  // Empty list (initProfile template or comments-only file): deterministic rewrite,
-  // preserving the comment header.
-  if (significant.length === 0 || (significant.length === 1 && significant[0] === '[]')) {
-    const base = foldedPatch.replace(/\[\]\s*$/, '').trimEnd()
-    return { write: true, content: base === '' ? rendered : `${base}\n${rendered}` }
-  }
-  // A block-sequence list: append at the end, never touching existing rows.
-  if (significant[0].startsWith('-')) {
-    return { write: true, content: `${foldedPatch.replace(/\s+$/, '')}\n${rendered}` }
-  }
-  return { error: 'cordis.patch.yml is not a top-level YAML array — cannot seed chamber host inserts safely' }
-}
-
 export type SeedRemoteHostPackagesResult =
   | { ok: true; wrote: boolean; patched: boolean; packages: ChamberHostPackageSeedState[] }
   | { ok: false; error: string }
@@ -1022,7 +902,9 @@ export async function seedRemoteChamberHostPackages(
 
   // Preflight every local byte before touching the remote: a broken second package
   // cannot leave the first half-seeded.
+  const states: ChamberHostPackageSeedState[] = []
   const staged: Array<{
+    state: ChamberHostPackageSeedState
     seed: ChamberHostPackageSeed
     relative: (typeof SEED_FILES)[number]
     bytes: Buffer
@@ -1031,6 +913,8 @@ export async function seedRemoteChamberHostPackages(
     write: boolean
   }> = []
   for (const seed of available) {
+    const state: ChamberHostPackageSeedState = { insertId: seed.insertId, packageName: seed.packageName, wrote: false }
+    states.push(state)
     for (const relative of SEED_FILES) {
       const source = join(seed.sourceDir, relative)
       if (!existsSync(source)) {
@@ -1038,6 +922,7 @@ export async function seedRemoteChamberHostPackages(
       }
       const bytes = readFileSync(source)
       staged.push({
+        state,
         seed,
         relative,
         bytes,
@@ -1116,12 +1001,6 @@ export async function seedRemoteChamberHostPackages(
     }
   }
 
-  let wrote = false
-  const states = available.map(seed => ({
-    insertId: seed.insertId,
-    packageName: seed.packageName,
-    wrote: false,
-  }))
   for (const file of staged) {
     if (!file.write) continue
     const writeRes = await exec(id, 'run', {
@@ -1132,11 +1011,7 @@ export async function seedRemoteChamberHostPackages(
     })
     if (!writeRes.ok)
       return { ok: false, error: `${file.seed.label} seed write-file failed for ${file.relative}: ${writeRes.error}` }
-    wrote = true
-    const state = states.find(
-      entry => entry.insertId === file.seed.insertId && entry.packageName === file.seed.packageName,
-    )
-    if (state !== undefined) state.wrote = true
+    file.state.wrote = true
   }
 
   // Ensure cordis.patch.yml carries the insert — the WRITE stays AFTER the package
@@ -1153,5 +1028,5 @@ export async function seedRemoteChamberHostPackages(
     if (!writeRes.ok) return { ok: false, error: `chamber host seed write cordis.patch.yml failed: ${writeRes.error}` }
     patched = true
   }
-  return { ok: true, wrote, patched, packages: states }
+  return { ok: true, wrote: states.some(state => state.wrote), patched, packages: states }
 }

@@ -15,5 +15,6 @@ export {
   buildSessionFollowPayload,
   parseGoalActivationFact,
   parseProjectedGoalFact,
+  waterfallPendingKind,
 } from '@dsh-chamber/dsh-chamber-wire/mux-frame'
 export type { GoalActivationFact } from '@dsh-chamber/dsh-chamber-wire/mux-frame'

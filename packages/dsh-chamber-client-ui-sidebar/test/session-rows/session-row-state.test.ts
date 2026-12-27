@@ -1,3 +1,4 @@
+import { readServerSection } from '../support/server-section-source.ts'
 /**
  * I1/I2/I13 仪表锁：
  * 行状态与待办条目的**机器可读标记**必须与用户看到的状态同源，且出处（wire /
@@ -23,7 +24,7 @@ import type { GoalFact } from '@dsh-chamber/dsh-chamber-client-core/session-row-
 
 const read = (rel: string): string => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8')
 const SECTION = [
-  read('../../src/client/ServerSection.tsx'),
+  readServerSection(read),
   read('../../src/client/ServerSectionHeader.tsx'),
   read('../../src/client/ServerSectionRows.tsx'),
   read('../../src/client/ServerSectionSearch.tsx'),

@@ -382,11 +382,22 @@ export function judge(input) {
       fail('evidence', `${entry.package} evidence path does not exist: ${entry.evidence.path}`)
       continue
     }
-    const lines = readFile(absolute).split('\n').length
+    const fileLines = readFile(absolute).split('\n')
+    const lines = fileLines.length
     if (entry.evidence.line < 1 || entry.evidence.line > lines) {
       fail(
         'evidence',
         `${entry.package} evidence line ${entry.evidence.line} is outside ${entry.evidence.path} (${lines} lines)`,
+      )
+      continue
+    }
+    const evidenceLine = fileLines[entry.evidence.line - 1] ?? ''
+    const escaped = entry.package.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    const namesPackage = new RegExp(`(^|[^A-Za-z0-9_@./-])${escaped}(?=$|[^A-Za-z0-9_@./-])`).test(evidenceLine)
+    if (!namesPackage) {
+      fail(
+        'evidence',
+        `${entry.package} evidence line ${entry.evidence.line} of ${entry.evidence.path} does not name the package`,
       )
     }
   }

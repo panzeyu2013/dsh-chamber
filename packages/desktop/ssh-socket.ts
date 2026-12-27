@@ -24,8 +24,9 @@
  *
  * Pure Node: no electron, no child process.
  */
+import { verifySshDirectory } from './ssh-private-directory.ts'
 import { createHash } from 'node:crypto'
-import { chmodSync, lstatSync, mkdirSync } from 'node:fs'
+import { mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
@@ -70,16 +71,10 @@ export function sshUdsSupported(platform: NodeJS.Platform = process.platform): b
   return platform !== 'win32'
 }
 
-function effectiveUid(uid: number | undefined): number {
-  if (uid !== undefined) return uid
-  return typeof process.getuid === 'function' ? process.getuid() : 0
-}
-
-/** The per-uid owner-only directory holding this user's tunnel sockets. */
 export function sshSocketDir(options: SshSocketPathOptions = {}): string {
   const base = options.tmpDir ?? tmpdir()
   const suffix = socketNamespace === '' ? '' : `-${socketNamespace}`
-  return join(base, `${SSH_SOCKET_DIR_PREFIX}${String(effectiveUid(options.uid))}${suffix}`)
+  return join(base, `${SSH_SOCKET_DIR_PREFIX}${String(options.uid ?? process.getuid?.() ?? 0)}${suffix}`)
 }
 
 /** The socket file name for one instance id (pure; deterministic). */
@@ -89,9 +84,7 @@ export function sshSocketFileName(id: string): string {
   return `${digest.slice(0, SSH_SOCKET_ID_HASH_CHARS)}${SSH_SOCKET_FILE_SUFFIX}`
 }
 
-/** The full socket path for one instance id, with the sockaddr_un length check. */
-export function sshSocketPath(id: string, options: SshSocketPathOptions = {}): string {
-  const path = join(sshSocketDir(options), sshSocketFileName(id))
+function checkSocketLength(path: string) {
   const bytes = Buffer.byteLength(path, 'utf8')
   if (bytes > SSH_SOCKET_PATH_MAX_BYTES) {
     // Never echo the full path (it contains the user's tmpdir) — the dir is enough
@@ -100,6 +93,11 @@ export function sshSocketPath(id: string, options: SshSocketPathOptions = {}): s
       `ssh UDS path is too long: ${String(bytes)} bytes exceeds the ${String(SSH_SOCKET_PATH_MAX_BYTES)}-byte sockaddr_un budget (tmpdir too deep)`,
     )
   }
+}
+/** The full socket path for one instance id, with the sockaddr_un length check. */
+export function sshSocketPath(id: string, options: SshSocketPathOptions = {}): string {
+  const path = join(sshSocketDir(options), sshSocketFileName(id))
+  checkSocketLength(path)
   return path
 }
 
@@ -114,26 +112,9 @@ export function ensureSshSocketDirectory(path: string): string {
   if (typeof path !== 'string' || !path.startsWith('/') || path.includes('\u0000')) {
     throw new Error('ssh UDS path must be an absolute filesystem path')
   }
-  const bytes = Buffer.byteLength(path, 'utf8')
-  if (bytes > SSH_SOCKET_PATH_MAX_BYTES) {
-    throw new Error(
-      `ssh UDS path is too long: ${String(bytes)} bytes exceeds the ${String(SSH_SOCKET_PATH_MAX_BYTES)}-byte sockaddr_un budget (tmpdir too deep)`,
-    )
-  }
+  checkSocketLength(path)
   const dir = dirname(path)
-  let stat: ReturnType<typeof lstatSync> | null = null
-  try {
-    stat = lstatSync(dir)
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
-  }
-  if (stat !== null) {
-    if (stat.isSymbolicLink() || !stat.isDirectory()) {
-      throw new Error('ssh UDS directory is not a plain directory (refusing a planted symlink/file)')
-    }
-  } else {
-    mkdirSync(dir, { recursive: true, mode: 0o700 })
-  }
-  chmodSync(dir, 0o700)
+  mkdirSync(dir, { recursive: true, mode: 0o700 })
+  verifySshDirectory(dir, 'ssh UDS')
   return path
 }

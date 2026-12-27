@@ -57,7 +57,7 @@
   **被否方案**。直接把行目标交给屏上壳的会话上下文会误用该壳的来源，两个实例可以存在同名会话 ID。
   **行内形态**：workspace 重命名编辑框**嵌入表头行本身**——标题、失效路径徽标、Git 动作与其他悬停操作原位替换为输入框 + 保存/取消，行首折叠钮与图标槽保留（行身份与位置不变，**不**在表头下方追加输入行；编辑期行高放宽（输入框为官方行内 14/20 + `padding: 0 2px`，21px 盒：编辑期表头只长 ≈1px）、折叠字形 hover 切换抑制、悬停卡片禁用）；因此**折叠态 workspace 的 kebab 重命名同样可见**（编辑框随表头渲染，不依赖展开），rename/delete/拖拽失败的 inline 错误行也不受折叠门控。
   **停冒泡控件的 pending 清理纪律**：**任何 stopPropagation 控件必须自己 clearPendingClick**（折叠/新建/kebab（含归档动词）+ 来源头排序/添加工作区/搜索）——React 的 stopPropagation 同时停掉原生事件，document 级监听看不到这些点击，残留的 pending 会让窗口内下一次同会话点击误入重命名。**空白"新建会话"行不参与双击重命名**（同款 `blank` 门控）。
-  **离开空白会话**。沿用上游 `ui-workspace` 的可见性规则。空白会话在失去当前身份的那次投影中移出列表，浏览树按普通行移除交给 `AnimatedRows`。退出副本只用于淡出，双击重命名以标题上的首按和同一会话身份为准。 [行可见性](../../../packages/dsh-chamber-client-core/src/derive.ts)
+  **离开空白会话**。沿用上游 `ui-workspace` 的可见性规则。空白会话在失去当前身份的那次投影中移出列表，浏览树按普通行移除交给 `AnimatedRows`。退出副本只用于淡出，双击重命名以标题上的首按和同一会话身份为准。 [行可见性](../../../packages/dsh-chamber-client-core/src/workspace-projection.ts)
   **侧栏滚动位置**。暖切复用同一个滚动容器。浏览器支持保留状态的 DOM 移动时沿用当前偏移。普通重挂、列表恢复和 rail 展开以最近一次滚动事件的偏移恢复。页面只记录偏移，新的滚动节点挂载时就接过该值。来源切换的放置先于搜索结果行的定位，显式搜索定位可以覆盖该偏移。 [滚动位置](../../../packages/dsh-chamber-client-ui-sidebar/src/client/navigation-host.tsx) · [导航放置](../../../packages/dsh-chamber-client-ui-sidebar/src/client/navigation-placement.ts)
 
 ### 2.3 代码落点
@@ -93,7 +93,13 @@
 
 「最近更新」排序只处理上次发布后工作区列表、归档成员或实例指纹有变化的来源。切换普通会话只改变当前行，已有排序可以沿用。切换到空白会话可能改变工作区成员，仍按新的列表推导。共享偏好快照更换时，所有启用该排序的来源重新对账。可见壳在提交后复核可见来源，每轮只读取一次待写顺序，每个来源复用一份会话索引和归档集合。 [排序写回](../../../packages/dsh-chamber-client-ui-sidebar/src/client/sidebar-root-projection.ts)
 
+[工作区投影](../../../packages/dsh-chamber-client-core/src/workspace-projection.ts)在一次来源快照内为普通行和 Git 检出行共用会话索引。归档集合已知时，按有效目录和会话 ID 记录可复用空白会话在原始列表中的位置。每个真实工作区只检查自己的成员，选择原始列表里最先出现的候选。临时目录分组和归档集合未知的来源都不提供可复用的会话 ID。
+
+[发布签名](../../../packages/dsh-chamber-client-core/src/projection-signature.ts)统一定义快照、运行时报告和侧栏投影的去重字段。单来源缓存与完整列表使用同一份字段选择，缓存只决定复用哪些来源。
+
 #### Rejected alternatives（会话行更新）
+
+按工作区逐一搜索原始列表会反复读取同一批会话。仅按目录存一个候选则会把同目录其他工作区的会话拿来复用。按成员顺序取首个候选还会让拖拽排序改变新建按钮的行为。
 
 若每个壳各记一份排序输入，切回旧壳时可能跳过另一壳刚排入防抖窗口的变化。因此同一页面只记录最近一次处理的来源，列表从 A 变为 B 再回到 A 时仍复核待写值。
 
@@ -137,7 +143,7 @@
 **比较单元**：单一来源的浏览面 = 上游单主机浏览器。三轴（`groupBy` / `orderBy` / `archivedFilter`）逐条对齐上游 `ViewOptionsMenu`，per-source 是本仓把上游「整页一份」的视图状态**实例化**到每个来源 section 的方式——**不计为与上游的偏差**。
 
 - **菜单**（`ServerSectionHeader.tsx`，上游 `rows/WorkspaceBrowser.tsx` 的 `ViewOptionsMenu` 形态副本）：分组方式（按工作区 / 按工作区树 / 单列表）→ 排序方式（手动排序 / 最近更新）→ 筛选会话（隐藏已归档 / 全部对话（显示已归档）/ 仅显示已归档）；label + separator + icon + `selectedIds` 三轴齐备，密度保持本仓 `compact`（§7，不随上游 dense）；触发钮用上游 sliders 字形 + `viewOptions.label` tooltip/aria。**降级**：`archiveSetKnown !== true` 时筛选轴**三项整体禁用**（默认项若可点会把存储值写回 `default`）、选中按实际渲染态（隐藏已归档）呈现，存储值保留，集合恢复已知后自动生效。
-- **归档筛选三态**（`client-core/derive.ts sessionVisible` 的逐分支移植）：default 隐藏归档行 / show 回原槽位混入并打稀疏 `archived` 标记 / only 仅归档行且丢弃无可见成员的 workspace；**列表与搜索同规则**（`deriveLocalSearchMatches` 同一参数）。投影输入链：renderer `deriveServers(..., archivedFilters)` 按来源解析 + 进按来源缓存键；App 只订阅**筛选映射签名**（其他 view-prefs 写不触发 App 重渲染）；发布签名带 `archived` 位。
+- **归档筛选三态**（`client-core/workspace-projection.ts sessionVisible` 的逐分支移植）：default 隐藏归档行 / show 回原槽位混入并打稀疏 `archived` 标记 / only 仅归档行且丢弃无可见成员的 workspace；**列表与搜索同规则**（`deriveLocalSearchMatches` 同一参数）。投影输入链：renderer `deriveServers(..., archivedFilters)` 按来源解析 + 进按来源缓存键；App 只订阅**筛选映射签名**（其他 view-prefs 写不触发 App 重渲染）；发布签名带 `archived` 位。
 - **归档行形态**（上游 `Rows.tsx` 归档分支 + `ArchiveSession.tsx` 的 unarchive 半支）：置灰、不可开（点击就地提示 `toast.archivedNotOpenable`）、不可拖（仍是合法落点）、状态槽留空、pin 两入口缺席、归档钮/菜单项翻转为「恢复」（官方 `workspace/unarchiveSession`，失败落 `/unarchive` 行错误键）；**搜索命中行**同为归档形态，恢复入口以行后文本动作承载（搜索行是单一 button 的 a11y 结构，嵌套按钮非法——形态差异登记在 checklist §4.6 该行，行为面与上游一致）。**同一排除贯穿可见呈现面**：归档行状态槽留空 + 待办区排除（§8.1）+ Dock 角标不计入（[19](./19-notifications.md) §3.7「归档行排除」）——归档行不可打开，任何一面单独宣称「完成未读」都会留下无法通过查看清除的幻影提醒。**诊断面同源**：`data-chamber-session-state`/`data-chamber-state-source` 与行 `title`/`aria-label` 走同一派生（`sessionRowState` 显式吃 `archived`），归档行的仪表、可访问名与状态槽一起沉默。**被否**：由行组件分别门控这三处输出——三份条件，新增任一读者就会再次漏出。
 - **来源普通警示**（上游 `RowActionToast` 的 section 内实例化）：同一 per-source 通道承载三组——① 点击归档行不可打开（`toast.archivedNotOpenable`）；② SessionId 菜单（§4）复制反馈（`toast.sessionIdCopied` / `toast.sessionIdCopyFailed`）；③ alpha.4 `workspace/archiveAllSessions` 的 workspace 菜单三态（`toast.workspaceSessionsArchived` / `workspaceSessionsActive` / `workspaceSessionsArchiveFailed`；成功、活跃拒绝、失败），加本仓按丢回答分类增补的 `workspaceSessionsArchiveUnknown`（上游把丢回答归入失败）。均落**触发来源**的 section 内、折叠门内、per-shell 单条覆盖，3s 自动消失（上游 Toast 默认 hold；`sidebar-root-notices.ts`）。上游 archived / stoppedAndArchived 两态的就地提示条（带撤销 / 筛选动作）**仍不存在**：批量归档只给无动作来源警示，不恢复上游那条提示；恢复入口留在视图选项「全部对话（显示已归档）」与行/管理器上，**但归档集未知的降级来源上三者都不可用**（筛选轴整轴禁用、管理器只报 degraded），刚归档的行要等该来源挂载、基线到达才可恢复——被移除的 6s「撤销」按钮正是覆盖这一窗口的入口，按已知代价接受。**Rejected alternatives**：① 原样保留两态提示条——用户否掉的就是这一行；② 只去掉「撤销 / 筛选」动作、保留「会话已归档」文案——仍是同一条多余提示；③ 迁移到上游 `shell.overlay` 顶部横幅——N-ctx 下无法归属触发来源（section 内实例化的存在理由），且与「不要这条提示」的诉求相反。
 - **工作区归档所有会话**。真实工作区菜单向[所属来源](../../../packages/dsh-chamber-client-ui-sidebar/src/client/workspace-archive.ts)查询能力。该来源须已挂载、连接可用、声明支持该方法的发行版本，具备 `workspace/archiveAllSessions` 权限，且工作区列表已就绪。没有未归档会话时入口禁用。确认框列明来源、工作区与未归档总数，包含当前筛选隐藏的成员。提交前复核实例、权限和成员集合，变化时须重开确认。客户端仅发一次工作区命令。宿主收到的是工作区 ID，最终范围取决于宿主执行时的成员，确认发出后的并发变化仍可能生效。
@@ -227,6 +233,8 @@
 
 **修复**：
 - 插件（vendor 边界）在每次快照投影时调用 chamber 纯函数 `indexSubagentDescendants(snapshot.byId)`，把每父会话的 runningCount（>0 稀疏）并入事实通道。**镜像范围**：子行运行位与官方 tree.ts `runningChildCount` 同规则（`status?.running ?? row.running`，经 `resolveSessionRunning` 一处解析）；**行集与归属不同**——官方读 `list.projectionsBySession[parentId].values.subagentCatalog`（该父的**直接**子行），本函数按 `parentId` 链把每个后代归给**全部**祖先，故嵌套委派（子代理再生子代理）时祖辈也会被计入：这是比官方更宽的压制面（祖辈回合结束后、孙辈仍在跑时，官方 nav 已显示 completed 而侧栏仍显示运行环）。差异的裁决与失效判据见 §4.5；`packages/dsh-chamber-client-core/src/derive.ts projectRuntimeFacts` 保持纯（计数经参数注入，import 图不引入未构建 vendor 包）。
+- [委派计数](../../../packages/dsh-chamber-wire/src/subagent-lineage.ts)从叶子向父节点合并，每条有效父边只处理一次。只有委派关系参与计算，普通分叉不进入索引。侧栏决定运行位的来源，网关和无壳观察者各自决定列表证据的可信度。
+- **Rejected alternatives（委派计数）** 每个子行分别走到根会反复经过共同祖先，长链上的工作量随深度平方增长。递归后序遍历还会受到调用栈深度限制。
 - 渲染优先级改为 **pending 徽标 > runningSubagents 运行环 > running 环 > completed 点**（单源见 §4.3）：子 agent 存活期间绝无完成蓝点（对齐官方 sessionStatuses）；子 agent 全部结束后蓝点正常浮现（官方位与修正臂的武装/解除都不看子代理计数——完成位在子 agent 运行期间保持武装但被渲染压制，与官方「completed 保持武装、subagents 分支优先呈现」同构）。
 - tooltip/aria：`status.subagentsRunning.one/other`（官方 copy：`{n} 个子代理运行中` / `{n} subagent(s) running`）。
 - **可呈现性三值（P5）**：计数只说明「索引在场时算出了几个运行中的后代」，不是「正在干活」的证据。父行改带 `subagentActivity: none | running | unknown`：索引缺席或来源 stale 时读数是 `unknown`，中性呈现——不点亮子代理圆环/播报，也不据此压制 completed/running 读数与待办条目；`runningSubagents` 保持稀疏计数供诊断。守卫单源 = `packages/dsh-chamber-client-core/src/session-row-state.ts` 的 `subagentActivityOf`（行读数、圆点、待办共用）；上游完整性信号落地后删除本地 fallback（[`docs/progress/TODO.md`](../../progress/TODO.md) A§7）。
@@ -306,7 +314,9 @@
 ## 5. 已知取舍与开放项
 
 - **窄窗 drawer：采用上游帧的声明/交互语义最小面，不做产品化**——帧宽 <768px 时 vendor `AppFrame` 把侧栏改为覆盖层（`data-sidebar-drawer`/`drawerMask`、center/rightbar `inert`、`shell.leading` 重新挂载）；仅当前显示的来源将已展开的 `drawer` 注册到文档模态栈并声明 `aria-modal`。隐藏来源保留抽屉状态，避免拦截新来源的 Escape 和焦点。侧栏 fork 接收 `drawer` 并补齐模态语义（`useModalLayer` 关闭路径、`role=dialog`/`aria-modal`/`data-shortcut-modal=sidebar`、关闭后焦点回 opener），快捷键 `modals:['sidebar']` 放行其它模态。被否方案（判据 = 是否与 vendor frame 的 inert/mask 语义相容、是否超出 pin 升级范围）：①CSS 反向覆盖回旧的内联侧栏——与 vendor frame 的 inert/mask 相冲，窄窗会留下「主区已 inert、侧栏却内联」的死区；②完整产品化（重设布局/宽度记忆/移动端入口）——超出 pin 升级范围；③只接 `drawer` 属性不做模态层——窄窗没有 Escape/外点关闭路径，只能靠快捷键退出。残余：①drawer 内 `newSession` 的 darwin 填充未镜像上游 `:where(.root:not([role='dialog']))` 门控（Swift 锁步要求带 vibrancy 的裸选择器）＝纯视觉差异（已知边界）；②**关闭态内容不保活**——vendor 让关闭的 drawer 继续持有展开内容（`wide = drawer || …`），本 fork 的 collapse settle 会卸载宽内容改渲 rail，故每次重开 drawer，浏览区局部状态（滚动位置）重置；要保活只需把 collapse 的宽判据补上 drawer（vendor 是 `wide = drawer || …`，本 fork 是 `wide = !collapsed || !settled`），代价是窄窗常驻宽子树——本版不取，登记为残余而不是产品化改造；③store 的两处窄窗分支（`selectPanel` 在 <768 清零 `narrowExpanded`、`setViewportWidth` 同时看 768 与 1024 两个断点）是 chamber 侧镜像，行为用例见 `packages/dsh-chamber-client-ui-layout/test/layout-store.test.ts`；④导航座席文案在本壳里改写为「侧边栏」/`Sidebar`（vendor 为「导航」/`Navigation`）——该座席在本壳承载整个侧栏而不只是导航列表。
-- **新增 sidebar 座席裁决**：`sidebar.workspaces.header.action` 保持仅声明、不渲染（不静默丢弃该声明）；`sidebar.session.row.hover` 的 `worktree-ui.row` 接受为 opt-in——仅在启用 Forge 时出现、不默认启用 Forge，未启用时不出现。
+- **左栏扩展**。上游 `ui-workspace` 声明 `sidebar.workspaces.header.action`，保留 `exec-host.add` 注册能力。自绘左栏不渲染远程目录入口。启用 Forge 后，`worktree-ui.row` 可在 `sidebar.session.row.hover` 提供工作树信息。Forge 仍由用户选启。
+- **右栏预览**。保留 PDF 和 Office 转 PDF 的失败页提示。上游 `PdfPageNoticeAction` 分别挂到 `sidebar.right.tab.document.action` 和 `sidebar.right.tab.document.office.pdf.action`，只在当前标签有渲染失败的页面时显示。复用上游预览能直接读取标签内的页码，避免在外层重复统计。
+- **Edit workspace / 多文件夹入口**：自绘侧栏只保留行内重命名，不新增上游 `workspace.edit` 菜单与 `EditProjectDialog` 入口；保留第 4 个目录洞 `workspace.dialogs.directoryFlow` 与 workspace Remote 兼容，环境编辑由上游会话面板承担。**被否方案**：把上游 `workspace.edit`/`EditProjectDialog` 直接接入自绘侧栏——需要同时补齐来源绑定、多文件夹/环境身份语义与拖拽/焦点行为，未排期前不扩产品入口。接入条件见 [TODO](../../progress/TODO.md)。
 - **置顶（pin）**。行菜单和悬停钮通过宿主执行 pin/unpin。置顶块顺序由 §3.4 的来源偏好管理，取消置顶后会话回到其原账号位置。
 - **归档筛选（`archivedFilter` 三态）**：见 §3.4；管理器（[24](../plugins/24-archived-session-cleanup.md)）仍是批量维护面，purge 是其独有能力。
 - **flat 单列表（per-source）**：该来源一条平铺列表（伪账号替换分组列表，不渲染工作区表头），manual 走 `flatOrder[sourceId]`、updated 走 `flatAccountKey(sourceId)` 哨兵账号；会话拖拽只写本地账号、不发 wire（上游 flat 账号同规则）。**不做跨来源平铺**（拒绝项见 §12）。
@@ -340,7 +350,7 @@
 - **workspace 图标 accent**：workspace 头行内联 `--chamber-workspace-accent`（`.foldToggle` 基色/hover 同取，图标 currentColor）——色相 = `(serverId, 家族种子)` 哈希 × 137.508 黄金角步进 mod 360，明度 56/61/66%（第二哈希抖动）；家族种子 = `repoKey`（worktree 与主检出共享色相，改名不漂移；`mainWorkspaceId` 仅作无 repoKey 回退），worktree 饱和 21%、主检出/普通 workspace 34%；未分组桶无 accent 回退 caption ink；来源首个 git 快照发布前不渲染 accent（默认 ink），`isSourceGitFlagsLoaded` 后整源一次性落定。纯函数 `workspaceAccentStyle`（`packages/dsh-chamber-client-core/src/derive.ts`）；无自定义、无持久化、**与选中态无关**（当前会话指示由 session 行官方 selected tint 承担）。
 - **当前会话高亮**：session 行 = 官方 `.sessionRow.selected` 的浅 `interactive-bg-hover` 色调（无 inset 阴影、无深色调、无标题加粗）；所在 workspace 组无底色、图标色恒定；两组高亮永不相邻融合。
 - **打开意图在途 ⇒ 不投影"非请求中"的 current**（05 §2.2.1）：来源还有在途 `openSession` 且其投影 `current` 不是请求会话时不投影 `runtimeFacts.current`（`projectableCurrent` 纯函数）——消除「切远程会话先闪一行高亮」；**幂等重开保持高亮**。
-- **回声工作区行**（05 §2.2.1）：新建工作区后立刻渲染一行回声行（真实宿主 id、`sessionIds: []`、标题 = 路径 basename）；**不带 `synthetic`**，workspace 级动作照常可用；与同路径合成组相遇时**原位替换**后者；权威 push 列出该 id（或同路径真实行）后由权威行接管。
+- **回声工作区行**（05 §2.2.1）。创建后用宿主 ID 立即显示新行，收到该 ID 的权威记录时交接。同路径只有一个候选工作区时才原位替换临时分组。树视图对 Windows 分隔符和目录末尾斜杠做归一化。最近父目录对应多个工作区时保留顶层行，避免按列表顺序猜测父级。
 - **排版**：字号下限 12px；会话标题 13/18（官方 14px，此为多来源密度折中）。**墨色 = 两级**（官方是常驻 `label-primary` 无 hover 覆盖，本页不取）：会话行标题静止 `label-secondary`、行 hover 转 `label-primary`（`.sessionRow:hover .sessionTitle`），搜索结果标题与待办条带同语言（`.todoRow` 自带次级墨色、`.todoRowTitle` 随行两级）——只按官方常驻主色时行 hover 只剩极低对比底色 wash，卡片出现前读不到反馈。**这是对官方的有意偏离**；搜索结果与结果行的 12/18 字号、结果行几何仍归 §1.2 待决。来源身份点 8px（**仅 rail**）；session 行首为固定 10px 状态槽（常态空）。**行几何**：圆角 8px（来源头/workspace 头/会话行一致）。
 - **New Session 行（`sidebar.session.action` 的 HOC 装饰层）**：行容器 `.newSessionRow` 宽态横排（`display:flex`、`align-items:center`、`gap:6px`、`margin:0 2px 12px`），折叠态纵排（`flex-direction:column`、`align-items:flex-start`、`gap:4px`、`margin:0 0 12px`）；行内 `.newSession` 取 `flex:1 1 auto` + `min-width:0` + `margin:0`，38px 高、圆角与配色不变（`.collapsed .newSession` 仍是 `flex:none` 图标钮）。渲染器的 HOC 出口在行与内容之间放**无盒**的 `display:contents` 锚点（`[data-slot='sidebar.session.action']`），故动画/揭示类选择器按上游口径命中锚点的子元素、不写裸 `.newSessionRow > *`。**不搬**上游的 `railIn` 入场动画与 `[data-windows-titlebar]` 行偏移规则（本仓无 `railIn` 类，Windows 腿冻结）。**macOS 出货形态折叠后列宽为 0**（vendor `ui-layout` 的 `AppFrame`：darwin / 窗口标题栏形态 / drawer 折叠列宽均为 0），该行只在展开侧栏出现；折叠纵排规则保留给折叠列宽非零的形态（非 darwin 且非窗口标题栏、非 drawer）。上游 `HeaderLeadingControls` 的 `shell.leading` 单席同样不装饰。
 - **搜索胶囊**（§1）：`border-l4` 发丝边（= 官方 `.searchExpanded`；胶囊体 r-md、无填充）+ `:focus-within` 品牌墨色边框（官方 primitives `Input.module.css` 的 `.wrap:focus-within` 是 `state-business-primary`，本仓用 `brand-primary` 墨色，属登记的视觉档位）；`maxLength` 取 `SEARCH_QUERY_MAX_CODE_UNITS`；30s 调用方 abort；结果分支优先于 aggregateError。
@@ -510,6 +520,8 @@
 6. **普通归档/置顶动作失败也弹来源警示**：单会话归档/置顶失败仍归行级 `rowErrors` 槽（既有族约定）；来源警示只承载 archivedNotOpenable、SessionId 复制反馈与 workspace `archiveAllSessions` 的四态结果，不扩到其他动作（上游 archived/stoppedAndArchived 两态已按用户裁决移除，§3.4）。
 
 ## 13. 侧栏停靠轨道的即时落位
+
+右栏 `openRightbar` 和 `closeRightbar` 接受上游 `instant` 参数。显式传入 `true` 时，即使重复打开、关闭或全屏恢复也立即落位。拖动或改变视口时复位。左栏顶部仅在展开或抽屉模式下设置 `data-window-drag`。停靠折叠时移除属性，避免原生标题栏命中测试拦截点击。
 
 左栏停靠态开关、右栏停靠态呈现变化和全屏退出在 [`store-core.ts`](../../../packages/dsh-chamber-client-ui-layout/src/client/store-core.ts) 置位 `rightbarInstant`。vendor `AppFrame` 使用该标记同时抑制两侧网格列宽和拖拽手柄位置的过渡，中心列轨道在一帧内落位。右侧面板和窄视口左抽屉各自保留 transform 滑动。左抽屉开关保留在途轨道标记，拖拽改宽或视口宽度发生变化时复位。右栏全屏进入仍由 vendor `[data-rightbar-fullscreen]` 抑制轨道过渡。用 [`layout-store.test.ts`](../../../packages/dsh-chamber-client-ui-layout/test/layout-store.test.ts) 锁定开关与复位，用 [`frame-slots.test.ts`](../../../packages/dsh-chamber-client-ui-layout/test/frame-slots.test.ts) 校验上游 CSS 接口和层叠顺序。
 

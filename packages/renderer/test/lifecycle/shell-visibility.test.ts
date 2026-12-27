@@ -365,7 +365,8 @@ test('接线负控：门序、通知事实与壳边沿回退都会变红', () =>
   const dedupeAt = compensation.indexOf('lastCompensationAt = now')
   assert.ok(gateAt !== -1 && dedupeAt !== -1 && gateAt < dedupeAt,
     '补偿必须先过统一相位门再记录 250ms 去重时间戳')
-  const notifications = stripComments(readRepoFile('packages/renderer/src/app-hooks/use-notifications.ts'))
+  const notifications = stripComments(readRepoFile('packages/renderer/src/app-hooks/use-notifications.ts') + '\n' +
+    readRepoFile('packages/renderer/src/app-hooks/use-notification-delivery.ts'))
   assert.match(notifications,
     /const requireHidden =\s+viewStore\.getSnapshot\(\)\.painted === entry\.sourceId[\s\S]{0,240}?current === entry\.sessionId[\s\S]{0,160}?currentPageForeground\(\)/u,
     'requireHidden = 3 元注意力门（painted ∧ 同会话 current ∧ 页面注意力）')

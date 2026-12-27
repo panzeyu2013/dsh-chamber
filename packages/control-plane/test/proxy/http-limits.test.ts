@@ -263,3 +263,23 @@ test('an Expect: 100-continue body may outlive the header window (A-M1)', async 
     await close(server)
   }
 })
+
+test('disposing the header deadline releases already armed sockets', async () => {
+  const server = createLimitedServer((_req, res) => res.end())
+  const dispose = installHeaderDeadline(server, 50)
+  const port = await listen(server)
+  const socket = netConnect(port, '127.0.0.1')
+  try {
+    await new Promise<void>((resolve, reject) => {
+      socket.once('connect', resolve)
+      socket.once('error', reject)
+    })
+    dispose()
+    dispose()
+    await sleep(110)
+    assert.equal(socket.destroyed, false)
+  } finally {
+    socket.destroy()
+    await close(server)
+  }
+})

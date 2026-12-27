@@ -1,3 +1,4 @@
+import { readServerSection } from '../support/server-section-source.ts'
 /**
  * The sidebar's settled-boot gap copy (design 05 §4 「降级呈现」). Pinned because every link is
  * a silent no-op or a silent LIE when it goes missing: a kind that maps to another kind's sentence, a structured
@@ -78,7 +79,7 @@ test('every gap key the sidebar can select exists in BOTH dictionaries, non-empt
 
 test('ServerSection renders the gap through the SHARED source-note live region', () => {
   const section = flat([
-    read('../../src/client/ServerSection.tsx'),
+    readServerSection(read),
     read('../../src/client/ServerSectionHeader.tsx'),
     read('../../src/client/ServerSectionRows.tsx'),
     read('../../src/client/ServerSectionSearch.tsx'),

@@ -1,9 +1,4 @@
-/**
- * Source-level capability facts: the advertised feature set per runtime mode and the
- * host-state normalizer. Shared by the store (mode transitions) and the chamber
- * surface (descriptor advertisement); split out of session-state.ts (B3-3) so the
- * store can import them without a facade cycle.
- */
+/** Immutable capability sets shared by snapshots and mode changes. */
 import {
   SESSION_STATE_FEATURES,
   type SessionStateFeature,
@@ -16,11 +11,13 @@ const EVENT_ONLY_FEATURES: ReadonlySet<SessionStateFeature> = new Set<SessionSta
   'session-state.pending-graph',
 ])
 
-/** Features advertised for one runtime mode. */
-export function featuresForMode(mode: SessionStateMode): readonly SessionStateFeature[] {
-  if (mode === 'off') return []
-  if (mode === 'sse') return SESSION_STATE_FEATURES
-  return SESSION_STATE_FEATURES.filter(feature => !EVENT_ONLY_FEATURES.has(feature))
+const FEATURES_BY_MODE: Record<SessionStateMode, readonly SessionStateFeature[]> = {
+  sse: SESSION_STATE_FEATURES,
+  off: Object.freeze([]),
+  poll: Object.freeze(SESSION_STATE_FEATURES.filter(feature => !EVENT_ONLY_FEATURES.has(feature))),
+}
+export function featuresForMode(mode: SessionStateMode) {
+  return FEATURES_BY_MODE[mode]
 }
 
 /** Map the plane connectionState string onto the frozen host-state union. */

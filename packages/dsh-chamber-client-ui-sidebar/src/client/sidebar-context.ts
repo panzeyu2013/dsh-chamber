@@ -61,26 +61,18 @@ export function orderWithOverride<T>(
   override: readonly string[] | undefined,
   idOf: (item: T) => string,
 ): T[] {
-  if (override === undefined) return [...items]
-  const known = new Set(override)
-  const placed = new Set<string>()
+  if (!override?.length) return [...items]
+  // Map iteration follows the first occurrence of each override id. Collect
+  // new rows in wire order and take only the first match for each known id.
+  const slots = new Map<string, T | undefined>()
+  for (const id of override) slots.set(id, undefined)
   const ordered: T[] = []
   for (const item of items) {
     const id = idOf(item)
-    if (known.has(id)) continue
-    ordered.push(item)
-    placed.add(id)
+    if (!slots.has(id)) ordered.push(item)
+    else if (slots.get(id) === undefined) slots.set(id, item)
   }
-  for (const id of override) {
-    if (placed.has(id)) continue
-    const item = items.find(candidate => idOf(candidate) === id)
-    if (item === undefined) continue
-    ordered.push(item)
-    placed.add(id)
-  }
-  // Duplicate-id fallback only: ids are unique in practice, so every item was
-  // already emitted by one of the two loops above.
-  for (const item of items) if (!placed.has(idOf(item))) ordered.push(item)
+  for (const item of slots.values()) if (item !== undefined) ordered.push(item)
   return ordered
 }
 
@@ -99,14 +91,14 @@ export function orderWorkspaceRows(
   override: readonly string[] | undefined,
   storedCheckoutOrder: Readonly<Record<string, string[]>> | undefined,
 ): ChamberServerWorkspace[] {
-  const realRows = rows.filter(row => isRealWorkspaceRow(row))
-  const checkoutRows = rows.filter(row => isCheckoutRow(row))
-  return insertCheckoutRows(
-    sourceId,
-    orderWithOverride(realRows, override, row => row.id),
-    checkoutRows,
-    storedCheckoutOrder,
-  )
+  const real: ChamberServerWorkspace[] = []
+  const checkouts: ChamberServerWorkspace[] = []
+  for (const row of rows) {
+    if (isCheckoutRow(row)) checkouts.push(row)
+    else if (isRealWorkspaceRow(row)) real.push(row)
+  }
+  const ordered = orderWithOverride(real, override, row => row.id)
+  return checkouts.length ? insertCheckoutRows(sourceId, ordered, checkouts, storedCheckoutOrder) : ordered
 }
 
 /**

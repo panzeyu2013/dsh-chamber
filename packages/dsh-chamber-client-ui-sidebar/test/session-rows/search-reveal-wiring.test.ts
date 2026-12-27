@@ -1,3 +1,4 @@
+import { readServerSection } from '../support/server-section-source.ts'
 /**
  * P1-3 wiring locks: click order, painted+owning gate, row scroll/focus/ack,
  * failure clear. Plain node source locks (the package has no DOM runtime).
@@ -16,7 +17,7 @@ const REVEAL = read('../../src/client/use-server-section-reveal.ts')
 const CORE = read('../../../dsh-chamber-client-core/src/search-reveal.ts')
 const HOST = read('../../src/client/navigation-host.tsx')
 const OPEN = read('../../src/client/sidebar-root-open-outcomes.ts')
-const SECTION = read('../../src/client/ServerSection.tsx')
+const SECTION = readServerSection(read)
 
 test('click order is request -> clear -> open; keyboard activates focus', () => {
   const request = SEARCH.indexOf('requestSearchReveal(server.id, item.sessionId, event.detail === 0)')

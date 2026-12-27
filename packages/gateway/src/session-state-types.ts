@@ -8,87 +8,19 @@ import type {
   ApiResponse,
   Logger,
   MuxKickReason,
-  SessionListBaselineItem,
   SessionMux,
-  SessionStateDelta,
-  SessionStateGoalActivationEvent,
   SessionStateHostInfo,
   SessionStateHostState,
   SessionStateMode,
-  SessionStatePendingKind,
-  SessionStateSnapshot,
-  SessionStateCompletedAtSource,
-  SessionTurnEnd,
   createSessionMux,
 } from '@dsh-chamber/control-plane'
-/** One completion edge requiring exactly one follow read. source='observed' is a
- *  live true->false edge in this observer epoch; 'reconstructed' is a post-restart recovery. */
-export interface CompletionEdge {
-  sessionId: string
-  source: SessionStateCompletedAtSource
-}
-
-/** Store diagnostics for logs/routes (never part of the wire rows). */
-export interface SessionStateStoreStatus {
-  integrity: 'ok' | 'recovered' | 'corrupt'
-  recoveryDetail: string | null
-  loaded: boolean
-  persistedAt: number | null
-  cursor: number
-  sessions: number
-  dropped: { sessions: number; goalActivations: number }
-  /** 已结算完成边沿的 turn/end 分类构成（unreadable = 降级武装）。 */
-  turnEnds: { completed: number; userStopped: number; neutral: number; unreadable: number }
-  /** 本进程成功应用的「成功且完整」基线数（含 poll 档）：wire diagnostics.baselines 的唯一来源。 */
-  baselines: number
-}
-
-export interface SessionStateStoreDeps {
-  stateDir: string
-  logger: Logger
-  now?: () => number
-}
-
-export interface SessionStateStore {
-  status(): SessionStateStoreStatus
-  host(): SessionStateHostInfo
-  setHost(input: { state: SessionStateHostState; serviceable: boolean }): boolean
-  mode(): SessionStateMode
-  setMode(mode: SessionStateMode): boolean
-  /** Full baseline merge. Returns new edges and pending unreadable edges to classify. */
-  applyBaseline(items: readonly SessionListBaselineItem[], opts: { at: number }): CompletionEdge[]
-  applyStatus(sessionId: string, running: boolean, at: number): CompletionEdge[]
-  applyActivity(sessionId: string, updatedAt: number | null, at: number): boolean
-  applyAdded(item: SessionListBaselineItem, at: number): boolean
-  applyRemoved(sessionId: string, at: number): boolean
-  /** Forwarded `goal/activation-changed` edge, bound to its exact goal id
-   *  ({@link SessionStateGoalActivationEvent}). A bound edge whose id does not
-   *  match the row's projected goal is retained until a baseline/added carries
-   *  the matching identity; an `activation: null` edge resolves a known fact
-   *  to explicit no-goal. Process-local only — never persisted. */
-  applyGoalActivation(event: SessionStateGoalActivationEvent, at: number): boolean
-  /** Drop every process-local activation back to unknown (a fresh `$events`
-   *  ready after a gap: emit frames have no replay), including retained edges
-   *  that have not found their projection yet. */
-  clearGoalActivations(at: number): boolean
-  applyPending(sessionId: string, kind: SessionStatePendingKind, at: number): boolean
-  clearPending(sessionId: string, at: number): boolean
-  /** Settle only the still-current completion edge after a bounded follow read. */
-  settleCompletion(
-    edge: CompletionEdge,
-    input: {
-      at: number
-      turnEnd: SessionTurnEnd | null
-      unreadable: boolean
-    },
-  ): boolean
-  snapshotFor(mode: SessionStateMode, host: SessionStateHostInfo): SessionStateSnapshot
-  subscribe(listener: (delta: SessionStateDelta) => void): () => void
-  /** Ring replay after Last-Event-ID; null = cannot satisfy (client refetches). */
-  replayFrom(sinceCursor: number): SessionStateDelta[] | null
-  flush(): Promise<void>
-  dispose(): void
-}
+import type { SessionStateStore } from './session-state/store-types.ts'
+export type {
+  SessionStateStore,
+  SessionStateStoreDeps,
+  SessionStateStoreStatus,
+  CompletionEdge,
+} from './session-state/store-types.ts'
 
 export interface SessionStateObserverStatus {
   mode: SessionStateMode

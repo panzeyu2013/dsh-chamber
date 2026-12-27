@@ -11,6 +11,8 @@
 import { mock, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { createMuxLineage } from '../../src/source-mux-lineage.ts'
+import { waterfallPendingKind } from '@dsh-chamber/dsh-chamber-client-core/mux-frame'
 import { TABLE_SNAPSHOT } from '@dsh-chamber/dsh-stream-state'
 import { fileURLToPath } from 'node:url'
 import {
@@ -40,7 +42,8 @@ import {
   resetHttpBudgetForTests,
 } from '../../../dsh-chamber-client-core/src/http-budget.ts'
 
-const SOURCE = readFileSync(fileURLToPath(new URL('../../src/source-mux-facts.ts', import.meta.url)), 'utf8')
+const SOURCE = ['facts', 'protocol', 'ledger', 'projection', 'requests']
+  .map(name => readFileSync(fileURLToPath(new URL(`../../src/source-mux-${name}.ts`, import.meta.url)), 'utf8')).join('\n')
 
 test('lockstep: the mux route/$events literals are pinned against the api-gateway fork', () => {
   // The values are declared once in the wire leaf and imported by both chamber hosts;
@@ -58,19 +61,10 @@ test('lockstep: the mux route/$events literals are pinned against the api-gatewa
   const controlPlane = readFileSync(
     new URL('../../../control-plane/src/session-mux.ts', import.meta.url), 'utf8')
   assert.match(controlPlane, /REMOTE_EVENT_RESULT_ENDPOINT = '\$events\/result'/)
-  // 瀑布事件字面锁步（C2-9）：观察者 waterfallPendingKind 按字面分类 pendingKind，控制面用
-  // 常量声明同一组字面——任一侧改名都必须让本锁变红（之前只锁了路由与端点）。
-  for (const [literal, classification] of [
-    ['approval/request', 'approval'],
-    ['user-questions/request', 'question'],
-  ] as const) {
-    assert.ok(
-      SOURCE.includes("if (event === '" + literal + "') return '" + classification + "'"),
-      'source-mux-facts must classify ' + JSON.stringify(literal) + ' as ' + classification,
-    )
-    assert.ok(controlPlane.includes("'" + literal + "'"),
-      'control-plane session-mux must declare the same waterfall literal ' + JSON.stringify(literal))
-  }
+  // Both observers consume the same wire classifier. Exercise its actual mapping.
+  assert.equal(waterfallPendingKind('approval/request'), 'approval')
+  assert.equal(waterfallPendingKind('user-questions/request'), 'question')
+  assert.equal(waterfallPendingKind('tool/request'), null)
 })
 
 test('the observer covers every dsh-protocol source: local profile and remote instances, never gateway', () => {
@@ -83,6 +77,7 @@ test('the observer covers every dsh-protocol source: local profile and remote in
   assert.equal(muxUrlFor('http://127.0.0.1:17500', 'local'), 'ws://127.0.0.1:17500/api/i/local/api/remote.mux')
   // The lifecycle hook must consume the predicate, not re-state a kind literal.
   const hook = readFileSync(fileURLToPath(new URL('../../src/app-hooks/use-session-facts-lifecycle.ts', import.meta.url)), 'utf8')
+    + readFileSync(fileURLToPath(new URL('../../src/session-facts-transports.ts', import.meta.url)), 'utf8')
   assert.match(hook, /isMuxObservableSourceKind\(server\.kind\)/)
   assert.match(hook, /const managed = sourceId !== LOCAL_INSTANCE_ID && window\.dshChamber\?\.desktopSsh/)
   assert.match(hook, /sourceFingerprint: managed \? fingerprint : undefined/)
@@ -261,6 +256,33 @@ test('lineage index: only SUBAGENT-origin rows contribute edges; one bad edge un
   assert.deepEqual([...bad.edges], [['c1', 'p']])
 })
 
+test('a deep delegation chain processes each edge a bounded number of times', () => {
+  let lookups = 0
+  class Edges extends Map<string, string> {
+    override get(id: string) { lookups++; return super.get(id) }
+  }
+  const edges = new Edges()
+  const running = new Set<string>()
+  for (let i = 1; i <= 1_200; i++) {
+    edges.set(String(i), String(i - 1))
+    running.add(String(i))
+  }
+  const state = { edges, running, verified: true, children: new Map() }
+  const facts = lineageFactsForRows(new Map([['0', { running: false }]]), state)
+  assert.equal(facts.get('0')?.count, running.size)
+  assert.ok(lookups <= edges.size * 3, 'unbounded parent lookups: ' + lookups)
+})
+
+test('a cycle cannot certify quiet parents even when another subtree is healthy', () => {
+  const state = {
+    edges: new Map([['a', 'b'], ['b', 'a'], ['c', 'parent']]),
+    verified: true,
+    children: new Map([['parent', new Set(['c'])]]),
+  }
+  const facts = lineageFactsForRows(new Map([['parent', { running: false }]]), state)
+  assert.deepEqual(facts.get('parent'), { count: 0, verified: false, known: true })
+})
+
 test('lineage facts: running descendants attribute along the subagent chain; known children keep the fail-closed hold (I-12)', () => {
   const rows = new Map([
     ['p', { running: false }],
@@ -280,6 +302,20 @@ test('lineage facts: running descendants attribute along the subagent chain; kno
   const unverified = lineageFactsForRows(rows, { ...state, verified: false })
   assert.equal(unverified.get('p')?.verified, false)
   assert.equal(unverified.get('p')?.known, true, '不可判基线保留已知子代表 ⇒ 消费面 fail-closed')
+})
+
+test('an incomplete list cannot erase retained evidence or keep it after explicit removal', () => {
+  const lineage = createMuxLineage()
+  const child = { sessionId: 'c', origin: 'subagent', running: false }
+  lineage.replace([{ ...child, parentSessionId: 'p' }])
+  assert.deepEqual(lineage.project()('p'), { count: 0, verified: true, known: true })
+  lineage.replace([child])
+  const current = lineage.project()
+  assert.deepEqual(current('p'), { count: 0, verified: false, known: true })
+  assert.equal(lineage.setRunning('c', false), false)
+  assert.equal(lineage.project(), current, 'a repeated status preserves the projection')
+  assert.equal(lineage.forget('c'), true)
+  assert.deepEqual(lineage.project()('p'), { count: 0, verified: false, known: false })
 })
 
 test('a verified baseline publishes lineage-verified subagent counts (I-12)', async () => {
@@ -943,12 +979,19 @@ test('P3: request waterfalls set pendingKind from the frame identity alone; canc
     await waitFor(() => snapshots.at(-1)?.rows.s1?.pendingKind === null, 'cancel did not clear the pending bit')
     socket.item({ type: 'waterfall', event: 'user-questions/request', eventId: 'e3', agentId: 's1' })
     await waitFor(() => snapshots.at(-1)?.rows.s1?.pendingKind === 'question', 'question was not projected')
+    socket.item({ type: 'waterfall', event: 'approval/request', eventId: 'a', agentId: 's1' })
+    await waitFor(() => snapshots.at(-1)?.rows.s1?.pendingKind === 'approval', 'latest request must win')
+    socket.item({ type: 'cancel', eventId: 'a' })
+    await waitFor(() => snapshots.at(-1)?.rows.s1?.pendingKind === 'question', 'older pending question was lost')
     // 新一轮运行清除待决位（与 gateway applyStatus(running=true) 同规）。
     socket.item({ type: 'emit', event: 'api-session/status', args: ['s1', true] })
     await waitFor(() => snapshots.at(-1)?.rows.s1?.pendingKind === null, 'a rerun must clear the pending bit')
     // 会话被删：行退役；随后到达的 cancel 不得复活行（配对表随会话一起退役，长跑不漏键）。
     socket.item({ type: 'waterfall', event: 'user-questions/request', eventId: 'e4', agentId: 's1' })
     await waitFor(() => snapshots.at(-1)?.rows.s1?.pendingKind === 'question', 'question was not re-projected')
+    socket.item({ type: 'cancel', eventId: 'e3' })
+    await new Promise(resolve => setTimeout(resolve, 8))
+    assert.equal(snapshots.at(-1)?.rows.s1?.pendingKind, 'question', 'an old cancel must not settle a newer run')
     socket.item({ type: 'emit', event: 'api-session/removed', args: ['s1'] })
     await waitFor(() => snapshots.at(-1)?.rows.s1 === undefined, 'removed row must retire')
     socket.item({ type: 'cancel', eventId: 'e4' })
@@ -2329,3 +2372,73 @@ test("A1': repeated ready frames dedupe; baseline count, added/removed and activ
   } finally { facts.stop() }
 })
 
+
+test('a carrier loss retires a follow even after a reply but before its continuation', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  for (const delivered of [false, true]) {
+    const sockets: FakeSocket[] = []
+    const facts = createSourceMuxFacts({
+      sourceId: 'ssh-replaced', origin: 'http://cp', onSnapshot: () => {},
+      openSocket: () => { const s = new FakeSocket(); sockets.push(s); return s },
+      fetchImpl: rpcFetch({ 'session/list': () => ({ items: [{ sessionId: 's1', running: false, updatedAt: 7 }] }) }) as never,
+    })
+    try {
+      facts.start()
+      const old = sockets[0]!
+      old.open()
+      old.item({ type: 'ready', clientId: 'c' })
+      await settleMicrotasks()
+      for (const running of [true, false]) old.item({ type: 'emit', event: 'api-session/status', args: { sessionId: 's1', running } })
+      assert.equal(facts.status().pendingReads, 1)
+      if (delivered) old.replyFollow(0, followSnapshot({ kind: 'completed' }, 1_900_000_000_000))
+      old.onerror?.()
+      await settleMicrotasks()
+      assert.equal(facts.status().pendingReads, 0)
+      assert.equal(facts.status().pendingClassifications, 1)
+      assert.equal(facts.status().followFailures, 0)
+      t.mock.timers.tick(1_000)
+      const next = sockets[1]!
+      next.open()
+      next.item({ type: 'ready', clientId: 'd' })
+      await settleMicrotasks()
+      assert.equal(next.followOpens.length, 1)
+      old.replyFollow(0, followSnapshot({ kind: 'completed' }, 1_900_000_000_001))
+      next.replyFollow(0, followSnapshot({ kind: 'aborted', reason: 'user' }, 1_900_000_000_002))
+      await settleMicrotasks()
+      assert.equal(facts.status().pendingClassifications, 0)
+    } finally { facts.stop() }
+  }
+})
+
+test('an observer can synchronously restart during the retirement snapshot without losing the new carrier', async () => {
+  const sockets: FakeSocket[] = []
+  let restart = false
+  const facts = createSourceMuxFacts({
+    sourceId: 'restart-on-retirement', origin: 'http://cp',
+    onSnapshot: snapshot => {
+      if (!restart || !snapshot.stale) return
+      restart = false
+      facts.start()
+    },
+    openSocket: () => { const socket = new FakeSocket(); sockets.push(socket); return socket },
+    fetchImpl: rpcFetch({ 'session/list': () => ({ items: [] }) }) as never,
+  })
+  try {
+    facts.start()
+    for (let i = 0; i < 2; i++) {
+      const current = sockets[i]!
+      assert.ok(current)
+      current.open()
+      current.item({ type: 'ready', clientId: 'client-' + i })
+      await settleMicrotasks()
+      assert.equal(facts.status().ready, true)
+      if (i === 0) {
+        restart = true
+        facts.stop()
+        assert.equal(sockets.length, 2)
+        current.onerror?.()
+      }
+    }
+    assert.equal(facts.status().socketErrors, 0)
+  } finally { facts.stop() }
+})

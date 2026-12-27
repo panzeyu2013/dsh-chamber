@@ -93,7 +93,7 @@ interface SessionPresentationRoot {
   } | null
 }
 
-const EDITABLE_COMPOSER =
+export const EDITABLE_COMPOSER =
   '[data-composer-seat] [data-composer-input][contenteditable="true"]:not([hidden]):not([hidden] *)'
 
 const VISIBLE_ROW =

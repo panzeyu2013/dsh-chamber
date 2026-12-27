@@ -32,7 +32,7 @@ test('the manager ⇄ plane adapters translate ids in both directions', () => {
   // SILENT (states.get(unknown) === undefined), so the composed contract is pinned.
   const rows = [{ id: 'abc', kind: 'dsh' }, { id: 'a-b', kind: 'gateway' }]
   const busy = new Set(['dsh:abc'])
-  const linkBusy = linkBusyAdapter(() => rows, connectionId => busy.has(connectionId))
+  const linkBusy = linkBusyAdapter(id => rows.find(row => row.id === id), connectionId => busy.has(connectionId))
   assert.equal(linkBusy('abc'), true, 'the raw id reached the plane as its connectionId')
   assert.equal(linkBusy('a-b'), false)
   assert.equal(linkBusy('missing'), false, 'an unknown raw id is never busy')

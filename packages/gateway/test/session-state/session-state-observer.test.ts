@@ -328,6 +328,33 @@ test('a held waterfall is delegated with next once a downstream client exists an
   assert.equal(harness.store.snapshotFor('sse', harness.observer.hostInfo()).sessions[0].pendingKind, null)
 })
 
+test('cancelling one request preserves other requests and never clears the next run', async t => {
+  const harness = harnessFor(t, { items: [baselineItem('s1', false, 5)] })
+  await connect(harness)
+  const socket = harness.sockets.sockets[0]
+  const pending = () => harness.store.snapshotFor('sse', harness.observer.hostInfo()).sessions[0].pendingKind
+  const request = (eventId: string, event: string) =>
+    socket.emitItem('events', { type: 'waterfall', event, eventId, agentId: 's1', request: {} })
+  const cancel = (eventId: string) => socket.emitItem('events', { type: 'cancel', eventId })
+  request('old', 'approval/request')
+  request('new', 'user-questions/request')
+  cancel('old')
+  await settle()
+  assert.equal(pending(), 'question')
+  request('latest', 'approval/request')
+  cancel('latest')
+  await settle()
+  assert.equal(pending(), 'question', 'the older request is still pending')
+  socket.emitItem('events', { type: 'emit', event: 'api-session/status', args: ['s1', true] })
+  request('next', 'approval/request')
+  cancel('new')
+  await settle()
+  assert.equal(pending(), 'approval')
+  cancel('next')
+  await settle()
+  assert.equal(pending(), null)
+})
+
 test('CC2-6: a baseline-absent retirement retires the waterfall pairing, so a stale cancel is inert', async t => {
   // 行退役（基线缺席单阶段删除）后，旧 eventId 的配对必须随行消亡：否则同 id 重建 + 新
   // waterfall 之后，过期 eventId 的 cancel 会清掉**新**待决位（renderer pendingWaterfalls 同规）。
@@ -802,4 +829,56 @@ test('a socket closing during a follow does not turn the mux cancellation into u
   next.emitItem('events', { type: 'ready', clientId: 'new' })
   await settle()
   assert.equal(followFrames(harness).length, 2)
+})
+
+test('a pending follow loses authority immediately when the host endpoint changes', async t => {
+  const harness = harnessFor(t, { items: [baselineItem('shared', true, 1)] })
+  await connect(harness)
+  const socket = harness.sockets.sockets[0]
+  socket.emitItem('events', { type: 'emit', event: 'api-session/status', args: ['shared', false] })
+  assert.equal(followFrames(harness).length, 1)
+  harness.setBase('http://127.0.0.1:4444')
+  assert.equal(harness.observer.hostInfo().serviceable, false)
+  socket.emitEnd('follow-1')
+  await settle()
+  assert.equal(harness.observer.status().ready, false, 'the old carrier lost its endpoint')
+  assert.equal(harness.observer.status().followFailures, 0)
+  assert.equal(harness.store.status().turnEnds.unreadable, 0)
+  assert.equal(harness.store.snapshotFor('poll', harness.store.host()).sessions[0].completedAt, null)
+})
+
+test('a changed address fences a pending live baseline and its queued events before the socket closes', async t => {
+  const { call, pending, response } = deferredPoll()
+  const harness = harnessFor(t, { call })
+  await connect(harness)
+  const first = harness.sockets.sockets[0]
+  first.emitItem('events', { type: 'emit', event: 'api-session/status', args: ['old', true] })
+  harness.setBase('http://127.0.0.1:4444')
+  pending[0].resolve(response('old'))
+  await settle()
+  assert.equal(harness.store.status().baselines, 0)
+  assert.equal(harness.store.snapshotFor('poll', harness.store.host()).sessions.length, 0)
+  assert.equal(pending[0].signal?.aborted, true)
+  const next = harness.sockets.sockets[1]
+  next.emitOpen()
+  next.emitItem('events', { type: 'ready', clientId: 'new' })
+  first.emitItem('events', { type: 'emit', event: 'api-session/status', args: ['old', true] })
+  pending[1].resolve(response('fresh'))
+  await settle()
+  assert.deepEqual(harness.store.snapshotFor('sse', harness.store.host()).sessions.map(row => row.sessionId), ['fresh'])
+})
+
+test('a repeated ready edge or an unsolicited event can reveal a replaced host without a close', async t => {
+  for (const edge of ['ready', 'event']) {
+    const harness = harnessFor(t, { items: [baselineItem('shared', false)] })
+    await connect(harness)
+    const first = harness.sockets.sockets[0]
+    harness.setBase('http://127.0.0.1:4444')
+    if (edge === 'ready') harness.observer.start()
+    else first.emitItem('events', { type: 'emit', event: 'api-session/status', args: ['shared', true] })
+    assert.equal(harness.store.snapshotFor('poll', harness.store.host()).sessions[0]?.running, false)
+    assert.equal(harness.sockets.sockets.length, 2, edge)
+    harness.observer.start()
+    assert.equal(harness.sockets.sockets.length, 2, 'each replacement opens just one socket')
+  }
 })

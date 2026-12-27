@@ -174,3 +174,11 @@ test('anchors, guest tabs, drafts, and extraneous retainers veto the budget', ()
   delete f.faces.sidebarRight
   assert.equal(canReleaseIdleView(f.context), false)
 })
+
+test('a copyable unconfirmed message protects the hidden source after the next draft is cleared', () => {
+  const f = fixture()
+  Object.assign(f.input, { chamberUnconfirmed: { text: 'unsent' } })
+  assert.equal(canReleaseIdleView(f.context), false)
+  Object.assign(f.input, { chamberUnconfirmed: undefined })
+  assert.equal(canReleaseIdleView(f.context), true)
+})

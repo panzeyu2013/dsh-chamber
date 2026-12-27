@@ -26,7 +26,15 @@
  * Persisted entries must already carry the current `kind`+`transport` pair —
  * the pre-v2 input normalization is gone (design 17 §2.2/§9.1).
  */
+import type { TransportVerifyResult, TransportProbeEndpoint } from './transport-probe-deadline.ts'
 import type { HostIdentityFixedArmRole } from '@dsh-chamber/dsh-chamber-wire/host-identity'
+import type {
+  SpawnedProcess,
+  StderrClassification,
+  TransportExecAction,
+  TransportRunPayload,
+  TransportSpawnLease,
+} from './transport-child.ts'
 export type { HostIdentityFixedArmRole }
 
 /** Target kinds shipped: the spec `kind` field — `dsh` (web profile, no auth
@@ -116,16 +124,15 @@ export interface TransportInstanceSpec {
   spkiPin?: string
 }
 
-/** Best-effort signal to a spawned child (shared by kill/escalation and teardown). */
-export function signalChild(child: SpawnedProcess | null, signal: NodeJS.Signals) {
-  if (child === null) return
-  try {
-    child.kill(signal)
-  } catch {
-    /* already gone */
-  }
-}
-
+export {
+  signalChild,
+  type SpawnedProcess,
+  type StderrClassification,
+  type TransportExecAction,
+  type TransportRunCommand,
+  type TransportRunPayload,
+  type TransportSpawnLease,
+} from './transport-child.ts'
 /** Non-secret phase/listener/recovery/service facts for the renderer; tunnel URLs and credentials stay in the sidecar. */
 export interface TransportStatusProjection {
   /** Opaque process-and-registry incarnation; revisions order all observations of this row. */
@@ -224,25 +231,6 @@ export interface TransportLogEntry {
   message: string
 }
 
-/** Spawn-result surface the runtime needs — satisfied by the real ChildProcess and the tests' fake. */
-export interface SpawnedProcess {
-  /** OS pid when the real child exposes one (ChildProcess.pid). Used ONLY for the
-   *  crash-orphan ledger (ssh-orphan.ts); absent/null in minimal test fakes. */
-  pid?: number | null
-  /** stdin is a real Writable in production; the event seam is optional so minimal fakes (no
-   *  stdin payload) stay valid. The bounded ssh child attaches error/close BEFORE writing. */
-  stdin: {
-    write(chunk: string | Buffer): unknown
-    end(): unknown
-    on?(event: string, listener: (payload?: unknown) => void): unknown
-  } | null
-  stdout: { on(event: 'data', listener: (chunk: Buffer) => void): unknown } | null
-  stderr: { on(event: 'data', listener: (chunk: Buffer) => void): unknown } | null
-  on(event: 'exit', listener: (code: number | null, signal: NodeJS.Signals | null) => void): unknown
-  on(event: 'error', listener: (error: Error) => void): unknown
-  kill(signal?: NodeJS.Signals): boolean
-}
-
 /** Ready-state link health projection; never carries credentials or a tunnel URL. */
 export interface TransportLinkProjection {
   state: 'healthy' | 'suspect' | 'down'
@@ -252,108 +240,7 @@ export interface TransportLinkProjection {
   registrationEpoch?: number
 }
 
-/** TCP probes dial the local listener. For a POSIX socket the remote host and
- * port are the HTTP authority, and socketPath is the local dial target. */
-export interface TransportProbeEndpoint {
-  host: string
-  port: number
-  /** Present = dial this Unix socket instead of host:port (POSIX ssh tunnels). */
-  socketPath?: string
-}
-
-/** One-shot endpoint identity verification outcome. */
-export interface TransportVerifyResult {
-  ok: boolean
-  /** Non-secret reason (hostnames/ports only, never credentials); shown in logs and logSummary. */
-  detail?: string
-  /**
-   * True = deterministic failure: the destination ANSWERED and proved it is not a compatible dsh
-   * (wrong HTTP answer / version / protocol) — retrying cannot change the answer, so the runtime
-   * lands on error immediately (requiresUserAction, no reconnect). Absent/false = transient:
-   * the bounded reconnect path applies.
-   */
-  terminal?: boolean
-  /**
-   * Provider-declared eligibility for ONE bounded background re-probe of a
-   * terminal verdict. Set true ONLY when the answer is a time-dependent
-   * identity/version mismatch (a remote dsh mid-upgrade): retrying can change
-   * it later. Credential rejections and configuration denials (gateway
-   * 401/403/421, non-dsh answers) MUST leave it unset, so the runtime never
-   * sprays a credential at a deterministic refusal. The runtime does not infer
-   * this from `failureKind` or `userActionKind`; unset means "never re-probe".
-   */
-  terminalRetryable?: boolean
-  /**
-   * Why a non-ok probe failed. The transport manager counts only `network` toward
-   * the link-down streak; 5xx/408/425/429 (`server`) and a self-healed 401
-   * (`auth`) prove the path is reachable and never count as link loss.
-   * `protocol` and unrecoverable auth (`terminal: true`) bypass the link reducer.
-   * Absent = classify by `terminal` (protocol) or network, for older providers.
-   */
-  failureKind?: 'network' | 'server' | 'auth' | 'protocol'
-  /** The provider's input changed during the probe. Ignore its ready-state health result. */
-  superseded?: true
-  hostArm?: HostIdentityFixedArmRole
-}
-
-/** One complete stderr line, classified by the provider. */
-export interface StderrClassification {
-  /**
-   * Redacted display text (trimEnd'ed); empty lines are dropped. PRECEDENCE: a provider must never
-   * return { log: '', terminalAuth: true } — terminalAuth is only evaluated on non-empty lines.
-   */
-  log: string
-  /** True = terminal auth/host-key failure: never auto-retried, requiresUserAction. */
-  terminalAuth: boolean
-  /** True = the failure is a HOST-KEY failure (unknown/changed key) rather than a credential
-   *  failure. The runtime probes the host key and projects it as the 'hostkey' action class;
-   *  credential failures must never set this bit. Absent = not a host-key failure. */
-  hostKey?: boolean
-  /**
-   * True = the RAW line is an "absent file" signal (remote `cat` ENOENT), classified on the
-   * UNREDACTED text — redaction can replace the whole line (a `.ssh*`-named remote home path) and
-   * erase the signal the `run` caller's ENOENT classification relies on.
-   */
-  enoent: boolean
-}
-
-/** Remote-service exec channel action (ssh: systemctl start|stop|restart|is-active;
- *  `run` = a whitelisted remote command). */
-export type TransportExecAction = 'start' | 'stop' | 'restart' | 'is-active' | 'run'
-
-/** The `run`-channel remote command vocabulary — single source of truth (plugin-sync's contract A
- *  types import it). `buildRemoteExecArgv` ACCEPTS `cat` alone; every other member is a
- *  refused-input shape:
- *  - `dsh`: `dsh plugin` argv is refused by construction since the user plugin write surface
- *    retired, and it is the shape the whitelist negative controls exercise (ssh-provider-exec's
- *    "refuses every dsh argv" + transport-manager's "a whitelist refusal never spawns"). Do not
- *    narrow it away: the refusals would stop being expressible and the controls would be lost.
- *  - 'base64'/'mkdir' are NOT exec commands (write-file builds them into its own shell template),
- *    so they are deliberately absent; `printf` was declared but produced by nobody, so it is gone. */
-export type TransportRunCommand = 'dsh' | 'cat'
-
-/** The `run` action payload: a whitelisted remote command (`exec`) or a file write over ssh stdin (`write-file`). */
-export interface TransportRunPayload {
-  op: 'exec' | 'write-file'
-  /** op='exec': remote command name (whitelisted). */
-  command?: TransportRunCommand
-  /** op='exec': argv after the command name (whitelisted per command). */
-  argv?: string[]
-  /** op='write-file': target path (whitelisted prefixes). */
-  path?: string
-  /** op='write-file': file bytes, base64-encoded (no shell quoting needed). */
-  contentBase64?: string
-  /** op='write-file': expected SHA-256 hex of the decoded content (verified after write). */
-  sha256?: string
-  /**
-   * True = a non-zero exit is EXPECTED (first-seed probe of a not-yet-existing file): still
-   * `ok:false` with the same error text (callers' ENOENT classification keeps working), but the
-   * ERROR-level "run command failed" log and raw-stderr INFO echo are suppressed so an expected
-   * probe does not pollute the log panel. Auth failures are NEVER silenced.
-   */
-  quiet?: boolean
-}
-
+export type { TransportVerifyResult, TransportProbeEndpoint } from './transport-probe-deadline.ts'
 /** Dependencies the runtime hands to TransportProvider.exec. */
 export interface TransportExecDeps {
   spawnFn(command: string, args: readonly string[], options: import('node:child_process').SpawnOptions): SpawnedProcess
@@ -370,17 +257,6 @@ export interface TransportExecDeps {
   setProjection(id: string, key: 'serviceActive', value: boolean | null): void
   /** The current projection for the exec's instance (null = instance was removed). */
   projection(id: string): TransportStatusProjection | null
-}
-
-/**
- * Provider-owned environment material leased to exactly one transport child; values may name
- * ephemeral resources (ssh: SSH_ASKPASS), so the runtime keeps them alive until the child exits or
- * reports a spawn error and releases them if spawn throws. `release` must be idempotent because
- * Node may report both error and exit.
- */
-export interface TransportSpawnLease {
-  env: NodeJS.ProcessEnv
-  release(): void
 }
 
 /** The provider surface the runtime drives: a provider is pure transport know-how and never sees timers, phases or the registry. */

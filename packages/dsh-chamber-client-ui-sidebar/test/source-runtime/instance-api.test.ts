@@ -332,6 +332,7 @@ test('fetchInstanceSnapshot cwd grouping titles handle Windows separators, trail
 
 import {
   archiveSession,
+  bindInstanceClient,
   callAndThrow,
   getInstanceClient,
   InstanceRpcError,
@@ -894,6 +895,52 @@ test('sessionPurgeClosure follows subagent-origin edges only (a fork subtree is 
   assert.deepEqual(sessionPurgeClosure(['root'], null), ['root'], 'no lineage facts => roots only, never a guess')
 })
 
+test('stop pass protects overlapping roots and checks shared ancestor chains once', async () => {
+  let reads = 0
+  class CountingParents extends Map<string, string> {
+    override get(key: string) { reads += 1; return super.get(key) }
+  }
+  const parents = new CountingParents()
+  const chain = Array.from({ length: 500 }, (_, i) => 'ancestor-' + i)
+  for (let i = 1; i < chain.length; ++i) parents.set(chain[i]!, chain[i - 1]!)
+  parents.set('safe-child', 'safe')
+  const requested = [...chain, 'safe', chain[0]!, 'safe', 'safe-child']
+  const cancels: string[] = []
+  const result = await stopSessionsForPurge(listClient([]) as never, requested, {
+    fetchRunning: async () => lineageOf(new Set(), parents),
+    exclude: [...chain].reverse(), requireCompleteExcludeChain: true,
+    cancel: async (_client, id) => { cancels.push(id) },
+  })
+  assert.ok(reads <= chain.length, 'checking many protected leaves must not retrace their shared ancestors')
+  assert.deepEqual(result.refusedRoots, chain)
+  assert.deepEqual(cancels, ['safe', 'safe-child'])
+})
+
+test('an inconsistent protected parent edge cannot re-enter a strict cancellation pass', async () => {
+  const snapshot = lineageOf(new Set(), new Map([['viewed', 'root']]), { subagentIds: new Set() })
+  const cancels: string[] = []
+  await stopSessionsForPurge(listClient([]) as never, ['root'], {
+    fetchRunning: async () => snapshot, exclude: ['viewed'], requireCompleteExcludeChain: true,
+    cancel: async (_client, id) => { cancels.push(id) },
+  })
+  assert.deepEqual(cancels, [])
+})
+
+test('a cycle fails closed for strict cancellation and is bounded for advisory protection', async () => {
+  const parents = new Map([['a', 'b'], ['b', 'a'], ['leaf', 'a'], ['x', 'safe']])
+  const snapshot = lineageOf(new Set(), parents)
+  assert.deepEqual(sessionPurgeClosure(['b', 'safe', 'b'], snapshot), ['b', 'safe', 'a', 'x', 'leaf'])
+  const cancels: string[] = []
+  for (const strict of [true, false]) {
+    const result = await stopSessionsForPurge(listClient([]) as never, ['b', 'safe', 'a'], {
+      fetchRunning: async () => snapshot, exclude: ['leaf'], requireCompleteExcludeChain: strict,
+      cancel: async (_client, id) => { cancels.push(id) },
+    })
+    assert.deepEqual(result.refusedRoots, strict ? [] : ['b', 'a'])
+    assert.deepEqual(cancels, strict ? [] : ['safe', 'x'])
+  }
+})
+
 test('stopSessionsForPurge cancels the running CLOSURE and waits for the whole closure to settle', async () => {
   const cancelled: string[] = []
   const parents = new Map([['child', 'root'], ['grand', 'child']])
@@ -1279,4 +1326,19 @@ test('mutation leases are same-sourced with the size-derived budget (design 26 Â
 test('gateway-runtime actions are same-sourced with their 12-minute budget', () => {
   const source = readFileSync(new URL('../../../dsh-chamber-client-core/src/gateway-runtime.ts', import.meta.url), 'utf8')
   assert.match(source, /httpBudgetLeaseFor\(init\.timeoutMs \?\? 12 \* 60_000, MAX_LONG_UNARY_LEASE_MS\)/, 'runtime actions must take the long ceiling')
+})
+
+test('an abort listener sees the new client and may replace it again without losing its binding', t => {
+  const id = 'ssh-client-abort-reentry'
+  t.after(() => releaseInstanceClient(id))
+  bindInstanceClient(id, 'a'.repeat(64))
+  let seen: string | undefined
+  getInstanceClient(id).signal.addEventListener('abort', () => {
+    const replacement = getInstanceClient(id)
+    seen = replacement.fingerprint
+    bindInstanceClient(id, 'c'.repeat(64))
+  })
+  bindInstanceClient(id, 'b'.repeat(64))
+  assert.equal(seen, 'b'.repeat(64))
+  assert.equal(getInstanceClient(id).fingerprint, 'c'.repeat(64))
 })

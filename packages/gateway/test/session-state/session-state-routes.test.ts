@@ -383,6 +383,28 @@ test('a synchronous write that publishes another delta cannot reorder either liv
   }
 })
 
+test('a stream joining during delivery skips queued events already covered by its initial cursor', async t => {
+  for (const [resume, expected] of [[null, [3, 4]], [1, [2, 3, 4]], [3, [4]]] as const) {
+    const harness = surfaceFor(t)
+    harness.store.applyBaseline([baselineItem('s', false, 1)], { at: 1 })
+    const existing = (await openStream(harness)).res
+    const write = existing.write.bind(existing)
+    let joining: ReturnType<typeof openStream> | undefined
+    existing.write = frame => {
+      if (String(frame).startsWith('id: 2\n')) {
+        harness.store.applyActivity('s', 3, 3)
+        joining = openStream(harness, resume === null ? {} : { 'last-event-id': String(resume) })
+        harness.store.applyActivity('s', 4, 4)
+      }
+      return write(frame)
+    }
+    harness.store.applyActivity('s', 2, 2)
+    assert.ok(joining)
+    const { res } = await joining
+    assert.deepEqual(sseEvents(res).map(e => e.id), expected)
+  }
+})
+
 test('a burst inside write uses only the per-stream queue limit', async t => {
   const harness = surfaceFor(t)
   harness.store.applyBaseline([baselineItem('s', false, 1)], { at: 1 })

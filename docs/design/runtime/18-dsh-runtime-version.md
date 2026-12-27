@@ -85,6 +85,8 @@ legacy 回退）；`data.settings` **带既有 `$DSH_HOME` profile 数据 boot +
 
   **最小/自定义 profile 的能力边界（不是版本 floor）**：远端 `current` 臂 = `desktopFiles/canOpen`，由 `workspace-files` 域提供；最小或自定义 web profile 若不挂该域，`current` 与 `previous` 臂都会 404，chamber 只能按 legacy `session/list` 命中判为待升级、或按 404 判为非 dsh。这不是版本号比较，提高/降低 floor 都不能修复；部署自定义 profile 时必须挂 `workspace-files`（design 02 §3.2）。
 
+**持久化兼容性**。切换运行时只能恢复程序版本。工作区存储升级到 v3 时会引入默认环境，旧版会拒绝迁移后的记录，也无法读取写入过 `environment/change` 的会话。可能回退时，首次启动前备份 `<DSH_HOME>/storages/workspace.json` 与同目录的 `schedule.json`，使用 SQLite 的部署备份对应数据库。停机恢复旧副本会丢失备份后的改动，且无法恢复新会话日志对旧版的兼容性。具体步骤见[上游工作区迁移指南](../../../vendor/harness-checkout/docs/upgrade-guide/v0.4.0-alpha.1/workspace-environment/guide.zh.md)。
+
 ### 3.5 `resolveDshWorkspace` 与失效规则
 
 优先级：`DSH_CHAMBER_DSH_PATH`（env）→ userData override（未失效时）→`resourcesPath/vendor/dsh`（dev：ref-dsh → pkgDir/vendor/dsh → null）。override记录 `{shellVersion, chosenVersion, resolvedVersion, pending, swapAttempted, selectedOnly?}`。 开发环境显式指定工作区时，尚未生成清单的内建目录不阻断启动。可读的精确内建版本仍作为兼容性下限。打包应用始终要求有效的内建版本，否则拒绝启动。
@@ -142,7 +144,9 @@ applied → 下一周期 checking；rollback/failed → 终态（回滚后可再
 - A. 快照与占用事实块（`.runtimeDiskFacts`）展示快照、失败态「快照失败：<原因> [重试应用] [恢复建]」及 §3.5 的磁盘核算结果。
 - A. 重启 dsh（刷新插件挂载）：二次确认后受控重启（SIGTERM 进程组 → 1s → SIGKILL → 重新 spawn（同端口/P+1）→ 就绪探测）；语义 = host 包 seed thunk 每次 spawn 前重求值、boot 重读 DSH_HOME profiles + `--patch` overlay、前端页面不重 boot；页面 client 行刷新走 design 09 §3.7 的 per-instance `pluginEvents` Remote 流（投递层重连归 api-gateway fork 的 `$stream` 策略；设置面 resync 以 close+re-open 换取新 baseline，成帧即整图热同步）；通道持续不可用退回 boot 现状（须手动重载页面/重启应用）。
 - A. 互斥：与健康状态机 `restarting` 单飞互斥、applying 期间禁用；失败不回滚、不改指针（同一激活树，仅进程级刷新）；per-server：local = `restartLocal()` 事务（§9.3），gateway = `POST /chamber/runtime/restart`（202+轮询）。**完成确认不重载窗口**：`restart-window-reload.ts` 的 page-owned completion 不存在。
-- 组件/样式落点（实现细节以源码为单源）：`packages/desktop/.../DshRuntimeSection.tsx`（约 36 处官方 `ui-primitives` Button 调用）、`*.module.css`（`--dsw-alias-*` token、官方 settings-section 词汇）；下拉箭头统一 `IconChevronDownOutlineRegular`；空/占位纪律：桥未水合时控件 disabled + 占位，绝不假 off/假「已是最新」。
+- [运行时面板](../../../packages/dsh-chamber-client-ui-settings-bridge/src/client/DshRuntimeSection.tsx)按来源类型、实例 ID 和指纹重建，确认框与操作状态归当前面板。版本选择和仓库字段共用展示逻辑，本地订阅与网关请求各自管理。桥未就绪时禁用控件并显示占位。单个面板内检查、仓库修改与运行时写入共用同步互斥，网关状态轮询等前一次结束后再开始。
+- [桌面启动装配](../../../packages/desktop/runtime-startup-host.ts)让发布、操作、激活事务、回退与恢复共用一个启动门和写入约束。各阶段依赖由装配入口传入。
+- **Rejected alternatives（来源切换与启动）**。跨来源保留确认框会把旧目标的操作带到新面板。各启动阶段自行创建写入门会让同时到达的操作绕过互斥。
 
 -- 接线范围：本段「重启 dsh」两形态、gateway 卡「重启 dsh」/「启动实例」、插件对话框 footer 重启与全部 restart-to-apply、ssh 卡「重启实例」（仅 dsh 目标）都**没有任何页面级收尾**（gateway 两态仍按 `pollGatewayReady` 确认）；本地卡「启动」/写者接管、本地「立即应用」/「重试应用」/「重试恢复」只执行事务本身；「重启网关服务」（systemd）不改变实例插件集，**不接**。
 
@@ -170,6 +174,7 @@ applied → 下一周期 checking；rollback/failed → 终态（回滚后可再
 - **失败回退 = 切回旧指针 + 恢复快照**。**恢复协议（两阶段 + 幂等补完）**：写 `restore-in-progress` 标记 → `DSH_HOME → DSH_HOME.old` → `snapshot →DSH_HOME` → 删标记。**补完只按持久 phase 与精确路径状态推进**，不以“目录非空”猜完成；快照缺失时保留 `.old` 与 marker 并响亮失败（§3.6 文案分支）。restore marker 经有界 `O_NOFOLLOW` 描述符读取、单硬链接与父目录/inode 前后复验；dangling/external symlink、多硬链接或不安全 staging/home/backup 目录一律视为未完成，**绝不**跟随、chmod 或清 marker。数据与树回退**分别跟踪**（半态显式可辨）。`dsh-runtime`、`snapshots`、`pre-rollback` 与 DSH_HOME 父目录同样要求真实目录及稳定parent identity；root symlink 时快照、遍历、prune/cleanup 整轮 fail-closed，**绝不**向外部目录写入或删除。
 - **手动回滚数据语义（显式取舍）**：**手动回滚 = 恢复到目标版本上次活跃期的数据**（= 其作为源版本时的快照）；回滚前**当前活跃数据暂存`<dsh-runtime>/pre-rollback/<时间戳>/`**（保留至下次切换，上限 1 份）——回滚不丢弃当前数据，且用户可反悔。目标版本无快照（保留范围外） → 用当前数据 + 探针兜底（既有路径）。
 - **快照保留**：当前/known-good 每个来源版本保留最新一份；激活 journal 与失败现场精确引用的快照绝不删除；另保留最近 3 份未受保护快照；pre-rollback 暂存上限 1 份。恢复标记或 retention 元数据损坏时清理 fail-closed（保留而非猜删）。
+- **清理依据**。失败记录目录在首次检查时不存在，才按无记录处理。目录是链接、不可读或枚举期间身份变化时，保留版本树和快照。设置页每次列举可清理版本只读取一轮保护记录。实际删除时重新核验，以覆盖展示后发生的安装、激活或恢复。
 - **损坏选择元数据的显式恢复**：`current` / `override` / activation journal 损坏时本地实例先隔离；主进程仅在 writer/reaper/restore 静止且内建版本可验证时投影[保留数据并恢复内建]。原生确认后先把完整 DSH_HOME 发布到私有 recovery stash，再逐个原子归档原始元数据字节，最后隔离启动内建树并执行完整探针；任一崩溃点由durable marker 幂等续作，探针未全绿绝不开放代理。正常 profile 与 dangling symlink只按链接实体保存、绝不读取目标；目录身份复制前后复验，多硬链接与特殊文件fail-closed，避免 TOCTOU 越界或改写旧证据。
 - **恢复标记自身损坏（二阶恢复）**：仅普通、可读、单硬链接 marker 可由同一无参可信动作显式 rescue。实现使用独立 `metadata-recovery-rescue-data/<id>`，在新完整DSH_HOME stash 与旧 marker 的长度/SHA256/身份副本落稳后以一次 rename 提交新 marker；旧 `metadata-recovery-data` 整树不改，commit 后仍复用普通续作的archive/probe/finalize。marker 是 symlink、特殊文件、不可读或多硬链接时保持隔离并保留现场，不猜测修复；rescue data 与 commit 前 orphan 均纳入逻辑磁盘配额。
 
@@ -331,6 +336,8 @@ Gateway 在 `DSH_GATEWAY_DSH_PATH` env 来源下，startup core 的 `env-overrid
 - 工具链：TypeScript 编译器线（单一 TS7 原生主线，不跟随上游 TS6/tsrs 三实现）见 [ADR-0006](../decisions/0006-typescript-compiler-line.md)。
 
 ### Rejected alternatives（架构调整）
+
+- 逐个版本读取完整保护记录会重复打开同一批文件。跨操作缓存候选列表又可能漏掉刚写入的失败记录，因此只在同一次只读查询或自动回收内共享。
 
 - 逐节点串行等待读盘会拖慢大型运行时目录的安装准入。按目录递归并行会让并发量随目录分支数增长。整次遍历共享上限可保留其他文件操作的调度机会。
 - 仅清空已缓存的磁盘统计会让在途遍历重新填入失效前的读数。每次遍历以开始时的缓存代次判定能否写回。

@@ -19,8 +19,6 @@
  * and a non-insert row never contributes an insert identity.
  */
 
-import { escapeRegExp } from './regex-escape.ts'
-
 /** One loader insert row (`- insert:` → `- id` / `name`). */
 export interface CordisInsert {
   id: string
@@ -131,16 +129,26 @@ function stripPatchComments(existing: string): string {
 }
 
 /**
- * Count an exact loader scalar while ignoring YAML comments. Loader ids and package names
- * are global within the composed Cordis config, so an exact scalar anywhere counts toward
- * the conflict decision.
+ * Loader identities are global even in shapes the row parser cannot prove.
+ * Count exact scalars separately from direct insert rows. Lookahead keeps a
+ * nested field visible, and the boundary stops short ids matching long ones.
  */
+function scalarCounts(text: string, field: 'id' | 'name'): Map<string, number> {
+  const chars = field === 'id' ? '[a-zA-Z0-9_.-]' : '[a-zA-Z0-9_.@/-]'
+  const pattern = new RegExp(
+    String.raw`\b${field}[ \t]*:\s*(?=(?:'([^'\n]*)'|"([^"\n]*)"|(${chars}+))(?!${chars}))`,
+    'gu',
+  )
+  const counts = new Map<string, number>()
+  for (const match of text.matchAll(pattern)) {
+    const value = match[1] ?? match[2] ?? match[3]!
+    counts.set(value, (counts.get(value) ?? 0) + 1)
+  }
+  return counts
+}
+
 export function fieldCount(existing: string, field: 'id' | 'name', value: string): number {
-  const searchable = stripPatchComments(existing)
-  const escaped = escapeRegExp(value)
-  const trailing = field === 'id' ? '[a-zA-Z0-9_.-]' : '[a-zA-Z0-9_.@/-]'
-  const pattern = new RegExp(`\\b${field}:\\s*(?:'${escaped}'|"${escaped}"|${escaped})(?!${trailing})`, 'gu')
-  return searchable.match(pattern)?.length ?? 0
+  return scalarCounts(stripPatchComments(existing), field).get(value) ?? 0
 }
 
 /** One parsed loader row: every direct id/name scalar under one insert row. */
@@ -246,7 +254,11 @@ function inlineInsertRows(text: string): ParsedInsertRow[] {
  * being mistaken for an exact loader identity.
  */
 export function parseLoaderRows(existing: string): ParsedInsertRow[] {
-  const lines = stripPatchComments(existing).split('\n')
+  return readInsertRows(stripPatchComments(existing))
+}
+
+function readInsertRows(text: string): ParsedInsertRow[] {
+  const lines = text.split('\n')
   const rows: ParsedInsertRow[] = []
   for (let index = 0; index < lines.length; index += 1) {
     const line = lines[index]!
@@ -346,13 +358,6 @@ export function parsePatchRows(existing: string): ParsedLoaderRow[] {
   return rows
 }
 
-/** Match an id/name pair only when both fields belong to one loader row. */
-export function hasExactInsert(existing: string, insert: CordisInsert): boolean {
-  return parseLoaderRows(existing).some(
-    row => row.ids.length === 1 && row.names.length === 1 && row.ids[0] === insert.id && row.names[0] === insert.name,
-  )
-}
-
 /** The conflict classes between an existing patch and one desired insert. */
 export type InsertConflictKind =
   /** An exact row exists but id/name counts are off, or either scalar is duplicated — appending
@@ -364,17 +369,51 @@ export type InsertConflictKind =
   | 'name-bound'
 
 /**
- * Classify how an existing patch conflicts with one desired insert; null when the insert can
- * be folded in safely (exactly one exact row, or no trace of either scalar). Only the fact is
- * centralized here; the two consumers keep their own message wording.
+ * One immutable view per file read. A presence probe needs only the direct
+ * rows. Compute global scalar counts on the first conflict check and share
+ * them across all desired inserts in the same batch.
  */
+export function indexCordisPatch(existing: string) {
+  const text = stripPatchComments(existing)
+  const pairs = new Map<string, Set<string>>()
+  for (const { ids, names } of readInsertRows(text)) {
+    if (ids.length !== 1 || names.length !== 1) continue
+    const id = ids[0]!
+    let packages = pairs.get(id)
+    if (!packages) {
+      packages = new Set()
+      pairs.set(id, packages)
+    }
+    packages.add(names[0]!)
+  }
+  let ids: Map<string, number> | undefined
+  let names: Map<string, number> | undefined
+
+  function has(insert: CordisInsert): boolean {
+    return pairs.get(insert.id)?.has(insert.name) ?? false
+  }
+
+  function classify(insert: CordisInsert): 'present' | 'missing' | InsertConflictKind {
+    ids ??= scalarCounts(text, 'id')
+    names ??= scalarCounts(text, 'name')
+    const idCount = ids.get(insert.id) ?? 0
+    const nameCount = names.get(insert.name) ?? 0
+    if (has(insert)) return idCount === 1 && nameCount === 1 ? 'present' : 'duplicate-identity'
+    if (idCount > 1 || nameCount > 1) return 'duplicate-identity'
+    if (idCount > 0) return 'id-bound'
+    if (nameCount > 0) return 'name-bound'
+    return 'missing'
+  }
+
+  return { has, classify }
+}
+
+/** Single-row queries use the same rules as batch reconciliation. */
+export function hasExactInsert(existing: string, insert: CordisInsert): boolean {
+  return indexCordisPatch(existing).has(insert)
+}
+
 export function insertConflict(existing: string, insert: CordisInsert): InsertConflictKind | null {
-  const exact = hasExactInsert(existing, insert)
-  const idCount = fieldCount(existing, 'id', insert.id)
-  const nameCount = fieldCount(existing, 'name', insert.name)
-  if (exact && idCount === 1 && nameCount === 1) return null
-  if (exact || idCount > 1 || nameCount > 1) return 'duplicate-identity'
-  if (idCount > 0) return 'id-bound'
-  if (nameCount > 0) return 'name-bound'
-  return null
+  const result = indexCordisPatch(existing).classify(insert)
+  return result === 'missing' || result === 'present' ? null : result
 }

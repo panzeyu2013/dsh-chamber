@@ -144,7 +144,7 @@ test('the upstream header entry opens the session current directory (semantic an
   )
 })
 
-test('the header seat resolves the session CURRENT directory through the chamber baseline selector fork', () => {
+test('the header seat resolves the session CURRENT directory through upstream listedWorkingDirectory', () => {
   assert.match(
     button,
     /useSessions: <S>\(sel: \(state: OpenInSessionsState\) => S\) => S/,
@@ -153,31 +153,26 @@ test('the header seat resolves the session CURRENT directory through the chamber
   assert.match(
     button,
     /const sessionDirectory = useSessions\(state => selectSessionDirectory\(state, sessionId\)\)/,
-    'the session directory is projected through the chamber baseline selector fork',
+    'the session directory is projected through the selector wrapper',
+  )
+  assert.match(
+    gates,
+    /import \{ listedWorkingDirectory \} from '@deepseek-ai\/dsh-util-workspace-path\/src\/index\.ts'/,
+    'the pure gate reuses the upstream workspace-path helper instead of a chamber fork',
   )
   assert.match(
     gates,
     /export function selectSessionDirectory\(/,
-    'the chamber baseline selector fork lives in the pure gate module',
+    'the selector wrapper remains the pure gate entry point',
   )
   assert.match(
     gates,
-    /function projectedString\(/,
-    'the projection read is shared by both bags (no duplicated string mining)',
+    /listedWorkingDirectory\(\s*\{\s*byId: state\.byId/,
+    'the wrapper hands the row map to the upstream own-property helper',
   )
-  assert.match(
+  assert.doesNotMatch(
     gates,
-    /Object\.hasOwn\(state\.projectionsBySession, sessionId\)/,
-    'the fork guards own-property ids in the shared projection bag',
-  )
-  assert.match(
-    gates,
-    /Object\.hasOwn\(state\.byId, sessionId\)/,
-    'the fork guards own-property ids in the row map (alpha.1 listedWorkingDirectory parity)',
-  )
-  assert.match(
-    gates,
-    /projectedString\(sharedValues, 'workingDirectory'\)/,
-    'the shared projection bag stays the first source in the chamber fork',
+    /projectedString|projectionsBySession/,
+    'no chamber-side projection-string mining remains',
   )
 })

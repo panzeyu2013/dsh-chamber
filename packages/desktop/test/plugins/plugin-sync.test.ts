@@ -8,6 +8,9 @@
  */
 
 import { test } from 'node:test'
+import { createSshHostPackages } from '../../host-ssh-packages.ts'
+import { NotificationSourceIncarnations } from '../../notifications.ts'
+import type { TransportManager } from '../../transport-manager.ts'
 import assert from 'node:assert/strict'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -749,6 +752,17 @@ test('remotePluginList: the loader insert and each row live state are judged ind
 })
 
 
+test('seed replaces only the empty list, including when comments follow it', () => {
+  for (const text of ['# header\n[]\n# footer\n', '# header\n[] # footer\n']) {
+    const update = computeCordisPatchUpdate(text, GRAPH_INSERTS)
+    assert.ok(!('error' in update) && update.write)
+    assert.match(update.content, /# header/)
+    assert.match(update.content, /# footer/)
+    assert.doesNotMatch(update.content, /^\s*\[\]/m)
+    assert.deepEqual(computeCordisPatchUpdate(update.content, GRAPH_INSERTS), { write: false })
+  }
+})
+
 // cordis.patch.yml seed merge: template rewrite / dedup / append-without-clobber.
 test('seed: the init template is rewritten, an existing row deduped, and a pre-rename row refused loud', () => {
   const inserts = [{ insertId: CLIENT_GRAPH_INSERT_ID, packageName: CLIENT_GRAPH_PACKAGE_NAME }]
@@ -933,4 +947,37 @@ test('seed batch falls back per-file when one same-length segment differs', asyn
   assert.equal(result.ok, true)
   assert.ok(written.some(path => path.endsWith('/dist/index.js')), 'the changed same-length dist is rewritten after the fallback')
   assert.equal(written.some(path => path.endsWith('/package.json')), false, 'the unchanged package.json is still skipped')
+})
+
+test('SSH inventory drops stale live evidence and rejects a retired source with the same id and fingerprint', async () => {
+  const id = 'box'
+  const sources = new NotificationSourceIncarnations()
+  const roster = [{ sourceId: 'dsh-box', fingerprint: 'proof' }]
+  sources.replaceRemoteSources(roster)
+  const state = {}
+  let tunnelEpoch = 1
+  let retire = false
+  const { sshPackages } = createSshHostPackages({
+    sm: {
+      getInstance: () => ({ ...SEED_SPEC, id, kind: 'dsh', transport: 'ssh' }),
+      getAttemptFacts: () => ({ state, tunnelEpoch }),
+      readyUrl: () => 'http://127.0.0.1:32123',
+      readySocketPath: () => null,
+      exec: remoteFace(false),
+    } as unknown as TransportManager,
+    sources, seeds: [], logTag: '[fixture]',
+    probe: async () => {
+      if (retire) {
+        sources.replaceRemoteSources([])
+        sources.replaceRemoteSources(roster)
+      } else tunnelEpoch++
+      return 'live'
+    },
+  })
+  const result = await sshPackages.list(id)
+  assert.ok(result.ok)
+  assert.equal(tunnelEpoch, 2, 'the probe ran on the old tunnel')
+  assert.equal(chamberPackageOf(result.manifest.chamber, CLIENT_GRAPH_PACKAGE_NAME).live, null)
+  retire = true
+  assert.equal((await sshPackages.list(id)).ok, false)
 })

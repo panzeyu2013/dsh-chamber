@@ -4,6 +4,7 @@
  * only a test needs is not a public face (judged by `verify-no-dead-exports`), and a new production
  * consumer adds its face here in the same change. `archive-purge.ts` belongs to the sidebar. */
 
+export { sessionClosure } from './session-closure.ts'
 export type * from './instance-api.ts'
 export type * from './instance-rpc-error.ts'
 export { InstanceRpcError } from './instance-rpc-error.ts'
@@ -148,7 +149,6 @@ export {
   reconcilePendingPlacements,
   recordWorkspacePlacement,
   removePendingPlacement,
-  removeUnclaimedPlacements,
   sweepPendingPlacements,
   withWorkspacePlacements,
 } from './workspace-placement.ts'

@@ -15,11 +15,12 @@
  * while the authoritative baseline converges. NOT a second source of truth: an
  * authoritative row with the same `workspaceId` wins and drops the pending entry
  * ({@link reconcilePendingWorkspaces}); a cwd-derived SYNTHETIC row for the same
- * path is REPLACED in place (real id wins, its `sessionIds` carried over or the
+ * unambiguous path is replaced in place (real id wins, its `sessionIds` carried over or the
  * directory's sessions would fall into 未分组 for the whole TTL) — the swap
  * changes the row identity, so per-workspace view prefs keyed
  * `sourceId/workspaceId` do not follow it (cosmetic, one-time); a real row with
- * the same path but another id wins and suppresses the echo. The sidebar's own
+ * the same path but another id is a different workspace and neither suppresses
+ * nor retires the echo (v3 allows shared main directories). The sidebar's own
  * delete/rename of that workspace are echoed too ({@link removePendingWorkspace},
  * {@link renamePendingWorkspace}) — without them a create → delete leaves a GHOST
  * row no mount push could retire, and a rename looks like a no-op (an echo's
@@ -39,20 +40,10 @@ assertSingletonModule('workspace-echo')
 export interface PendingWorkspace {
   workspaceId: string
   path: string
-  /**
-   * Display title — the producer's hint when it sent one (Git adopt: the branch
-   * it is about to write), otherwise the path basename at record time. A later
-   * rename replaces it, so it is NOT re-derivable from `path`.
-   */
+  /** The creation hint or path basename, replaced on rename. */
   title: string
   at: number
-  /**
-   * Optional placement anchor: the host workspace id this row sits immediately
-   * AFTER in the projection. The Git plugin registers a new worktree directly
-   * below its main checkout, and the continuous-family invariant is a
-   * RENDERED-ORDER invariant — appending would render the row wrong and then make
-   * it jump once the source mounts. Absent = append at the tail.
-   */
+  /** Optional host workspace id to insert after. Absent or unknown anchors append. */
   afterWorkspaceId?: string
 }
 
@@ -80,10 +71,10 @@ export function workspaceEchoRow(pending: PendingWorkspace): WorkspaceRow {
 }
 
 /**
- * Record one successful `workspace.create`. Idempotent per path: the host reuses
- * an existing registration at the same path (`created: false`) and may return the
- * same id twice, so an equal re-record replaces the previous entry instead of
- * stacking. The replacement always rebuilds the ledger — including a
+ * Record one successful `workspace.create`. Idempotent per host workspaceId: the
+ * host reuses an existing registration at the same path (`created: false`) and may
+ * return the same host id twice, so an equal re-record replaces the previous entry
+ * instead of stacking. The replacement always rebuilds the ledger — including a
  * byte-identical re-record, whose TTL anchor is refreshed — and runs once per
  * create, never per render or clock tick.
  */
@@ -94,12 +85,9 @@ export function recordPendingWorkspace(
   now: number,
 ): WorkspaceEchoLedger {
   const rows = ledger[sourceId] ?? []
-  const key = canonicalPathKey(created.path)
   const next: PendingWorkspace = {
     workspaceId: created.workspaceId,
     path: created.path,
-    // Producer title hint wins (Git adopt renames to the branch right after the
-    // saga); absent = the path-basename rule the cwd-derived groups use.
     title: created.title ?? basenameOf(created.path),
     at: now,
     // Sparse on purpose: an anchor-less create keeps the entry shape byte-identical.
@@ -107,7 +95,7 @@ export function recordPendingWorkspace(
   }
   // The anchor is refreshed even when the entry is otherwise identical: this runs
   // once per create, and a stale anchor would make a fresh action's echo expire early.
-  const kept = rows.filter(row => canonicalPathKey(row.path) !== key && row.workspaceId !== created.workspaceId)
+  const kept = rows.filter(row => row.workspaceId !== created.workspaceId)
   return setLedgerRows(ledger, sourceId, [...kept, next])
 }
 
@@ -117,9 +105,10 @@ export function sweepPendingWorkspaces(ledger: WorkspaceEchoLedger, now: number)
 }
 
 /**
- * Drop every echo the given AUTHORITATIVE workspace list already covers: the same
- * `workspaceId`, or the same `path` under a real (non-synthetic) id. Once it
- * lists the workspace, the local echo must not survive as a duplicate.
+ * Drop every echo the given AUTHORITATIVE workspace list already covers by its
+ * host `workspaceId`. A real workspace on the same path under another id is a
+ * different workspace and never retires the echo; synthetic groups carry no host
+ * identity and cannot retire it either.
  */
 export function reconcilePendingWorkspaces(
   ledger: WorkspaceEchoLedger,
@@ -127,40 +116,32 @@ export function reconcilePendingWorkspaces(
   authoritative: readonly WorkspaceRow[],
 ): WorkspaceEchoLedger {
   if (ledger[sourceId] === undefined) return ledger
-  const realIds = new Set<string>()
-  const realPaths = new Set<string>()
-  for (const row of authoritative) {
-    if (row.synthetic === true) continue
-    realIds.add(row.workspaceId)
-    realPaths.add(canonicalPathKey(row.path))
+  const ids = hostWorkspaceIds(authoritative)
+  return filterLedgerRows(ledger, sourceId, row => !ids.has(row.workspaceId))
+}
+
+function hostWorkspaceIds(rows: readonly WorkspaceRow[]): Set<string> {
+  const ids = new Set<string>()
+  for (const row of rows) {
+    if (row.synthetic !== true && row.kind !== 'checkout') ids.add(row.workspaceId)
   }
-  return filterLedgerRows(
-    ledger,
-    sourceId,
-    row => !realIds.has(row.workspaceId) && !realPaths.has(canonicalPathKey(row.path)),
-  )
+  return ids
 }
 
 /**
  * Retire the echo of one DELETED workspace — the withdraw half. Matching is by
- * EITHER identity: the host `workspaceId` (primary key) or the same canonical
- * path. `key.path` is best-effort: it is empty when the mounted snapshot has not
- * reported the workspace, and an empty path never matches.
- * Identity-preserving when nothing matches, so the App's signature gate stays
- * quiet on a redundant fact.
+ * the host `workspaceId` only: a same-path row with another id is a different
+ * workspace (v3 allows shared main directories) and must keep its echo. The
+ * delete fact always carries the real workspace id. Identity-preserving when
+ * nothing matches, so the App's signature gate stays quiet on a redundant fact.
  */
 export function removePendingWorkspace(
   ledger: WorkspaceEchoLedger,
   sourceId: string,
-  key: { workspaceId: string; path: string },
+  workspaceId: string,
 ): WorkspaceEchoLedger {
   if (ledger[sourceId] === undefined) return ledger
-  const pathKey = key.path === '' ? undefined : canonicalPathKey(key.path)
-  return filterLedgerRows(
-    ledger,
-    sourceId,
-    row => row.workspaceId !== key.workspaceId && (pathKey === undefined || canonicalPathKey(row.path) !== pathKey),
-  )
+  return filterLedgerRows(ledger, sourceId, row => row.workspaceId !== workspaceId)
 }
 
 /**
@@ -194,11 +175,8 @@ export function forgetPendingWorkspaces(
  * identity-preserving when there is nothing to add or replace, which keeps the
  * sidebar publish signature stable across derive passes.
  *
- * Placement: a replaced synthetic group keeps its slot; brand-new echoes append at
- * the tail UNLESS the entry carries an `afterWorkspaceId` anchor (the Git plugin's
- * worktree create, which the host places below its main checkout) — then the row
- * is inserted right after that projected row, in ledger order for repeated
- * anchors, so the rendered order never jumps on mount.
+ * A synthetic group keeps its place only if exactly one host workspace
+ * matches its directory. A shared directory cannot identify an owner.
  */
 export function withWorkspaceEcho(
   aggregate: InstanceAggregate,
@@ -209,50 +187,35 @@ export function withWorkspaceEcho(
   // not-connected render their own state.
   if (aggregate.state !== 'ok') return aggregate
   const rows = aggregate.workspaces
-  const realIds = new Set<string>()
-  const realPaths = new Set<string>()
-  for (const row of rows) {
-    if (row.synthetic === true) continue
-    realIds.add(row.workspaceId)
-    realPaths.add(canonicalPathKey(row.path))
-  }
-  const echoByPath = new Map<string, PendingWorkspace>()
+  const ids = hostWorkspaceIds(rows)
+  const additions = new Map<string, PendingWorkspace>()
   for (const entry of pending) {
-    if (realIds.has(entry.workspaceId)) continue
-    const key = canonicalPathKey(entry.path)
-    if (realPaths.has(key)) continue
-    echoByPath.set(key, entry)
+    if (!ids.has(entry.workspaceId)) additions.set(entry.workspaceId, entry)
   }
-  if (echoByPath.size === 0) return aggregate
-  let replaced = false
-  const nextRows: WorkspaceRow[] = []
-  for (const row of rows) {
-    const echo = row.synthetic === true ? echoByPath.get(canonicalPathKey(row.path)) : undefined
-    if (echo === undefined) {
-      nextRows.push(row)
-      continue
+  if (additions.size === 0) return aggregate
+
+  // Match display-only groups only when there is one candidate, counting
+  // both confirmed rows and other pending creations with the same path.
+  const placed = [...rows]
+  if (rows.some(row => row.synthetic === true)) {
+    const byPath = new Map<string, PendingWorkspace | undefined>()
+    for (const row of rows) {
+      if (row.synthetic !== true) byPath.set(canonicalPathKey(row.path), undefined)
     }
-    echoByPath.delete(canonicalPathKey(row.path))
-    // A replaced group keeps its MEMBERSHIP. Sessions reach a group only through `workspace.sessionIds` (derive.ts), so an echo
-    // row carrying `sessionIds: []` would drop every member of that directory into 未分组 for the echo's whole TTL; the
-    // cwd-derived membership is the best local knowledge until mount.
-    nextRows.push({ ...workspaceEchoRow(echo), sessionIds: row.sessionIds })
-    replaced = true
+    for (const entry of additions.values()) {
+      const key = canonicalPathKey(entry.path)
+      byPath.set(key, byPath.has(key) ? undefined : entry)
+    }
+    for (const [index, row] of rows.entries()) {
+      if (row.synthetic !== true) continue
+      const echo = byPath.get(canonicalPathKey(row.path))
+      if (echo === undefined || !additions.delete(echo.workspaceId)) continue
+      placed[index] = { ...workspaceEchoRow(echo), sessionIds: row.sessionIds }
+    }
   }
-  const additions: PendingWorkspace[] = []
-  for (const entry of pending) {
-    const key = canonicalPathKey(entry.path)
-    if (echoByPath.get(key) !== entry) continue
-    additions.push(entry)
-  }
-  if (!replaced && additions.length === 0) return aggregate
-  // Anchor-aware placement: group by anchor and insert each anchor's block with a
-  // FRESH lookup, so insertions for one anchor cannot skew a later block's
-  // position. An anchor not in the projection degrades to append-at-tail.
-  const placed: WorkspaceRow[] = [...nextRows]
   const tail: WorkspaceRow[] = []
   const byAnchor = new Map<string, WorkspaceRow[]>()
-  for (const entry of additions) {
+  for (const entry of additions.values()) {
     const row = workspaceEchoRow(entry)
     if (entry.afterWorkspaceId === undefined) {
       tail.push(row)
@@ -270,5 +233,6 @@ export function withWorkspaceEcho(
     }
     placed.splice(anchorIndex + 1, 0, ...block)
   }
-  return { ...aggregate, workspaces: [...placed, ...tail] }
+  placed.push(...tail)
+  return { ...aggregate, workspaces: placed }
 }

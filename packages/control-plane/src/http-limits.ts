@@ -13,6 +13,7 @@
  * from the wire NET_BUDGET table.
  */
 
+import { trackHeaderDeadlines } from './http-header-deadline.ts'
 import { createServer } from 'node:http'
 import type { IncomingMessage, Server, ServerResponse } from 'node:http'
 import type { Socket } from 'node:net'
@@ -147,86 +148,7 @@ export function installHeaderDeadline(
   server: Server,
   deadlineMs: number = HTTP_SERVER_LIMITS.headerDeadlineMs,
 ): () => void {
-  const timers = new WeakMap<Socket, ReturnType<typeof setTimeout>>()
-  /** Responses parsed but not finished on this socket. A pipelined second
-   *  request must keep the header timer disarmed until ITS response finishes;
-   *  re-arming on the first finish killed the second answer with a raw RST. */
-  const active = new WeakMap<Socket, number>()
-
-  const clear = (socket: Socket): void => {
-    const timer = timers.get(socket)
-    if (timer !== undefined) {
-      clearTimeout(timer)
-      timers.delete(socket)
-    }
-  }
-  const arm = (socket: Socket): void => {
-    clear(socket)
-    if (socket.destroyed) return
-    const timer = setTimeout(() => {
-      timers.delete(socket)
-      if (!socket.destroyed) socket.destroy()
-    }, deadlineMs)
-    timers.set(socket, timer)
-  }
-
-  const onConnection = (socket: Socket): void => {
-    active.set(socket, active.get(socket) ?? 0)
-    arm(socket)
-    socket.once('close', () => {
-      active.delete(socket)
-      clear(socket)
-    })
-  }
-  // Both events must share ONE accounting path: when createLimitedServer has a
-  // checkContinue listener, Node does NOT emit 'request' for that exchange. If
-  // only 'request' clears the timer, a slow Expect body is killed at the header
-  // deadline even though its headers arrived long ago.
-  const trackRequest = (req: IncomingMessage, res: ServerResponse): void => {
-    const socket = req.socket
-    clear(socket)
-    active.set(socket, (active.get(socket) ?? 0) + 1)
-    let settled = false
-    const done = (): void => {
-      if (settled) return
-      settled = true
-      const remaining = Math.max(0, (active.get(socket) ?? 1) - 1)
-      active.set(socket, remaining)
-      if (remaining === 0 && !socket.destroyed) arm(socket)
-    }
-    res.once('finish', done)
-    res.once('close', () => {
-      // A client abort settles the response too; never arm on a dead socket.
-      if (settled) return
-      settled = true
-      active.set(socket, Math.max(0, (active.get(socket) ?? 1) - 1))
-    })
-    // A handler may end the response before this listener runs (the request
-    // listeners are invoked in registration order); in that case 'finish' has
-    // already fired or is about to, and the immediate check keeps the next
-    // keep-alive request covered.
-    if (res.writableEnded) done()
-  }
-
-  // An upgraded socket never fires 'request'; without this arm the connection's
-  // header timer would destroy a live WebSocket 10s after the handshake.
-  const onUpgrade = (_req: IncomingMessage, socket: import('node:stream').Duplex): void => {
-    clear(socket as unknown as Socket)
-  }
-
-  server.on('connection', onConnection)
-  server.on('request', trackRequest)
-  server.on('checkContinue', trackRequest)
-  server.on('upgrade', onUpgrade)
-  let disposed = false
-  return () => {
-    if (disposed) return
-    disposed = true
-    server.off('connection', onConnection)
-    server.off('request', trackRequest)
-    server.off('checkContinue', trackRequest)
-    server.off('upgrade', onUpgrade)
-  }
+  return trackHeaderDeadlines(server, deadlineMs)
 }
 
 /**

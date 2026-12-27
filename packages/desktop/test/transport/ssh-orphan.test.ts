@@ -142,3 +142,23 @@ test('Linux: /proc start time parsing yields this process\' real start (stable +
   assert.equal(readProcessStartedAt(-1), null)
   assert.equal(readProcessStartedAt(0), null)
 })
+
+test('all tunnels share one grace period and a reused PID is never escalated', t => {
+  const stateDir = fixture(t)
+  for (const pid of [410, 411, 412]) writeRecord(stateDir, pid, 1000)
+  const terms = new Set<number>()
+  const kills = new Set<number>()
+  let waiting = false
+  sweepSshOrphans({
+    stateDir,
+    exitWaitMs: 15,
+    isAlive: pid => !kills.has(pid),
+    readStartedAt: pid => waiting && pid === 411 ? 9000 : 1000,
+    signal: (pid, signal) => { (signal === 'SIGTERM' ? terms : kills).add(pid) },
+    sleepMs: () => {
+      assert.equal(terms.size, 3)
+      waiting = true
+    },
+  })
+  assert.deepEqual(kills, new Set([410, 412]))
+})

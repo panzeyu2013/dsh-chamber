@@ -81,6 +81,10 @@ test('an invalid instance id never reaches the network', async () => {
 const sidebarRoot = new URL('../../', import.meta.url)
 const serverSection = [
   'ServerSection.tsx',
+  'use-server-section.ts',
+  'workspace-group-model.ts',
+  'WorkspaceGroup.tsx',
+  'WorkspaceHeader.tsx',
   'ServerSectionHeader.tsx',
   'ServerSectionRows.tsx',
   'ServerSectionSearch.tsx',
@@ -94,7 +98,7 @@ const serverSection = [
 const appSource = [
   '../renderer/src/App.tsx',
   '../renderer/src/host/servers.ts',
-  '../renderer/src/app-hooks/use-view-scheduler.ts',
+  '../renderer/src/view-prewarm.ts',
   '../renderer/src/app-hooks/use-bridge-subscriptions.ts',
 ].map(name => readFileSync(new URL(name, sidebarRoot), 'utf8')).join('\n')
 /** Source-text locks: `pattern` must (or must not) appear in the sidebar / App source, with the given rationale. */

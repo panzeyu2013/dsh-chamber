@@ -12,7 +12,13 @@ const cliOut = join(outDir, 'cli.js')
 
 rmSync(outDir, { recursive: true, force: true })
 
-const shared = {
+// Bundle both entry points in one build so esbuild parses their shared
+// control-plane and runtime dependencies once. Keep separate, standalone files.
+const { metafile } = await build({
+  absWorkingDir: packageDir,
+  entryPoints: [join(packageDir, 'src', 'index.ts'), join(packageDir, 'src', 'cli.ts')],
+  outdir: outDir,
+  metafile: true,
   bundle: true,
   platform: 'node',
   format: 'esm',
@@ -20,22 +26,27 @@ const shared = {
   sourcemap: false,
   legalComments: 'none',
   logLevel: 'info',
-  // Pure-ESM output has no ambient `require`. Bundled CJS deps that do a
-  // static `require('events')` (ws's websocket.js — the session-index /
-  // approval streams' transport) would otherwise hit esbuild's __require
-  // fallback ("Dynamic require of 'events' is not supported") and wedge the
-  // derived session index in an endless reconnect loop. The banner installs a
-  // module-scoped require shim so __require resolves node builtins normally.
+  // The read-only session watcher uses ws. Its bundled CJS dependencies
+  // need a module-scoped require for static references to Node builtins.
   banner: {
     js: `import { createRequire } from 'node:module';\nconst require = createRequire(import.meta.url);`,
   },
-}
+})
 
-// Bundle the control-plane and its runtime dependencies into both outputs.
-// Installed Node deliberately refuses type-stripping inside node_modules, so
-// shipping workspace .ts sources is not runnable.
-await build({ ...shared, entryPoints: [join(packageDir, 'src', 'index.ts')], outfile: indexOut })
-await build({ ...shared, entryPoints: [join(packageDir, 'src', 'cli.ts')], outfile: cliOut })
+// The watcher needs the local mux. The pure session index belongs to wire.
+// Inspect the actual input paths of each output, including nested modules.
+for (const [file, output] of Object.entries(metafile.outputs)) {
+  const inputs = Object.keys(output.inputs)
+  if (!inputs.some(path => path.endsWith('/control-plane/src/session-mux.ts'))) {
+    throw new Error(`gateway bundle ${file} is missing the session mux`)
+  }
+  for (const input of inputs) {
+    if (input.endsWith('/dsh-chamber-wire/src/session-index.ts')) continue
+    if (/(?:^|\/)(?:session-index|approval-stream)(?:[./-]|$)/.test(input)) {
+      throw new Error(`gateway bundle ${file} includes a retired transport: ${input}`)
+    }
+  }
+}
 
 if (!existsSync(indexOut) || !existsSync(cliOut)) {
   throw new Error('gateway build did not produce dist/index.js and dist/cli.js')

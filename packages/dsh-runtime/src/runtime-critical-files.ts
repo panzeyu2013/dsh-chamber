@@ -6,7 +6,7 @@
  */
 import { createHash } from 'node:crypto'
 import { lstatSync, readFileSync, realpathSync } from 'node:fs'
-import { isAbsolute, relative } from 'node:path'
+import { isContained } from './path-containment.ts'
 
 /** Exact relative paths inside a version tree whose integrity the manifest digest record covers. */
 export const CRITICAL_RUNTIME_FILES = [
@@ -30,15 +30,7 @@ export function openCriticalRuntimeFile(rootReal: string, candidate: string): Cr
   const info = lstatSync(candidate)
   if (!info.isFile() || info.isSymbolicLink()) return { kind: 'not-regular-file' }
   const fileReal = realpathSync(candidate)
-  const fromRoot = relative(rootReal, fileReal)
-  if (
-    fromRoot === '' ||
-    fromRoot === '..' ||
-    fromRoot.startsWith(`..${process.platform === 'win32' ? '\\' : '/'}`) ||
-    isAbsolute(fromRoot)
-  ) {
-    return { kind: 'escapes-tree' }
-  }
+  if (!isContained(rootReal, fileReal, false)) return { kind: 'escapes-tree' }
   return { kind: 'file', path: candidate }
 }
 

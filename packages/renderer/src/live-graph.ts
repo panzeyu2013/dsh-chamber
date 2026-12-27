@@ -52,6 +52,8 @@ import {
   type ClientRowOutcome,
 } from '@dsh-chamber/dsh-chamber-client-core/client-plugin-loader'
 import { CHAMBER_COVERED_IDS } from './chamber-covered.ts'
+import { diffLiveRows, orderedAdditions, type MountedLiveRow } from './live-graph-plan.ts'
+export { diffLiveRows, type MountedLiveRow, type LiveRowDiff } from './live-graph-plan.ts'
 import {
   parseGraphRows,
   restartRequiredMessage,
@@ -110,54 +112,6 @@ export interface LivePluginGraphHandlers {
  *  `close()` stops THIS instance's stream only. The stream owns reconnection. */
 export interface LivePluginGraphSubscription {
   close(): void
-}
-
-/** One row this holder currently owns, with the entry id create returned. */
-export interface MountedLiveRow {
-  row: ExtraModuleRow
-  entryId?: string
-  /** Created but not yet ACTIVE (waiting on services/dependencies). */
-  pending?: boolean
-}
-
-/** The pure id-set diff one graph frame produces. */
-export interface LiveRowDiff {
-  remove: { id: string; mounted: MountedLiveRow }[]
-  add: ExtraModuleRow[]
-  revChanged: { mounted: MountedLiveRow; incoming: ExtraModuleRow }[]
-  recheck: { id: string; mounted: MountedLiveRow }[]
-  retained: { mounted: MountedLiveRow; incoming: ExtraModuleRow }[]
-}
-
-/**
- * Diff the incoming kept rows against the mounted set. Pure; duplicate incoming
- * ids keep their first occurrence (the kernel would dedupe the combo anyway).
- */
-export function diffLiveRows(
-  mounted: ReadonlyMap<string, MountedLiveRow>,
-  incoming: readonly ExtraModuleRow[],
-): LiveRowDiff {
-  const byId = new Map<string, ExtraModuleRow>()
-  for (const row of incoming) if (!byId.has(row.id)) byId.set(row.id, row)
-  const remove = [...mounted].filter(([id]) => !byId.has(id)).map(([id, entry]) => ({ id, mounted: entry }))
-  const add: ExtraModuleRow[] = []
-  const revChanged: LiveRowDiff['revChanged'] = []
-  const recheck: LiveRowDiff['recheck'] = []
-  const retained: LiveRowDiff['retained'] = []
-  for (const [id, row] of byId) {
-    const entry = mounted.get(id)
-    if (entry === undefined) {
-      add.push(row)
-      continue
-    }
-    if (entry.row.rev !== row.rev || !sameClientPluginIsolation(entry.row, row)) {
-      revChanged.push({ mounted: entry, incoming: row })
-      continue
-    }
-    if (entry.row.config !== undefined || row.config !== undefined) retained.push({ mounted: entry, incoming: row })
-    if (entry.pending === true) recheck.push({ id, mounted: entry })
-  }
-  return { remove, add, revChanged, recheck, retained }
 }
 
 /** One parsed SSE frame; `null` = malformed (the caller counts it and moves on). */
@@ -303,6 +257,22 @@ const LIVE_ACTIVATION_TIMEOUT_MS = 5_000
 
 /** Bound on the fiber.inertia drain during removal (a wedged disposer must not wedge the id). */
 const LIVE_INERTIA_TIMEOUT_MS = 2_000
+
+/** Activation and disposal have different deadlines, but both must release
+ * the deadline timer when the observed fiber settles early. */
+async function waitForFiber(task: Promise<unknown>, timeoutMs: number): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    return await Promise.race([
+      task.then(() => true),
+      new Promise<boolean>(resolve => {
+        timer = setTimeout(() => resolve(false), timeoutMs)
+      }),
+    ])
+  } finally {
+    clearTimeout(timer)
+  }
+}
 
 type LiveFact =
   | { kind: 'version-conflict'; id: string; owner: string }
@@ -511,7 +481,7 @@ export function startLiveGraphSync(deps: LiveGraphSyncDeps): LiveGraphSync {
         try {
           // Bounded: the disarm promise joins the successor's teardown barrier, so a
           // wedged disposer must not queue the next same-id boot forever.
-          await Promise.race([drain, new Promise<void>(resolve => setTimeout(resolve, LIVE_INERTIA_TIMEOUT_MS))])
+          await waitForFiber(drain, LIVE_INERTIA_TIMEOUT_MS)
         } catch (error) {
           warn(`[live-graph] fiber inertia for ${item.id} rejected`, error)
           break
@@ -656,13 +626,7 @@ export function startLiveGraphSync(deps: LiveGraphSyncDeps): LiveGraphSync {
       handled.add(row.id)
       return
     }
-    const activated = await Promise.race([
-      fiber.await().then(
-        () => true,
-        () => false,
-      ),
-      new Promise<boolean>(resolve => setTimeout(() => resolve(false), activationTimeoutMs)),
-    ])
+    const activated = await waitForFiber(fiber.await(), activationTimeoutMs).catch(() => false)
     if (!deps.isCurrent()) {
       // The fence flipped while activation was pending: this entry belongs to a dead
       // holder, so undo it (and its page-level chunk-owner row) instead of leaving it
@@ -746,15 +710,8 @@ export function startLiveGraphSync(deps: LiveGraphSyncDeps): LiveGraphSync {
         facts.push({ kind: 'pending', id: item.id, message: pendingMessage(item.id) })
       }
     }
-    const providers = diff.add.some(row => row.isolation.script) ? (deps.realmProviderIds ?? []) : []
-    for (const id of providers) {
+    for (const row of orderedAdditions(diff.add, deps.realmProviderIds)) {
       if (!deps.isCurrent()) return
-      const row = diff.add.find(candidate => candidate.id === id)
-      if (row !== undefined) await addRow(row, facts)
-    }
-    for (const row of diff.add) {
-      if (!deps.isCurrent()) return
-      if (providers.includes(row.id)) continue
       await addRow(row, facts)
     }
     if (!deps.isCurrent()) return

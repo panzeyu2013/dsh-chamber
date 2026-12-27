@@ -1125,17 +1125,16 @@ export async function pruneSnapshots(baseDir: string, policy: SnapshotRetentionP
     .filter((entry): entry is SnapshotEntry => entry !== null)
     .sort((a, b) => b.timestamp - a.timestamp)
 
-  // Exactly one newest snapshot per active/known-good source version.
-  for (const version of protectedVersions) {
-    const newest = snapshots.find(entry => entry.sourceVersion === version)
-    if (newest !== undefined) protectedNames.add(newest.name)
-  }
-  const unprotectedTail = snapshots.filter(entry => !protectedNames.has(entry.name)).slice(0, keepRecent)
-  for (const entry of unprotectedTail) protectedNames.add(entry.name)
-
+  // Newest first: the first hit for each protected version owns its slot,
+  // even when an exact-name rule already protects that same snapshot.
   const removed: string[] = []
+  let remaining = keepRecent
   for (const entry of snapshots) {
-    if (protectedNames.has(entry.name)) continue
+    if (protectedVersions.delete(entry.sourceVersion) || protectedNames.has(entry.name)) continue
+    if (remaining > 0) {
+      remaining--
+      continue
+    }
     if (ownedDirectoryState(snapshotsDir) !== 'directory') return removed
     await rm(entry.path, { recursive: true, force: true })
     removed.push(entry.name)

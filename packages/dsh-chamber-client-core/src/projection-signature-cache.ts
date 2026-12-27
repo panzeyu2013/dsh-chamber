@@ -8,7 +8,7 @@
  */
 
 import type { ChamberServerAggregate } from './aggregate-store.ts'
-import { serversProjectionSignature } from './derive.ts'
+import { serverProjectionFragment, serversProjectionSignature } from './projection-signature.ts'
 import {
   recordSignatureFragmentHit,
   recordSignatureFragmentMiss,
@@ -34,12 +34,12 @@ export function rememberServersProjectionSignature(
   rememberedProjectionSignatures.set(servers, signature)
 }
 
-/** 单来源片段：单元素签名去掉外层方括号；返回值与整 fleet 序列化的对应元素逐字节一致。 */
+/** 每个未变来源复用一份与完整签名逐字节一致的片段。 */
 function sourceFragment(server: ChamberServerAggregate, cache: ChamberProjectionSignatureCache): string {
   let fragment = cache.fragments.get(server)
   if (fragment === undefined) {
     recordSignatureFragmentMiss()
-    fragment = serversProjectionSignature([server]).slice(1, -1)
+    fragment = serverProjectionFragment(server)
     cache.fragments.set(server, fragment)
   } else {
     recordSignatureFragmentHit()

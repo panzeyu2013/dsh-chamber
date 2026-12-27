@@ -3,8 +3,7 @@
  * the Files tab hands the displayed directory over as the slot owner prop
  * (`sidebar.right.tab.files.actions`, rc.2); the header seat opens the session's
  * CURRENT directory projection (`workingDirectory` — the checkout when the
- * session works in one; chamber fork of the baseline 0.3 `selectSessionDirectory`,
- * while the alpha.1 target uses `listedWorkingDirectory`), falling back to the
+ * session works in one; upstream `listedWorkingDirectory` via the pure gate wrapper), falling back to the
  * session's workspace root when nothing is projected. The owner path is trimmed
  * and a whitespace-only value falls back (never a dead button). Pure over plain
  * data, plain node.
@@ -48,14 +47,10 @@ test('workspacePathForSession stays the single lookup (regression)', () => {
   assert.equal(workspacePathForSession(WORKSPACES, 'none'), undefined)
 })
 
-test('selectSessionDirectory: shared projection bag → row projection bag → header cwd (chamber fork of baseline 0.3 selector)', () => {
+test('selectSessionDirectory: row projection bag → header cwd (upstream listedWorkingDirectory)', () => {
   const state: OpenInSessionsState = {
-    projectionsBySession: {
-      s1: { values: { workingDirectory: '/repo/.agents/worktrees/feat' } },
-      s2: { values: {} },
-    },
     byId: {
-      s1: { cwd: '/repo/main', projectionValues: { workingDirectory: '/stale/projected' } },
+      s1: { cwd: '/repo/main', projectionValues: { workingDirectory: '/repo/.agents/worktrees/feat' } },
       s2: { cwd: '/repo/main', projectionValues: { workingDirectory: '/repo/from-row' } },
       s3: { cwd: '/repo/main' },
       s4: {},
@@ -64,7 +59,7 @@ test('selectSessionDirectory: shared projection bag → row projection bag → h
   assert.equal(
     selectSessionDirectory(state, 's1'),
     '/repo/.agents/worktrees/feat',
-    'the shared projection bag wins: the LIVE checkout directory',
+    'the row projection bag wins: the LIVE checkout directory',
   )
   assert.equal(selectSessionDirectory(state, 's2'), '/repo/from-row', 'then the store row projection bag')
   assert.equal(selectSessionDirectory(state, 's3'), '/repo/main', 'then the header cwd (original project)')
@@ -74,18 +69,9 @@ test('selectSessionDirectory: shared projection bag → row projection bag → h
   assert.equal(selectSessionDirectory({}, 's1'), undefined, 'a cold/empty list projects nothing')
   // Non-string projection shapes are not a directory claim (never render a garbage path).
   assert.equal(selectSessionDirectory({ byId: { s: { projectionValues: { workingDirectory: 42 } } } }, 's'), undefined)
-  // Object.hasOwn guards (parity with alpha.1 `listedWorkingDirectory`): inherited
-  // prototype members are not rows or projection bags.
+  // Object.hasOwn guard: inherited prototype members are not rows.
   const protoRows = Object.create({ s1: { cwd: '/proto' } }) as OpenInSessionsState['byId']
   assert.equal(selectSessionDirectory({ byId: protoRows }, 's1'), undefined, 'a prototype row is not a session')
-  const protoBags = Object.create({
-    s1: { values: { workingDirectory: '/proto' } },
-  }) as OpenInSessionsState['projectionsBySession']
-  assert.equal(
-    selectSessionDirectory({ projectionsBySession: protoBags }, 's1'),
-    undefined,
-    'a prototype projection bag is not read',
-  )
 })
 
 test('header seat: the session current directory (checkout) wins over the workspace root', () => {

@@ -82,7 +82,6 @@ function assemble(): void {
     setLoginItem: async () => ({ ok: true }),
     setDebugMode: async () => ({ inspectable: false, apiAvailable: false }),
     updateController: { subscribe: () => {} },
-    sshPluginTargets: {},
   };
   const ctx = new Proxy(ctxReal, {
     get(target, key) {

@@ -1,17 +1,13 @@
-/**
- * The per-instance transport runtime state. Every field is written by exactly one
- * owner inside transport-manager (link health, probe, lifecycle); the registry module
- * reads phase/serviceActive and clears retired entries, so the type lives in its own
- * leaf instead of the manager (B2-0).
- */
 import type {
   HostIdentityFixedArmRole,
   HostKeyProjection,
   SpawnedProcess,
-  TransportLogEntry,
   TransportPhase,
 } from './transport-provider.ts'
 import type { LinkHealthState } from './transport-health.ts'
+import type { TransportLog } from './transport-log.ts'
+
+/** One incarnation of a registry row. Replacing an operational spec retires this identity. */
 export interface InstanceState {
   phase: TransportPhase
   localPort: number | null
@@ -20,7 +16,6 @@ export interface InstanceState {
    *  ready URL, probes and proxy registration all derive from it. */
   socketPath: string | null
   child: SpawnedProcess | null
-  childExited: boolean
   authFailed: boolean
   retryAttempt: number
   requiresUserAction: boolean
@@ -40,18 +35,10 @@ export interface InstanceState {
   serviceActive: boolean | null
   logSummary: string
   reconnectTimer: ReturnType<typeof setTimeout> | null
-  readyLoop: AbortController | null
-  logs: TransportLogEntry[]
+  logs: TransportLog
   /** Monotonic transport attempt counter: stale startTransport invocations and
    *  delayed exits of replaced children are recognized and ignored. */
   tunnelEpoch: number
-  /** Monotonic exec-generation counter, incremented on disconnect: execs started
-   *  before it are stale and never write state (removed-and-reused id, kind
-   *  switch, field-edit restart). */
-  execEpoch: number
-  /** In-flight provider exec children of THIS instance, SIGTERMed by disconnect
-   *  (a disconnect cancels the execs it owns) plus the global set on dispose. */
-  execChildren: Set<SpawnedProcess>
   /** Pending ready-state re-verification timer (armed on ready, canceled on
    *  leaving ready — see LINK_POLICY.healthyProbeIntervalMs). */
   readyProbeTimer: ReturnType<typeof setTimeout> | null
@@ -60,14 +47,12 @@ export interface InstanceState {
   /** Hard end of the grace window (downGraceMs + the probing provider's budget):
    *  an in-flight probe may extend the timer up to here, never beyond. */
   downGraceDeadlineAt: number
-  /** Cancels the in-flight endpoint verification of THIS transport generation
-   *  (disconnect/retarget or the probe deadline). */
+  /** Owns the current generation's listener wait or identity check.
+   *  Connecting and ready checks are mutually exclusive. */
   probeAbort: AbortController | null
   /** Epoch-ms of the last link event (ready edge or health transition): the
    *  heartbeat picks the tight watch cadence while it is fresh. */
   lastLinkEventAt: number
-  /** Single-flight across the heartbeat and on-demand probes. */
-  verifyInFlight: boolean
   /** Latest successful forced verification sent to the page. */
   recoveryVerifiedAt?: number
   /** Last completed verification; user requests observe a quiet window. */

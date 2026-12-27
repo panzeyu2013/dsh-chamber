@@ -234,12 +234,43 @@ test('a removed id drops its entry + chunk owner and keeps the factory (same-rev
   assert.equal(h.loader.entries.length, 1)
 })
 
+test('settled activation and inertia release their timers immediately', async t => {
+  const loader = fakeLoader()
+  const create = loader.loader.create.bind(loader.loader)
+  loader.loader.create = async options => {
+    const id = await create(options)
+    const fiber = { state: 1, await: async () => { fiber.state = 2 }, inertia: Promise.resolve() }
+    loader.entries[0]!.fiber = fiber
+    return id
+  }
+  const original = globalThis.setTimeout
+  const timers: ReturnType<typeof setTimeout>[] = []
+  const cleared = t.mock.method(globalThis, 'clearTimeout')
+  globalThis.setTimeout = ((...args: Parameters<typeof setTimeout>) => {
+    const timer = original(...args)
+    if (args[1] === 2_000 || args[1] === 10_000) timers.push(timer)
+    return timer
+  }) as typeof setTimeout
+  t.after(() => {
+    globalThis.setTimeout = original
+    for (const timer of timers) clearTimeout(timer)
+  })
+  const h = harness(t, { loader: loader.loader, activationTimeoutMs: 10_000 })
+  h.channel.emit(graphFrame([row('@scope/transient')]))
+  await tick()
+  h.channel.emit(graphFrame([]))
+  await h.sync.disarm()
+  assert.equal(timers.length, 2)
+  const released = cleared.mock.calls.map(call => call.arguments[0])
+  assert.ok(timers.every(timer => released.includes(timer)), 'completed waits must not hold the event loop open')
+})
+
 test('a live frame activates Realm providers before a newly isolated package and fences same-rev placement changes', async t => {
   const provider = '@scope/realm-provider'
   const plugin = '@scope/live-isolated'
   const loads: [string, ExtraModuleRow['isolation']][] = []
   const h = harness(t, {
-    realmProviderIds: [provider],
+    realmProviderIds: ['@scope/unavailable', provider, provider],
     loadBundle: async (_url, item) => { loads.push([item.id, item.isolation]) },
   })
   h.channel.emit(graphFrame([row(plugin, { isolation: 'scriptandstyle' }), row(provider)]))

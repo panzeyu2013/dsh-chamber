@@ -521,7 +521,7 @@ test('only proven proxy loss of session/events can reopen a gap, once across rep
   const { apply } = await import('../../src/client/index.ts')
   const { createFakeContext } = await import('../support/client-service-context.ts')
   const { createWebConnectionRpc } = await import('../../../dsh-client-connection/src/client/rpc.ts')
-  for (const scenario of ['timeout', 'reset', 'repeated', 'host', 'mismatched', 'unmarked']) {
+  for (const scenario of ['timeout', 'reset', 'repeated', 'host', 'mismatched', 'unmarked', 'missing-route', 'missing-source']) {
     const calls = []
     const rpc = createWebConnectionRpc({
       basePath: '/api/i/local',
@@ -529,7 +529,9 @@ test('only proven proxy loss of session/events can reopen a gap, once across rep
       async doFetch(input, init) {
         calls.push(input)
         const { rpcId } = JSON.parse(init.body)
-        const details = { phase: 'after-body', dshSessionPageResponseLost: true }
+        if (scenario === 'missing-route') return new Response('not found', { status: 404 })
+        if (scenario === 'missing-source') return Response.json({ code: 'source_not_found' }, { status: 404 })
+        const details = { phase: 'after-body', dshSessionEventsResponseLost: true }
         if (scenario === 'host') {
           const error = { code: 'gateway/internal', message: 'the host did not answer /api/session/events', details }
           return Response.json({ type: 'server-response', rpcId, result: { ok: false, error } })
@@ -568,6 +570,8 @@ test('only proven proxy loss of session/events can reopen a gap, once across rep
     assert.deepEqual(calls, Array(repeated ? 2 : 1).fill('/api/i/local/api/session/events'), scenario)
     assert.equal(chamber.requests.length, recoverable || repeated ? 2 : 1, scenario)
     assert.deepEqual(chamber.failures.map(error => error.code), recoverable ? [] : ['gateway/internal'], scenario)
+    if (scenario === 'missing-route') assert.match(chamber.failures[0].message, /dsh host is up to date/)
+    if (scenario === 'missing-source') assert.doesNotMatch(chamber.failures[0].message, /up to date/)
     assert.deepEqual(chamber.changes.at(-1).entries, pageRecords(log.slice(0, recoverable ? 9 : 6)), scenario)
   }
 })

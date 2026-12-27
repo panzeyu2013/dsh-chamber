@@ -262,6 +262,25 @@ test('snapshot fails loud before Git when workspace structure or memberships exc
   assert.deepEqual(membershipCapped.repos, [])
 })
 
+test('shared paths resolve once, preserve the first workspace and retain interleaved session order', async () => {
+  const { core, agents, workspaces, repo } = setup({ linked: true })
+  const nested = LINKED + '/nested'
+  const alias = '/aliases/nested'
+  repo.existing.add(nested)
+  repo.aliases.set(alias, nested)
+  workspaces.push({ workspaceId: 'also-here', path: LINKED, sessionIds: ['other'] })
+  for (const [sessionId, cwd] of [['a', alias], ['b', nested], ['c', alias], ['s-feature', nested]] as const) {
+    agents.push({ sessionId, cwd, status: 'running' })
+  }
+  const snapshot = await core.snapshot()
+  const linked = snapshot.repos[0]!.worktrees[1]!
+  assert.equal(linked.workspaceId, 'ws-feature')
+  assert.deepEqual(linked.sessionIds, ['s-feature'])
+  assert.deepEqual(linked.runningSessionIds, ['s-feature', 'a', 'b', 'c'])
+  assert.equal(repo.realpathCalls.get(alias), 1)
+  assert.equal(snapshot.errors.some(error => error.workspaceId === 'also-here'), false)
+})
+
 test('snapshot caps worktree rows, canonicalizes each running cwd once and enforces one total budget', async () => {
   const bounded = setup()
   const boundedAt = (index: number): string => `${WORKTREES_ROOT}/bounded-${index}`
@@ -442,16 +461,21 @@ test('create fails loud on an unknown or expired preview token', async () => {
   )
 })
 
-test('duplicate workspace paths surface explicitly and never duplicate ownership', async () => {
+test('workspaces sharing a main path stay associated without a duplicate-path diagnostic', async () => {
   const { core, workspaces } = setup()
-  workspaces.push({ workspaceId: 'ws-dupe', path: MAIN, sessionIds: [] })
+  workspaces[0] = { ...workspaces[0]!, sessionIds: ['s-main'] }
+  workspaces.push({ workspaceId: 'ws-dupe', path: MAIN, sessionIds: ['s-dupe'] })
   const snapshot = await core.snapshot()
-  assert.equal(snapshot.errors.some(error => error.code === 'duplicate-workspace-path'), true)
+  assert.equal(snapshot.errors.some(error => error.code === 'duplicate-workspace-path'), false)
+  assert.equal(snapshot.errors.some(error => error.code === 'workspace-not-worktree-root' && error.workspaceId === 'ws-dupe'), false,
+    'a second workspace sharing the main directory is still associated with the worktree root')
   const workspaceIds = snapshot.repos.flatMap(repo => repo.worktrees)
     .map(worktree => worktree.workspaceId)
     .filter((id): id is string => id !== null)
   assert.equal(workspaceIds.filter(id => id === 'ws-main').length, 1)
-  assert.equal(workspaceIds.includes('ws-dupe'), false)
+  assert.equal(workspaceIds.includes('ws-dupe'), false, 'the row keeps one primary workspace id')
+  assert.deepEqual(snapshot.repos[0]!.worktrees[0]!.sessionIds, ['s-main'],
+    'first-wins also owns the session membership carried on the worktree row')
 })
 
 test('local runner bounds time and output and settles only after the child closes', async () => {
@@ -546,6 +570,56 @@ test('branch -D allowlist accepts a plain name and rejects a leading dash', () =
   assertSafeGitArgv(['branch', '-D', 'feature'])
   assert.throws(() => assertSafeGitArgv(['branch', '-D', '-x']), /outside the worktree allowlist/)
   assert.throws(() => assertSafeGitArgv(['branch', '-D']), /outside the worktree allowlist/)
+})
+
+test('a poll holding an old worktree list cannot repopulate discovery after a concurrent create', async () => {
+  const repo = new FakeRepository()
+  const captured = Promise.withResolvers<void>()
+  const resume = Promise.withResolvers<void>()
+  let intercept = true
+  const core = coreOver({
+    workspaces: [{ workspaceId: 'ws-main', path: MAIN, sessionIds: [] }],
+    fs: repo.fs,
+    git: async request => {
+      const result = await repo.runner(request)
+      if (intercept && request.args[0] === 'show-ref' && request.args[1] === '--heads') {
+        intercept = false
+        captured.resolve()
+        await resume.promise
+      }
+      return result
+    },
+  })
+  const preview = await previewNew(core, 'concurrent', 'topic-concurrent')
+  const poll = core.snapshot()
+  try {
+    await Promise.race([captured.promise, poll.then(() => assert.fail('poll ended before listing branches'))])
+    await core.create({ previewToken: preview.previewToken, operationId: 'during-poll' })
+    assert.equal(core.snapshot(), poll, 'joining a scan after a write still shares one poll')
+  } finally {
+    resume.resolve()
+  }
+  const joined = await poll
+  assert.ok(joined.repos[0]?.worktrees.some(row => row.path === preview.targetPath))
+  const after = await core.snapshot()
+  assert.ok(after.repos[0]?.worktrees.some(row => row.path === preview.targetPath),
+    'a late scan must not hide the new worktree for the discovery TTL')
+})
+
+test('the snapshot branch listing shares the remaining Git probe budget', async () => {
+  const repo = new FakeRepository()
+  let now = 1_000
+  const core = coreOver({
+    workspaces: [{ workspaceId: 'ws-main', path: MAIN, sessionIds: [] }],
+    fs: repo.fs, now: () => now,
+    git: async request => {
+      const result = await repo.runner(request)
+      if (request.args[0] === 'worktree') now += SNAPSHOT_DEADLINE_MS - 73
+      return result
+    },
+  })
+  await core.snapshot()
+  assert.equal(repo.calls.find(call => call.args[0] === 'show-ref')?.timeoutMs, 73)
 })
 
 test('discovery cache skips rev-parse/worktree-list within TTL, invalidates on registry change and clears on create', async () => {

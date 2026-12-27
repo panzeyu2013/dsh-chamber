@@ -1,3 +1,4 @@
+import { readServerSection } from '../support/server-section-source.ts'
 /**
  * 「按工作区树」（design 06 §3.4）：上游 owningParentFolder 的规则移植、家族优先
  * （design 08 §3.3 连续家族不变式）、深度计算与渲染接线锁。
@@ -13,7 +14,7 @@ import {
 } from '@dsh-chamber/dsh-chamber-client-core/workspace-tree'
 
 const read = (rel: string): string => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8')
-const SECTION = read('../../src/client/ServerSection.tsx')
+const SECTION = readServerSection(read)
 const REVEAL = read('../../src/client/use-server-section-reveal.ts')
 const HEADER = read('../../src/client/ServerSectionHeader.tsx')
 const CSS = read('../../src/client/sidebar-chamber.module.css')
@@ -109,6 +110,22 @@ test('workspaceTreeParents/Depths stay cycle-safe on a degenerate registration',
   const depths = workspaceTreeDepths(parents)
   assert.equal(depths.get('a'), 0)
   assert.equal(depths.get('b'), 1)
+})
+
+test('tree identity uses normalized paths and stops at an ambiguous nearest parent', () => {
+  const parents = workspaceTreeParents([
+    entry('root', '/'),
+    entry('a', '/repo/'),
+    entry('b', '/repo'),
+    entry('child', '/repo/src'),
+    entry('win', 'C:\\work'),
+    entry('alias', 'C:/work/'),
+    entry('nested', 'C:/work/sub'),
+  ])
+  assert.equal(parents.get('a'), 'root')
+  assert.equal(parents.get('b'), 'root')
+  assert.equal(parents.get('child'), undefined, 'do not skip over an ambiguous path to a distant ancestor')
+  assert.equal(parents.get('nested'), undefined, 'Windows separator spelling does not disambiguate a shared parent')
 })
 
 test('workspaceTreeParents never picks one workspace identity for a shared folder path', () => {

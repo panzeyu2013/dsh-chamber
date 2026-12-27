@@ -2,64 +2,65 @@ import { getPaintedSource } from '@dsh-chamber/dsh-chamber-client-core/painted-s
 import { shouldRunBackgroundPhase } from './background-phase.ts'
 import { LOCAL_INSTANCE_ID } from './local-instance.ts'
 
-type ReconcileSources = ReadonlyMap<string, { reconcile(reason?: 'resume'): void }>
+import type { FactsObservers } from './session-facts-observers.ts'
 
-/** A source's own observer owns its baseline. Space out the page's requests to those observers. */
-export function createFactsReconcileQueue(facts: ReconcileSources, mux: ReconcileSources) {
+interface Reconciler {
+  reconcile(reason?: 'resume'): void
+}
+
+/** Sidecar restart forces a baseline for the observers present at that edge.
+ * A later resume preserves only their outstanding reads. Retired observers
+ * cannot hold a replacement's slot or transfer their forced read to it. */
+export function createFactsReconcileQueue(sources: ReadonlyMap<string, Reconciler>) {
   let timer: ReturnType<typeof setTimeout> | undefined
-  let forcePending = false
-  const cancel = (): void => {
+  let pending: Map<string, Reconciler> | undefined
+  let forced = new WeakSet<Reconciler>()
+
+  function cancel() {
     clearTimeout(timer)
     timer = undefined
-    forcePending = false
+    pending = undefined
+    forced = new WeakSet()
   }
-  const runSource = (id: string, reason?: 'resume'): void => {
-    facts.get(id)?.reconcile(reason)
-    mux.get(id)?.reconcile(reason)
-  }
-  const reconcile = (reason?: 'resume'): void => {
-    // A foreground edge may supersede the timer while a restart still owes
-    // remote sources their forced read (including across a hidden interval).
-    const effectiveReason = forcePending ? undefined : reason
-    cancel()
-    const sourceIds = new Set([...facts.keys(), ...mux.keys()])
-    const painted = getPaintedSource()
-    if (painted !== undefined && sourceIds.delete(painted)) runSource(painted, effectiveReason)
-    if (sourceIds.delete(LOCAL_INSTANCE_ID)) runSource(LOCAL_INSTANCE_ID, effectiveReason)
-    const next = (): void => {
-      timer = undefined
-      if (!shouldRunBackgroundPhase(document.visibilityState)) return
-      const item = sourceIds.values().next()
-      if (item.done === true) return
-      sourceIds.delete(item.value)
-      runSource(item.value, effectiveReason)
+
+  function reconcile(reason?: 'resume') {
+    clearTimeout(timer)
+    const wave = new Map(sources)
+    pending = wave
+    if (reason === undefined) forced = new WeakSet(wave.values())
+    const run = (id: string): boolean => {
+      const observer = wave.get(id)
+      if (!observer || pending !== wave) return false
+      wave.delete(id)
+      if (sources.get(id) !== observer) return false
+      observer.reconcile(forced.delete(observer) ? undefined : 'resume')
+      return true
+    }
+    const ids = wave.keys()
+    const arm = () => {
+      if (pending !== wave) return
+      if (!wave.size) pending = undefined
+      else timer = setTimeout(next, 100)
+    }
+    const next = () => {
+      if (pending !== wave) return
+      if (!shouldRunBackgroundPhase(document.visibilityState)) {
+        pending = undefined
+        return
+      }
+      for (const id of ids) if (run(id)) break
       arm()
     }
-    const arm = (): void => {
-      forcePending = sourceIds.size !== 0 && effectiveReason === undefined
-      if (sourceIds.size !== 0) timer = setTimeout(next, 100)
-    }
+    const painted = getPaintedSource()
+    if (painted !== undefined) run(painted)
+    run(LOCAL_INSTANCE_ID)
     arm()
   }
   return { reconcile: () => reconcile(), reconcileOnResume: () => reconcile('resume'), cancel }
 }
 
-interface Observer {
-  reconcile(reason?: 'resume'): void
-  stop(): void
-}
-
-/** A page owns the queue, readiness listener and both sets of observers.
- * Closing the page must not execute the source-retirement side effects. */
-export function bindFactsReconciliation(
-  events: EventTarget,
-  gateways: Map<string, Observer>,
-  mux: Map<string, Observer>,
-  gatewayTeardown: Map<string, () => void>,
-  muxTeardown: Map<string, () => void>,
-  identities: Map<string, string>,
-) {
-  const queue = createFactsReconcileQueue(gateways, mux)
+export function bindFactsReconciliation(events: EventTarget, observers: FactsObservers) {
+  const queue = createFactsReconcileQueue(observers.active)
   events.addEventListener('dsh-chamber:sidecar-ready', queue.reconcile)
   let disposed = false
   return {
@@ -71,13 +72,7 @@ export function bindFactsReconciliation(
       disposed = true
       events.removeEventListener('dsh-chamber:sidecar-ready', queue.reconcile)
       queue.cancel()
-      for (const observers of [gateways, mux]) {
-        for (const observer of observers.values()) observer.stop()
-        observers.clear()
-      }
-      gatewayTeardown.clear()
-      muxTeardown.clear()
-      identities.clear()
+      observers.dispose()
     },
   }
 }

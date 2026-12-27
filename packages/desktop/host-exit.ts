@@ -19,7 +19,6 @@ export interface HostExitDeps {
   disposeRuntimeInstaller: () => Promise<void>
   sessionRefresh: { dispose: () => void }
   authRecovery: { dispose: () => void }
-  authRecoveryContext: { clear: () => void }
   gatewaySessions: { dispose: () => void }
   /** Active-registration records/tombstones (disposed on exit). */
   registrations: Pick<ActiveRegistrationRegistry, 'dispose'>
@@ -31,34 +30,22 @@ export interface HostExitDeps {
 }
 
 export function createHostExit(deps: HostExitDeps) {
-  const {
-    runtimeState,
-    transportManager,
-    disposeRuntimeInstaller,
-    sessionRefresh,
-    authRecovery,
-    authRecoveryContext,
-    gatewaySessions,
-    registrations,
-    plane,
-    logTag,
-  } = deps
+  const { logTag } = deps
   const dispose = async (): Promise<void> => {
     deps.markQuitting()
     deps.disposeRuntimeHost()
     try {
       await Promise.allSettled([
-        transportManager?.disposeAsync().catch(err => console.error(`${logTag} 传输层关闭失败：`, err)),
-        disposeRuntimeInstaller().catch(err => console.error(`${logTag} 运行时安装器关闭失败：`, err)),
-        runtimeState.operation?.catch(err => console.error(`${logTag} 运行时事务关闭失败：`, err)),
+        deps.transportManager?.disposeAsync().catch(err => console.error(`${logTag} 传输层关闭失败：`, err)),
+        deps.disposeRuntimeInstaller().catch(err => console.error(`${logTag} 运行时安装器关闭失败：`, err)),
+        deps.runtimeState.operation?.catch(err => console.error(`${logTag} 运行时事务关闭失败：`, err)),
       ])
     } finally {
       // 计时器先停：refresh 触发绝不可竞态已 dispose 的 manager。
-      sessionRefresh.dispose()
-      authRecovery.dispose()
-      authRecoveryContext.clear()
-      gatewaySessions.dispose()
-      registrations.dispose()
+      deps.sessionRefresh.dispose()
+      deps.authRecovery.dispose()
+      deps.gatewaySessions.dispose()
+      deps.registrations.dispose()
     }
   }
   // 关窗/退出事实投影：settings 实时 holder + localProcessAlive 判据（state 显示 running 不够，
@@ -69,12 +56,13 @@ export function createHostExit(deps: HostExitDeps) {
     localRunning: boolean
     updateDownloadReady: boolean
   } => {
-    const livePlane = plane()
+    const livePlane = deps.plane()
+    const settings = deps.settings.current()
     const localRunning =
       livePlane !== null && LOCAL_RUNNING_STATES.has(livePlane.connectionState) && livePlane.localProcessAlive
     return {
-      windowCloseBehavior: deps.settings.current().windowCloseBehavior,
-      quitConfirmation: deps.settings.current().quitConfirmation,
+      windowCloseBehavior: settings.windowCloseBehavior,
+      quitConfirmation: settings.quitConfirmation,
       localRunning,
       updateDownloadReady: deps.updateQuitExempt(),
     }

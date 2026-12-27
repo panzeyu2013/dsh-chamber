@@ -332,3 +332,13 @@ test('an ssh auth lease carries the FIFO path and removes every artifact on rele
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('credential round trips preserve every allowed id including object property names', t => {
+  const { dir, file } = tempFile()
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const crypto = fakeCrypto()
+  const entries = new Map(['a', '__proto__', 'constructor'].map(id =>
+    [id, { password: 'fixture-' + id, binding: sshCredentialBinding(spec(id))! }] as const))
+  openSshCredentialStore(file, crypto).persist(entries)
+  assert.deepEqual(openSshCredentialStore(file, crypto).entries, entries)
+})

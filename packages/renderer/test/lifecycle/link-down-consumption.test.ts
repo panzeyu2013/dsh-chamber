@@ -16,6 +16,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { frameText } from '../../src/locales.ts'
 import { linkReady } from '@dsh-chamber/dsh-chamber-client-core'
+import { planViewPrewarm } from '../../src/view-prewarm.ts'
 import { instanceConnected } from '../../src/transport-source.ts'
 
 const read = (path: string): string => readFileSync(new URL(path, import.meta.url), 'utf8')
@@ -23,7 +24,7 @@ const read = (path: string): string => readFileSync(new URL(path, import.meta.ur
 const appSource = read('../../src/App.tsx')
 const viewSource = read('../../src/components/InstanceView.tsx')
 const schedulerSource = read('../../src/app-hooks/use-view-scheduler.ts')
-const connectionsSource = read('../../../dsh-chamber-client-ui-settings-connections/src/client/ConnectionsSection.tsx')
+const connectionsSource = read('../../../dsh-chamber-client-ui-settings-connections/src/client/ConnectionCard.tsx')
 const connectionsLocalesSource = read('../../../dsh-chamber-client-ui-settings-connections/src/locales.ts')
 
 test('frame copy: the link-down veil names the link, not a disconnect', () => {
@@ -50,13 +51,20 @@ test('App: the boot-defer gate feeds ONE kind-validated raw projection and the d
 })
 
 test('prewarm candidates exclude a link-down transport', () => {
-  // C9 ②: linkReady is the client-core owner of "ready && not down" — the candidate filter must
-  // call it (a down link's boot only burns the 503 budget / the single background slot).
-  assert.match(schedulerSource,
-    /\.filter\(\s*instance =>\s+linkReady\(remoteStatus\[instance\.id\]\)\s+&&\s+instanceConnected\(instance\.kind, null, remoteStatus, instance\.id\),?\s*\)/)
-  // The managed-dsh exclusion still follows the link gate (both are candidate gates).
-  assert.match(schedulerSource, /managedRuntimeUnusable\(managedRuntime\[sourceIdForInstance\(instance\)\]\)/)
-  assert.match(schedulerSource, /instance\.kind === 'gateway'\s+&&\s+managedRuntimeUnusable/)
+  assert.match(schedulerSource, /useViewPrewarm\(deps\)/)
+  assert.match(read('../../src/app-hooks/use-view-prewarm.ts'), /planViewPrewarm\(/)
+  const ids = ['down', 'replaced', 'stopped', 'restarting', 'ready', 'suspect']
+  const plan = planViewPrewarm({
+    remoteInstances: ids.map(id => ({ id, kind: 'gateway' })),
+    remoteStatus: Object.fromEntries(ids.map(id => [id, {
+      kind: id === 'replaced' ? 'dsh' : 'gateway', phase: 'ready',
+      link: { linkEpoch: 1, state: id === 'down' ? 'down' : id === 'suspect' ? 'suspect' : 'healthy' },
+    }])),
+    managedRuntime: { 'gateway-stopped': 'stopped', 'gateway-restarting': 'restarting' }, mounted: new Set(), activeView: 'local', shellStates: {},
+    autoPrewarmed: new Set(), suppressed: new Set(), harvest: {}, limit: 1,
+  })
+  assert.deepEqual([...plan.eligible], ['gateway-ready', 'gateway-suspect'])
+  assert.deepEqual(plan.harvesting, plan.eligible)
 })
 
 test('InstanceView: the deferred veil branches on the deferral reason (copy + action)', () => {
@@ -104,7 +112,7 @@ test('ConnectionsSection: a ready-but-down card gets the bad tone and the shared
     'the hint is announced (role=status) exactly when no action hint owns the copy')
   // Behavior stays: the disconnect action and every already-mounted shell/snapshot survive.
   assert.match(connectionsSource,
-    /onClick=\{\(\) => \{\s*void runConnectionOp\(spec\.id, connected \? 'disconnect' : 'connect'\)\s+\}\}/,
+    /onClick=\{\(\) => \{\s*void runConnectionOp\(spec, connected \? 'disconnect' : 'connect'\)\s+\}\}/,
     'the tunnel action gate stays phase-based (no clear/unmount on link down)')
 })
 

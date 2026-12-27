@@ -14,37 +14,32 @@ import {
   createRegistrationLiveFacts,
   type ActiveRegistrationRegistry,
 } from './active-registration.ts'
-import { authRecoveryStillApplies, createAuthRecoveryController } from './auth-recovery.ts'
+import { createGatewayRecovery } from './host-gateway-recovery.ts'
 import { linkBusyAdapter, linkFailureAdapter } from './transport-identity.ts'
-import path from 'node:path'
 import type { PlaneHandle } from '@dsh-chamber/control-plane'
 import type { ChamberSettings } from './chamber-settings.ts'
 import { writeSettingsFile, writeSettingsFileAsync } from './chamber-settings.ts'
 import {
   auditLogFilePath,
-  captureNotificationSource,
   chamberSettingsFilePath,
   gatewaySecretsFilePath,
   instancesFilePath,
   localDshHomeDir,
   notificationSourceProofs,
-  ownsNotificationSource,
   proxyTransport,
   retireSources,
   sshPasswordsFilePath,
   stateRootDir,
   type HostMessageOptions,
-  type NotificationSourceToken,
   type ShellAssemblyCtx,
 } from './shell-core.ts'
 import { resolveActiveRuntime, runtimeBootstrapFacts } from './runtime-workspace.ts'
 import { IPC_CHANNELS } from './ipc-events.ts'
-import { initializeNotificationSourceRegistry } from './notification-sources.ts'
+import { initializeNotificationSourceRegistry, notificationSourceIncarnations } from './notification-sources.ts'
 import { createTransportManager, type TransportManager } from './transport-manager.ts'
 import { createHostExit } from './host-exit.ts'
 import { createRegistryTransition } from './host-registry-transition.ts'
 import { configureRegistryPublisher } from './registry-publisher.ts'
-import { operationalFingerprint } from './roster-change.ts'
 import { createTransportSubscriptions } from './host-transport-subscriptions.ts'
 import {
   reconnectStaleTransports,
@@ -53,7 +48,7 @@ import {
   type HostAttemptOptions,
 } from './transport-reconnect.ts'
 import type { TransportInstanceSpec } from './transport-provider.ts'
-import { configureSshPasswordStore, probeChamberHostLive, sshProvider } from './ssh-provider.ts'
+import { configureSshPasswordStore, sshProvider } from './ssh-provider.ts'
 import { cleanupStaleAskpassHelpers } from './ssh-askpass.ts'
 import { sweepSshOrphans } from './ssh-orphan.ts'
 import { RecoveryAdmission } from './transport-recovery-admission.ts'
@@ -67,26 +62,15 @@ import {
   getGatewayToken,
   type SecretCryptoAdapter,
 } from './gateway-provider.ts'
-import { createGatewaySyncLeg } from './gateway-plugin-sync.ts'
-import { createGatewaySessionManager, gatewaySessionScopeForConnection } from './gateway-session.ts'
+import { createGatewaySessionManager } from './gateway-session.ts'
 import { createGatewaySessionRefresh, type GatewaySessionRefreshDeps } from './gateway-session-refresh.ts'
 import { createDesktopAuditLog } from './audit-log.ts'
 import { sanitizeErrorText } from './sanitize-error.ts'
 import { describeError } from './describe-error.ts'
 import { applyWindowsStartupAclTightening } from './win-acl.ts'
 import { preserveFileAside } from './store-file-hygiene.ts'
-import { isPackaged, type ChamberHostPackageDescriptor } from './control-plane-module.ts'
-import type { ChamberHostPackageSeed, ExecFn, RemoteSpec } from './plugin-sync.ts'
-import {
-  ExactOwnershipRegistry,
-  ReadyPhaseEdges,
-  builtChamberHostPackageSeeds,
-  chamberHostPackageSeedsFrom,
-  portableChamberHostPackageSeeds,
-  remoteHome,
-  scopeExecToOwnership,
-  seedRemoteChamberHostPackages,
-} from './plugin-sync.ts'
+import { isPackaged } from './control-plane-module.ts'
+import { ReadyPhaseEdges, chamberHostPackageSeedsFrom, portableChamberHostPackageSeeds } from './plugin-sync.ts'
 import {
   RuntimeOperationFence,
   createStorePruneRunner,
@@ -97,7 +81,8 @@ import {
 import { createRuntimeStartupHost, type RuntimeStartupHostState } from './runtime-startup-host.ts'
 import type { DshRuntimeController } from './dsh-runtime-controller.ts'
 import type { BlockCause } from './runtime-startup-gate.ts'
-import { createReadyEdgeRetryScheduler } from './ready-edge-retry.ts'
+import { createSshHostPackages } from './host-ssh-packages.ts'
+import { createGatewayHostPackages } from './host-gateway-packages.ts'
 
 /** 宿主 edge 面（flavor 注入——Electron：mainWindow/dialog；Swift：node-edges/B 桥）。 */
 export interface HostAssemblyEdges {
@@ -306,8 +291,7 @@ export async function createHostAssembly(deps: HostAssemblyDeps): Promise<HostAs
 
   // registry 现实例先占位：凭据存储配置期只持有惰性解析器（transportManager 赋值后按引用共享）。
   let transportManager: TransportManager | null = null
-  const resolveCredentialSpec = (id: string): TransportInstanceSpec | null =>
-    transportManager?.listInstances().find(instance => instance.id === id) ?? null
+  const resolveCredentialSpec = (id: string): TransportInstanceSpec | null => transportManager?.getInstance(id) ?? null
 
   // SSH password store（0600 原子写；safeStorage 加密，旧明文读时迁移；无 keyring 拒绝新保存、旧明文可读；损坏 loud 保留）。v1 无 keyboard-interactive（2FA）→ 用密钥。
   const passwordNotice = configureSshPasswordStore(
@@ -399,7 +383,7 @@ export async function createHostAssembly(deps: HostAssemblyDeps): Promise<HostAs
     // Proxy bulk uploads can congest a healthy tunnel. The adapter translates raw ids to proxy ids.
     options: {
       linkBusy: linkBusyAdapter(
-        () => sm.listInstances(),
+        id => sm.getInstance(id),
         connectionId => plane()?.isTransportLinkBusy(connectionId) ?? false,
       ),
     },
@@ -419,12 +403,6 @@ export async function createHostAssembly(deps: HostAssemblyDeps): Promise<HostAs
   }
   // 初始来源代际同步 + proof 名册健康门/落盘（store 模块单一所有者）。
   initializeNotificationSourceRegistry(sm, runtimeBaseDir)
-  // Transport-manager 执行投影面（plugin-sync 经结构等价收窄别名桥接）。
-  const execTransport = sm.exec as unknown as ExecFn
-  // Audit transition dedupe（PHASE TRANSITIONS only）。
-  const lastAuditedPhase = new Map<string, string>()
-  const auditRegistered = new Set<string>()
-
   // —— 活动代理注册唯一提交入口（C 切片）：ready/复验/续签/撤销共用 registry.commit，
   // 记录（五元组 + 认证头）是代理与手动同步的唯一真相；旧的两个 Map 镜像退役。
   const activeRegistration = createActiveRegistrationRegistry({
@@ -438,9 +416,11 @@ export async function createHostAssembly(deps: HostAssemblyDeps): Promise<HostAs
     warn: message => console.warn(`${logTag} ${message}`),
   })
   registrationEpoch = activeRegistration.currentRecordGen
-  /** Bound the auth-fail -> disconnect/connect TOCTOU retry: a second ready edge
-   *  before the first reconnect settles must not hammer the gateway. */
-  const AUTH_RECOVERY_MIN_INTERVAL_MS = 5_000
+  const authRecovery = createGatewayRecovery(
+    sm,
+    id => getGatewayPassword(id) !== null,
+    () => deps.isQuitting(),
+  )
   // Live-proxy 会话自愈控制器（gateway-session-refresh.ts 零 electron——时钟/计时器注入
   // 为纯 Node 缺省）；ready 注册 arm / 离开 ready disarm / onVerified 重注册接线在下方，
   // register 腿 = 唯一提交入口 activeRegistration.commit（隧道 Host authority + 认证头锁步）。
@@ -457,8 +437,7 @@ export async function createHostAssembly(deps: HostAssemblyDeps): Promise<HostAs
     // origin；抛错绝不击穿 refresh 控制器。
     reconnect: id => {
       try {
-        sm.disconnect(id)
-        sm.connect(id)
+        authRecovery.reconnect(id)
       } catch (error) {
         console.warn(`${logTag} session-refresh recovery reconnect failed for ${id}: ${String(error)}`)
       }
@@ -466,259 +445,20 @@ export async function createHostAssembly(deps: HostAssemblyDeps): Promise<HostAs
     warn: message => console.warn(`${logTag} ${message}`),
   })
 
-  // —— chamber host 包种子数组（注册表驱动）——
-  // sourceDir 由 flavor 的 hostPackageSourceDirs 提供；构造点单源化在 plugin-sync
-  // .chamberHostPackageSeedsFrom：非 localOnly 行缺 sourceDir 直接 throw（绝不静默少域）；
-  // localOnly 行（open-in）sourceDir 恒空，「哪一行可去别的机器」只由 portable 判定。
-  const chamberHostPackageSeeds: ChamberHostPackageSeed[] = chamberHostPackageSeedsFrom(deps.hostPackageSourceDirs)
-
-  // 可移植（非 localOnly）seed 列表：规则取自单一实现 portableChamberHostPackageSeeds，flavor 不自带过滤判定。
-  const portableHostSeeds = portableChamberHostPackageSeeds(chamberHostPackageSeeds)
-
-  // Exact-incarnation single-flight for ready/manual seeds（changed same-id target 立即 supersede；stale finally/log/result 不清理其替换者）。
-  const hostPackageSeeding = new ExactOwnershipRegistry()
+  const seeds = portableChamberHostPackageSeeds(chamberHostPackageSeedsFrom(deps.hostPackageSourceDirs))
   const readySeedEdges = new ReadyPhaseEdges()
-  // Remote install-level fallback path shared by both chamber host packages.
-  const remoteHostPackageDir = (spec: RemoteSpec, packageName: string): string =>
-    `${remoteHome(spec.remoteDshHome)}/profiles/node_modules/${packageName}`
-
-  // —— ssh 插件管理目标闭包束：目标 = spec + operational fingerprint + 来源代际 token（owns 复验与来源证明同一代际面）。——
-  type RemoteTarget = {
-    spec: RemoteSpec
-    fingerprint: string
-    sourceToken: NotificationSourceToken
-  }
-  const findRemoteTarget = (id: string): RemoteTarget | null => {
-    const instance = sm.listInstances().find(entry => entry.id === id)
-    if (instance === undefined || instance.kind !== 'dsh' || instance.transport !== 'ssh') return null
-    const sourceToken = captureNotificationSource(`${instance.kind}-${instance.id}`)
-    if (sourceToken === null) return null
-    return {
-      spec: { id: instance.id, remoteDshHome: instance.remoteDshHome ?? null },
-      fingerprint: operationalFingerprint(instance),
-      sourceToken,
-    }
-  }
-  const ownsRemoteTarget = (target: RemoteTarget): boolean =>
-    ownsNotificationSource(target.sourceToken) && findRemoteTarget(target.spec.id)?.fingerprint === target.fingerprint
-  const scopedExecForTarget = (target: RemoteTarget, extraOwner: () => boolean = () => true): ExecFn =>
-    scopeExecToOwnership(execTransport, target.spec.id, () => extraOwner() && ownsRemoteTarget(target))
-  const scopedProbeForTarget =
-    (
-      target: RemoteTarget,
-      probe: (descriptor: ChamberHostPackageDescriptor) => Promise<boolean | null>,
-    ): ((descriptor: ChamberHostPackageDescriptor) => Promise<boolean | null>) =>
-    async descriptor => {
-      if (!ownsRemoteTarget(target)) return null
-      const result = await probe(descriptor)
-      return ownsRemoteTarget(target) ? result : null
-    }
-  // Live-effect probe for the chamber host packages：单个通用隧道 RPC 探针，由控制面注册表
-  // 自带的 probe 描述子（method + args）驱动——每包无专用分支。无 ready 隧道 → null = 未探测。
-  const liveProbeFor =
-    (id: string): ((descriptor: ChamberHostPackageDescriptor) => Promise<boolean | null>) =>
-    async descriptor => {
-      const url = sm.readyUrl(id)
-      if (url === null) return null
-      try {
-        const parsed = new URL(url)
-        const port = parsed.port === '' ? null : Number(parsed.port)
-        if (port === null || !Number.isInteger(port) || port < 1 || port > 65535) return null
-        const socketPath = sm.readySocketPath(id)
-        const result = await probeChamberHostLive(
-          { host: parsed.hostname, port, ...(socketPath === null ? {} : { socketPath }) },
-          descriptor.probe.method,
-          descriptor.probe.args,
-        )
-        return result === 'live' ? true : result === 'not-live' ? false : null
-      } catch {
-        return null
-      }
-    }
-  // 自动 chamber host seed（单飞注册表 begin/owns/finish + 构建产物过滤 + 幂等注入）；自动/手动 seed 共用同一注册表闭包。
-  const startAutomaticHostSeed = (id: string): void => {
-    const target = findRemoteTarget(id)
-    if (target === null) return
-    const begun = hostPackageSeeding.begin(id, target.fingerprint)
-    if (!begun.accepted) return
-    const token = begun.token
-    const ownsSeed = () => hostPackageSeeding.owns(token) && ownsRemoteTarget(target)
-    const appendSeedLog = (level: 'info' | 'error', message: string): void => {
-      if (ownsSeed()) sm.appendLog(id, level, message)
-    }
-    void (async () => {
-      try {
-        // 已构建判定与 main/shell-core 同一实现（空 sourceDir 绝不解析进程 CWD 的 dist/index.js；localOnly 不算缺件）。
-        const builtSeeds = builtChamberHostPackageSeeds(portableHostSeeds)
-        if (builtSeeds.length === 0) {
-          if (ownsSeed()) console.log(`${logTag} chamber host seed skipped for ${id}: no built host package artifacts`)
-          appendSeedLog('info', 'chamber host 包未注入：构建产物缺失；远端相关客户端能力不可用')
-          return
-        }
-        const missingSeeds = portableHostSeeds.filter(seed => !builtSeeds.includes(seed))
-        if (missingSeeds.length > 0) {
-          appendSeedLog(
-            'info',
-            `chamber host 包部分未注入（构建产物缺失）：${missingSeeds.map(seed => seed.label).join(', ')}`,
-          )
-        }
-        const result = await seedRemoteChamberHostPackages(
-          scopedExecForTarget(target, ownsSeed),
-          target.spec,
-          portableHostSeeds,
-          { hostArm: sm.status(id)?.hostArm ?? null },
-        )
-        if (!ownsSeed()) return
-        if (result.ok) {
-          const seeded = result.packages.map(entry => entry.insertId).join(',')
-          console.log(
-            `${logTag} chamber host packages seeded onto ${id} (${seeded}; wrote=${result.wrote}, patched=${result.patched})`,
-          )
-          const packageSummary = result.packages
-            .map(
-              entry =>
-                `${entry.insertId}${entry.wrote ? ' 已写入' : ' 已是最新'}（${remoteHostPackageDir(target.spec, entry.packageName)}）`,
-            )
-            .join('；')
-          appendSeedLog(
-            'info',
-            `chamber host 包注入完成：${packageSummary}；boot 层${result.patched ? '已合并挂载' : '无需改动'}（重启后生效）`,
-          )
-        } else {
-          console.warn(`${logTag} chamber host seed failed for ${id}: ${result.error}`)
-          appendSeedLog('error', `chamber host 包注入失败：${result.error}`)
-        }
-      } catch (err) {
-        if (!ownsSeed()) return
-        const detail = describeError(err)
-        console.warn(`${logTag} chamber host seed error for ${id}: ${detail}`)
-        appendSeedLog('error', `chamber host 包注入异常：${detail}`)
-      } finally {
-        hostPackageSeeding.finish(token)
-      }
-    })()
-  }
-
-  // —— 本地 chamber host 包源 + 唯一 gateway 同步执行腿（leg 在 gateway-plugin-sync.ts）——
-  // 只遍历 portableHostSeeds，本地专属行绝不进 gateway 上传；缺目录 = 响亮跳过（绝不静默少上传一个域）。
-  const localChamberHostPackageSources = (): Array<{
-    name: string
-    packageJsonPath: string
-    distIndexPath: string
-  }> => {
-    return portableHostSeeds.flatMap(seed => {
-      const dir = deps.hostPackageSourceDirs[seed.packageName]
-      if (dir === undefined || dir === '') {
-        console.warn(
-          `${logTag} chamber host 包 ${seed.packageName} (${seed.insertId}) 缺源目录：` +
-            '它不会被上传到 gateway seed 缓存，gateway 形态实例的对应宿主域会 404 且界面无提示',
-        )
-        return []
-      }
-      return [
-        {
-          name: seed.packageName,
-          packageJsonPath: path.join(dir, 'package.json'),
-          distIndexPath: path.join(dir, 'dist', 'index.js'),
-        },
-      ]
-    })
-  }
-  // The ONE gateway sync execution leg (design 21 §6.5): the automatic ready edge and the
-  // manual gateway_plugin_sync IPC both call it, so the target-binding fence and the per-id
-  // single-flight cover BOTH entries. The leg reads the committed record (currentRecordGen →
-  // snapshotForSync) and re-verifies the dial binding/incarnation at every checkpoint; null =
-  // missing instance / not a gateway / no committed record (the IPC maps it to a loud refusal).
-  const syncGatewayChamberPluginsFor = createGatewaySyncLeg({
-    listInstances: () => sm.listInstances(),
+  const { sshPackages, hostPackageSeeding, startAutomaticHostSeed } = createSshHostPackages({
+    sm,
+    sources: notificationSourceIncarnations,
+    seeds,
+    logTag,
+  })
+  const { syncGatewayChamberPluginsFor, scheduleGatewayPluginSyncFor, readyEdgeRetry } = createGatewayHostPackages({
+    sm,
     registrations: activeRegistration,
-    attemptFactsFor: id => sm.getAttemptFacts(id),
-    packageSources: localChamberHostPackageSources,
-    logger: { warn: message => console.warn(message), log: message => console.log(message) },
-  })
-  // G-11.3: the automatic ready-edge sync goes through the bounded retry scheduler
-  // (first attempt + up to 3 retries at 1s/5s/15s). The manual IPC keeps the bare leg
-  // contract above; the scheduler observes the leg's real result in the outer wrapper.
-  const readyTargetFingerprint = (id: string, tunnelEpoch: number): string => `${tunnelEpoch}:${sm.readyUrl(id) ?? ''}`
-  const readyEdgeRetry = createReadyEdgeRetryScheduler({
-    sync: async id => {
-      const attempt = sm.getAttemptFacts(id)
-      if (attempt === null) return null
-      const targetFingerprint = readyTargetFingerprint(id, attempt.tunnelEpoch)
-      const result = await syncGatewayChamberPluginsFor(id)
-      if (result === null) return null
-      return {
-        ok: result.failed !== true,
-        targetFingerprint,
-        ...(result.error === undefined ? {} : { error: result.error }),
-      }
-    },
+    seeds,
+    logTag,
     isQuitting: () => deps.isQuitting(),
-    log: (level, message) => {
-      if (level === 'warn') console.warn(`${logTag} ${message}`)
-      else if (level === 'error') console.error(`${logTag} ${message}`)
-      else console.log(`${logTag} ${message}`)
-    },
-  })
-  const scheduleGatewayPluginSyncFor = (id: string): void => {
-    const attempt = sm.getAttemptFacts(id)
-    if (attempt === null) return
-    readyEdgeRetry.trigger(id, readyTargetFingerprint(id, attempt.tunnelEpoch))
-  }
-
-  /**
-   * One bounded auth recovery per gateway ready push: an auth-failed ready push
-   * unregisters the proxy and must re-verify the session. The DRIVER (timers +
-   * throttle accounting) is auth-recovery.ts — unit-tested with an injected clock;
-   * this wiring only supplies the effect and the guards it needs. Throttled
-   * attempts are deferred (not dropped) so the instance cannot stay
-   * ready-but-unregistered.
-   */
-  const authRecoveryContext = new Map<string, { url: string; scope: string | undefined }>()
-  const authRecovery = createAuthRecoveryController({
-    minIntervalMs: AUTH_RECOVERY_MIN_INTERVAL_MS,
-    onDecision: (id, decision, delayMs) => {
-      // Keep the two operator-facing messages that existed before the extraction.
-      if (decision === 'now') {
-        sm.appendLog(id, 'warn', 'gateway session changed before proxy registration; re-authenticating')
-        return
-      }
-      sm.appendLog(
-        id,
-        'warn',
-        delayMs === 0
-          ? 'gateway session changed again before recovery settled; one deferred re-authentication is already armed'
-          : 'gateway session changed again before recovery settled; one deferred re-authentication is armed',
-      )
-    },
-    attempt: id => {
-      // Deferred one microtask: the driver calls this from inside the status push,
-      // and a synchronous disconnect/connect would re-enter the onStatusChanged
-      // emit. The guards below re-observe the instance after that hop — exactly what
-      // a deferred attempt has to do anyway.
-      queueMicrotask(() => {
-        const context = authRecoveryContext.get(id)
-        if (context === undefined) return
-        const currentStatus = sm.status(id)
-        const currentSpec = sm.listInstances().find(instance => instance.id === id)
-        const stillApplies =
-          currentSpec !== undefined &&
-          authRecoveryStillApplies({
-            phase: currentStatus?.phase ?? 'idle',
-            readyUrlMatches: sm.readyUrl(id) === context.url,
-            kind: currentSpec.kind,
-            hasPassword: getGatewayPassword(id) !== null,
-            scopeMatches:
-              context.scope !== undefined && gatewaySessionScopeForConnection(currentSpec) === context.scope,
-          })
-        if (!stillApplies) {
-          authRecoveryContext.delete(id)
-          return
-        }
-        sm.disconnect(id)
-        sm.connect(id)
-      })
-    },
   })
 
   const registryPublisher = configureRegistryPublisher(deps.edges, logTag)
@@ -734,14 +474,10 @@ export async function createHostAssembly(deps: HostAssemblyDeps): Promise<HostAs
     sessionRefresh,
     readySeedEdges,
     startAutomaticHostSeed,
-    syncGatewayChamberPluginsFor,
     scheduleGatewayPluginSyncFor,
     audit,
     logTag,
-    lastAuditedPhase,
-    auditRegistered,
     authRecovery,
-    authRecoveryContext,
   })
 
   const { publishRegistryTransition } = createRegistryTransition({
@@ -885,15 +621,7 @@ export async function createHostAssembly(deps: HostAssemblyDeps): Promise<HostAs
       }
     },
     localDshHome,
-    hostPackageSeeding,
-    chamberHostPackageSeeds,
-    sshPluginTargets: {
-      findRemoteTarget,
-      ownsRemoteTarget,
-      scopedExecForTarget,
-      scopedProbeForTarget,
-      liveProbeFor,
-    },
+    sshPackages,
     syncGatewayChamberPluginsFor,
     updateController: deps.updateController,
     nativeBetaChannelSwitch: deps.nativeBetaChannelSwitch === true,
@@ -1070,7 +798,6 @@ export async function createHostAssembly(deps: HostAssemblyDeps): Promise<HostAs
     disposeRuntimeInstaller,
     sessionRefresh,
     authRecovery,
-    authRecoveryContext,
     gatewaySessions,
     // Exit leg clears the registry records/tombstones (the manual sync has no state of
     // its own to retire — it rides the injected leg + the ONE registry).

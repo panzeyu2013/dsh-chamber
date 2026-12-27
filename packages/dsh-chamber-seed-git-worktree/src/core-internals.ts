@@ -1,54 +1,7 @@
 /**
  * Internal record/topology types and the per-common-dir mutex.
  */
-import type {
-  AgentFact,
-  CreateBranch,
-  CreateResult,
-  PreviewCreateResult,
-  RemoveResult,
-  WorkspaceFact,
-} from './core-types.ts'
-
-export interface AgentRowDrift {
-  readonly sessionId: string
-  readonly value: string
-}
-
-export interface SourceSnapshot {
-  readonly workspaces: readonly WorkspaceFact[]
-  /** ALL running session ids (display fact; see blockingRunningIds). */
-  readonly runningSessionIds: ReadonlySet<string>
-  readonly runningAgents: readonly AgentFact[]
-  /** The authoritative archived set (workspaceRegistry). */
-  readonly archivedSessionIds: ReadonlySet<string>
-  /** child -> parent edges from every loaded agent's session header (fork included). */
-  readonly parentBySession: ReadonlyMap<string, string>
-  /** Sessions whose header carries `origin: 'subagent'` (delegation children). A parent
-   *  edge of any OTHER session is fork lineage and is never walked. */
-  readonly subagentOriginSessions: ReadonlySet<string>
-  /** Rows whose `origin` is present but neither absent nor `'subagent'` (vendor drift).
-   *  Handled PER ROW: not subagent-origin, so the edge terminates and the session keeps
-   *  blocking (fail-closed); reported as a diagnostic, never silently and never darkening
-   *  the whole domain. */
-  readonly originDrift: readonly AgentRowDrift[]
-  /** Rows whose `status` is neither `'idle'` nor `'running'` (vendor drift). Read
-   *  CONSERVATIVELY per row: unknown liveness is treated as RUNNING so the session keeps
-   *  blocking, and the drift is reported as a diagnostic. */
-  readonly statusDrift: readonly AgentRowDrift[]
-  /** Rows whose `cwd` is present but unusable as a normalized absolute path (vendor
-   *  drift). Handled per row: never darkens the source read, and a blocking row among
-   *  them has UNKNOWN location, so every removal is refused fail-closed. */
-  readonly cwdDrift: readonly AgentRowDrift[]
-  /** Running sessions that actually BLOCK a removal: the non-inert ones (an archived
-   *  session, or a subagent-origin descendant of an archived ancestor, is inert). */
-  readonly blockingRunningIds: ReadonlySet<string>
-}
-
-export interface SnapshotRunningLocation {
-  readonly sessionId: string
-  readonly paths: readonly string[]
-}
+import type { CreateBranch, CreateResult, PreviewCreateResult, RemoveResult } from './core-types.ts'
 
 export interface RawWorktree {
   path: string

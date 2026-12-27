@@ -23,22 +23,14 @@ import { connectionIdForRawInstance } from './transport-identity.ts'
 import { applyTransportRegistration, registrationKey, sanitizedRegistrationHeaders } from './transport-registration.ts'
 import type { TransportInstanceSpec } from './transport-provider.ts'
 
-/** Matches PlaneHandle.setInstanceTransportHealth. */
-export type RegistrationHealth = 'healthy' | 'suspect' | 'down'
-
-/** Dial coordinates, source proof and authorization for a single transport incarnation. */
-export interface RegistrationFacts {
-  readonly sourceFingerprint?: string
-  readonly url: string
-  readonly transport: 'ssh' | 'http'
-  readonly socketPath?: string
-  readonly authority?: string
-  readonly spkiPin?: string
-  /** Sanitized auth headers (authorization / cookie) — main-process memory only,
-   *  reachable through snapshotForSync only (never through snapshot/logs). */
-  readonly headers?: Record<string, string>
-}
-
+import type { RegistrationFacts, RegistrationHealth, LiveRegistrationState } from './registration-facts.ts'
+export {
+  type RegistrationFacts,
+  type RegistrationHealth,
+  type LiveRegistrationState,
+  type RegistrationManagerReader,
+  createRegistrationLiveFacts,
+} from './registration-facts.ts'
 export type RegistrationState = 'committed'
 
 /** One committed registration (the credential-bearing record type). */
@@ -69,57 +61,6 @@ export interface ActiveRegistrationView {
   readonly facts: Omit<RegistrationFacts, 'headers'>
   readonly health: RegistrationHealth
   readonly transportGen: number
-}
-
-/** Manager-side live facts for one raw instance id (read-only). */
-export interface LiveRegistrationState {
-  readonly spec: TransportInstanceSpec
-  /** Manager state identity distinguishes delete/re-add even if numeric generations repeat. */
-  readonly incarnation: object
-  /** Tunnel incarnation number (transport-manager tunnelEpoch). */
-  readonly transportGen: number
-  /** The shell-core proxy transport mapping of spec.transport. */
-  readonly transport: 'ssh' | 'http'
-  /** Ready dial/health facts; null while the transport is not ready. */
-  readonly ready: {
-    readonly url: string
-    readonly socketPath: string | null
-    readonly health: RegistrationHealth
-  } | null
-}
-
-/** The manager read surface the production live-facts adapter needs (structural:
- *  the transport manager satisfies it; tests inject a plain object). */
-export interface RegistrationManagerReader {
-  status(id: string): { phase: string; link?: { state: RegistrationHealth } } | null
-  listInstances(): readonly TransportInstanceSpec[]
-  readyUrl(id: string): string | null
-  readySocketPath(id: string): string | null
-  getAttemptFacts(id: string): { state: object; tunnelEpoch: number } | null
-}
-
-/** Production live-facts reader over the manager's documented reads (pure adapter,
- *  no state). `proxyTransport` is the ONE shell-core mapping, injected so this leaf
- *  stays independent of the shell assembly (no import edge into shell-core). */
-export function createRegistrationLiveFacts(
-  sm: RegistrationManagerReader,
-  proxyTransport: (transport: TransportInstanceSpec['transport']) => 'ssh' | 'http',
-): (id: string) => LiveRegistrationState | null {
-  return id => {
-    const spec = sm.listInstances().find(instance => instance.id === id)
-    const attempt = sm.getAttemptFacts(id)
-    if (spec === undefined || attempt === null) return null
-    const status = sm.status(id)
-    const url = status?.phase === 'ready' ? sm.readyUrl(id) : null
-    return {
-      spec,
-      incarnation: attempt.state,
-      transportGen: attempt.tunnelEpoch,
-      transport: proxyTransport(spec.transport),
-      ready:
-        url === null ? null : { url, socketPath: sm.readySocketPath(id), health: status?.link?.state ?? 'healthy' },
-    }
-  }
 }
 
 export type RevokeReason = 'leave-ready' | 'auth-failed' | 'removed'

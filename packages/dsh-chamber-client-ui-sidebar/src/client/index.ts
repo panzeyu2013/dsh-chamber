@@ -422,8 +422,7 @@ export function apply(ctx: ClientContext): void {
   // 触发，故立即上报一次快照。生产端只保留一份自有状态：purged 行抑制集 + 校验式收敛链
   // （purge 后官方 summaries 不刷新，故过滤掉已离开归档集合的行，运行时事实通道同样只过滤
   // tombstoned id）；其余字段是源 store 的纯投影。
-  // 子代理数逐字复用 vendor 的 indexSubagentDescendants（per-parent runningCount，与官方
-  // ui-workspace 树同一数字），子代理运行环语义不会与官方 UI 漂移。
+  // 按官方状态优先级解析运行位。嵌套委派也计入祖先的运行数（design 06 §4.5）。
   ctx.effect(() => {
     const chamberInstanceId = (ctx as any).chamberInstanceId as string | undefined
     const chamberSourceFingerprint = (ctx as any).chamberSourceFingerprint as string | undefined

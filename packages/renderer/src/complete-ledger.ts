@@ -22,7 +22,7 @@
  *
  * 撤回语义：withdraw 清 armed + armedFloor + pending +
  * settleFence + goalKnown（撤回窗口内的完成不得在恢复后补发，附属围栏不得跨撤回存活，
- * 结算点记忆随会话身份作废），notifiedRuns/outcomes 保持 durable；forgetSession 对单会话
+ * 结算点记忆随会话身份作废），notifiedRuns/outcomes 保持 durable；forgetSessions 对指定会话
  * 执行同一纪律（B4-2：goalKnown 不得在会话 churn 下泄漏）；forget/prune 收敛全部
  * **10 张 per-source 表**（state 8 表 + 身份轨 notifiedRuns/runtimeSettled）。页代 token 的单源是 boot-token.ts：
  * 本账本不读、不存、不参与来源收敛（兼容入参已在 beta 线退役，别再加回）。
@@ -38,7 +38,14 @@
  * notifiedRuns/notified/pending/outcomes 只并列存储、互不混写：水位裁定仍全部走 state()。
  */
 import { isPlainRecord } from './plain-record.ts'
-import { NOTIFICATION_MAX_SESSIONS_PER_SOURCE, tailOutcomeTable, tailSessionTable } from './notification-bounds.ts'
+import {
+  NOTIFICATION_MAX_SESSIONS_PER_SOURCE,
+  advanceOutcome,
+  putSession,
+  tailOutcomeTable,
+  tailSessionTable,
+} from './notification-bounds.ts'
+import { replaceRows, withoutMembers, withoutSessions, withoutSource } from './notification-tables.ts'
 import { isWatermark, maxWatermarkValue } from './watermark.ts'
 import type { UnreadKind } from './watermark.ts'
 import type { SessionRunId } from '@dsh-chamber/dsh-stream-state'
@@ -93,6 +100,12 @@ export interface SettleFenceEntry {
   seededSince?: number
 }
 
+/** 一次 facts 播种消费：会话 + 本批吸收的 observed 水位。 */
+export interface FenceSeed {
+  readonly sessionId: string
+  readonly watermark: number
+}
+
 /** settleFence 段：source → session → 围栏（易失，不落盘）。 */
 type SettleFenceTable = Record<string, Record<string, SettleFenceEntry>>
 
@@ -110,7 +123,7 @@ export type GoalOutcomeTable = Record<string, Record<string, number>>
  *     notification-projection.swallowFactsCandidateByFence）；
  *   - generation：每来源当前代（G1 代际门）；
  *   - goalKnown：已见已知 goal 事实的会话（§3.5 结算点：首份已知事实即 outcome/null ⇒
- *     静默结清，离线完成不补发）；随会话身份同拍作废（forgetSession / withdraw /
+ *     静默结清，离线完成不补发）；随会话身份同拍作废（forgetSessions / withdraw /
  *     forget / prune；B4-2），绝不跨会话 churn 泄漏。
  */
 export interface CompletionDecisionState {
@@ -202,7 +215,7 @@ export interface CompleteLedger {
   setPending(sourceId: string, sessionId: string, entry: PendingCompletion): void
   /**
    * **仅测试/诊断面（D4）**：pending 轨单会话清除；生产零调用——生产清理由
-   * reconcile 的 dropPending 与账本内部 forgetSessionScope 闭包承担。语义同
+   * reconcile 的 dropPending 与账本的 forgetSessions承担。语义同
    * {@link setPending}（构造/核对用）。
    */
   clearPending(sourceId: string, sessionId: string): void
@@ -237,7 +250,7 @@ export interface CompleteLedger {
    * 只清 pending 不清 armed（诊断/局部收敛用）。
    *
    * **仅测试/诊断面（D4）**：生产零调用——生产结算位的清理由 reconcile 的 dropPending 与
-   * 账本内部的 forgetSessionScope/withdraw 承担；「清 pending 但保留 armed」这一形状在生产
+   * 账本内部的 forgetSessions/withdraw 承担；「清 pending 但保留 armed」这一形状在生产
    * 没有合法消费者（撤回必须同拍清 armed，否则残留武装会吞掉恢复后的真完成）。保留给用例
    * 构造/核对诊断形状；新生产代码不得以它为接线面。
    */
@@ -245,17 +258,18 @@ export interface CompleteLedger {
   /**
    * 会话消失（两条通道都不再列出，§3.1）：该会话的 armed + settleFence + pending
    * + goalKnown 同拍清（notifiedRuns/outcomes 保持 durable），与来源级撤回同纪律、只收窄
-   * 到单会话。不这样做时，残留围栏/武装会吞掉重现会话之后的新完成，且水位已被静默
+   * 到指定会话。不这样做时，残留围栏/武装会吞掉重现会话之后的新完成，且水位已被静默
    * 推进（评审 A 重要项）；goalKnown 残留则是会话级泄漏（B4-2），会话重现时首份已知
    * goal 事实也不再是 §3.5 结算点。
    */
-  forgetSession(sourceId: string, sessionId: string): void
+  forgetSessions(sourceId: string, sessionIds: readonly string[]): void
   /**
    * facts 播种批消费（F5 重要项 3；A2/A3-3/B3-1 边界化）：播种 = 对「被栏守卫的
    * 完成」的等价消费。seededWatermark > boundary ⇒ 播种吸收的正是那条完成 ⇒ 清栏；
    * 否则只播种到 ≤ boundary ⇒ seededSince = max(旧值, 水位) 并保留（其后首条严格
    * 更高的候选由吞栏判定吞一次）。无栏会话 = no-op。
    */
+  seedSettleFences(sourceId: string, seeds: readonly FenceSeed[]): void
   seedSettleFence(sourceId: string, sessionId: string, seededWatermark: number): void
   /**
    * 按现存来源集合剪枝（10 张 per-source 表全收敛），返回两个变化位：
@@ -420,128 +434,42 @@ export function createCompleteLedger(
   state.pending = tailSessionTable(state.pending)
 
   /** 身份轨（独立键空间）：持久身份 + 易失的原生结算待归属标记。 */
-  let notifiedRuns: NotifiedRunTable = tailSessionTable({ ...initialRuns })
+  let notifiedRuns: NotifiedRunTable = tailSessionTable(initialRuns)
   let runtimeSettled: Record<string, Map<string, number | undefined>> = {}
 
-  /** 待归属标记消费（写时复制；空 map 收敛掉来源表项）。setNotifiedRun 命中即清。 */
-  const clearRuntimeSettled = (sourceId: string, sessionId: string): void => {
+  // undefined 也是有效的待归属标记，必须按键存在与否删除。
+  const clearRuntimeSettled = (sourceId: string, ids: readonly string[]): void => {
     const sessions = runtimeSettled[sourceId]
-    if (sessions === undefined || !sessions.has(sessionId)) return
-    const nextSessions = new Map(sessions)
-    nextSessions.delete(sessionId)
-    const next = { ...runtimeSettled }
-    if (nextSessions.size === 0) delete next[sourceId]
-    else next[sourceId] = nextSessions
-    runtimeSettled = next
-  }
-
-  const clearPending = (sourceId: string, sessionId: string): void => {
-    const table = state.pending[sourceId]
-    if (table === undefined || table[sessionId] === undefined) return
-    const next = { ...table }
-    delete next[sessionId]
-    if (Object.keys(next).length === 0) {
-      const sources = { ...state.pending }
-      delete sources[sourceId]
-      state.pending = sources
-    } else {
-      state.pending = { ...state.pending, [sourceId]: next }
+    if (!sessions) return
+    let kept: Map<string, number | undefined> | undefined
+    for (const id of ids) {
+      if (!sessions.has(id)) continue
+      kept ??= new Map(sessions)
+      kept.delete(id)
     }
+    if (!kept) return
+    runtimeSettled = kept.size === 0 ? withoutSource(runtimeSettled, sourceId) : { ...runtimeSettled, [sourceId]: kept }
   }
 
-  /** 单会话围栏清除（写时复制；空表收敛掉来源表项）。 */
-  const clearFenceSession = (sourceId: string, sessionId: string): void => {
-    const table = state.settleFence[sourceId]
-    if (table === undefined || table[sessionId] === undefined) return
-    const next = { ...table }
-    delete next[sessionId]
-    if (Object.keys(next).length === 0) {
-      const sources = { ...state.settleFence }
-      delete sources[sourceId]
-      state.settleFence = sources
-    } else {
-      state.settleFence = { ...state.settleFence, [sourceId]: next }
+  // 同一会话可在批内多次出现。按原顺序读写同一份副本，清栏后不可被旧播种复活。
+  const seedSettleFences = (sourceId: string, seeds: readonly FenceSeed[]): void => {
+    const current = state.settleFence[sourceId]
+    if (!current) return
+    let next: Record<string, SettleFenceEntry> | undefined
+    for (const { sessionId, watermark } of seeds) {
+      const fence = (next ?? current)[sessionId]
+      if (!fence || !isWatermark(watermark)) continue
+      if (watermark > fence.boundary) {
+        next ??= { ...current }
+        delete next[sessionId]
+      } else {
+        const seededSince = maxWatermarkValue(fence.seededSince, watermark)
+        if (seededSince === fence.seededSince) continue
+        next ??= { ...current }
+        next[sessionId] = { boundary: fence.boundary, seededSince }
+      }
     }
-  }
-
-  /**
-   * facts 播种批消费（见接口注释）：按 boundary 裁决清栏 / 记 seededSince。
-   * seededSince 单调取 max（同一次播种批重放 / 多次恢复批不得把界回退）。
-   */
-  const seedFenceSession = (sourceId: string, sessionId: string, seededWatermark: number): void => {
-    const table = state.settleFence[sourceId]
-    const fence = table?.[sessionId]
-    if (table === undefined || fence === undefined) return
-    if (seededWatermark > fence.boundary) {
-      clearFenceSession(sourceId, sessionId)
-      return
-    }
-    const seededSince = maxWatermarkValue(fence.seededSince, seededWatermark)
-    state.settleFence = {
-      ...state.settleFence,
-      [sourceId]: { ...table, [sessionId]: { boundary: fence.boundary, seededSince } },
-    }
-  }
-
-  /** 单会话水位界清除（写时复制；空表收敛掉来源表项）。 */
-  const clearArmedFloorSession = (sourceId: string, sessionId: string): void => {
-    const table = state.armedFloor[sourceId]
-    if (table === undefined || table[sessionId] === undefined) return
-    const next = { ...table }
-    delete next[sessionId]
-    if (Object.keys(next).length === 0) {
-      const sources = { ...state.armedFloor }
-      delete sources[sourceId]
-      state.armedFloor = sources
-    } else {
-      state.armedFloor = { ...state.armedFloor, [sourceId]: next }
-    }
-  }
-
-  /**
-   * 单会话结算点记忆清除（B4-2；写时复制；空集收敛掉来源表项）。goalKnown 是
-   * §3.5 的「首份已知 goal 事实即静默结清」记忆，与会话身份同寿：会话消失后它不再
-   * 有可结算的对象，残留即会话级泄漏（长活来源的 churn 会让表缓慢增长）。
-   */
-  const clearGoalKnownSession = (sourceId: string, sessionId: string): void => {
-    const current = state.goalKnown[sourceId]
-    if (current?.has(sessionId) !== true) return
-    const next = new Set(current)
-    next.delete(sessionId)
-    const tables = { ...state.goalKnown }
-    if (next.size === 0) delete tables[sourceId]
-    else tables[sourceId] = next
-    state.goalKnown = tables
-  }
-
-  /** 单会话武装位清除（写时复制；空集收敛掉来源表项；水位界同拍清）。 */
-  const clearArmedSession = (sourceId: string, sessionId: string): void => {
-    clearArmedFloorSession(sourceId, sessionId)
-    const current = state.armed[sourceId]
-    if (current?.has(sessionId) !== true) return
-    const next = new Set(current)
-    next.delete(sessionId)
-    const tables = { ...state.armed }
-    if (next.size === 0) delete tables[sourceId]
-    else tables[sourceId] = next
-    state.armed = tables
-  }
-
-  /**
-   * 会话消失（§3.1）：armed + settleFence + pending 同拍清（notifiedRuns/outcomes durable）。
-   * 与 withdrawSource 同一纪律，只是作用域为一个会话：残留围栏/武装会让重现会话的
-   * **新**完成被静默吞掉（facts 候选被围栏消费或被武装门单调记账），而消除它们的
-   * 依据（会话已不在两条通道）恰恰要求旧身份一起作废。
-   */
-  const forgetSessionScope = (sourceId: string, sessionId: string): void => {
-    clearPending(sourceId, sessionId)
-    clearArmedSession(sourceId, sessionId)
-    clearFenceSession(sourceId, sessionId)
-    clearGoalKnownSession(sourceId, sessionId)
-    // 易失的 native 结算待归属标记与会话身份同寿：会话消失后残留只会让长活来源缓慢增长。
-    // 消费面（facts sink 对锚点的认领/抑制）只在 >500 forgotten 的极端 churn 边界可达——
-    // 那正是设计已登记的「可能重复一次」边界（§3.2.4 ③/⑩），此处少一张防重网属接受边界。
-    clearRuntimeSettled(sourceId, sessionId)
+    if (next) state.settleFence = replaceRows(state.settleFence, sourceId, next)
   }
 
   /**
@@ -551,38 +479,12 @@ export function createCompleteLedger(
    * 第一条**新的** facts 候选（撤回窗口外的真完成），而那条候选与旧完成无关。
    */
   const withdrawSource = (sourceId: string): void => {
-    if (runtimeSettled[sourceId] !== undefined) {
-      const nextSettled = { ...runtimeSettled }
-      delete nextSettled[sourceId]
-      runtimeSettled = nextSettled
-    }
-    if (state.armed[sourceId] !== undefined) {
-      const next = { ...state.armed }
-      delete next[sourceId]
-      state.armed = next
-    }
-    if (state.pending[sourceId] !== undefined) {
-      const next = { ...state.pending }
-      delete next[sourceId]
-      state.pending = next
-    }
-    if (state.settleFence[sourceId] !== undefined) {
-      const next = { ...state.settleFence }
-      delete next[sourceId]
-      state.settleFence = next
-    }
-    if (state.armedFloor[sourceId] !== undefined) {
-      const next = { ...state.armedFloor }
-      delete next[sourceId]
-      state.armedFloor = next
-    }
-    // B4-2：结算点记忆与会话身份同批作废（撤回窗口内的完成恢复后不补发；会话若重现，
-    // 首份已知 goal 事实重新成为 §3.5 结算点）。notifiedRuns/outcomes 仍 durable。
-    if (state.goalKnown[sourceId] !== undefined) {
-      const next = { ...state.goalKnown }
-      delete next[sourceId]
-      state.goalKnown = next
-    }
+    runtimeSettled = withoutSource(runtimeSettled, sourceId)
+    state.armed = withoutSource(state.armed, sourceId)
+    state.armedFloor = withoutSource(state.armedFloor, sourceId)
+    state.pending = withoutSource(state.pending, sourceId)
+    state.settleFence = withoutSource(state.settleFence, sourceId)
+    state.goalKnown = withoutSource(state.goalKnown, sourceId)
   }
 
   return {
@@ -596,12 +498,9 @@ export function createCompleteLedger(
       return state.notified[sourceId]?.[sessionId]?.[kind]
     },
     setNotifiedWatermark(sourceId, sessionId, kind, watermark) {
-      const sourceTable = state.notified[sourceId] ?? {}
-      const row = sourceTable[sessionId] ?? {}
-      state.notified = tailSessionTable({
-        ...state.notified,
-        [sourceId]: { ...sourceTable, [sessionId]: { ...row, [kind]: watermark } },
-      })
+      const row = state.notified[sourceId]?.[sessionId] ?? {}
+      if (row[kind] === watermark) return
+      state.notified = putSession(state.notified, sourceId, sessionId, { ...row, [kind]: watermark })
     },
     notifiedRunTable() {
       return notifiedRuns
@@ -610,17 +509,17 @@ export function createCompleteLedger(
       return notifiedRuns[sourceId]?.[sessionId]
     },
     setNotifiedRun(sourceId, sessionId, runId) {
-      const sourceTable = notifiedRuns[sourceId] ?? {}
-      if (sourceTable[sessionId] !== runId) {
-        notifiedRuns = tailSessionTable({ ...notifiedRuns, [sourceId]: { ...sourceTable, [sessionId]: runId } })
+      if (notifiedRuns[sourceId]?.[sessionId] !== runId) {
+        notifiedRuns = putSession(notifiedRuns, sourceId, sessionId, runId)
       }
-      clearRuntimeSettled(sourceId, sessionId)
+      clearRuntimeSettled(sourceId, [sessionId])
     },
     runtimeSettled(sourceId) {
       return runtimeSettled[sourceId] ?? EMPTY_SETTLED
     },
     markRuntimeSettled(sourceId, sessionId, hostObservedAt) {
       const sessions = runtimeSettled[sourceId] ?? EMPTY_SETTLED
+      if (sessions.has(sessionId) && sessions.get(sessionId) === hostObservedAt) return
       const next = new Map(sessions)
       if (!next.has(sessionId) && next.size >= NOTIFICATION_MAX_SESSIONS_PER_SOURCE) {
         // 易失锚点与身份面共用 500 会话窗口：迟到的结算边沿不得让长活来源的 Map 无界增长。
@@ -637,11 +536,10 @@ export function createCompleteLedger(
       return state.pending[sourceId]?.[sessionId]
     },
     setPending(sourceId, sessionId, entry) {
-      const table = state.pending[sourceId] ?? {}
-      state.pending = tailSessionTable({ ...state.pending, [sourceId]: { ...table, [sessionId]: { ...entry } } })
+      state.pending = putSession(state.pending, sourceId, sessionId, { ...entry })
     },
     clearPending(sourceId, sessionId) {
-      clearPending(sourceId, sessionId)
+      state.pending = withoutSessions(state.pending, sourceId, [sessionId])
     },
     outcomesTable() {
       return state.outcomes
@@ -650,11 +548,7 @@ export function createCompleteLedger(
       return state.outcomes[sourceId]?.[goalId]
     },
     setOutcome(sourceId, goalId, watermark) {
-      if (!isWatermark(watermark)) return
-      const table = state.outcomes[sourceId] ?? {}
-      const current = table[goalId]
-      if (current !== undefined && current >= watermark) return
-      state.outcomes = tailOutcomeTable({ ...state.outcomes, [sourceId]: { ...table, [goalId]: watermark } })
+      state.outcomes = advanceOutcome(state.outcomes, sourceId, goalId, watermark)
     },
     armed(sourceId) {
       return state.armed[sourceId] ?? EMPTY_ARMED
@@ -670,41 +564,26 @@ export function createCompleteLedger(
           if (nextFloors === null) nextFloors = { ...floors }
           delete nextFloors[sessionId]
         }
-        if (nextFloors !== null) {
-          if (Object.keys(nextFloors).length === 0) {
-            const sources = { ...state.armedFloor }
-            delete sources[sourceId]
-            state.armedFloor = sources
-          } else {
-            state.armedFloor = { ...state.armedFloor, [sourceId]: nextFloors }
-          }
-        }
+        if (nextFloors !== null) state.armedFloor = replaceRows(state.armedFloor, sourceId, nextFloors)
       }
-      if (sessions.size === 0) {
-        if (state.armed[sourceId] === undefined) return
-        const next = { ...state.armed }
-        delete next[sourceId]
-        state.armed = next
-        return
-      }
-      state.armed = { ...state.armed, [sourceId]: new Set(sessions) }
+      state.armed =
+        sessions.size === 0 ? withoutSource(state.armed, sourceId) : { ...state.armed, [sourceId]: new Set(sessions) }
     },
-    withdraw(sourceId) {
-      withdrawSource(sourceId)
-    },
-    /** 仅测试/诊断面（D4）：生产零调用，见接口注释。 */
+    withdraw: withdrawSource,
     forgetPending(sourceId) {
-      if (state.pending[sourceId] === undefined) return
-      const next = { ...state.pending }
-      delete next[sourceId]
-      state.pending = next
+      state.pending = withoutSource(state.pending, sourceId)
     },
-    forgetSession(sourceId, sessionId) {
-      forgetSessionScope(sourceId, sessionId)
+    forgetSessions(sourceId, ids) {
+      state.pending = withoutSessions(state.pending, sourceId, ids)
+      state.armed = withoutMembers(state.armed, sourceId, ids)
+      state.armedFloor = withoutSessions(state.armedFloor, sourceId, ids)
+      state.settleFence = withoutSessions(state.settleFence, sourceId, ids)
+      state.goalKnown = withoutMembers(state.goalKnown, sourceId, ids)
+      clearRuntimeSettled(sourceId, ids)
     },
-    seedSettleFence(sourceId, sessionId, seededWatermark) {
-      if (!isWatermark(seededWatermark)) return
-      seedFenceSession(sourceId, sessionId, seededWatermark)
+    seedSettleFences,
+    seedSettleFence(sourceId, sessionId, watermark) {
+      seedSettleFences(sourceId, [{ sessionId, watermark }])
     },
     hasDurable(sourceId) {
       // state.notified is the page-local watermark, not persisted; only the payload keys count.
@@ -715,56 +594,11 @@ export function createCompleteLedger(
       )
     },
     forget(sourceId) {
-      if (state.notified[sourceId] !== undefined) {
-        const next = { ...state.notified }
-        delete next[sourceId]
-        state.notified = next
-      }
-      if (state.outcomes[sourceId] !== undefined) {
-        const next = { ...state.outcomes }
-        delete next[sourceId]
-        state.outcomes = next
-      }
-      if (state.pending[sourceId] !== undefined) {
-        const next = { ...state.pending }
-        delete next[sourceId]
-        state.pending = next
-      }
-      if (state.armed[sourceId] !== undefined) {
-        const next = { ...state.armed }
-        delete next[sourceId]
-        state.armed = next
-      }
-      if (state.settleFence[sourceId] !== undefined) {
-        const next = { ...state.settleFence }
-        delete next[sourceId]
-        state.settleFence = next
-      }
-      if (state.armedFloor[sourceId] !== undefined) {
-        const next = { ...state.armedFloor }
-        delete next[sourceId]
-        state.armedFloor = next
-      }
-      if (state.generation[sourceId] !== undefined) {
-        const next = { ...state.generation }
-        delete next[sourceId]
-        state.generation = next
-      }
-      if (state.goalKnown[sourceId] !== undefined) {
-        const next = { ...state.goalKnown }
-        delete next[sourceId]
-        state.goalKnown = next
-      }
-      if (notifiedRuns[sourceId] !== undefined) {
-        const next = { ...notifiedRuns }
-        delete next[sourceId]
-        notifiedRuns = next
-      }
-      if (runtimeSettled[sourceId] !== undefined) {
-        const next = { ...runtimeSettled }
-        delete next[sourceId]
-        runtimeSettled = next
-      }
+      withdrawSource(sourceId)
+      state.notified = withoutSource(state.notified, sourceId)
+      state.outcomes = withoutSource(state.outcomes, sourceId)
+      state.generation = withoutSource(state.generation, sourceId)
+      notifiedRuns = withoutSource(notifiedRuns, sourceId)
     },
     prune(liveIds) {
       let changed = false
@@ -795,14 +629,7 @@ export function createCompleteLedger(
       state.goalKnown = drop(state.goalKnown, false)
       // 身份键空间不在 state 里：notifiedRuns 走同一 drop；runtimeSettled 是 Map 表，显式删。
       notifiedRuns = drop(notifiedRuns, true)
-      let nextRuntime: Record<string, Map<string, number | undefined>> | null = null
-      for (const sourceId of Object.keys(runtimeSettled)) {
-        if (liveIds.has(sourceId)) continue
-        if (nextRuntime === null) nextRuntime = { ...runtimeSettled }
-        delete nextRuntime[sourceId]
-        changed = true
-      }
-      if (nextRuntime !== null) runtimeSettled = nextRuntime
+      runtimeSettled = drop(runtimeSettled, false)
       return { changed, durableChanged }
     },
   }

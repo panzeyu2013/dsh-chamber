@@ -103,7 +103,7 @@ test('localSpawnGate: every reason key exists in both dictionaries', () => {
 
 /* ---- 2. The wiring: ONE verdict, both spawn entries, both controls ---- */
 
-const shellSource = readFileSync(new URL('../../src/client/ConnectionsSection.tsx', import.meta.url), 'utf8');
+const shellSource = readFileSync(new URL('../../src/client/LocalConnectionSection.tsx', import.meta.url), 'utf8');
 
 test('the card derives the gate once from the authoritative runtime verdict', () => {
   assert.match(shellSource, /const spawnGate = localSpawnGate\(\{/, 'the card must read the shared projection');

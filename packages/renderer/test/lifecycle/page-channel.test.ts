@@ -1147,11 +1147,10 @@ const PAGE_FETCH_ALLOWLIST: Record<string, number> = {
   'packages/dsh-chamber-client-core/src/control-plane-client.ts': 1,
   'packages/dsh-chamber-client-core/src/gateway-runtime-poll.ts': 1,
   'packages/dsh-chamber-client-core/src/gateway-runtime.ts': 6,
-  // 3 = the ONE real fetch call + the TWO words inside the single no-response
-  // vocabulary regex (fetch failed / failed to fetch; one line, counted twice).
-  // The scan counts the bare identifier, so message literals are declared here
-  // rather than hidden.
-  'packages/dsh-chamber-client-core/src/instance-api.ts': 3,
+  'packages/dsh-chamber-client-core/src/instance-api.ts': 1,
+  // The scanner counts both occurrences in the no-response message regex
+  // (fetch failed / failed to fetch). This decoder issues no requests.
+  'packages/dsh-chamber-client-core/src/instance-archive-cleanup.ts': 2,
   'packages/dsh-chamber-client-core/src/wire-common.ts': 1,
   'packages/dsh-chamber-client-ui-settings-connections/src/client/restart-action.ts': 1,
   'packages/renderer/src/host-graph.ts': 2,
@@ -1161,7 +1160,7 @@ const PAGE_FETCH_ALLOWLIST: Record<string, number> = {
   // and only for profile rows / registered patch packages.
   'packages/renderer/src/patched-bundle-load.ts': 1,
   'packages/renderer/src/session-facts-source.ts': 1,
-  'packages/renderer/src/source-mux-facts.ts': 1,
+  'packages/renderer/src/source-mux-requests.ts': 1,
 }
 
 test('同源 fetch 的唯一所有权：页面代码的每个调用点都经预算或已被声明（design 26 §D7）', async () => {

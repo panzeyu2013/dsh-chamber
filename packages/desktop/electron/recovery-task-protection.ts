@@ -153,7 +153,10 @@ export async function prepareRecoveryTaskStop(deps: RecoveryTaskProtectionDeps):
     deps.log?.('[dsh-chamber] 恢复动作任务检查失败：', error)
     return { status: 'failed', message: recoveryTaskFailureMessage(error, copy) }
   }
-  if (deps.superseded()) return { status: 'superseded' }
+  if (deps.superseded()) {
+    if (inspection?.installToken !== undefined) deps.cancel(inspection.installToken)
+    return { status: 'superseded' }
+  }
 
   const reasons: string[] = []
   if (inspection?.activeTasks === true) reasons.push(copy.quitActiveTasks)

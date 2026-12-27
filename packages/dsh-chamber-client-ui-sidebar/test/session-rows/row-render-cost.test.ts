@@ -1,3 +1,4 @@
+import { readServerSection } from '../support/server-section-source.ts'
 /** Source wiring for row-granular rendering and painted sidebar subscriptions. */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -7,7 +8,7 @@ import { stripComments } from '../../../../scripts/dev/test-support/source-text.
 
 const read = (rel: string): string => stripComments(readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8'))
 const ROWS = read('../../src/client/ServerSectionRows.tsx')
-const SECTION = read('../../src/client/ServerSection.tsx')
+const SECTION = readServerSection(read)
 const REVEAL = read('../../src/client/use-server-section-reveal.ts')
 const ROOT = read('../../src/client/SidebarRoot.tsx')
 const NAVIGATION = read('../../src/client/SidebarNavigation.tsx')
@@ -162,7 +163,7 @@ test('every page-level store the sidebar reads also rides the painted gate', () 
   assert.match(PAINTED, /export function useSidebarPainted\(\): boolean/)
   assert.match(PAINTED, /export function usePaintedExternalStore<T>/)
   assert.match(PAINTED, /export const HIDDEN_GIT_FLAGS_VERSION = -1/)
-  const SECTION = stripComments(read('../../src/client/ServerSection.tsx'))
+  const SECTION = stripComments(readServerSection(read))
   assert.match(SECTION, /usePaintedSourceSearch\(server\.id, state => state\)/,
     'the painted section listens only to its own source search')
   assert.match(SECTION, /const dismissEmptySearch = painted && wide && search\?\.expanded === true && search\.query === ''/,

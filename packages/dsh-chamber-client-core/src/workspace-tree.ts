@@ -26,17 +26,21 @@ export function normalizeWorkspacePath(path: string): string {
  * parent, not the root). PURE.
  */
 export function owningParentFolder(path: string, parents: readonly string[]): string | undefined {
+  return nearestAncestor(path, new Map(parents.map(parent => [normalizeWorkspacePath(parent), parent])))
+}
+
+// Look up only path-segment boundaries. A present but ambiguous directory
+// stops the search just as a unique parent does.
+function nearestAncestor<T>(path: string, byPath: ReadonlyMap<string, T>): T | undefined {
   const child = normalizeWorkspacePath(path)
-  let owner: string | undefined
-  let length = -1
-  for (const parent of parents) {
-    const root = normalizeWorkspacePath(parent)
-    if (root.length > length && child !== root && child.startsWith(`${root}/`)) {
-      owner = parent
-      length = root.length
-    }
+  let end = child.lastIndexOf('/')
+  while (end >= 0) {
+    const prefix = child.slice(0, end)
+    if (byPath.has(prefix)) return byPath.get(prefix)
+    if (end === 0) break
+    end = child.lastIndexOf('/', end - 1)
   }
-  return owner
+  return undefined
 }
 
 /** One workspace row the tree projection may nest. */
@@ -63,32 +67,20 @@ export function workspaceTreeParents(
   familyMainOf: (workspaceId: string) => string | undefined = () => undefined,
 ): Map<string, string | undefined> {
   const real = workspaces.filter(workspace => workspace.synthetic !== true && workspace.ungrouped !== true)
-  const idsByPath = new Map<string, string[]>()
+  const idByPath = new Map<string, string | undefined>()
   for (const workspace of real) {
     if (workspace.path === undefined) continue
-    const ids = idsByPath.get(workspace.path)
-    if (ids === undefined) idsByPath.set(workspace.path, [workspace.id])
-    else ids.push(workspace.id)
+    const key = normalizeWorkspacePath(workspace.path)
+    idByPath.set(key, idByPath.has(key) ? undefined : workspace.id)
   }
-  const paths = [...idsByPath.keys()]
-  // A shared folder path names no single workspace identity: only an unambiguous
-  // parent path resolves to a parent row; duplicate-path rows stay siblings.
-  const idForParentPath = (path: string | undefined): string | undefined => {
-    if (path === undefined) return undefined
-    const ids = idsByPath.get(path)
-    return ids !== undefined && ids.length === 1 ? ids[0] : undefined
+  const pathParent = new Map<string, string | undefined>()
+  for (const { id, path } of real) {
+    pathParent.set(id, path === undefined ? undefined : nearestAncestor(path, idByPath))
   }
-  const pathParent = new Map<string, string | undefined>(
-    real.map(workspace => {
-      const parentPath = workspace.path === undefined ? undefined : owningParentFolder(workspace.path, paths)
-      return [workspace.id, idForParentPath(parentPath)]
-    }),
-  )
   const parents = new Map(pathParent)
-  const known = new Set(real.map(workspace => workspace.id))
   for (const workspace of real) {
     const mainId = familyMainOf(workspace.id)
-    if (mainId === undefined || mainId === workspace.id || !known.has(mainId)) continue
+    if (mainId === undefined || mainId === workspace.id || !pathParent.has(mainId)) continue
     parents.set(workspace.id, pathParent.get(mainId))
   }
   // Cycle guard: walk each chain; an entry that closes a loop falls back to its path verdict.

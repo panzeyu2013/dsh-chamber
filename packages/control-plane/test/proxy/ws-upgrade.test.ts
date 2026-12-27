@@ -589,3 +589,46 @@ test('a close frame in the upstream upgrade head is scanned (R5 A-head)', async 
   assert.equal(proxy.getDiagnostics().wsCloseCodes['up:4002'], 1)
 })
 
+
+test('replacement fences pending and live mux sockets before the OS reports close, independently per owner', async () => {
+  const requests: EventEmitter[] = []
+  const signals: AbortSignal[] = []
+  const factory: any = (_url: URL, options: { signal: AbortSignal }) => {
+    const request = Object.assign(new EventEmitter(), { end() {} })
+    requests.push(request)
+    signals.push(options.signal)
+    return request
+  }
+  const proxy = proxyFor(factory)
+  const open = async (id: string) => {
+    proxy.registerTransport('dsh:' + id, 'http://127.0.0.1:33001')
+    const down = fakeSocket()
+    down.destroy = () => { down.closed = true } // TCP close will be delivered on a later turn.
+    await proxy.handleUpgrade(fakeRequest('/api/i/dsh-' + id + '/api/remote.mux'), down, Buffer.alloc(0))
+    return down
+  }
+  const first = await open('first')
+  const second = await open('second')
+  try {
+    proxy.registerTransport('dsh:first', 'http://127.0.0.1:33002')
+    const late = fakeSocket()
+    requests[0]!.emit('upgrade', { statusCode: 101, headers: {} }, late, Buffer.alloc(0))
+    assert.equal(first.written, '')
+    assert.equal(late.closed, true)
+    assert.equal(signals[0]!.aborted, true)
+    assert.equal(signals[1]!.aborted, false)
+    assert.equal(proxy.getDiagnostics().pendingUpgrades, 1)
+    const live = fakeSocket()
+    live.destroy = () => { live.closed = true }
+    requests[1]!.emit('upgrade', { statusCode: 101, headers: {} }, live, Buffer.alloc(0))
+    assert.equal(proxy.getDiagnostics().activeStreams, 1)
+    proxy.unregisterTransport('dsh:second')
+    assert.equal(proxy.getDiagnostics().activeStreams, 0)
+    assert.equal(second.closed && live.closed, true)
+    assert.equal(proxy.getDiagnostics().failures, 0)
+  } finally {
+    ;(first as unknown as EventEmitter).emit('close')
+    ;(second as unknown as EventEmitter).emit('close')
+    proxy.closeAllStreams()
+  }
+})

@@ -203,7 +203,7 @@ async function harness(options: { subscribe: boolean; hold?: 'none' | 'get' | 'p
     sessions: { cachedCookie: () => null, registrationAuthProof: () => null },
   })
   const leg = createGatewaySyncLeg({
-    listInstances: () => manager.listInstances(),
+    getInstance: id => manager.listInstances().find(row => row.id === id),
     registrations: registry,
     attemptFactsFor: () => manager.getAttemptFacts(),
     packageSources: () => [{
@@ -223,17 +223,14 @@ async function harness(options: { subscribe: boolean; hold?: 'none' | 'get' | 'p
       sessionRefresh: { arm: () => {}, disarm: () => {} },
       readySeedEdges: { observe: () => false },
       startAutomaticHostSeed: () => {},
-      syncGatewayChamberPluginsFor: id => {
+      scheduleGatewayPluginSyncFor: id => {
         syncCalls.push(id)
         autoSync = leg(id)
         return autoSync
       },
       audit: () => {},
       logTag: '[gw-sync-fence]',
-      lastAuditedPhase: new Map(),
-      auditRegistered: new Set(),
-      authRecovery: { notifyFailure: () => {}, cancel: () => {}, dispose: () => {} },
-      authRecoveryContext: new Map(),
+      authRecovery: { notifyFailure: () => {}, cancel: () => {} },
     })
   }
   const handlers = new Map<string, (payload: unknown) => Promise<unknown>>()
@@ -428,9 +425,13 @@ test('C2 is a checkpoint after a FAILED PUT too: no later upload rides the revok
 test('⑥ wiring lock: both entries consume the ONE leg; the sync execution keeps its fence checkpoints and has NO restart leg', () => {
   const source = (relative: string): string => readFileSync(new URL(relative, import.meta.url), 'utf8')
   const hostAssembly = source('../../host-assembly.ts')
-  assert.ok(hostAssembly.includes('createGatewaySyncLeg('), 'host-assembly constructs the ONE leg')
+  const packages = source('../../host-gateway-packages.ts')
+  assert.equal(packages.split('createGatewaySyncLeg(').length - 1, 1, 'a single sync leg for host provisioning')
+  assert.ok(hostAssembly.includes('createGatewayHostPackages('))
   const hostAssemblyWiringSites = hostAssembly.split('syncGatewayChamberPluginsFor').length - 1
-  assert.ok(hostAssemblyWiringSites >= 3, 'the leg feeds the auto subscription AND the manual ctx (declaration + two injections)')
+  assert.equal(hostAssemblyWiringSites, 2, 'only the manual ctx receives the bare sync leg')
+  assert.match(packages, /await syncGatewayChamberPluginsFor\(id\)/, 'the retry scheduler invokes that same leg')
+  assert.equal(hostAssembly.split('scheduleGatewayPluginSyncFor').length - 1, 2, 'the automatic edge goes through its scheduler')
   const ctx = source('../../shell-assembly-ctx.ts')
   assert.match(ctx, /syncGatewayChamberPluginsFor\(\s*id: string,?\s*\): Promise</u,
     'the manual ctx passes ONLY the instance id (no URL/header/spki mirror)')
@@ -495,7 +496,7 @@ async function directLegFixture(
     return { state: incarnation, tunnelEpoch: transportGen }
   }
   const leg = createGatewaySyncLeg({
-    listInstances: () => [spec],
+    getInstance: id => spec.id === id ? spec : undefined,
     registrations,
     attemptFactsFor,
     packageSources: () => [{
@@ -605,7 +606,7 @@ test('⑩ an unexpected pre-network throw resolves as the loud failed result (au
   try {
     const spec = specFor(gateway.origin)
     const leg = createGatewaySyncLeg({
-      listInstances: () => [spec],
+      getInstance: id => spec.id === id ? spec : undefined,
       registrations: {
         currentRecordGen: () => { throw new Error('registry boom') },
         snapshotForSync: () => undefined,
@@ -744,7 +745,7 @@ test('⑦ a fence-aborted single-flight pass re-runs once against the current ta
     sessions: { cachedCookie: () => null, registrationAuthProof: () => null },
   })
   const leg = createGatewaySyncLeg({
-    listInstances: () => [spec],
+    getInstance: id => spec.id === id ? spec : undefined,
     registrations: registry,
     attemptFactsFor: () => ({ state: incarnation, tunnelEpoch: transportGen }),
     packageSources: () => [{

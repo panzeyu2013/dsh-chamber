@@ -22,36 +22,25 @@
  * 受影响主机请改用 SSH 密钥认证；提示分类仍是 fail-closed（见 buildAskpassScript）。
  */
 
-import { dirname } from 'node:path'
-import { INSTANCE_ID_PATTERN } from './transport-provider.ts'
-import { isCredentialBinding } from './credential-binding.ts'
-import { isPlainRecord, preserveInvalidCredentialFile, removeLegacyTmpResidue } from './store-file-hygiene.ts'
+import { preserveInvalidCredentialFile, removeLegacyTmpResidue } from './store-file-hygiene.ts'
 import { readOwnerOnlySecretFile } from './owner-only-secret-file.ts'
-import { atomicWritePrivateFileNoFollow, ensurePrivateDirectoryNoFollow } from './control-plane-module.ts'
+import {
+  type SshCredentialCryptoAdapter,
+  type SshCredentialStorage,
+  type SshCredentialEntry,
+  parseDocument,
+  decodeEntry,
+  writeCredentialFile,
+} from './ssh-credential-file.ts'
 
 /** SSH 密码长度上限（字符）；IPC 门禁与 store 校验共用的单一来源。 */
 export const MAX_SSH_PASSWORD_CHARS = 4096
 
-/**
- * 凭据镜像的加密边界，形状与 gateway 的 SecretCryptoAdapter 相同（刻意不共享类型：
- * 两个 store 的**可用性策略**不同，共享一个"可选"类型只会让调用点误以为语义一致）。
- * `decrypt` 必须对非本适配器产出的 blob 抛错——带 safeStorage 判别符却解不开 = 损坏。
- */
-export interface SshCredentialCryptoAdapter {
-  isAvailable(): boolean
-  encrypt(plain: string): string
-  decrypt(blob: string): string
-}
-
-/** 文件级持久化判别符：密文与明文永不靠字符形状猜测。 */
-export type SshCredentialStorage = 'safeStorage' | 'plaintext'
-
-/** 一条凭据：密码 + 它被写入时的 SSH endpoint 绑定（崩溃窗口 fail-closed 的锚）。 */
-export interface SshCredentialEntry {
-  password: string
-  binding: string
-}
-
+export {
+  type SshCredentialCryptoAdapter,
+  type SshCredentialStorage,
+  type SshCredentialEntry,
+} from './ssh-credential-file.ts'
 /** 打开后的 store：读结果 + 写入口（写入口是 write-through 的唯一落盘点）。 */
 export interface OpenedSshCredentialStore {
   /** 解密后的条目；损坏/跨 flavor 不可读时为空（fail closed）。 */
@@ -82,67 +71,6 @@ export const SSH_PASSWORD_SAFESTORAGE_UNREADABLE =
   'SSH password mirror is safeStorage-encrypted by the Electron flavor and this process has no usable OS ' +
   'keychain crypto adapter, so it cannot decrypt it — the file was preserved unchanged (reopen the Electron ' +
   'flavor to keep using those passwords, or re-enter them there; new plaintext passwords are never written)'
-
-/** 结构上已通过校验的文档（值仍是存储形态，未解密）。 */
-interface SshCredentialDocument {
-  storage: SshCredentialStorage
-  passwords: Record<string, string>
-  bindings: Record<string, string>
-}
-
-/** 结构/格式校验：schemaVersion 2（无判别符 = 明文）或 3（显式 storage），表形状与 id/binding 白名单。 */
-function parseDocument(parsed: unknown): SshCredentialDocument | null {
-  if (!isPlainRecord(parsed)) return null
-  if (!isPlainRecord(parsed.passwords) || !isPlainRecord(parsed.bindings)) return null
-  let storage: SshCredentialStorage
-  if (parsed.schemaVersion === 2) storage = 'plaintext'
-  else if (parsed.schemaVersion === 3 && (parsed.storage === 'safeStorage' || parsed.storage === 'plaintext'))
-    storage = parsed.storage
-  else return null
-  const passwords = parsed.passwords
-  const bindings = parsed.bindings
-  const passwordIds = Object.keys(passwords)
-  if (passwordIds.length !== Object.keys(bindings).length) return null
-  const document: SshCredentialDocument = { storage, passwords: {}, bindings: {} }
-  for (const id of passwordIds) {
-    const value = passwords[id]
-    const binding = bindings[id]
-    // id 进 /api/i/dsh-<id> 路径段：白名单外的 id（含保留的 'local'）整文件拒绝。
-    if (id === 'local' || !INSTANCE_ID_PATTERN.test(id) || typeof value !== 'string' || value === '') return null
-    if (!Object.hasOwn(bindings, id) || !isCredentialBinding(binding)) return null
-    document.passwords[id] = value
-    document.bindings[id] = binding
-  }
-  return document
-}
-
-/** 按文件判别符解码：明文原样返回，密文交给适配器（抛错 = 该文件损坏）。 */
-function decodeEntry(value: string, storage: SshCredentialStorage, crypto: SshCredentialCryptoAdapter): string | null {
-  if (storage === 'plaintext') return value
-  try {
-    return crypto.decrypt(value)
-  } catch {
-    return null
-  }
-}
-
-/** 原子写回：随机 O_EXCL 0600 tmp → fsync → rename → parent fsync（控制面单源原语）。 */
-function writeCredentialFile(
-  file: string,
-  next: ReadonlyMap<string, SshCredentialEntry>,
-  storage: SshCredentialStorage,
-  encode: (plain: string) => string,
-): void {
-  const passwords: Record<string, string> = {}
-  const bindings: Record<string, string> = {}
-  for (const [id, entry] of next) {
-    passwords[id] = encode(entry.password)
-    bindings[id] = entry.binding
-  }
-  const payload = `${JSON.stringify({ schemaVersion: 3, storage, passwords, bindings }, undefined, 2)}\n`
-  ensurePrivateDirectoryNoFollow(dirname(file), 0o700)
-  atomicWritePrivateFileNoFollow(file, payload, { mode: 0o600 })
-}
 
 /** 本次写入是否包含**新增或变更**的密码（只删除/原样保留不算新保存）。 */
 function introducesSecret(
@@ -188,10 +116,8 @@ export function openSshCredentialStore(
     if (cryptoReady()) {
       try {
         writeCredentialFile(file, next, 'safeStorage', plain => (crypto as SshCredentialCryptoAdapter).encrypt(plain))
-      } catch (error) {
-        throw new Error(
-          `cannot save the SSH password: OS keychain encryption failed (${String(error)}); the password was not written`,
-        )
+      } catch {
+        throw new Error('cannot save the SSH password: OS keychain encryption or private file write failed')
       }
       storage = 'safeStorage'
       lastCommitted = cloneEntries(next)
@@ -269,11 +195,11 @@ export function openSshCredentialStore(
       storage = 'safeStorage'
       lastCommitted = cloneEntries(entries)
       return { entries, storage, notice: null, persist }
-    } catch (error) {
+    } catch {
       return {
         entries,
         storage,
-        notice: `loaded plaintext SSH passwords, but the safeStorage upgrade failed: ${String(error)}; the mirror remains plaintext`,
+        notice: 'loaded plaintext SSH passwords, but the safeStorage upgrade failed. The mirror remains plaintext',
         persist,
       }
     }

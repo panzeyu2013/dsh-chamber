@@ -19,10 +19,10 @@ import {
   fetchRegistryMetadata,
   formatRuntimeFloorRefusal,
   installRuntimeVersion,
-  isProtectedVersion,
   isSafeVersion,
   isVersionDowngrade,
   listExplicitlyInstalledVersions,
+  listRemovableRuntimeVersions,
   listValidVersionTrees,
   readActivationJournalState,
   readCurrentPointerState,
@@ -126,9 +126,7 @@ export function createRuntimeVersionActions(deps: RuntimeVersionActionsDeps): Ru
     if (platform === 'win32') return { versions: [], error: null }
     try {
       return {
-        versions: listExplicitlyInstalledVersions(baseDir)
-          .filter(version => !isProtectedVersion(baseDir, version, { ignoreExplicitInstall: true }))
-          .sort((a, b) => compareRuntimeVersions(b, a) ?? 0),
+        versions: listRemovableRuntimeVersions(baseDir).sort((a, b) => compareRuntimeVersions(b, a) ?? 0),
         error: null,
       }
     } catch (error) {

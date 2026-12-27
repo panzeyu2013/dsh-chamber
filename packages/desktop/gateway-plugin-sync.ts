@@ -281,7 +281,7 @@ interface GatewaySyncSource {
 
 /** The read faces the leg needs — the registry is THE commit entry, never a mirror. */
 interface GatewaySyncLegDeps {
-  listInstances(): readonly TransportInstanceSpec[]
+  getInstance(id: string): TransportInstanceSpec | undefined
   registrations: Pick<ActiveRegistrationRegistry, 'currentRecordGen' | 'snapshotForSync' | 'snapshot'>
   /** Manager-side incarnation identity + tunnel generation (delete/re-add fence). */
   attemptFactsFor(id: string): { state: object; tunnelEpoch: number } | null
@@ -370,7 +370,7 @@ export function createGatewaySyncLeg(deps: GatewaySyncLegDeps): GatewaySyncLeg {
     // null = no committed target for this id at capture time (missing row / not a gateway /
     // the record moved between the read-face generations). It is NOT a failed dial: the
     // manual IPC maps it to a loud refusal and the auto path treats it as nothing to sync.
-    const instance = deps.listInstances().find(candidate => candidate.id === id)
+    const instance = deps.getInstance(id)
     if (instance === undefined || instance.kind !== 'gateway') return null
     // The committed record is the ONE dial descriptor: origin/headers/SPKI pin/authority/
     // socketPath all ride the same record generation — no snapshot/live mix.

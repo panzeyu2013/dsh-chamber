@@ -1,6 +1,7 @@
 const COMPACT = 'data-model-compact'
 const TRIGGER = '[data-chamber-model-trigger]'
 const LABELS = '[data-chamber-model-labels]'
+const GLYPH = '[data-chamber-model-glyph]'
 
 function needsCompactModel(
   row: HTMLElement,
@@ -21,8 +22,9 @@ function needsCompactModel(
   if (!row.hasAttribute(COMPACT)) return occupied > available + 0.5
 
   // The same name/effort spans have intrinsic width outside the compact
-  // button's flex layout. The glyph is its first, direct SVG child.
-  const glyph = model.querySelector(':scope > svg')
+  // button's flex layout. The glyph is the marked icon span (the vendor patch
+  // keeps the icon independent of the trailing chevron / busy indicator).
+  const glyph = model.querySelector(GLYPH)
   const glyphWidth = glyph?.getBoundingClientRect().width ?? 0
   const cap = parseFloat(getComputedStyle(model).maxWidth) || Infinity
   const expanded = Math.min(cap, buttonWidth - glyphWidth + labels.getBoundingClientRect().width)

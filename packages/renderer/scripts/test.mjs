@@ -35,6 +35,7 @@ export const GROUPS = {
     // 可选 profile 适配证据工具（design 09 §4）：参数/服务变换/artifact 读取/结构诊断/CLI 退出码自测。
     'scripts/verify-profile-plugin-adapter.test.mjs',
     'scripts/vendor-patches.test.mjs',
+    'scripts/vendor-composer.test.mjs',
     'scripts/vendor-settings-patches.test.mjs',
     'scripts/markdown-autolink.test.mjs',
     // E1: simple-icons 必须解析到 ESM 入口（回落到 CJS 会把全量图标表带回 chamber 首屏）。
@@ -229,7 +230,7 @@ export const GROUPS = {
     'test/session-state/notification-store.test.ts',
     // 通知 durable 表内存上界（design 19 §3.2.4）：helper 语义 + 账本写点/构造期 + load 只裁内存。
     'test/session-state/notification-bounds.test.ts',
-    // 回声账本单一 store（同步快照/identity-preserving/三表独立/镜像不得复活）。
+    // 回声事件与快照对账（一次发布、未变保留引用、来源退出、归档续期）。
     'test/session-state/echo-store.test.ts',
     // facts 表单一 store（同步快照/幂等静默/唯一退役路径/渲染期镜像不得复活）。
     'test/session-state/facts-store.test.ts',
@@ -316,6 +317,8 @@ export const GROUPS = {
   'view-runtime': [
     'test/view-runtime/view-transition.test.ts',
     'test/view-runtime/settings-dropdown.test.mjs',
+    'test/view-runtime/connection-logs.test.mjs',
+    'test/view-runtime/plugin-dialog.test.mjs',
     'test/view-runtime/frame-coalescer.test.ts',
     'test/view-runtime/transcript-history-schedule.test.ts',
     {

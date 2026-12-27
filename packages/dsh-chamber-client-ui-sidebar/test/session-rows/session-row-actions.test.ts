@@ -1,3 +1,4 @@
+import { readServerSection } from '../support/server-section-source.ts'
 /**
  * 会话行 hover 动作簇：kebab（本仓行菜单）+ 独立归档钮 + 独立置顶钮，以及静息置顶标记。
  *
@@ -214,7 +215,7 @@ test('the pin copy is upstream verbatim in both dictionaries', () => {
 test('the archived row is the upstream form: grayed, unopenable, unpinnable, archive flips to unarchive', () => {
   const SESSIONS = read('../../src/client/sidebar-root-sessions.ts')
   const SEARCH = read('../../src/client/ServerSectionSearch.tsx')
-  const SECTION = read('../../src/client/ServerSection.tsx')
+  const SECTION = readServerSection(read)
   // 行形态：置灰类 + 不可打开 aria + 不可拖 + 点击就地提示 + 状态槽留空。
   assert.ok(ROWS.includes('session.archived === true && cc.sessionArchived'))
   assert.ok(ROWS.includes("aria-description={session.archived === true ? t('toast.archivedNotOpenable') : undefined}"))

@@ -1,3 +1,4 @@
+import { readServerSection } from '../support/server-section-source.ts'
 /**
  * 置顶渲染分区（Phase 4，选项1）：上游 `sectionMembers` 语义的纯函数 + 工作区/树/flat
  * 三处接线锁 + 集合出处门（pinSetKnown）的聚合与发布签名锁。
@@ -7,16 +8,17 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
+import { serversProjectionSignature } from '@dsh-chamber/dsh-chamber-client-core/derive'
+import { server } from '../support/derive-fixtures.ts'
 import { flatAccountKey } from '@dsh-chamber/dsh-chamber-client-core/flat-account'
 import { partitionPinnedSessions, resolvePinnedOrder, savedPinOrder } from '@dsh-chamber/dsh-chamber-client-core/pin-partition'
 import type { ChamberSidebarViewPrefs } from '@dsh-chamber/dsh-chamber-client-core/view-prefs'
 import { movePinnedSessionInPlacement } from '../../src/client/sidebar-root-drag.ts'
 
 const read = (rel: string): string => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8')
-const SECTION = read('../../src/client/ServerSection.tsx')
+const SECTION = readServerSection(read)
 const ORDER = read('../../src/client/server-section-order.ts')
 const SEARCH = read('../../src/client/ServerSectionSearch.tsx')
-const DERIVE = read('../../../../packages/dsh-chamber-client-core/src/derive.ts')
 const SERVERS = read('../../../../packages/renderer/src/host/servers.ts')
 
 const row = (id: string, extra: Record<string, unknown> = {}): { id: string } & Record<string, unknown> => ({ id, ...extra })
@@ -100,11 +102,12 @@ test('the section applies the partition to every mode: workspace, tree and flat 
   assert.equal(SEARCH.includes('partitionPinnedSessions'), false, 'search results are never pin-partitioned (upstream rule)')
 })
 
-test('the aggregate producer and the publish signature carry the pin set (source lock)', () => {
+test('a pin set or provenance change moves the publish gate independently of the displayed rows', () => {
   assert.ok(SERVERS.includes('aggregate.pinnedSessionIds.map(String)')
     && SERVERS.includes('pinSetKnown: aggregate.pinSetKnown === true'),
     'the renderer projects the host pin set with its provenance gate')
-  assert.ok(DERIVE.includes('pinnedSessionIds: server.pinnedSessionIds ?? null')
-    && DERIVE.includes('pinSetKnown: server.pinSetKnown === true'),
-    'a pin-set or provenance change must move the publish gate')
+  const signature = (pinSetKnown: boolean, pinnedSessionIds: string[]) =>
+    serversProjectionSignature([server('source', { pinSetKnown, pinnedSessionIds })])
+  assert.notEqual(signature(true, []), signature(true, ['s1']))
+  assert.notEqual(signature(false, []), signature(true, []))
 })

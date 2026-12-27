@@ -145,7 +145,7 @@ test('trusted IPC passes only invoke arguments to an accepted handler', () => {
 })
 
 test('fatal main-process boundary claims ownership before every hostile host call', () => {
-  const source = readSource(new URL('../../electron/main.ts', import.meta.url))
+  const source = readSource(new URL('../../electron/crash-diagnostics.ts', import.meta.url))
   const start = source.indexOf('function fatalMainError(reason: unknown): void {')
   const end = source.indexOf("process.on('uncaughtException'", start)
   assert.ok(start >= 0 && end > start, 'fatal boundary remains explicit and locally reviewable')
@@ -204,7 +204,7 @@ test('renderer ACK deliveries project and preload-validates the captured lifecyc
 })
 
 test('window-open and navigation fences share the external-link allowlist', () => {
-  const main = readSource(new URL('../../electron/main.ts', import.meta.url))
+  const main = readSource(new URL('../../electron/main-window.ts', import.meta.url))
   assert.match(main, /setWindowOpenHandler\(\(\{ url \}\) => \{[\s\S]*?isExternalLinkUrl\(url, rendererOrigin\)[\s\S]*?return \{ action: 'deny' \};?$/m)
   assert.match(main, /will-navigate', \(event, url\) => \{[\s\S]*?handleUntrustedNavigation\(event, url, rendererOrigin\)/)
   assert.match(main, /will-redirect', details => \{[\s\S]*?if \(!details\.isMainFrame\) \{[\s\S]*?isAllowedBrowserFrameUrl\(details\.url, previewUrl\)[\s\S]*?details\.preventDefault\(\);?[\s\S]*?handleUntrustedNavigation\(details, details\.url, rendererOrigin\)/)
@@ -227,13 +227,15 @@ test('shell child frames can only load document previews, including redirects', 
 
 test('main.ts enforces child-frame and download rules while retaining main-document recovery', () => {
   const main = readSource(new URL('../../electron/main.ts', import.meta.url))
-  assert.match(main, /will-frame-navigate', details => \{\s*if \(!details\.isMainFrame && !isAllowedBrowserFrameUrl\(details\.url, previewUrl\)\) details\.preventDefault\(\);?$/m)
-  assert.doesNotMatch(main, /noteLocalFrameError|noteForwardFrameError/)
+  const windows = readSource(new URL('../../electron/main-window.ts', import.meta.url))
+  const recovery = readSource(new URL('../../electron/renderer-recovery.ts', import.meta.url))
+  assert.match(windows, /will-frame-navigate', details => \{\s*if \(!details\.isMainFrame && !isAllowedBrowserFrameUrl\(details\.url, previewUrl\)\) details\.preventDefault\(\);?$/m)
+  assert.doesNotMatch(windows, /noteLocalFrameError|noteForwardFrameError/)
   // P2: a main-frame did-fail-load / preload-error enters the bounded renderer recovery
   // reload budget (ERR_ABORTED and quit/destroyed windows ignored); a failed preload
   // must never leave a permanently dead document.
-  assert.match(main, /did-fail-load', \(_event, errorCode, description, validatedURL, isMainFrame\) => \{\s*if \(!isMainFrame\) return;?\s*if \(!shouldRecoverMainFrameLoadFailure\(errorCode, quitRequested, win\.isDestroyed\(\)\)\) return;?\s*rendererFailure = \{[\s\S]*?loadFailure: createMainFrameLoadFailure\(errorCode, description, validatedURL, isMainFrame\),[\s\S]*?if \(startupLoadPending\) return;?[\s\S]*?reload\(\);?$/m)
-  assert.match(main, /preload-error', \(_event, preloadPath, error\) => \{[\s\S]*?preloadFailure: createPreloadFailure\(preloadPath, errorText\),[\s\S]*?reload\(\);?$/m)
+  assert.match(recovery, /did-fail-load', \(_event, errorCode, description, validatedURL, isMainFrame\) => \{\s*if \(!isMainFrame\) return;?\s*if \(!shouldRecoverMainFrameLoadFailure\(errorCode, isQuitting\(\), win\.isDestroyed\(\)\)\) return;?\s*rendererFailure = \{[\s\S]*?loadFailure: createMainFrameLoadFailure\(errorCode, description, validatedURL, isMainFrame\),[\s\S]*?if \(startupLoadPending\) return;?[\s\S]*?reload\(\);?$/m)
+  assert.match(recovery, /preload-error', \(_event, preloadPath, error\) => \{[\s\S]*?preloadFailure: createPreloadFailure\(preloadPath, errorText\),[\s\S]*?reload\(\);?$/m)
   // Combined download gate (G-04): a pending native file-save request (#dsh-download= id)
   // is matched first. Exercise the actual listener and its rejection paths in file-transfers.test.ts.
   assert.match(main, /fileTransfers\.installDownloadGate\(session\.defaultSession\)/)
@@ -276,7 +278,7 @@ test('v2 forward revoke runs only for a top-level document load, never an iframe
   // Electron emits did-start-loading for child-frame loads too; without the
   // main-frame guard a remote-loopback attach would revoke its own SSH forward
   // immediately (W-14b caught this: alias listener closed right after bind).
-  const main = readSource(new URL('../../electron/main.ts', import.meta.url))
+  const main = readSource(new URL('../../electron/main-window.ts', import.meta.url))
   assert.match(
     main,
     /did-start-loading', \(\) => \{\s*if \(mainWindow !== win\) return;?\s*if \(!win\.webContents\.isLoadingMainFrame\(\)\) return;?\s*onRendererLifecycle\('did-start-loading'\);?$/m,

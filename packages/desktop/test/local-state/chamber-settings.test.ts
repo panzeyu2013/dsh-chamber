@@ -167,8 +167,6 @@ function installSettingsHarness(
     },
     // 装配期订阅（先订阅后 start 契约）：空实现即可（sidecar-ctx 同款）。
     updateController: { subscribe: () => {} },
-    // 嵌套解构的顶层键必须存在（空对象 = 子键 undefined）；settings 路径不触碰。
-    sshPluginTargets: {},
   };
   const ctx = new Proxy(ctxReal as object, {
     get(target: Record<string, unknown>, key: string | symbol) {

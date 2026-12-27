@@ -153,6 +153,10 @@ gateway serve|auth status|reset-password|clear —— 完整旗标、环境变�
 
 `install-gateway.sh` 一键安装器（design 17 部署 + design 18 运行时管理）覆盖上述形态：交互向导确认 bind/凭据/服务形态，`--no-auth` 有二次确认步骤；「精确版本」步骤列出 GitHub Releases 全部可用版本（稳定/预发布 + gateway 资产标记，经 node 解析，不依赖 release 顺序）供序号选择或手动输入（可带 `v` 前缀），beta 通道按 `prerelease` 标记解析最新预发布；提供 install/update/restart/status/logs/uninstall 子命令与 `--purge`。
 
+本地安装、重装和离线更新共用解包校验。安装器完整读取成员与链接清单，校验包身份、入口和内嵌 pnpm。离线更新从候选目录读取 dsh 基线，完成确认、依赖检查和前台进程停服后再替换当前目录。健康检查通过前保留旧目录。
+
+**被否方案** 先替换目录再读取基线，遇到缺少 npm 或用户中断时，旧进程仍在运行，磁盘却已指向新版本。重跑同一包还可能因内容相同而跳过更新。
+
 安装形态的**登录环境**：unit 带 `User=` 时 systemd 按 passwd 推导 `$HOME/$LOGNAME/$SHELL`；「当前用户运行」（`--service-user` 缺省）的 unit 不带 `User=`，systemd 什么都不设（systemd.exec `SetLoginEnvironment=` 的默认真值只对 `User=`/`DynamicUser=`/`PAMName=` 成立），故安装器生成 unit 时显式注入**运行用户**的 `HOME/LOGNAME/USER/XDG_CONFIG_HOME`——缺了它，gateway 及每个子进程（managed dsh → 代码运行时 → bash 工具 → gh / npm / git credential.helper）从空 HOME 起步：gh 报「未登录」、npm 找不到缓存、git 凭据助手取不到 token。注入值取自 passwd，不读安装者环境的 `$HOME` （`sudo` 会带入调用者 HOME，正是要避免的错值）。
 
 **被否方案**：`SetLoginEnvironment=yes`（语义等价）不在 systemd v253 的 systemd.exec 指令表里，写进旧发行版的 unit 只会得到「未知指令」告警、环境照旧为空——静默失效正是本次缺陷的同类；无条件注入 `Environment=HOME=…` 会把安装者的 HOME 写进 `--service-user` 的 unit，而服务用户的家目录必须由 systemd 按 passwd 推导。
@@ -308,7 +312,7 @@ schema、字段、示例与原子写/迁移规则以 [03 §2.2](../control-plane
 - 上述域绑定**持久化在凭据文件中并在每次读取/注入时与当前 registry 精确复验**： secret 先 fsync、registry 后 fsync 的崩溃窗口只令新值暂时不可见，绝不把新目标凭据发给仍在 registry 中的旧目标；新增/进入/离开/retarget 即使表单留空也强制写入或清除该维度，防止同 id + 同域重建复活半事务 secret；
 - 删除只走精确 id-addressed `desktop_ssh_delete_connection(id)` main-owned transaction：先断开并撤销该 connection-target scope 的全部历史 origin 会话、清两类 durable secret，最后删 registry；不存在 id 为幂等 no-op。三个单项 credential setter 只接受 clear，新增/编辑/非空写一律必须走 save transaction；
 - 迁移：旧 `kind:'ssh'` → `{kind:'dsh', transport:'ssh'}`；旧 `kind:'gateway'` → `{transport:'http'}`；`ssh-<id>` source id 保留 legacy 映射。
-- `serviceName` 与 `remoteDshHome` 都是 transport + exec identity 的 generation 字段；编辑时先提升 transport generation/`execEpoch`，撤销旧 live transport、重连/探针与全部 exec child（SIGTERM→SIGKILL），多步 exec 的下一次 spawn 及迟到日志/投影/结果全部复验 generation；原连接非 idle 才以新参数重启，kind/serviceName 变化会清空旧 `serviceActive` 投影。
+- `serviceName` 与 `remoteDshHome` 都是 transport + exec identity 的 generation 字段；编辑时先切换传输与命令代际，撤销旧 live transport、重连/探针与全部 exec child（SIGTERM→SIGKILL），多步 exec 的下一次 spawn 及迟到日志/投影/结果全部复验 generation；原连接非 idle 才以新参数重启，kind/serviceName 变化会清空旧 `serviceActive` 投影。
 
 ### 9.2 Provider 结构
 ```
@@ -431,7 +435,7 @@ gateway 自己的控制面复用 control-plane 管理面（dispatch 在 dsh 代�
 - **行集 = 顶层会话**：镜像不投递 `origin === 'subagent'` 的行——`commitDelta` 单点过滤（全被过滤时空 payload 早退、游标不前进），`snapshotFor` 同过滤；子代理行只作统计输入，父行 `subagentCount`（在场数；旧端渲染口径，新端仅作兼容字段）与 `subagentRunningCount`（运行数，判定与呈现口径）
   仍由它们统计，谱系证据 `lineageVerified` / `subagentKnown` 同拍随行投递（design 19 §3.5 的 I-12 P2a 形态：
   只有「认证过 + 运行数>0」才是 busy；旧网关缺席这三个加法字段 ⇒ 判定退回 presence）。`subagentRunningCount`
-  按**祖先链归并**（与 P2b 的 `lineageFactsForRows` 同规则：孙代在跑也计入祖父，自底向上一次后序累计），
+  按[共享委派计数](../../../packages/dsh-chamber-wire/src/subagent-lineage.ts)归并，运行中的孙代也计入祖父，
   `subagentCount` 保持直接子行口径（旧端渲染字段；新端显示计数取运行数）。**跨版本横幅面（通知语义 owner = design 19 §3.5 ⑥）**：本节只保证镜像在两种 reader 下都可正确解释——旧 gateway 缺谱系字段 ⇒ 判定退回 presence/unknown（不 busy）；旧桌面读「`lineageVerified && subagentCount(在场)>0` ⇒ busy」⇒ gateway 只在**运行数>0** 时下发该位，旧端的 busy 恰在正确处，回落后由旧端自己的释放路径收尾；损坏谱系下发 `subagentKnown`，新旧两端都按 fail-closed busy 处理（「列表不完整 ⇒ 抑制」）。条数矩阵与收敛判据见 design 19 §3.5 ⑥。行身份「顶层 → subagent」翻转时补发 `removedSessionIds`（行离场，而非静默改写）。替代方案「wire 加 `origin`、由桌面过滤」被否：桌面没有子代理行的消费者，不为无消费者字段扩解释面（§20）。**wire 加法字段策略（本节 = 唯一出处）**：会话镜像的 wire 行只以「只加可选字段、旧端忽略未知字段、`PROTOCOL_VERSION` 不变」演进；破坏旧端读法的改名/语义变更才升版本。本节的谱系证据三字段按该策略加入，`origin` 的否决理由是无消费者、不是协议禁改。P2b 观察者同样在本地跳过子代理行（design 19 §3.5）。
 
 **被否方案（谱系证据加法字段）**：① **无条件下发 `lineageVerified`**（新桌面读起来更简单）：已发布渲染器按「verified && 在场数>0 ⇒ busy」读，在场>0 且运行 0 的父行会被旧桌面永久压制完成（0 横幅），比重复更坏；② **把 `subagentCount` 改成运行数**：同时破坏渲染口径（在场数）与旧读法语义，等于偷换既有字段；③ **单个 `subagentBusy` 布尔 / 能力位**：丢失「verified-idle 可证明没有子代理」与「known fail-closed」的区分，且能力位约束不了旧端对既有字段的解释（旧端只会忽略未知能力，仍按自己的读法解释旧字段）。
@@ -442,13 +446,17 @@ gateway 自己的控制面复用 control-plane 管理面（dispatch 在 dsh 代�
 
 **接口摘要**：`GET /chamber/session-state`（快照 + `protocol` / `features` / `cursor`）、 `GET /chamber/session-state/stream`（SSE 增量，单调 `id`，`Last-Event-ID` 续传或快照兜底）。 **已退役（跨端读回执）**：`POST /chamber/session-state/read` 与 `/read-all`（每客户端读标记与源级读水位地板）连同 `session-state.read`/`session-state.read-all` 能力位与快照 `read` 字段整体删除——完成未读对齐上游后它们没有消费者；`PROTOCOL_VERSION` 保持 1。旧 desktop（v0.4.0-beta.1）再发这两个 POST 得到 fail-closed 的 404（`not_found`）并静默忽略，无非崩溃/无重试风暴；退役能力不进 `SESSION_STATE_FEATURES` 词汇表（`session-state-routes.test.ts` 断言退役路由不被 claim 与现行能力集——7 条 feature、含可选 `session-state.goal`）。**Rejected alternatives**：保留冻结 route-table 夹具与旧端矩阵——旧端无法从本仓重建，夹具的活路由/键集断言与现有单源测试重复，退役回执路由已无消费者（2026-11 维护裁决，移除该支撑件）。
 
-[观察者](../../../packages/gateway/src/session-state/observer.ts)只接纳当前宿主、当前连接周期里的结果。实时流就绪、宿主切换或停止观察会取消在途轮询，迟到的成功与失败都丢弃。[会话 mux](../../../packages/control-plane/src/session-mux.ts) 把在途 `session/list`、排队事件、补拉请求及 `session/follow` 都绑定到发起请求的 socket。断线或主动换代会取消请求并清空旧队列，旧请求的收尾不能释放新请求的位置。换代取消的读尾保持未知，下一份完整基线若仍确认同一条停止边沿，观察者可重新读尾。
+[观察者](../../../packages/gateway/src/session-state/observer.ts)只接纳当前宿主、当前连接周期里的结果。实时流就绪、宿主切换或停止观察会取消在途轮询，迟到的成功与失败都丢弃。[会话 mux](../../../packages/control-plane/src/session-mux.ts) 把在途 `session/list`、排队事件、补拉请求及 `session/follow` 都绑定到发起请求的 socket。接收帧和提交列表结果前复核当前宿主地址。即使旧连接尚未关闭，地址变化也会使旧请求和排队事件一起失效。旧请求的收尾不能释放新请求的位置。[读尾结果](../../../packages/gateway/src/session-state/observer-reads.ts)提交前复核宿主地址与事件流代次。换代取消的读尾保持未知，下一份完整基线若仍确认同一条停止边沿，观察者可重新读尾。
 
 WebSocket 升级和 `$events` 就绪分别计时，默认各 5 秒。任一阶段超时都使当代连接降级并进入重连。就绪后的静默计时器随有效活动刷新。只从 `open` 开始计时，会漏掉已经接受 TCP 连接却迟迟不返回 HTTP 101 的对端。
 
 审批与问答的 `$events/result` 仅在宽限结束且有其他下游客户端时委派 `next`。同一交付同时只允许一次请求，失败保留待处理状态，后续触发最多再试一次。取消或断线后，即使宿主重用同一事件 id，旧回执也不能清除重新投递的审批。
 
 [会话状态流](../../../packages/gateway/src/session-state/sse.ts)有连接时共用一个存储订阅和一个 20 秒保活定时器。每个实时增量只编码一次，先给所有在线流按游标顺序入队，再分别发送。写入过程中同步触发的新增量留在队列中，写入返回 false 后仅由该流的 `drain` 事件恢复发送。开流缓冲与发送队列每条流合计至多 32 帧，溢出只关闭该流。续传游标已是最新时立即发不带 `id` 的保活注释，释放响应头，后续仍从下一条增量开始。最后一条流关闭时退订并停表。
+
+[增量日志](../../../packages/gateway/src/session-state/delta-log.ts)按游标记录订阅者并依次投递，环形窗口只读取续传所需的区间。窗口之外或来自未来的游标触发整量快照。[每条连接](../../../packages/gateway/src/session-state/sse-subscriber.ts)从初始快照或续传末尾开始，只接收更大的游标。删除、完整基线缺席及容量淘汰共用会话清理逻辑，重建的同名会话不继承上一轮的断档标记和待决请求。
+
+**Rejected alternatives（投递顺序）** 直接在订阅回调里递归广播会让后面的订阅者先收到新游标。仅对开流缓冲去重也会让回调中新建的连接重复收到快照已覆盖的事件。
 
 [客户端会话事实](../../../packages/renderer/src/session-facts-source.ts)在同一连接代内共用一次在途快照读取。增量游标应逐批加一。发现跳号时保留旧行并标为过期，等待快照覆盖缺口。其后连续帧最多暂存 32 条且原文总计不超过 262144 个 UTF-16 码元。再次跳号或超限则提高快照须覆盖的游标，旧帧与重复帧不能降低它。快照与仍适用的增量合并后一次发布。损坏帧或 `resync` 到达时，尚在排队的读可复用，已发出的读结束后按退避合并补读。兼容且覆盖缺口的流整量能取消旧读，协议超前或已停用的整量不能。换代时清除旧读与暂存。
 
@@ -573,6 +581,10 @@ Gateway state 与 dsh `$DSH_HOME` 分离；store 只拥有凭据与 state 根租
 | 审计 | 本地审计日志（集成轻量版） | 连接/认证事件 | 设置页只读入口（可选） |
 ## 15. 包、CI 与发布
 `@dsh-chamber/gateway` 构建为 `dist/index.js` 与带 shebang 的 `dist/cli.js`；package export 不指向源码 TypeScript。根脚本包含 `build:gateway`、`test:gateway`（根脚本不再提供 `typecheck:gateway`：本包源码与测试由根 `tsconfig.json` 程序覆盖；包内 `typecheck` 脚本保留用于单包运行）。 **Node 下限跟随 pin 的 dsh 运行期 `engines`**（单一来源 = 上游 pin 树根 `package.json` 的 `engines.node`；本包 `engines`、安装器 `NODE_ENGINES_REQUIRED` 与 `.nvmrc`/CI 同批对齐，安装器按 major.minor.patch 精确判定两个区间；`scripts/release/preflight/verify-pin-alignment.mjs` 交叉校验该单源）：产物语法目标（esbuild `node22`）只约束编译产物，是另一条轴，不设运行下限。
+
+库与 CLI 入口共享一次 esbuild 构建，各自独立运行。两份输出均须包含只读观察者所用的 `control-plane/src/session-mux.ts`。仅 `dsh-chamber-wire/src/session-index.ts` 提供共享索引。构建检查每个入口的实际输入路径，产物冒烟同时核对旧目录中可能残留的文件。
+
+**Rejected alternatives** 仅搜索 `session-index` 字样会把无传输依赖的共享索引误认成旧客户端。仅验证库入口又会漏掉实际部署的 CLI。
 
 运行时版本管理（design 18 §9）：`@dsh-chamber/dsh-runtime` 以 workspace devDependency 经 `packages/gateway/scripts/build.mjs` 与 control-plane 一起打入 `dist/`；gateway 另新增钉版本运行时依赖 `pnpm`（版本单源 = 根 `package.json` 的 `packageManager`；与 desktop 同源，design 18 §9.2 D1）。pack/install smoke 必须覆盖 pnpm 依赖安装成功与 `gateway --help`。gateway 不再打包任何客户端插件； gateway 不再产出 `host-packages/`，也没有任何 packaged client plugin（seed 只来自桌面同步）。
 

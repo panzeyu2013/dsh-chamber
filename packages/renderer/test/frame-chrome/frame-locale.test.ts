@@ -144,6 +144,9 @@ test('the document readers are safe without a DOM (plain-node import) and never 
 test('every audited frame string is dictionary-owned (no inline literals remain)', () => {
   const frameSources = {
     'App.tsx': readCode('../../src/App.tsx'),
+    'ErrorBoundary.tsx': readCode('../../src/ErrorBoundary.tsx'),
+    'use-desktop-subscriptions.ts': readCode('../../src/app-hooks/use-desktop-subscriptions.ts'),
+    'use-page-channel-link.ts': readCode('../../src/app-hooks/use-page-channel-link.ts'),
     // 投影本体已迁到 host/servers.ts：它持有 render locale 并渲染 frame 文案，
     // 因此同时纳入 inline 字面量审计与下方调用点 presence 的并集。
     'host/servers.ts': readCode('../../src/host/servers.ts'),
@@ -152,6 +155,7 @@ test('every audited frame string is dictionary-owned (no inline literals remain)
     // 既纳入 inline 字面量审计（更强），也纳入下方调用点 presence 的并集。
     'use-view-scheduler.ts': readCode('../../src/app-hooks/use-view-scheduler.ts'),
     'use-bridge-subscriptions.ts': readCode('../../src/app-hooks/use-bridge-subscriptions.ts'),
+    'use-notification-delivery.ts': readCode('../../src/app-hooks/use-notification-delivery.ts'),
     'use-notifications.ts': readCode('../../src/app-hooks/use-notifications.ts'),
     'use-session-navigation.ts': readCode('../../src/app-hooks/use-session-navigation.ts'),
     // 共享 chrome（重载动作）：不持文案（label 由 frame 传入），但仍按 frame 按钮审计
@@ -194,7 +198,7 @@ test('every audited frame string is dictionary-owned (no inline literals remain)
     "frameText(readDocumentLocale(), 'open.failed.detail', { detail: errorMessage(error) })",
     "frameText(readDocumentLocale(), 'open.failed.sourceRebuilt', { source: open.sourceId })",
   ]) {
-    assert.ok(app.includes(call), `App.tsx must render copy through ${call}`)
+    assert.ok(app.includes(call), `frame must render copy through ${call}`)
   }
   assert.ok(frameSources['InstanceView.tsx'].includes("frameText(locale, 'boot.loading', { label })"))
   assert.ok(frameSources['InstanceView.tsx'].includes("frameText(locale, 'boot.loadingHint')"))

@@ -1,3 +1,4 @@
+import { readServerSection } from '../support/server-section-source.ts'
 /**
  * prewarm-intent.ts unit tests (plain node:test, mock timers, no DOM).
  *
@@ -233,7 +234,7 @@ test('the intent reaches App-layer bridge subscribers and unsubscribes cleanly',
 test('round-3 restore: the source header is the one and only intent touchpoint', () => {
   const read = (rel: string): string => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8')
   const section = [
-    read('../../src/client/ServerSection.tsx'),
+    readServerSection(read),
     read('../../src/client/ServerSectionHeader.tsx'),
     read('../../src/client/ServerSectionRows.tsx'),
     read('../../src/client/ServerSectionSearch.tsx'),

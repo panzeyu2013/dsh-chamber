@@ -68,6 +68,11 @@ test('the pinned Forge bundle supplies both providers without an overlay disable
     return
   }
   const rows = parsePatchRows(readFileSync(patchPath, 'utf8'))
+  assert.deepEqual(
+    rows.map(row => ({ id: row.id, names: row.names })),
+    parsePatchRows(FORGE_PATCH).map(row => ({ id: row.id, names: row.names })),
+    'the shared fixture must track every pinned Forge bundle row',
+  )
   assert.deepEqual(rows.filter(row => row.id === TARGET.id).map(row => row.names), [[TARGET.name]])
   assert.deepEqual(rows.filter(row => row.id === FORGE_GITLAB.id).map(row => row.names), [[FORGE_GITLAB.name]])
   assert.deepEqual(resolveBundleRowDisables({

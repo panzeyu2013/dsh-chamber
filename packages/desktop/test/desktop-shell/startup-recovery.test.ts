@@ -75,6 +75,12 @@ import {
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const repoRoot = path.join(here, '..', '..', '..', '..')
+const recoverySource = readSource(path.join(here, '..', '..', 'electron', 'startup-recovery.ts'))
+const rendererRecovery = readSource(path.join(here, '..', '..', 'electron', 'renderer-recovery.ts'))
+const winSource = readSource(path.join(here, '..', '..', 'electron', 'main-window.ts'))
+const diagnostics = readSource(path.join(here, '..', '..', 'electron', 'crash-diagnostics.ts'))
+const dialogs = readSource(path.join(here, '..', '..', 'electron', 'task-dialogs.ts'))
+const menuSource = readSource(path.join(here, '..', '..', 'electron', 'windows-menu.ts'))
 const mainSource = readSource(path.join(here, '..', '..', 'electron', 'main.ts'))
 const COPY: StartupRecoveryCopy = {
   exit: '退出',
@@ -363,10 +369,12 @@ test('备份腿：目标清单可注入（用例回归面）+ 实盘 IO 缺失�
 })
 
 test('main.ts 接线：fatal 路径都走三选恢复框（含 whenReady 装配异常），单键 showErrorBox 已清零', () => {
-  const callSites = mainSource.split('reportFatalStartupFailure(').length - 1
-  assert.ok(callSites >= 5, `致命路径（渲染器反复崩溃/preload 缺失/loadURL 失败/host-root 租约冲突/控制面启动失败/whenReady 装配异常）都必须走恢复框，实际 ${callSites}`)
-  assert.ok(!mainSource.includes('dialog.showErrorBox'), 'main.ts 的致命路径不得再有单键 showErrorBox')
-  assert.match(mainSource, /const failureContext = formatRendererFailureContext\(rendererFailure\);?[\s\S]*?const origin: CrashReportOrigin =\s+rendererFailure\.preloadFailure !== undefined[\s\S]*?reportFatalStartupFailure\(\{ title: copy\.rendererCrashedTitle, detail \}, 'startup', origin, 'running'\)/,
+  for (const [owner, count] of [[mainSource, 4], [winSource, 2], [rendererRecovery, 1]] as const) {
+    assert.ok(owner.split('reportFatalStartupFailure(').length - 1 >= count)
+    assert.ok(!owner.includes('dialog.showErrorBox'))
+  }
+  assert.match(mainSource, /const \{ reportFatalStartupFailure \} = recovery/)
+  assert.match(rendererRecovery, /const failureContext = formatRendererFailureContext\(rendererFailure\);?[\s\S]*?const origin: CrashReportOrigin =\s+rendererFailure\.preloadFailure !== undefined[\s\S]*?reportFatalStartupFailure\(\{ title: copy\.rendererCrashedTitle, detail \}, 'startup', origin, 'running'\)/,
     'renderer crash fatal includes bounded failure context')
   assert.ok(!mainSource.includes('acquireChamberLock') && !mainSource.includes('chamberLockHandle'),
     'L1 目录锁已随 macOS Electron 移除（L2 host-root 冲突仍走 already-running 恢复框）')
@@ -379,16 +387,16 @@ test('main.ts 接线：fatal 路径都走三选恢复框（含 whenReady 装配�
   assert.match(mainSource, /'already-running' \: 'startup'|\? 'already-running' : 'startup'/,
     'state_root_locked selects the limited already-running recovery action set')
   assert.match(mainSource, /控制面启动失败：/, '控制面启动失败必须是恢复框的一条路径')
-  assert.match(mainSource, /preload 构建产物缺失/)
+  assert.match(winSource, /preload 构建产物缺失/)
 })
 
 test('main.ts 重启腿：先 relaunch、再 await 既有清理链、释放 host-root 租约后才 app.exit(0)', () => {
-  const relaunchStart = mainSource.indexOf('async function relaunchForRecovery')
+  const relaunchStart = recoverySource.indexOf('async function relaunchForRecovery')
   assert.ok(relaunchStart > 0, 'relaunchForRecovery 必须存在')
-  const body = mainSource.slice(relaunchStart, mainSource.indexOf('function runQuitCleanupChain', relaunchStart))
+  const body = recoverySource.slice(relaunchStart)
   const relaunchIndex = body.indexOf('app.relaunch()')
   const cleanupIndex = body.indexOf('await runQuitCleanupChain()')
-  const releaseIndex = body.indexOf('hostRootLeaseHandle?.release()')
+  const releaseIndex = body.indexOf('releaseHostRootLease(')
   const exitIndex = body.indexOf('app.exit(0)')
   assert.ok(relaunchIndex > 0 && cleanupIndex > relaunchIndex, 'app.relaunch() 必须先排队（清理腿超时也不丢重启）')
   assert.ok(releaseIndex > cleanupIndex, 'host-root 租约必须在清理链之后显式释放')
@@ -399,103 +407,87 @@ test('main.ts 重启腿：先 relaunch、再 await 既有清理链、释放 host
 })
 
 test('main.ts：既有清理链单飞（will-quit 与恢复重启共享同一 promise）', () => {
-  assert.match(mainSource, /type QuitCleanupResult = \{ writerProven: boolean; reproveWriterQuiescence\?: \(\) => Promise<boolean> \};?$/m)
-  assert.match(mainSource, /function runQuitCleanupChain\(\): Promise<QuitCleanupResult> \{/)
-  assert.match(mainSource, /if \(quitCleanupPromise !== null\) return quitCleanupPromise/)
+  assert.match(mainSource, /const runQuitCleanupChain = createQuitCleanup\(\{/)
+  assert.match(mainSource, /createStartupRecovery\(\{[^}]*\brunQuitCleanupChain,/)
   assert.match(mainSource, /void runQuitCleanupChain\(\)\.finally\(\(\) => \{\s*\n\s*app\.quit\(\);?\s*\n\s*\}\)/)
-  assert.match(mainSource, /if \(response === null\) \{\s*failClosedRecoveryExit\(\);?\s*return;?\s*\}/,
+  assert.match(recoverySource, /if \(response === null\) \{\s*failClosedRecoveryExit\(\);?\s*return;?\s*\}/,
     '对话框失败必须 fail-closed 按退出处理')
-  const failClosedStart = mainSource.indexOf('function failClosedRecoveryExit()')
+  const failClosedStart = recoverySource.indexOf('function failClosedRecoveryExit()')
   assert.ok(failClosedStart > 0)
-  const failClosedFn = mainSource.slice(failClosedStart, mainSource.indexOf('async function relaunchForRecovery(', failClosedStart))
+  const failClosedFn = recoverySource.slice(failClosedStart, recoverySource.indexOf('async function relaunchForRecovery(', failClosedStart))
   assert.match(failClosedFn, /runQuitCleanupChain\(\)[\s\S]*?releaseHostRootLease\('恢复框不可用退出'\)[\s\S]*?app\.exit\(1\)/,
     'fail-closed 退出也先执行清理链并释放 host-root 租约（不再裸 app.exit(1)）')
-  assert.ok(!mainSource.includes("applyStartupRecoveryAction('exit')"), '恢复退出不得再绕过清理链/任务保护')
+  assert.ok(!recoverySource.includes("applyStartupRecoveryAction('exit')"), '恢复退出不得再绕过清理链/任务保护')
 })
 
 test('main.ts：恢复框扩展接线（crash 报告路径/禁用插件/诊断报告定位/Help）', () => {
-  assert.match(mainSource, /function reportFatalStartupFailure[\s\S]*?const note = noteFatalReport\(\{[\s\S]*?latestCrashReportPath = note\.crashReportPath \?\? latestCrashReportPath;?$/m,
-    '恢复框记录最新 crash 报告路径')
-  assert.match(mainSource, /function reportFatalStartupFailure\(\s*input: \{ title: string; detail: string \},\s*kind: StartupFailureKind,\s*origin: CrashReportOrigin,\s*phaseOverride\?: CrashReportPhase,\s*backendReady = false,\s*\): void/,
+  assert.match(diagnostics, /latestCrashReportPath = crashReportPath/)
+  assert.match(recoverySource, /function reportFatalStartupFailure[\s\S]*?const note = noteFatalReport\(\{/)
+  assert.match(recoverySource, /function reportFatalStartupFailure\(\s*input: \{ title: string; detail: string \},\s*kind: StartupFailureKind,\s*origin: CrashReportOrigin,\s*phaseOverride\?: CrashReportPhase,\s*backendReady = false,\s*\): void/,
     'fatal report requires an explicit origin and accepts an explicit phase/ready input')
-  assert.match(mainSource, /const crashContext = resolveCrashReportContext\(\{ origin, backendReady, phaseOverride \}\)/,
+  assert.match(recoverySource, /const crashContext = resolveCrashReportContext\(\{ origin, backendReady, phaseOverride \}\)/,
     'fatal report derives source/phase from explicit origin + ready/override instead of mainWindow existence')
-  assert.doesNotMatch(mainSource, /mainWindow === null \|\| mainWindow\.isDestroyed\(\) \? 'startup' : 'running'/, 'window existence no longer selects report phase')
-  assert.match(mainSource, /reportFatalStartupFailure\(\s*\{ title: currentShellCopy\(\)\.startupFailedTitle, detail: `前端加载失败：\\n\$\{detail\}` \},\s*'startup',\s*'web-boot-load-failure',\s*'startup',\s*\);?$/m,
+  assert.doesNotMatch(recoverySource, /mainWindow === null \|\| mainWindow\.isDestroyed\(\) \? 'startup' : 'running'/, 'window existence no longer selects report phase')
+  assert.match(winSource, /reportFatalStartupFailure\(\s*\{ title: currentShellCopy\(\)\.startupFailedTitle, detail: `前端加载失败：\\n\$\{detail\}` \},\s*'startup',\s*'web-boot-load-failure',\s*'startup',\s*\);?$/m,
     'initial loadURL fatal explicitly uses web-boot origin and startup phase')
-  assert.match(mainSource, /note\.crashReportPath === undefined \? \{ kind: 'unavailable' \} : \{ kind: 'ready', path: note\.crashReportPath \}/,
+  assert.match(recoverySource, /note\.crashReportPath === undefined \? \{ kind: 'unavailable' \} : \{ kind: 'ready', path: note\.crashReportPath \}/,
     '报告状态由 crash-*.log 写入结果给定（不编造路径）')
-  assert.match(mainSource, /const plan = planStartupRecovery\(copy, kind, \{\s*canRestart: true,\s*canDisablePlugins: true,\s*report,\s*addressInUse,\s*\}\)/,
+  assert.match(recoverySource, /const plan = planStartupRecovery\(copy, kind, \{\s*canRestart: true,\s*canDisablePlugins: true,\s*report,\s*addressInUse,\s*\}\)/,
     '恢复框按报告/地址占用/禁用插件能力规划动作')
-  assert.match(mainSource, /const detail = formatStartupRecoveryDetail\(input\.detail, copy, \{[\s\S]*?report,[\s\S]*?failure,/,
+  assert.match(recoverySource, /const detail = formatStartupRecoveryDetail\(input\.detail, copy, \{[\s\S]*?report,[\s\S]*?failure,/,
     'detail 由 formatStartupRecoveryDetail 生成（含报告位置/状态与失败前缀）')
-  assert.match(mainSource, /if \(action === 'diagnostic-report'\) \{\s*showStartupDiagnosticReport\(report\);?\s*continue;?\s*\}/,
+  assert.match(recoverySource, /if \(action === 'diagnostic-report'\) \{\s*showStartupDiagnosticReport\(report\);?\s*continue;?\s*\}/,
     '获取诊断报告动作在恢复框内定位并重绘')
-  assert.match(mainSource, /if \(action === 'disable-plugins'\) \{\s*startLocalProfileRecovery\(input, kind, report\);?\s*return;?\s*\}/,
-    '禁用插件动作进入异步离线恢复')
-  assert.match(mainSource, /startRecoveryAction\(action, input, kind, report\);?\s*\n\s*return;?\s*\n  \}\n\}/,
-    '退出/重启/安全模式动作进入统一任务保护恢复流')
-  const reportStart = mainSource.indexOf('function showStartupDiagnosticReport(')
+  assert.match(recoverySource, /void startRecoveryOperation\(action, input, kind, report\)/)
+  assert.match(recoverySource, /if \(action === 'disable-plugins'\) return performLocalProfileRecovery\(\)/)
+  const reportStart = recoverySource.indexOf('function showStartupDiagnosticReport(')
   assert.ok(reportStart > 0, '诊断报告定位 helper 必须存在')
-  const reportFn = mainSource.slice(reportStart, mainSource.indexOf('function showLatestRecoveryReport(', reportStart))
+  const reportFn = recoverySource.slice(reportStart, recoverySource.indexOf('function showLatestRecoveryReport(', reportStart))
   assert.match(reportFn, /controlledRecoveryReportPath\(/, '报告定位路径受控（logs 目录内 + crash 文件名 + 常规文件）')
   assert.match(reportFn, /shell\.showItemInFolder\(target\)/, '用 shell.showItemInFolder 定位报告')
   assert.doesNotMatch(reportFn, /readFileSync|readFile\(|createReadStream/, '定位诊断报告绝不读取文件内容')
   assert.match(reportFn, /if \(target === null\) \{\s*showInfoBox\(\s*\n\s*copy\.recoveryGetDiagnosticReport,/)
 
-  const recoveryStart = mainSource.indexOf('async function performLocalProfileRecovery(')
+  const recoveryStart = recoverySource.indexOf('async function performLocalProfileRecovery(')
   assert.ok(recoveryStart > 0, '本地插件恢复主路径必须存在')
-  const recoveryFn = mainSource.slice(recoveryStart, mainSource.indexOf('function releaseHostRootLease(', recoveryStart))
-  const prepIndex = recoveryFn.search(/await runRecoveryTaskProtection\(\s*'disable-plugins',\s*copy\(\),\s*async reasons =>/)
+  const recoveryFn = recoverySource.slice(recoveryStart, recoverySource.indexOf('async function protectRecoveryAction(', recoveryStart))
   const cleanupIndex = recoveryFn.indexOf('await runQuitCleanupChain()')
   const releaseIndex = recoveryFn.indexOf("releaseHostRootLease('本地插件恢复')")
   const recoverIndex = recoveryFn.indexOf("recoverLocalProfile(app.getPath('userData'), builtinDshWorkspace, undefined, {")
   const relaunchIndex = recoveryFn.indexOf('await relaunchForRecovery(false)')
-  assert.ok(prepIndex >= 0 && cleanupIndex > prepIndex && releaseIndex > cleanupIndex && recoverIndex > releaseIndex && relaunchIndex > recoverIndex,
+  assert.ok(cleanupIndex > 0 && releaseIndex > cleanupIndex && recoverIndex > releaseIndex && relaunchIndex > recoverIndex,
     '本地插件恢复顺序：统一任务保护（含定时提醒/确认/prepare）→ 清理链 → 释放 host-root 租约 → recoverLocalProfile → relaunch')
-  assert.match(recoveryFn, /confirmRecoveryProfile\(copy\(\), reasons\)/, '禁用插件确认框附任务原因且默认取消')
-  const actionStart = mainSource.indexOf('async function performRecoveryAction(')
-  assert.ok(actionStart > 0, '统一恢复动作执行入口必须存在')
-  const actionFn = mainSource.slice(actionStart, mainSource.indexOf('function releaseHostRootLease(', actionStart))
-  assert.match(actionFn, /runRecoveryTaskProtection\(action, copy, confirmAction, raceGuard\)/, '退出/重启先走统一任务保护（带 late-update race guard）')
-  assert.match(actionFn, /const confirmAction = async \(reasons: readonly string\[\], updatePending: boolean\): Promise<boolean> =>/, '恢复确认回调保持 updatePending 参数语义')
-  assert.match(actionFn, /action === 'exit'[\s\S]*?await runQuitCleanupChain\(\);?[\s\S]*?releaseHostRootLease\('恢复退出'\);?[\s\S]*?app\.exit\(1\);?$/m,
-    '恢复退出：清理链 → 释放 host-root 租约（state-root 由 controlPlane.stop）→ app.exit(1)')
-  assert.match(actionFn, /await relaunchForRecovery\(safeMode\);?$/m,
-    '恢复重启/安全模式仍复用既有 relaunch 清理腿')
-  assert.match(mainSource, /async function runRecoveryTaskProtection\([\s\S]*?action: RecoveryTaskAction,[\s\S]*?copy: ShellStrings,[\s\S]*?prepareRecoveryTaskStop\(\{/,
-    '统一保护通过 electron-free 的 prepareRecoveryTaskStop 执行')
-  assert.match(mainSource, /prepareRecoveryTaskStop\(\{[\s\S]*?inspect: async \(_action, prepareInstall\) =>\s*controlPlane === null \? null : await quitTaskProtection\.inspect\('quit', prepareInstall\)/,
-    '恢复任务检查走 inspect(quit, …) 含定时提醒')
-  assert.match(mainSource, /confirm: async \(reasons, promptUpdatePending\) => \{\s*const confirmed = await confirm\(reasons, promptUpdatePending\);?[\s\S]*?if \(confirmed && action !== 'exit' && liveUpdatePending\(\)\) \{[\s\S]*?raceGuard\.lateUpdateDetected = true;?\s*return false;?$/m,
-    '非退出恢复动作在确认 await 后重采样 updatePending，新变为待装则拒绝继续')
-  assert.match(mainSource, /prepare: async token => \{\s*if \(action !== 'exit' && liveUpdatePending\(\)\) \{[\s\S]*?raceGuard\.lateUpdateDetected = true;?[\s\S]*?throw new Error\('recovery-wait-for-update'\);?$/m,
-    '恢复动作在 prepare 前再重采样 updatePending，避免 await 后陈旧 sample')
-  assert.match(mainSource, /confirmingQuit \|\| recoveryOperation !== null\)/, 'authorizeUpdateInstall 在恢复在途时拒绝')
+  const actionStart = recoverySource.indexOf('async function performRecoveryAction(')
+  assert.ok(actionStart > 0)
+  const actionFn = recoverySource.slice(actionStart, recoverySource.indexOf('function failClosedRecoveryExit(', actionStart))
+  assert.match(actionFn, /await protectRecoveryAction\(action, copy\)[\s\S]*?if \(preparation\.status !== 'ready'\) return preparation[\s\S]*?performLocalProfileRecovery\(\)/)
+  assert.match(actionFn, /if \(action !== 'exit'\) \{\s*await relaunchForRecovery\(action === 'safe-mode-restart'\)/)
+  assert.match(actionFn, /await runQuitCleanupChain\(\)[\s\S]*?releaseHostRootLease\('恢复退出'\)[\s\S]*?app\.exit\(1\)/)
+  assert.match(recoverySource, /prepareRecoveryTaskStop\(\{[\s\S]*?tasks\.inspect\(mode, prepareInstall\)/)
+  assert.match(recoverySource, /dialogs\.confirmProfile\(copy, reasons\)/)
+  assert.match(recoverySource, /lateUpdate = accepted && blocked\(\)/)
+  assert.match(recoverySource, /prepare: async token => \{\s*if \(blocked\(\)\)[\s\S]*?throw new Error\('recovery-wait-for-update'\)[\s\S]*?await tasks\.prepare\(token\)/)
   assert.match(recoveryFn, /if \(!result\.ok\) \{\s*console\.warn[\s\S]*?profileRecoveryFailureMessage\(result\.reason, copy\(\), result\.backup\)/,
     '失败必须带原因/备份路径如实返回（绝不假成功）')
-  assert.match(recoveryFn, /result = await recoverLocalProfile\([\s\S]*?\n  \} catch[\s\S]*?recoveryProfileFailed/)
-  assert.match(recoveryFn, /if \(quitRequested \|\| quitConfirmed\) return \{ status: 'finished' \}/,
+  assert.match(recoveryFn, /result = await recoverLocalProfile\([\s\S]*?\n\s*\} catch[\s\S]*?recoveryProfileFailed/)
+  assert.match(recoveryFn, /if \(quit\.requested \|\| quit\.confirmed\) return \{ status: 'finished' \}/,
     '退出在途时不得恢复后 relaunch')
-  assert.match(mainSource, /if \(recoveryOperation !== null\) \{[\s\S]*?event\.preventDefault\(\);?\s*return;?\s*\}/,
-    'before-quit 在本地插件恢复在途时延后退出')
-  assert.match(mainSource, /const pending = recoveryOperation;?\s*if \(pending !== null\) \{[\s\S]*?void pending\.finally\(\(\) => \{\s*app\.quit\(\);?\s*\}\);?\s*return;?\s*\}/,
-    'SIGTERM/SIGINT 等待恢复操作结算后再退出')
-
-  const appItemsAt = mainSource.indexOf('const applicationMenuItems = (): MenuItemConstructorOptions[] => {')
-  const appItems = mainSource.slice(appItemsAt, mainSource.indexOf('const editMenuItems = ', appItemsAt))
+  assert.match(recoverySource, /if \(!quit\.beginRecovery\(\)\)/)
+  assert.match(recoverySource, /quit\.endRecovery\(outcome\.status === 'finished'\)/)
+  const appItemsAt = menuSource.indexOf('const applicationMenuItems = (): MenuItemConstructorOptions[] => {')
+  const appItems = menuSource.slice(appItemsAt, menuSource.indexOf('const editMenuItems = ', appItemsAt))
   assert.match(appItems, /label: copy\.menuShowLatestReport,\s*click: \(\) => \{\s*showLatestRecoveryReport\(\);?\s*\}/,
     'Help 子菜单新增定位最新诊断报告')
   assert.match(appItems, /label: copy\.menuOpenLogsFolder,\s*click: \(\) => \{\s*openRecoveryLogsFolder\(\);?\s*\}/,
     'Help 子菜单新增打开日志目录')
-  const latestStart = mainSource.indexOf('function showLatestRecoveryReport(')
+  const latestStart = recoverySource.indexOf('function showLatestRecoveryReport(')
   assert.ok(latestStart > 0)
-  const latestFn = mainSource.slice(latestStart, mainSource.indexOf('function openRecoveryLogsFolder(', latestStart))
-  assert.match(latestFn, /controlledRecoveryReportPath\(logsDir, latestCrashReportPath\)/, 'Help 定位走受控路径')
+  const latestFn = recoverySource.slice(latestStart, recoverySource.indexOf('function openRecoveryLogsFolder(', latestStart))
+  assert.match(latestFn, /controlledRecoveryReportPath\(logsDir, diagnostics\.latestCrashReportPath\)/, 'Help 定位走受控路径')
   assert.match(latestFn, /showInfoBox\(copy\.menuShowLatestReport, copy\.recoveryNoReport\)/, '无报告时诚实提示')
-  const logsStart = mainSource.indexOf('function openRecoveryLogsFolder(')
+  const logsStart = recoverySource.indexOf('function openRecoveryLogsFolder(')
   assert.ok(logsStart > 0)
-  const logsFn = mainSource.slice(logsStart, mainSource.indexOf('function presentFatalRecoveryDialog(', logsStart))
+  const logsFn = recoverySource.slice(logsStart, recoverySource.indexOf('function presentFatalRecoveryDialog(', logsStart))
   assert.match(logsFn, /logsDirectory\(app\.getPath\('userData'\)\)/, '日志目录是受控的 userData/logs 路径')
   assert.match(logsFn, /showInfoBox\(copy\.menuOpenLogsFolder, copy\.recoveryLogsUnavailable\)/, '目录缺失时诚实提示')
   assert.match(logsFn, /shell\.openPath\(dir\)/, '受控日志目录用 shell.openPath 打开')
@@ -739,7 +731,7 @@ test('恢复任务保护 Superseded：系统退出/确认后不再弹框或 prep
     supersededAfterInspect: true,
   })
   assert.deepEqual(await prepareRecoveryTaskStop(afterInspect.deps), { status: 'superseded' })
-  assert.deepEqual(afterInspect.calls, ['inspect:quit:true'], '退出确认后不弹确认/不 prepare')
+  assert.deepEqual(afterInspect.calls, ['inspect:quit:true', 'cancel:tok'], '退出确认后仅释放未使用的检查令牌')
 
   const afterPrepare = recoveryHarness({
     action: 'disable-plugins',
@@ -764,54 +756,23 @@ test('恢复退出：另一退出在途按 superseded 处理；安装授权/确�
   }
 })
 
-test('P2：恢复在途拒绝更新安装授权、before-quit await 后复查 quitConfirmed、隐藏窗对话框不加 parent', () => {
-  const authorizeAt = mainSource.indexOf('async function authorizeUpdateInstall(')
-  assert.ok(authorizeAt > 0)
-  const authorize = mainSource.slice(authorizeAt, mainSource.indexOf('function refreshTrayMenu(', authorizeAt))
-  assert.match(authorize, /if \(recoveryOperation !== null\) \{[\s\S]*?console\.warn\('\[dsh-chamber\] 本地恢复在途，拒绝更新安装授权'\);?\s*return \{ ok: false, error: currentShellCopy\(\)\.updateTasksUnavailable \};?\s*\}/,
-    '恢复在途时拒绝更新安装授权（不与恢复共享 task protection 竞争）')
-  assert.match(authorize, /if \(confirmingQuit \|\| recoveryOperation !== null\) \{[\s\S]*?quitTaskProtection\.cancel\(token\);?$/m,
-    'prepare 后再次复查恢复/确认在途并 cancel handoff')
-  assert.match(authorize, /const concurrentQuit = \(\): boolean => quitConfirmed \|\| systemSessionEnding;?$/m)
-  assert.ok((authorize.match(/if \(concurrentQuit\(\)\) \{/g) ?? []).length >= 5, '授权各 await 后必须复查并发退出')
-  assert.match(authorize, /let resumeConcurrentQuit = false;?[\s\S]*?finally \{[\s\S]*?updateInstallAuthorizeInFlight = false;?[\s\S]*?if \(resumeConcurrentQuit\) app\.quit\(\);?$/m,
-    '并发退出放行：finally 清单飞标志后重试 app.quit()')
-
-  const beforeQuitAt = mainSource.indexOf("app.on('before-quit'")
-  const beforeQuit = mainSource.slice(beforeQuitAt, mainSource.indexOf("app.on('will-quit'", beforeQuitAt))
-  assert.match(beforeQuit, /const superseded = \(\): boolean => quitConfirmed \|\| systemSessionEnding;?$/m)
-  assert.match(beforeQuit, /const resumeSupersededQuit = \(\): void => \{[\s\S]*?confirmingQuit = false;?[\s\S]*?quitRequested = true;?[\s\S]*?quitConfirmed = true;?[\s\S]*?app\.quit\(\);?\s*\};?$/m,
-    'SIGTERM/系统注销后的放行助手：复位单飞并按新状态继续退出')
-  const supersededChecks = beforeQuit.match(/if \(superseded\(\)\) \{/g) ?? []
-  assert.ok(supersededChecks.length >= 6, '每个 await 后都必须复查 quitConfirmed/systemSessionEnding（实际 ' + supersededChecks.length + ' 处）')
-  assert.match(beforeQuit, /await quitTaskProtection\.inspect\('quit', updatePending\);?\s*\} catch \(error\) \{\s*if \(superseded\(\)\) \{/,
-    'inspect await 失败/返回后先复查是否已有并发退出')
-  assert.match(beforeQuit, /await confirmUpdateTasks\(copy\);?\s*if \(superseded\(\)\) \{/,
-    '更新任务确认 await 后复查')
-  assert.match(beforeQuit, /await showUpdateTaskRefusal\(error, copy\);?\s*if \(superseded\(\)\) \{/,
-    'refusal 对话框 await 后复查')
-  assert.match(beforeQuit, /await showVisibleMessageBox\(\{[\s\S]*?if \(superseded\(\)\) \{/,
-    '退出确认对话框 await 后复查')
-
+test('隐藏窗对话框使用可见父窗，恢复和安装共用任务保护', () => {
+  assert.match(mainSource, /createQuitCoordinator\(\{\s*tasks: quitTaskProtection,/)
+  assert.match(mainSource, /createStartupRecovery\(\{\s*diagnostics,\s*quit,\s*tasks: quitTaskProtection,/)
   const visibleAt = mainSource.indexOf('function visibleDialogWindow(): BrowserWindow | null {')
   assert.ok(visibleAt > 0, '可见父窗选择 helper 必须存在')
-  const visible = mainSource.slice(visibleAt, mainSource.indexOf('function showInfoBox(', visibleAt))
-  assert.match(visible, /return visibleDialogParent\(mainWindow\);?$/m, '可见父窗 helper 委派共享 visibleDialogParent')
+  const visible = mainSource.slice(visibleAt, mainSource.indexOf('function isHostRootLeaseConflict(', visibleAt))
+  assert.match(visible, /return visibleDialogParent\(getMainWindow\(\)\);?$/m, '可见父窗 helper 委派共享 visibleDialogParent')
   const edgesSource = readSource(path.join(here, '..', '..', 'electron', 'electron-edges.ts'))
   assert.match(edgesSource, /candidate\.isDestroyed\(\) \|\| !candidate\.isVisible\(\) \|\| candidate\.isMinimized\(\)[\s\S]*?\? null\s*:\s*candidate;?$/m,
     '隐藏/最小化托盘窗不得作为任务/恢复对话框 parent')
-  for (const fn of ['showUpdateTasksMessage', 'confirmUpdateTasks', 'confirmRecoveryRestart', 'confirmRecoveryQuit', 'confirmRecoveryProfile']) {
-    const at = mainSource.indexOf('async function ' + fn + '(')
-    assert.ok(at > 0, fn + ' must exist')
-    const until = mainSource.indexOf('\n}', at)
-    const body = mainSource.slice(at, until)
-    assert.ok(body.includes('showVisibleMessageBox('), fn + ' 必须使用可见父窗 helper（隐藏时无 parent）')
-    assert.ok(!/const win = mainWindow;?/.test(body), fn + ' 不得直接用可能隐藏的 mainWindow 作 parent')
-  }
+  assert.match(mainSource, /const dialogs = createTaskDialogs\(showVisibleMessageBox\)/)
+  assert.match(dialogs, /await showVisibleMessageBox\(/)
+  for (const source of [dialogs, recoverySource, menuSource]) assert.doesNotMatch(source, /dialog\.showMessageBox(?:Sync)?\(/)
   // Every dialog goes through the visible-parent helpers; only the helpers themselves
   // call dialog.showMessageBox* directly.
   const helperAt = mainSource.indexOf('async function showVisibleMessageBox(')
-  const helper = mainSource.slice(helperAt, mainSource.indexOf('function showInfoBox(', helperAt))
+  const helper = mainSource.slice(helperAt, mainSource.indexOf('function isHostRootLeaseConflict(', helperAt))
   assert.match(helper, /return win !== null \? dialog\.showMessageBox\(win, options\) : dialog\.showMessageBox\(options\);?$/m, 'async dialog helper uses visible parent or none')
   assert.match(helper, /return win !== null \? dialog\.showMessageBoxSync\(win, options\) : dialog\.showMessageBoxSync\(options\);?$/m, 'sync dialog helper uses visible parent or none')
   const outsideHelpers = mainSource.slice(0, helperAt) + mainSource.slice(helperAt + helper.length)
@@ -825,28 +786,25 @@ test('P2：恢复在途拒绝更新安装授权、before-quit await 后复查 qu
   assert.match(dragPrepare, /const handle = await files\.prepare\(parsed\.bytes, parsed\);?\s*if \(controller\.signal\.aborted\) \{\s*await files\.release\(handle\)/, 'prepare 后取消立即 release 暂存文件')
   assert.match(dragPrepare, /if \(controller\.signal\.aborted\) \{\s*fileDragIcons\.delete\(handle\);?\s*await files\.release\(handle\)/, 'icon 期间取消也 release 暂存文件')
   const permAt = mainSource.indexOf('session.defaultSession.setPermissionRequestHandler')
-  assert.match(mainSource.slice(permAt), /isPrimaryContents: isPrimaryMicrophoneContents\(wc, mainWindow\?\.webContents\),/,
+  assert.match(mainSource.slice(permAt), /isPrimaryContents: isPrimaryMicrophoneContents\(wc, getMainWindow\(\)\?\.webContents\),/,
     '麦克风 permission 走非空 contents 守卫')
 })
 
 test('main.ts：恢复 P0 回归锁：dispose 的 markQuitting 不得吞掉禁用插件恢复；恢复退出待装更新走 quit 安装路径', () => {
-  assert.match(mainSource, /markQuitting: \(\) => \{\s*if \(!recoveryCleanupInProgress\) quitRequested = true;?\s*\},/,
-    'dispose 的 markQuitting 在本地插件恢复清理期间不得置 quitRequested')
-  const recoveryStart = mainSource.indexOf('async function performLocalProfileRecovery(')
-  const recoveryEnd = mainSource.indexOf('function releaseHostRootLease(', recoveryStart)
-  const recoveryFn = mainSource.slice(recoveryStart, recoveryEnd)
+  assert.match(mainSource, /markQuitting: \(\) => \{\s*if \(!recovery\.cleaningProfile\) quit\.markQuitting\(\)/)
+  const recoveryStart = recoverySource.indexOf('async function performLocalProfileRecovery(')
+  const recoveryEnd = recoverySource.indexOf('async function protectRecoveryAction(', recoveryStart)
+  const recoveryFn = recoverySource.slice(recoveryStart, recoveryEnd)
   assert.match(recoveryFn, /recoveryCleanupInProgress = true;?[\s\S]*?await runQuitCleanupChain\(\);?[\s\S]*?finally \{\s*recoveryCleanupInProgress = false;?\s*\}/,
     '禁用插件清理链必须在该标记内执行（恢复失败后仍回恢复框）')
   assert.ok(recoveryFn.indexOf('recoveryCleanupInProgress = true') < recoveryFn.indexOf("releaseHostRootLease('本地插件恢复')"))
-  const exitRetryAt = mainSource.indexOf('let exitUpdateRetried = false')
-  const exitAt = exitRetryAt > 0 ? mainSource.lastIndexOf("if (action === 'exit') {", exitRetryAt) : -1
-  assert.ok(exitAt > 0, '恢复动作退出分支必须在 await 后重新采样 updatePending')
-  const exitFn = mainSource.slice(exitAt, mainSource.indexOf("const safeMode = action === 'safe-mode-restart'", exitAt))
-  assert.match(exitFn, /decideRecoveryUpdateGuard\(\{[\s\S]*?action,\s*updateDownloadReady: liveUpdatePending,\s*updateInstallReady: preparation\.updatePending \|\| updateInstallAuthorized \|\| updateTasksPrepared,/,
-    '恢复退出在保护 await 后重采样，并区分已准备/未准备安装 token')
-  assert.match(exitFn, /preparation = await runRecoveryTaskProtection\(action, copy, confirmAction, raceGuard\);?$/m, '未准备的 late update 重新进入一次保护流程')
-  assert.match(exitFn, /const liveUpdatePending = hostAssembly\?\.quitFacts\(\)\.updateDownloadReady \?\? false;?$/m, '恢复退出清理后再次读取更新待装事实')
-  assert.match(exitFn, /if \(preparation\.updatePending \|\| liveUpdatePending\) \{[\s\S]*?quitConfirmed = true;?[\s\S]*?app\.quit\(\);?$/m, '恢复退出且更新待装时走 app.quit() 让 electron-updater 安装（exit 0）')
+  const exitAt = recoverySource.indexOf('async function performRecoveryAction(')
+  assert.ok(exitAt > 0)
+  const exitFn = recoverySource.slice(exitAt, recoverySource.indexOf('function failClosedRecoveryExit(', exitAt))
+  assert.match(exitFn, /for \(let retry = 0; ; retry\+\+\)[\s\S]*?await protectRecoveryAction\(action, copy\)[\s\S]*?decideRecoveryUpdateGuard\(\{[\s\S]*?updateDownloadReady: updatePending\(\),[\s\S]*?retryUsed: retry > 0/)
+  assert.match(exitFn, /if \(decision === 'retry-protection'\) continue/)
+  assert.match(exitFn, /await runQuitCleanupChain\(\)[\s\S]*?const liveUpdatePending = updatePending\(\)/)
+  assert.match(exitFn, /if \(preparation\.updatePending \|\| liveUpdatePending\) \{[\s\S]*?quit\.quitAfterRecovery\(\)[\s\S]*?app\.exit\(1\)/)
 })
 
 test('recovery evidence formats whitelisted host error chain/plugins/services/exit facts', () => {
@@ -1040,43 +998,43 @@ test('timed probe script variant returns frame count with executedAtMs', () => {
 test('quit-unavailable 2 second copy matches the shared local task inspection timeout', () => {
   const taskProtection = readSource(path.join(repoRoot, 'packages', 'desktop', 'local-task-protection.ts'))
   assert.match(taskProtection, /export const LOCAL_TASK_INSPECTION_TIMEOUT_MS = 2_000/)
-  assert.match(mainSource, /formatShellCopy\(copy\.quitUnavailableDetail, 2\)/)
+  assert.match(dialogs, /formatShellCopy\(copy\.quitUnavailableDetail, 2\)/)
 })
 
 test('main.ts recovery/diagnostic wiring: explicit origins, observer, prune, append, timed probe, shared classifier', () => {
-  assert.match(mainSource, /import \{\s*appendLocalPluginOperationReport,\s*crashReportPhase,\s*planOperationHistoryAppend,\s*pruneCrashReportsSync,\s*resolveCrashReportContext,\s*writeCrashReportSync,?\s*\} from '\.\.\/crash-report\.ts';?$/m)
+  assert.match(diagnostics, /import \{\s*appendLocalPluginOperationReport,\s*crashReportPhase,\s*planOperationHistoryAppend,\s*pruneCrashReportsSync,\s*resolveCrashReportContext,\s*writeCrashReportSync,?\s*\} from '\.\.\/crash-report\.ts';?$/m)
   assert.match(mainSource, /import \{ createLocalRecoveryDiagnostics \} from '\.\.\/local-recovery-observer\.ts';?$/m)
   assert.doesNotMatch(mainSource, /from '\.\.\/local-recovery-diagnostics\.ts'/)
   assert.match(mainSource, /import \{ formatRecoveryEvidenceForHostFailure \} from '\.\.\/recovery-evidence\.ts';?$/m)
-  assert.match(mainSource, /import \{\s*RendererFrameWatchdog,\s*RendererProbeTiming,\s*RENDERER_FRAME_PROGRESS_TIMED_SCRIPT,\s*RENDERER_INPUT_BLOCK_RTT_MS,\s*watchdogRttForSample,?\s*\} from '\.\.\/renderer-frame-watchdog\.ts';?$/m)
+  assert.match(rendererRecovery, /import \{\s*RendererFrameWatchdog,\s*RendererProbeTiming,\s*RENDERER_FRAME_PROGRESS_TIMED_SCRIPT,\s*RENDERER_INPUT_BLOCK_RTT_MS,\s*watchdogRttForSample,?\s*\} from '\.\.\/renderer-frame-watchdog\.ts';?$/m)
 
-  const noteStart = mainSource.indexOf('function noteFatalReport(')
-  const noteEnd = mainSource.indexOf('function startupRecoveryCopy(', noteStart)
+  const noteStart = diagnostics.indexOf('function noteFatalReport(')
+  const noteEnd = diagnostics.indexOf('function fatalMainError(', noteStart)
   assert.ok(noteStart > 0 && noteEnd > noteStart)
-  const noteFn = mainSource.slice(noteStart, noteEnd)
+  const noteFn = diagnostics.slice(noteStart, noteEnd)
   assert.match(noteFn, /source: input\.source,/)
   assert.doesNotMatch(noteFn, /event\.startsWith\('renderer'\)/)
-  assert.match(noteFn, /planOperationHistoryAppend\(\{\s*shuttingDown: quitRequested \|\| willQuitCleanupComplete,\s*operationReportsStopping,/)
+  assert.match(noteFn, /planOperationHistoryAppend\(\{\s*shuttingDown: isQuitting\(\),\s*operationReportsStopping: operationReportAbort\.signal\.aborted,/)
   assert.match(noteFn, /operationHistoryPlanned,/)
   assert.match(noteFn, /hostDiagnostic: input\.hostDiagnostic,/)
   assert.match(noteFn, /if \(operationHistoryPlanned\) scheduleOperationHistoryAppend\(crashReportPath, logsDir\);?$/m)
-  assert.match(mainSource, /const OPERATION_REPORT_APPEND_TIMEOUT_MS = 500/)
-  assert.match(mainSource, /operationReportAbort\.signal\.addEventListener\('abort', abort, \{ once: true \}\)/)
-  assert.match(mainSource, /appendLocalPluginOperationReport\(reportPath, logsDir, \{ signal: controller\.signal \}\)/)
-  assert.match(mainSource, /app\.on\('will-quit', event => \{[\s\S]*?operationReportsStopping = true;?\s*operationReportAbort\.abort\(\);?$/m)
+  assert.match(diagnostics, /const OPERATION_REPORT_APPEND_TIMEOUT_MS = 500/)
+  assert.match(diagnostics, /operationReportAbort\.signal\.addEventListener\('abort', abort, \{ once: true \}\)/)
+  assert.match(diagnostics, /appendLocalPluginOperationReport\(reportPath, logsDir, \{ signal: controller\.signal \}\)/)
+  assert.match(mainSource, /app\.on\('will-quit', event => \{\s*diagnostics\.stopReports\(\)/)
 
   const pruneIdx = mainSource.indexOf('pruneCrashReportsSync(logsDirectory(runtimeBaseDir))')
   const leaseIdx = mainSource.indexOf("hostRootLease = acquireHostRootLease(runtimeBaseDir, 'desktop')")
   assert.ok(pruneIdx > 0 && leaseIdx > pruneIdx, 'startup prune must precede host-root lease')
 
-  assert.match(mainSource, /reportFatalStartupFailure\(\s*\{ title: currentShellCopy\(\)\.startupFailedTitle, detail: message \},\s*'startup',\s*'renderer-preload-failure',\s*'startup',\s*\);?$/m)
+  assert.match(winSource, /reportFatalStartupFailure\(\s*\{ title: currentShellCopy\(\)\.startupFailedTitle, detail: message \},\s*'startup',\s*'renderer-preload-failure',\s*'startup',\s*\);?$/m)
   assert.match(mainSource, /reportFatalStartupFailure\(\s*\{ title: conflict \? copy\.alreadyRunningTitle : copy\.startupFailedTitle, detail \},\s*conflict \? 'already-running' : 'startup',\s*conflict \? 'host-root-lock-conflict' : 'main-startup-exception',\s*'startup',\s*\);?$/m)
   assert.match(mainSource, /detail: `控制面启动失败：[\s\S]*?'control-plane-start-failure',\s*'startup',\s*\);?$/m)
   assert.match(mainSource, /detail: `启动失败：[\s\S]*?'main-startup-exception',\s*'startup',\s*\);?$/m)
-  assert.match(mainSource, /const crashContext = resolveCrashReportContext\(\{ origin: 'main-uncaught-exception', backendReady \}\);?\s*noteFatalReport\(\{ event: 'uncaught-exception', source: crashContext\.source, phase: crashContext\.phase, detail \}\);?$/m,
+  assert.match(diagnostics, /const crashContext = resolveCrashReportContext\(\{ origin: 'main-uncaught-exception', backendReady \}\);?\s*noteFatalReport\(\{ event: 'uncaught-exception', source: crashContext\.source, phase: crashContext\.phase, detail \}\);?$/m,
     'fatalMainError uses explicit origin + backendReady-derived source/phase')
-  assert.match(mainSource, /event: 'child-process-gone',\s*source: 'main',\s*phase: 'running'/)
-  assert.match(mainSource, /event: 'renderer-gone',\s*source: 'renderer',\s*phase: 'running'/)
+  assert.match(diagnostics, /event: 'child-process-gone',\s*source: 'main',\s*phase: 'running'/)
+  assert.match(rendererRecovery, /event: 'renderer-gone',\s*source: 'renderer',\s*phase: 'running'/)
 
   const observerStart = mainSource.indexOf('const localRecovery = createLocalRecoveryDiagnostics(')
   const observerEnd = mainSource.indexOf('const controlPlanePort = await resolveControlPlanePort()', observerStart)
@@ -1091,20 +1049,20 @@ test('main.ts recovery/diagnostic wiring: explicit origins, observer, prune, app
   assert.match(mainSource, /localConnectionOptions: \{\s*\.\.\.sharedTextureConnection,\s*observeHostSpawn: child => \{\s*sharedTextureConnection\.observeHostSpawn\(child\);?\s*localRecovery\.observeHostSpawn\(child\);?\s*\},\s*\},/)
   assert.match(mainSource, /localRecovery\.bind\(controlPlane\);?$/m)
 
-  const resolveAt = mainSource.indexOf('const resolveFrameProbe = ')
+  const resolveAt = rendererRecovery.indexOf('const resolveFrameProbe = ')
   assert.ok(resolveAt > 0)
-  const resolveBlock = mainSource.slice(resolveAt, mainSource.indexOf('const frameProbeTick = (): void => {', resolveAt))
+  const resolveBlock = rendererRecovery.slice(resolveAt, rendererRecovery.indexOf('const frameProbeTick = (): void => {', resolveAt))
   assert.match(resolveBlock, /timing: RendererProbeTiming/)
   assert.match(resolveBlock, /timing\.sample\(\s*typeof payload\.executedAtMs === 'number' \? payload\.executedAtMs : undefined,?\s*\)/)
   assert.match(resolveBlock, /watchdogRttForSample\(sample\)/)
   assert.match(resolveBlock, /frameWatchdog\.suspended\(id\)/)
   assert.match(resolveBlock, /sample\.slowReturn[\s\S]*?console\.warn\(/)
-  assert.match(mainSource, /const timing = new RendererProbeTiming\(\);?\s*try \{\s*void win\.webContents\.executeJavaScript\(RENDERER_FRAME_PROGRESS_TIMED_SCRIPT\)/)
+  assert.match(rendererRecovery, /const timing = new RendererProbeTiming\(\);?\s*try \{\s*void win\.webContents\.executeJavaScript\(RENDERER_FRAME_PROGRESS_TIMED_SCRIPT\)/)
 
-  assert.match(mainSource, /import \{ prepareRecoveryTaskStop, updateTaskErrorCode, updateTaskRefusalDetail \} from '\.\/recovery-task-protection\.ts';?$/m)
-  assert.doesNotMatch(mainSource, /function updateTaskErrorCode\(/)
-  assert.doesNotMatch(mainSource, /function updateTaskRefusalDetail\(/)
-  assert.match(mainSource, /formatShellCopy\(copy\.quitUnavailableDetail, 2\)/)
+  assert.match(recoverySource, /import \{ prepareRecoveryTaskStop \} from '\.\/recovery-task-protection\.ts'/)
+  assert.match(dialogs, /import \{ updateTaskErrorCode, updateTaskRefusalDetail \} from '\.\/recovery-task-protection\.ts'/)
+  assert.doesNotMatch(dialogs, /function updateTaskErrorCode\(|function updateTaskRefusalDetail\(/)
+  assert.match(dialogs, /formatShellCopy\(copy\.quitUnavailableDetail, 2\)/)
 })
 
 function hostDiagnosticParityCorpus(): unknown[] {

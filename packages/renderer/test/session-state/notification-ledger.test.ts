@@ -23,7 +23,8 @@ const APP_LINES = APP.split('\n')
 // （use-notifications.ts）；决策账本与单组装点锁跨 App + 该 hook 取并集
 // （数量锁仍是"全 frame 恰好一次"）。
 const NOTIFICATIONS_HOOK = readFileSync(
-  fileURLToPath(new URL('../../src/app-hooks/use-notifications.ts', import.meta.url)), 'utf8')
+  fileURLToPath(new URL('../../src/app-hooks/use-notifications.ts', import.meta.url)), 'utf8') + '\n' + readFileSync(
+  fileURLToPath(new URL('../../src/app-hooks/use-notification-delivery.ts', import.meta.url)), 'utf8')
 const NOTIFICATIONS_LINES = NOTIFICATIONS_HOOK.split('\n')
 const FRAME = APP + '\n' + NOTIFICATIONS_HOOK
 // 徽标推送 effect 簇是命名 hook；锁钉在该 hook（App 内不可渲染测试，

@@ -6,12 +6,9 @@
  * assignment to stay erasable-syntax-only clean.
  */
 
-/** Host directory business failure (wire shape of a rejected Typert Remote). */
-export interface RemoteFailure {
-  readonly code: string
-  readonly message: string
-  readonly details: unknown
-}
+import type { RemoteFailure } from './instance-unary-result.ts'
+
+export type { RemoteFailure }
 
 export class DirectoryBrowseError extends Error {
   override readonly name = 'DirectoryBrowseError'

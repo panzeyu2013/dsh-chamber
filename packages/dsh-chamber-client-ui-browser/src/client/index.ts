@@ -142,7 +142,7 @@ function install(
       // Each tab plugin owns its command's availability, localized refusal, and tab kind.
       /* jscpd:ignore-start */
       regions: ['page', 'editable', 'terminal'], modals: [],
-      resolve: ({ target: element }: { target: Element }) => {
+      resolve: ({ target: element }: { target: Element | null }) => {
         const target = ctx.sidebarRight.commandTarget(element)
         if (target === undefined) return { status: 'blocked', reason: t('shortcut.noSession') }
         return { status: 'handled', run: () => { ctx.sidebarRight.openTabFromTarget('browser', target) } }

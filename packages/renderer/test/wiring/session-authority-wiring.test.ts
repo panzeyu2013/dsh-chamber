@@ -11,6 +11,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
+import { factAtSignatureBucket, runtimeReportSignature } from '@dsh-chamber/dsh-chamber-client-core/derive'
 import { stripComments } from '../../../../scripts/dev/test-support/source-text.ts'
 import { appHookFiles, appWiringFrame } from '../support/wiring-sources.ts'
 
@@ -31,8 +32,6 @@ const completionObservation = stripComments(readFileSync(
   fileURLToPath(new URL('../../src/completion-observation.ts', import.meta.url)), 'utf8'))
 const factsMode = stripComments(readFileSync(
   fileURLToPath(new URL('../../src/session-facts-mode.ts', import.meta.url)), 'utf8'))
-const clientCore = stripComments(readFileSync(
-  fileURLToPath(new URL('../../../dsh-chamber-client-core/src/derive.ts', import.meta.url)), 'utf8'))
 const factsLifecycleRaw = readFileSync(
   fileURLToPath(new URL('../../src/app-hooks/use-session-facts-lifecycle.ts', import.meta.url)), 'utf8')
 const factsLifecycle = stripComments(factsLifecycleRaw)
@@ -139,7 +138,7 @@ test('both run-start sites use the ordering rule, never an unconditional clear (
     /completionAlreadySettled\(settled, notification\.sessionId, factsRow\?\.updatedAt\)/,
     '锚点序：行严格更新才属于下一轮运行（比较本体走唯一实现）',
   )
-  assert.match(notificationsHook, /pendingClaims\.has\(notification\.sessionId\)/, '在途原生投递必须让行，不被 facts 吸附')
+  assert.match(notificationsHook, /pendingClaims\?\.has\(notification\.sessionId\)/, '在途原生投递必须让行，不被 facts 吸附')
 })
 
 test('the same-completion anchor rule has ONE implementation shared by both sinks (I2)', () => {
@@ -333,16 +332,17 @@ test('every RENDERED runtime row field rides the report signature (factAt, quant
   // 该字段的单独变化就被整个丢弃（factAt 冻结 ⇒ data-chamber-fact-at 永远首见值）。
   // 但原始 factAt 每次观测都前进（实机风暴约 27 次/秒发布），去重门永不命中；因此签名
   // 只签 1000ms 桶（桶内观测不重发布、跨桶仍重发布），原始值仍原样进 report 供渲染。
-  assert.match(clientCore, /const FACT_AT_SIGNATURE_BUCKET_MS = 1_000/, 'factAt 的签名桶宽必须是 1000ms')
-  assert.match(
-    clientCore,
-    /return factAt > 0 \? Math\.floor\(factAt \/ FACT_AT_SIGNATURE_BUCKET_MS\) : ''/,
-    'factAt 只签量化桶（0/缺席同为「无观察者事实」，不制造 churn）',
-  )
-  assert.ok(clientCore.includes('const factAtBucket = factAtSignatureBucket(facts.factAt ?? 0)'))
-  const mux = stripComments(readFileSync(new URL('../../src/source-mux-facts.ts', import.meta.url), 'utf8'))
+  assert.deepEqual([0, 1, 999, 1000, 1999, 2000].map(factAtSignatureBucket), ['', 0, 0, 1, 1, 2])
+  for (const identity of [true, false]) {
+    const signature = (factAt?: number) => runtimeReportSignature({
+      sessions: { s: { running: false, ...(factAt === undefined ? {} : { factAt }) } },
+    }, undefined, identity)
+    assert.equal(signature(), signature(0))
+    assert.equal(signature(1000), signature(1999))
+    assert.notEqual(signature(1999), signature(2000))
+  }
+  const mux = stripComments(readFileSync(new URL('../../src/source-mux-projection.ts', import.meta.url), 'utf8'))
   assert.ok(mux.includes('factAtSignatureBucket(row.factAt)'), '两条事实路径必须共用发布桶')
-  assert.ok(!clientCore.includes("? facts.factAt : ''"), '不得回到按原始 factAt 签名（那是发布风暴的来源）')
 })
 
 test('A3 dev flag wiring: default OFF, arm-time read, mounted-gated plan, and the S2 risk is documented', () => {
@@ -370,12 +370,9 @@ test('A3 dev flag wiring: default OFF, arm-time read, mounted-gated plan, and th
   // ④ one planner owns the desired set; default path passes undefined (= pre-flag behavior).
   assert.match(factsLifecycle, /planSessionFactsSources\(servers, a3SkipMountedFacts \? mountedFactsTable : undefined\)/,
     'the render-time plan keeps the flag-off path byte-identical (undefined mounted)')
-  assert.equal((factsLifecycle.match(/mountedSources\.getSnapshot\(\) : undefined/g) ?? []).length, 2,
-    'both lifecycle effects read the same planner input (gateway + mux)')
-  assert.equal((factsLifecycle.match(/sessionFactsSpecSignature\(factsSourcePlan\./g) ?? []).length, 2,
-    'both specs are derived from the single plan')
-  assert.ok(!factsLifecycle.includes("server.id + ':' + server.sourceFingerprint"),
-    'the two pre-flag inline spec formulas must not come back')
+  assert.equal((factsLifecycle.match(/planSessionFactsSources\(servers,/g) ?? []).length, 1,
+    'one committed plan for both transports')
+  assert.match(factsLifecycle, /factsObservers\.sync\(\s*factsSourcePlan,/)
   // 文档义务：teardown 的 S2 换代风险必须在源码里写清（只许调试 A/B）。
   assert.match(factsLifecycleRaw, /S2/, 'the flag docblock must name the S2 generation-swap risk')
   assert.match(factsLifecycleRaw, /绝不默认启用/, 'the flag docblock must say it is debug-only')

@@ -23,6 +23,7 @@ import {
   forgetExplicitInstall,
   isProtectedVersion,
   listExplicitlyInstalledVersions,
+  listRemovableRuntimeVersions,
   listKnownGoodVersionsState,
   listRuntimeFailuresState,
   listVersionTrees,
@@ -352,6 +353,28 @@ test('explicit install retention survives auto eviction until explicit cleanup',
     'eviction of hard-linked trees must ask the store prune to reclaim the private caches');
   clearStorePruneRequest(base);
   assert.equal(readStorePruneRequest(base), null);
+});
+
+test('removable versions share current protection facts, and cleanup rechecks a stale listing', () => {
+  const base = freshBase();
+  const root = path.join(base, 'dsh-runtime');
+  const ids = ['1.0.0', '1.0.1', '1.0.2', '1.0.3', '1.0.4-alpha', '1.0.4-alpha.json.corrupt.1', '1.0.5'];
+  for (const id of ids) makeVersionTree(base, id);
+  recordExplicitInstall(base, '1.0.0');
+  writeCurrentPointer(base, '1.0.0');
+  markKnownGood(base, '1.0.1');
+  writeFileSync(path.join(root, 'known-good-candidates.json'), JSON.stringify({ versions: { '1.0.2': {} } }));
+  writeFileSync(path.join(root, '1.0.3.failed'), '');
+  mkdirSync(path.join(root, 'failures'));
+  writeFileSync(path.join(root, 'failures', '1.0.4-alpha.json.corrupt.1.json.corrupt-1'), 'bad');
+  assert.deepEqual(listRemovableRuntimeVersions(base), ['1.0.5']);
+  writeCurrentPointer(base, '1.0.5');
+  assert.deepEqual(listRemovableRuntimeVersions(base), ['1.0.0']);
+  assert.equal(cleanupExplicitRuntimeVersion(base, '1.0.5').stillProtected, true);
+  assert.ok(existsSync(path.join(root, '1.0.5')));
+  writeFileSync(path.join(root, 'known-good-candidates.json'), '{bad');
+  assert.deepEqual(listRemovableRuntimeVersions(base), []);
+  assert.equal(cleanupExplicitRuntimeVersion(base, '1.0.0').stillProtected, true);
 });
 
 test('explicit cleanup removes only an otherwise-unprotected immutable tree and preserves protected targets', () => {

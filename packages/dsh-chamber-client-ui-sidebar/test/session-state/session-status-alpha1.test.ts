@@ -195,7 +195,27 @@ seeIt('the optional sidebar entries and document preview are owned by their upst
   assert.match(review, /name: 'sidebar\.right\.pane\.tab\.title', key: REVIEW_ID/u)
   const sidechat = upstream('dsh-client-ui-sidechat/src/client/mount.ts')
   assert.match(sidechat, /name: 'sidebar\.right\.tab\.guide\.entry'/u)
+  const workspace = upstream('dsh-client-ui-workspace/src/client/index.ts')
+  assert.match(workspace, /'sidebar\.workspaces\.header\.action': \{ kind: 'list', scope: 'root' \}/u)
+  const remote = upstream('dsh-client-ui-exec-host/src/client/mount.ts')
+  assert.match(remote, /ACTION_ID = 'exec-host\.add'/u)
+  assert.match(remote, /name: 'sidebar\.workspaces\.header\.action', id: ACTION_ID/u)
+  const worktree = upstream('dsh-client-ui-worktree/src/client/mount.ts')
+  assert.match(worktree, /name: 'sidebar\.session\.row\.hover', id: 'worktree-ui\.row'/u)
+  assert.match(ROWS, /renderSessionSeat\('sidebar\.session\.row\.hover', \{ sessionId: session\.id \}\)/u)
+
   const preview = 'dsh-client-ui-sidebar-documentpreview/src/'
+  for (const [kind, slot] of [
+    ['pdf', 'sidebar.right.tab.document.action'],
+    ['office', 'sidebar.right.tab.document.office.pdf.action'],
+  ]) {
+    const registrations = upstream(preview + 'client/' + kind + '/index.ts')
+    const notice = registrations.split('ctx.slots.register(').find(block => block.includes("name: '" + slot + "'"))
+    assert.match(notice ?? '', /\}, PdfPageNoticeAction\)/u, kind + ' keeps the failed-page notice')
+  }
+  const notice = upstream(preview + 'client/pdf/PageNotice.tsx')
+  assert.match(notice, /state\.byTab\[tab\.id\]\?\.failedPages/u)
+  assert.match(notice, /failedPages\.length === 0\) return null/u)
   assert.match(upstream(preview + 'index.ts'), /newFilePreview: z\.boolean\(\)\.default\(false\)/u,
     'the config field stays accepted for profile compatibility')
   assert.ok(!existsSync(fileURLToPath(new URL(

@@ -133,21 +133,18 @@ test('the embedded bridge injects the standard-prop providers, provides the sect
   }
   assert.ok(pmIndex.includes('const sectionLedger = createSectionLedger()'))
   assert.ok(pmIndex.includes("ctx.reflect.provide('pluginSections', sectionLedger.registry)"))
-  assert.ok(
-    pmIndex.includes(
-      'hooks: { ...face.hooks, sections: sectionLedger.source, clientSync: pluginRefresh?.clientSync ?? CLIENT_SYNC_FALLBACK, }',
-    ),
+  assert.match(
+    pmIndex,
+    /hooks:\s*\{\s*\.\.\.face\.hooks,\s*sections:\s*sectionLedger\.source,\s*clientSync:\s*pluginRefresh\?\.clientSync \?\? CLIENT_SYNC_FALLBACK,?\s*\}/,
     'the registration inject face carries the section ledger and client-sync hooks',
   )
-  assert.ok(
-    pmIndex.includes(
-      "import { followCompletedUpgrades, followRemovedPackages, } from '@deepseek-ai/dsh-client-ui-plugin-manager/src/client/removed-package-selection.ts'",
-    ),
+  assert.match(
+    pmIndex,
+    /import\s*\{\s*followCompletedUpgrades,\s*followRemovedPackages,?\s*\}\s*from\s*'@deepseek-ai\/dsh-client-ui-plugin-manager\/src\/client\/removed-package-selection\.ts'/,
   )
-  assert.ok(
-    pmIndex.includes(
-      'yield navigation.attach(applyNavigation) yield followRemovedPackages(face.hooks.pluginManager, instance.actions.forgetRemovedPackages) yield followCompletedUpgrades(face.hooks.pluginManager, instance.actions.openUpgradedPackage)',
-    ),
+  assert.match(
+    pmIndex,
+    /yield\s+navigation\.attach\(applyNavigation\)\s*yield\s+followRemovedPackages\(face\.hooks\.pluginManager,\s*instance\.actions\.forgetRemovedPackages\)\s*yield\s+followCompletedUpgrades\(face\.hooks\.pluginManager,\s*instance\.actions\.openUpgradedPackage\)/,
     'the page generator wires both target follow helpers after attaching navigation',
   )
 })

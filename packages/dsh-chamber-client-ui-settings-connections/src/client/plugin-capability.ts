@@ -28,14 +28,10 @@
  * (renderer/src/host-graph.ts parses the same envelope; this module only
  * needs `result.value.entries[].id`).
  */
-import { getInstanceClient } from '@dsh-chamber/dsh-chamber-client-core/instance-api'
+import { readPluginRpc } from './plugin-read.ts'
+import type { ConnectionReadOptions } from './connection-read.ts'
 
-import { isRecord, postUnary, type UnaryPostOutcome } from '@dsh-chamber/dsh-chamber-client-core'
-import {
-  httpBudgetLaneFor,
-  httpBudgetLeaseFor,
-  runWithHttpBudget,
-} from '@dsh-chamber/dsh-chamber-client-core/http-budget'
+import { isRecord, type UnaryPostOutcome } from '@dsh-chamber/dsh-chamber-client-core'
 
 /** The upstream row id that makes the instance's official Plugins page reachable. */
 export const PLUGIN_MANAGER_ROW_ID = '@deepseek-ai/dsh-client-ui-plugin-manager'
@@ -52,21 +48,9 @@ export type OfficialPluginsPageCapability = 'available' | 'unavailable' | 'unkno
  * accepted by the proxy as its legacy spelling).
  */
 export function officialPluginsPageSourceId(
-  target:
-    | { kind: 'local' }
-    | { kind: 'ssh'; spec: { kind: string; id: string } }
-    | { kind: 'gateway'; sourceId: string }
-    | { kind: 'http'; sourceId: string },
+  target: { kind: 'local' } | { kind: 'ssh' | 'http' | 'gateway'; spec: { kind: string; id: string } },
 ): string {
-  switch (target.kind) {
-    case 'local':
-      return 'local'
-    case 'ssh':
-      return target.spec.kind + '-' + target.spec.id
-    case 'gateway':
-    case 'http':
-      return target.sourceId
-  }
+  return target.kind === 'local' ? 'local' : target.spec.kind + '-' + target.spec.id
 }
 
 /**
@@ -96,8 +80,7 @@ export function capabilityProbeKey(sourceId: string, sourcePhase: string | undef
   return sourceId + '|' + (sourcePhase === undefined || sourcePhase === '' ? 'unknown' : sourcePhase)
 }
 
-/** Test seams for the transport (production passes neither). */
-export interface OfficialPluginsCapabilityDeps {
+export interface OfficialPluginsCapabilityDeps extends ConnectionReadOptions {
   fetchImpl?: typeof fetch
   origin?: string
 }
@@ -105,7 +88,7 @@ export interface OfficialPluginsCapabilityDeps {
 /**
  * Probe one instance's client boot graph for the official Plugins row.
  * @param sourceId - control-plane proxy source id (see {@link officialPluginsPageSourceId}).
- * @param deps - test seams only.
+ * @param deps - connection lifetime and optional transport overrides.
  * @returns the verdict; every unreadable path is `unknown`.
  */
 export async function probeOfficialPluginsPage(
@@ -114,27 +97,7 @@ export async function probeOfficialPluginsPage(
 ): Promise<OfficialPluginsPageCapability> {
   let outcome: UnaryPostOutcome
   try {
-    const { basePath } = getInstanceClient(sourceId)
-    outcome = await runWithHttpBudget(
-      {
-        sourceId,
-        kind: 'unary',
-        lane: httpBudgetLaneFor(sourceId),
-        leaseMs: httpBudgetLeaseFor(30_000),
-        queueDeadlineAt: Date.now() + 10_000,
-        label: 'plugin-capability',
-      },
-      () =>
-        postUnary(
-          basePath,
-          'clientGraph/graph',
-          {},
-          {
-            fetchImpl: deps.fetchImpl,
-            origin: deps.origin,
-          },
-        ),
-    )
+    outcome = await readPluginRpc(sourceId, 'clientGraph/graph', deps)
   } catch {
     return 'unknown'
   }

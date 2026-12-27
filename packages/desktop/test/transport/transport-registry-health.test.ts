@@ -629,3 +629,18 @@ test('F19/V5-A: the degraded compensation skip is loud and names the closed gate
   assert.match(skip!, /degraded gate stays closed/)
   assert.equal(existsSync(file), false, 'no live file may be resurrected')
 })
+
+test('a valid reload replaces the roster, while a corrupt read preserves the prior snapshot', t => {
+  const dir = tempDir(t)
+  const manager = makeHealthManager(dir)
+  const file = join(dir, 'ssh-instances.json')
+  const item = (id: string) => ({ id, label: id, kind: 'dsh', transport: 'ssh', host: 'h.example.com', remotePort: 22 })
+  writeFileSync(file, JSON.stringify([item('a'), item('b')]))
+  const before = manager.loadInstances()
+  writeFileSync(file, '[')
+  assert.throws(() => manager.loadInstances(), /corrupt/)
+  assert.deepEqual(manager.listInstances(), before)
+  writeFileSync(file, JSON.stringify([item('b'), item('c')]))
+  assert.deepEqual(manager.loadInstances().map(row => row.id), ['b', 'c'])
+  assert.equal(manager.getInstance('a'), undefined)
+})

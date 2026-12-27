@@ -1,15 +1,8 @@
 /**
- * Committed roster change set — the host's ONE conclusion for a persisted registry
- * replacement (design D §3.2.1/§3.4). Pure, clockless, zero IO: the caller already
- * holds the authoritative before/after snapshots and applies the consequences.
- *
- * A dimension is a CONSEQUENCE, not a second identity table: one edit may hit several
- * dimensions (a host edit = sourceRetire + transportRebuild + execRevoke + forwardRevoke
- * + seedRevoke) and each consumer reads only its own domain. The field sets themselves
- * stay single-sourced in credential-identity.ts (live transport / logical source);
- * execIdentityChanged lives HERE so the exec channel fence in transport-manager.ts and the
- * change set share one list; operationalFingerprint is the ONE seed-ownership fingerprint
- * (host-assembly imports it for its remote-target closure; the change set uses it for seed dims).
+ * Host-side consequences of replacing a committed registry (design D §3.2.1/§3.4).
+ * Each consumer reads its own dimensions. Logical source and live transport
+ * identities live in credential-identity.ts. SSH forward, exec and seed targets
+ * share the endpoint fields below. Exec and seed also depend on service and home.
  */
 import { liveTransportIdentityChanged, logicalSourceIdentityChanged } from './credential-identity.ts'
 import type { TransportInstanceSpec, TransportKind, TransportMethod } from './transport-provider.ts'
@@ -33,38 +26,22 @@ export type RosterChangeDimension =
   /** Same-id target is still a dsh×ssh source: explicitly reseed once it is ready. */
   | 'seedReseed'
 
-/** Exec-channel identity: fields that bind provider exec work to one connection
- *  generation. label, HTTP scheme and SPKI never change an SSH exec target; service and
- *  dsh home do. saveInstances disconnects/bumps exec epochs on exactly this set. */
-export function execIdentityChanged(previous: TransportInstanceSpec, next: TransportInstanceSpec): boolean {
-  return (
-    previous.kind !== next.kind ||
-    previous.transport !== next.transport ||
-    previous.host !== next.host ||
-    previous.user !== next.user ||
-    previous.sshPort !== next.sshPort ||
-    previous.remotePort !== next.remotePort ||
-    previous.serviceName !== next.serviceName ||
-    previous.remoteDshHome !== next.remoteDshHome
-  )
+const endpointKeys = ['kind', 'transport', 'host', 'user', 'sshPort', 'remotePort'] as const
+const serviceKeys = ['serviceName', 'remoteDshHome'] as const
+
+function endpointChanged(previous: TransportInstanceSpec, next: TransportInstanceSpec): boolean {
+  return endpointKeys.some(key => previous[key] !== next[key])
 }
 
-/** Chamber host package seed fingerprint: EXACTLY the serialization host-assembly.ts
- *  injects today (nested transport-identity array + service/home), so the change set's
- *  seed dimensions cannot drift from the fingerprint the assembly gives
- *  publishRegistryTransition. The assembly batch moves it onto this export. */
+export function execIdentityChanged(previous: TransportInstanceSpec, next: TransportInstanceSpec): boolean {
+  return endpointChanged(previous, next) || serviceKeys.some(key => previous[key] !== next[key])
+}
+
+/** Preserve the nested wire representation used by host-assembly for seed ownership. */
 export function operationalFingerprint(instance: TransportInstanceSpec): string {
   return JSON.stringify([
-    JSON.stringify([
-      instance.kind,
-      instance.transport,
-      instance.host,
-      instance.user,
-      instance.sshPort,
-      instance.remotePort,
-    ]),
-    instance.serviceName,
-    instance.remoteDshHome,
+    JSON.stringify(endpointKeys.map(key => instance[key])),
+    ...serviceKeys.map(key => instance[key]),
   ])
 }
 
@@ -75,16 +52,7 @@ export function operationalFingerprint(instance: TransportInstanceSpec): string 
  *  (kind edit), or the row is removed. service/home edits, HTTP scheme and SPKI are NOT
  *  forward facts (v2 review C8) — they rebuild the transport but never revoke a lease. */
 function forwardLegInvalid(previous: TransportInstanceSpec, current: TransportInstanceSpec | undefined): boolean {
-  if (previous.transport !== 'ssh') return false
-  if (current === undefined) return true
-  return (
-    current.transport !== 'ssh' ||
-    current.kind !== previous.kind ||
-    current.host !== previous.host ||
-    current.user !== previous.user ||
-    current.sshPort !== previous.sshPort ||
-    current.remotePort !== previous.remotePort
-  )
+  return previous.transport === 'ssh' && (current === undefined || endpointChanged(previous, current))
 }
 
 /** One after-row conclusion (removedRows keep the BEFORE row's kind/transport/sourceId). */
@@ -131,13 +99,14 @@ function computeDimensions(
   const dimensions = new Set<RosterChangeDimension>()
   const sourceRetire = logicalSourceIdentityChanged(previous, current)
   if (sourceRetire) dimensions.add('sourceRetire')
-  if (execIdentityChanged(previous, current)) dimensions.add('execRevoke')
+  const operationalChange = execIdentityChanged(previous, current)
+  if (operationalChange) dimensions.add('execRevoke')
   if (liveTransportIdentityChanged(previous, current)) dimensions.add('transportRebuild')
   // Retirement already tears the shell down; a remount would fight that teardown (I1:
   // retire wins). Only a surviving source can be remounted for its new transport word.
   if (previous.transport !== current.transport && !sourceRetire) dimensions.add('bootCapability')
   if (forwardLegInvalid(previous, current)) dimensions.add('forwardRevoke')
-  if (operationalFingerprint(previous) !== operationalFingerprint(current)) {
+  if (operationalChange) {
     dimensions.add('seedRevoke')
     // A service/home edit of a completed dsh×ssh target reseeds under the same owner.
     if (current.kind === 'dsh' && current.transport === 'ssh') dimensions.add('seedReseed')

@@ -12,7 +12,7 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
 function dialogSource(): string {
-  return readFileSync(fileURLToPath(new URL('../../src/client/PluginDialog.tsx', import.meta.url)), 'utf8')
+  return readFileSync(fileURLToPath(new URL('../../src/client/ChamberPackages.tsx', import.meta.url)), 'utf8')
 }
 
 test('PluginDialog: the full seed-cache projection reaches deriveChamberRows (no version-map collapse)', () => {
@@ -37,7 +37,8 @@ test('ChamberVersionCell: the derived apply badge is rendered; drift/not-synced 
 test('PluginDialog: the apply hint renders AFTER the manual-sync row and adds no restart action', () => {
   const source = dialogSource()
   const hintAt = source.indexOf('t(applyHintKey)')
-  assert.ok(hintAt > source.indexOf('chamberSyncNow()'), 'the hint must follow the manual-sync call site')
+  const syncAt = source.indexOf("run('sync')")
+  assert.ok(syncAt >= 0 && hintAt > syncAt, 'the hint must follow the manual-sync call site')
   assert.match(source, /role="status">\s*\{t\(applyHintKey\)\}/, 'the hint is a polite status line, not an action')
   assert.ok(source.includes("title={t('chamberSyncCacheOnlyHint')}"),
     'the sync button title states the cache-only truth')

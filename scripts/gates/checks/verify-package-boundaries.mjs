@@ -248,6 +248,7 @@ export const EXPORTS_ALLOWLIST = Object.freeze({
     './plugin-manifest',
     './plugin-row',
     './runtime-status',
+    './session-index',
     './session-state',
   ],
   'packages/dsh-runtime': ['.'],

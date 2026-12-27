@@ -1177,3 +1177,19 @@ test('failed installer disposal stays poisoned, drains injected runners, and onl
   })
   assert.equal(reopenedRunCalled, true)
 })
+
+test('installer output distinguishes an exact fit from a wrapped tail across writes', async () => {
+  const supervisor = new RuntimeInstallerSupervisor(8, 25)
+  try {
+    const result = await supervisor.run([
+      process.execPath, '-e',
+      "process.stderr.write('12345678');process.stdout.write('abcdef');setTimeout(()=>process.stdout.write('ghijk'),20)",
+    ], { cwd: makeBaseDir() })
+    assert.equal(result.stdout, 'defghijk')
+    assert.equal(result.stdoutTruncated, true)
+    assert.equal(result.stderr, '12345678')
+    assert.ok(!result.stderrTruncated)
+  } finally {
+    await supervisor.dispose()
+  }
+})

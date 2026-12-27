@@ -27,6 +27,7 @@ import {
 } from '../../gateway-session-refresh.ts'
 import { configureGatewaySecretStore, gatewayProvider, setGatewayPassword, verifyGatewayPasswordSession } from '../../gateway-provider.ts'
 import { createTransportSubscriptions } from '../../host-transport-subscriptions.ts'
+import { createGatewayRecovery } from '../../host-gateway-recovery.ts'
 import { createRefreshRegisterLeg } from '../../host-assembly.ts'
 import { IPC_CHANNELS } from '../../ipc-events.ts'
 import { registerGatewayPluginHandlers } from '../../shell-ipc-plugins-gateway.ts'
@@ -107,6 +108,7 @@ function fakeManager() {
       const instance = instances.get(id)
       return instance === undefined ? null : projectionFor(instance)
     },
+    getInstance(id: string) { return instances.get(id)?.spec },
     listInstances(): TransportInstanceSpec[] {
       return [...instances.values()].map(instance => instance.spec)
     },
@@ -213,7 +215,10 @@ function wiringHarness(spec: TransportInstanceSpec = gatewaySpec(), realSessions
   }
   const recoveryCalls: string[] = []
   const authRecovery = {
-    notifyFailure: (id: string) => { recoveryCalls.push('notify:' + id) },
+    notifyFailure: (id: string, target: { url: string; scope: string | undefined } | null) => {
+      if (target) authRecoveryContext.set(id, target)
+      recoveryCalls.push('notify:' + id)
+    },
     cancel: (id: string) => { recoveryCalls.push('cancel:' + id) },
     dispose: () => {},
   }
@@ -228,16 +233,12 @@ function wiringHarness(spec: TransportInstanceSpec = gatewaySpec(), realSessions
     sessionRefresh,
     readySeedEdges: { observe: () => false },
     startAutomaticHostSeed: () => {},
-    syncGatewayChamberPluginsFor: id => {
+    scheduleGatewayPluginSyncFor: id => {
       syncCalls.push(id)
-      return Promise.resolve({ uploaded: true, skipped: false })
     },
     audit: event => audits.push(event),
     logTag: '[wiring-test]',
-    lastAuditedPhase: new Map(),
-    auditRegistered: new Set(),
     authRecovery,
-    authRecoveryContext,
   })
   const goReady = (): void => { instance.ready = true; manager.emitStatus(spec.id) }
   const goIdle = (): void => { instance.ready = false; instance.gen += 1; manager.emitStatus(spec.id) }
@@ -710,4 +711,46 @@ test('an invalidated renewal cannot publish a cookie or restore a withdrawn rout
     refresh.dispose()
     sessions.dispose()
   }
+})
+
+test('queued and throttled reauthentication retain the failed gateway incarnation, even at a reused URL', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 100_000 })
+  const { instances, sm } = fakeManager()
+  const actions: string[] = []
+  const recovery = createGatewayRecovery({
+    ...sm,
+    disconnect(id) {
+      actions.push('disconnect ' + id)
+      instances.get(id)!.ready = false
+      if (id === 'replaced-inside-idle') instances.get(id)!.state = {}
+    },
+    connect(id) { actions.push('connect ' + id); return null },
+  }, () => true, () => false)
+  t.after(() => recovery.dispose())
+  const fail = (id: string) => {
+    const spec = gatewaySpec({ id })
+    const target = { url: READY_URL, scope: gatewaySessionScopeForConnection(spec) }
+    const instance = { spec, state: {}, gen: 1, ready: true, url: READY_URL, socketPath: null, health: 'healthy' as const }
+    instances.set(id, instance)
+    recovery.notifyFailure(id, target)
+    return instance
+  }
+  fail('rotated').gen++
+  fail('removed').state = {}
+  fail('cancelled')
+  recovery.cancel('cancelled')
+  fail('replaced-inside-idle')
+  fail('healthy-peer')
+  fail('throttled')
+  recovery.cancel('throttled')
+  fail('throttled')
+  await Promise.resolve()
+  assert.deepEqual(actions, ['disconnect replaced-inside-idle', 'disconnect healthy-peer', 'connect healthy-peer'])
+  t.mock.timers.tick(5000)
+  await Promise.resolve()
+  assert.deepEqual(actions.slice(3), ['disconnect throttled', 'connect throttled'])
+  fail('closing')
+  recovery.dispose()
+  await Promise.resolve()
+  assert.equal(actions.length, 5)
 })

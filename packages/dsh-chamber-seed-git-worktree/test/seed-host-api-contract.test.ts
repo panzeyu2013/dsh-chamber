@@ -27,7 +27,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { workspaceFactsFromRegistry } from '../src/core-validation.ts'
+import { workspaceFactsFromRegistry } from '../src/host-api/workspace-registry.ts'
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
 const DIST = join(ROOT, 'dist/index.js')
@@ -204,10 +204,14 @@ test('the gateway adapter reads target workspace environments and never the remo
         if (id !== 'env-1') throw new Error(`no environment '${id}'`)
         return '/repo/main'
       },
+      require: () => ({ resources: [
+        { kind: 'dir', path: '/repo/main' },
+        { kind: 'dir', path: '/other/linked' },
+      ] }),
     },
   }
   assert.deepEqual(workspaceFactsFromRegistry(registry), [
-    { workspaceId: 'w1', path: '/repo/main', sessionIds: ['s1'] },
+    { workspaceId: 'w1', path: '/repo/main', additionalPaths: ['/other/linked'], sessionIds: ['s1'] },
   ])
   assert.throws(() => workspaceFactsFromRegistry({
     list: () => [{ id: 'w1', defaultEnvironmentId: 'missing', sessionIds: [] }],
@@ -217,6 +221,6 @@ test('the gateway adapter reads target workspace environments and never the remo
   const index = read('index.ts')
   assert.doesNotMatch(index, /workspace\.path/u, 'the target Workspace has no path field')
   assert.match(index, /workspaceFactsFromRegistry\(host\.workspaceRegistry\)/u)
-  const source = read('core-validation.ts')
+  const source = read('host-api/workspace-registry.ts')
   assert.match(source, /environments\.mainDirectory\(workspace\.defaultEnvironmentId\)/u)
 })

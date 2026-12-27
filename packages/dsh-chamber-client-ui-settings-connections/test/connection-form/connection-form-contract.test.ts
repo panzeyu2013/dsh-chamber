@@ -65,7 +65,7 @@ test('the connections form validates with the mirrored gates and limits, never a
   // The component must not re-spell weaker inline regexes (e.g. a remoteDshHome
   // one that accepted /srv/../tmp, /srv//dsh and /srv/dsh/). This lock keeps the
   // form wired to the AUTHORITY the parity test above pins to desktop.
-  const source = readFileSync(new URL('../../src/client/ConnectionsSection.tsx', import.meta.url), 'utf8')
+  const source = readFileSync(new URL('../../src/client/ConnectionEditor.tsx', import.meta.url), 'utf8')
   assert.match(source, /INSTANCE_ID_PATTERN\.test\(id\)/u, 'id')
   assert.match(source, /SSH_HOST_PATTERN\.test\(host\)/u, 'host')
   assert.match(source, /SSH_USER_PATTERN\.test\(user\)/u, 'user')

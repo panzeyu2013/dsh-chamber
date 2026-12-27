@@ -8,7 +8,6 @@
  * 变异自检：把 helper 改成 no-op（tailSessionTable 恒返回原表）时本文件必须红。
  */
 import { test } from 'node:test'
-import { readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
 import {
   NOTIFICATION_MAX_SESSIONS_PER_SOURCE,
@@ -73,6 +72,19 @@ test('tailSessionTable keeps the newest tail per source and never reorders', () 
   // under the bound returns the SAME reference (no needless churn)
   assert.equal(tailSessionTable(bounded, 2), bounded)
   assert.deepEqual(tailSessionTable(table, 0), {})
+})
+
+test('in-memory eviction matches the persisted order for numeric ids and updates', () => {
+  const ledger = createCompleteLedger({ s: sessionTable(500) })
+  const old = ledger.notifiedRunTable()
+  ledger.setNotifiedRun('s', 'session-0', 'host:run-replacement')
+  ledger.setNotifiedRun('s', '42', 'host:run-integer')
+  assert.equal(ledger.notifiedRun('s', '42'), undefined)
+  assert.equal(ledger.notifiedRun('s', 'session-0'), 'host:run-replacement')
+  ledger.setNotifiedRun('s', 'new', 'host:run-new')
+  assert.equal(ledger.notifiedRun('s', 'session-0'), undefined)
+  assert.equal(old.s!['session-0'], 'host:run-0')
+  assert.deepEqual(ledger.notifiedRunTable(), tailSessionTable({ s: { ...old.s, new: 'host:run-new' } }))
 })
 
 test('tailOutcomeTable keeps the highest watermarks with goalId ascending tie-break', () => {
@@ -165,7 +177,7 @@ test('loadNotifications bounds the in-memory payload without writing it back', (
   assert.equal(JSON.parse(data.get(NOTIFICATIONS_V1_KEY)!).notifiedRuns.s['session-0'], 'host:run-0')
 })
 
-test('the projection write points keep the shared bound (behavior + wiring lock)', () => {
+test('reconcile bounds notified, pending and outcomes as sessions arrive', () => {
   const ledger = createCompleteLedger()
   const obs = (sessionId: string, watermark: number): CompletionObservation => ({
     sourceId: 'source-p',
@@ -184,19 +196,98 @@ test('the projection write points keep the shared bound (behavior + wiring lock)
     'reconcile notified table must keep exactly the 500/source window')
   assert.equal(notifiedRows['session-0'], undefined, 'oldest notified session is evicted')
   assert.ok(notifiedRows['session-599'] !== undefined, 'newest notified session is kept')
-  const projectionSource = readFileSync(new URL('../../src/notification-projection.ts', import.meta.url), 'utf8')
-  for (const needle of ['state.pending = tailSessionTable(', 'state.notified = tailSessionTable(', 'state.outcomes = tailOutcomeTable('] as const) {
-    assert.ok(projectionSource.includes(needle), 'projection write point must trim through notification-bounds: ' + needle)
-  }
-  assert.ok(projectionSource.includes('NOTIFICATION_MAX_SESSIONS_PER_SOURCE'), 'projection must use the shared bound constant')
+  // Real hold → flush, with a different goal per session and a full pending window.
+  const goals = createCompleteLedger()
+  const observeGoal = (i: number, phase: 'active' | 'complete'): CompletionObservation => ({
+    ...obs('session-' + i, i + 1),
+    goal: { goalId: 'g-' + i, revision: 1, phase, activation: 'armed', updatedAt: 1000 + i },
+  })
+  for (let i = 0; i <= 500; i += 1) reconcile(goals.state(), observeGoal(i, 'active'), 10)
+  assert.equal(Object.keys(goals.pendingTable()['source-p']!).length, NOTIFICATION_MAX_SESSIONS_PER_SOURCE)
+  assert.equal(goals.pendingEntry('source-p', 'session-0'), undefined)
+  goals.setOutcome('source-p', 'old', 1)
+  for (let i = 1; i <= 500; i += 1) reconcile(goals.state(), observeGoal(i, 'complete'), 11)
+  assert.equal(goals.pendingTable()['source-p'], undefined)
+  assert.equal(Object.keys(goals.outcomesTable()['source-p']!).length, NOTIFICATION_MAX_SESSIONS_PER_SOURCE)
+  assert.equal(goals.outcomeWatermark('source-p', 'old'), undefined)
+  assert.equal(goals.outcomeWatermark('source-p', 'g-500'), 1500)
 })
 
-test('forgetSession clears the volatile native-settled attribution for that session', () => {
+test('single-source writes never enumerate another source’s rows', () => {
+  let scans = 0
+  const track = <T extends object>(rows: T) => new Proxy(rows, {
+    ownKeys(target) { scans++; return Reflect.ownKeys(target) },
+  })
+  const ledger = createCompleteLedger()
+  const state = ledger.state()
+  state.notified.other = track({ x: { complete: 1 } })
+  state.pending.other = track({ x: { at: 1 } })
+  state.outcomes.other = track({ g: 1 })
+  ledger.setPending('src', 'x', { at: 2 })
+  ledger.setOutcome('src', 'g', 2)
+  ledger.setNotifiedWatermark('src', 'x', 'complete', 2)
+  reconcile(state, {
+    sourceId: 'src', sessionId: 'y', generation: 1, running: 'idle', subagents: 'idle',
+    goal: 'unknown', baseline: false, boot: 'same', candidate: { watermark: 3, evidence: 'facts-watermark' },
+  }, 10)
+  assert.equal(scans, 0)
+})
+
+test('one observation batch retires sessions, preserves snapshots and processes duplicate fence seeds in order', () => {
+  const ledger = createCompleteLedger()
+  const state = ledger.state()
+  const ids = ['a', 'b', 'c', 'kept']
+  state.pending.src = { a: { at: 1 }, b: { at: 2 }, kept: { at: 3 } }
+  state.armed.src = new Set(ids)
+  state.armedFloor.src = { a: 1, b: 2, c: 3, kept: 4 }
+  state.goalKnown.src = new Set(ids)
+  state.settleFence.src = {
+    a: { boundary: 2 }, b: { boundary: 2 }, c: { boundary: 2 },
+    kept: { boundary: 5 },
+  }
+  for (const id of ids) ledger.markRuntimeSettled('src', id, undefined)
+  ledger.setNotifiedWatermark('src', 'a', 'complete', 10)
+  ledger.setOutcome('src', 'g', 10)
+  ledger.setNotifiedRun('src', 'b', 'host:run-b')
+  const before = { ...state }
+  const settled = ledger.runtimeSettled('src')
+  const persists: boolean[] = []
+  const sink: CompletionSink = {
+    emitNotification: () => assert.fail('no observations'),
+    countDisposition: () => assert.fail('no observations'),
+    persist: immediate => { persists.push(immediate) },
+  }
+  applyObservationBatch({ ledger, sourceId: 'src', sink, batch: {
+    ...batchOf([]), forgotten: ['a', 'b', 'a', 'absent'],
+    fenceSeeds: [
+      { sessionId: 'a', watermark: 1 },
+      { sessionId: 'c', watermark: 2 }, { sessionId: 'c', watermark: 3 }, { sessionId: 'c', watermark: 1 },
+      { sessionId: 'kept', watermark: 4 }, { sessionId: 'kept', watermark: 1 },
+    ],
+  } })
+  assert.deepEqual(persists, [true])
+  assert.deepEqual(state.pending.src, { kept: { at: 3 } })
+  assert.deepEqual(state.settleFence.src, { kept: { boundary: 5, seededSince: 4 } })
+  assert.deepEqual(state.armedFloor.src, { c: 3, kept: 4 })
+  assert.deepEqual([...state.armed.src!], ['c', 'kept'])
+  assert.deepEqual([...state.goalKnown.src!], ['c', 'kept'])
+  assert.deepEqual([...ledger.runtimeSettled('src').keys()], ['c', 'kept'])
+  assert.equal(ledger.notifiedRun('src', 'b'), 'host:run-b')
+  assert.equal(state.outcomes, before.outcomes)
+  assert.equal(state.notified, before.notified)
+  assert.ok(before.armed.src!.has('a') && before.pending.src!.a && before.settleFence.src!.a && settled.has('a'))
+  const stable = { ...state }
+  ledger.forgetSessions('src', ['absent'])
+  ledger.seedSettleFences('src', [{ sessionId: 'kept', watermark: 3 }])
+  for (const key of Object.keys(stable) as (keyof typeof stable)[]) assert.equal(state[key], stable[key])
+})
+
+test('forgetSessions clears the volatile native-settled attribution for that session', () => {
   const ledger = createCompleteLedger()
   ledger.markRuntimeSettled('s', 'session-x', 123)
   ledger.markRuntimeSettled('s', 'session-y', 456)
   assert.deepEqual([...ledger.runtimeSettled('s').keys()].sort(), ['session-x', 'session-y'])
-  ledger.forgetSession('s', 'session-x')
+  ledger.forgetSessions('s', ['session-x'])
   assert.deepEqual([...ledger.runtimeSettled('s').keys()], ['session-y'])
   // 来源表项收敛后回落到共享空 Map（同一引用，不为「空」分配新表）。
   ledger.forget('s')

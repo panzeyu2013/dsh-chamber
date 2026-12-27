@@ -1,24 +1,16 @@
 /**
  * 事实源生命周期簇：gateway 只读事实源与 SSH/dsh 远端无壳观察者的创建/收敛/退订，
  * 外加 pagehide/hidden 落盘 flush 这条全局监听。
- * 稳定签名（id + 化身指纹 + connected）决定重探/停订阅；判定与状态仍在既有纯模块与 App
- * 的 ref/state 容器里，本 hook 只做订阅生命周期装配。
+ * 每个来源只有一份订阅计划和一个可同步退役的绑定。
  */
-import { sourceBoundBasePath } from '@dsh-chamber/dsh-chamber-wire'
 import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from 'react'
 import type { ChamberServerAggregate } from '@dsh-chamber/dsh-chamber-client-core'
-import { pageRecovery } from '@dsh-chamber/dsh-chamber-client-core/page-recovery'
-import { LOCAL_INSTANCE_ID } from '../local-instance.ts'
-import { subscribePageChannel } from '@dsh-chamber/dsh-chamber-client-core/page-channel'
 import { shouldRunBackgroundPhase } from '../background-phase.ts'
 import type { FactsStore } from '../host/facts-store.ts'
+import type { RosterGate, RosterGateSnapshot } from '../host/roster-gate.ts'
 import type { MountedSourcesStore } from '../host/mounted-sources-store.ts'
-import {
-  createSessionFactsSource,
-  type SessionFactsSnapshot,
-  type SessionFactsSource,
-} from '../session-facts-source.ts'
-import { createSourceMuxFacts, isMuxObservableSourceKind, type SourceMuxFacts } from '../source-mux-facts.ts'
+import { type SessionFactsSnapshot } from '../session-facts-source.ts'
+import { isMuxObservableSourceKind } from '../source-mux-facts.ts'
 import {
   createFactsHealthRecorder,
   createFactsStepGuard,
@@ -28,6 +20,8 @@ import {
 import { shouldDispatchRefreshHint } from '../source-refresh-hint.ts'
 import type { NotificationSaveCoalescer } from '../notification-store.ts'
 import { bindFactsReconciliation } from '../source-facts-reconcile.ts'
+import type { FactsObservers, FactsTarget } from '../session-facts-observers.ts'
+import { createFactsTransport } from '../session-facts-transports.ts'
 
 /** A3 调试开关，默认关闭，绝不默认启用。挂载壳接管行权威时，S2 移除观察者会撤回待结算通知，
  * 已挂载却静默的来源也失去基线补偿。真机 A/B 须核对通知及长时间隐藏后的恢复。 */
@@ -38,51 +32,19 @@ export function readA3SkipMountedFacts(scope: unknown = globalThis): boolean {
   return (scope as Record<string, unknown>)[A3_SKIP_MOUNTED_FACTS_GLOBAL] === true
 }
 
-/** 一个来源在 facts 订阅面的期望态：建哪类实例由 gateway/mux 两个列表分别表达。 */
-export interface SessionFactsSourcePlanEntry {
-  readonly id: string
-  readonly fingerprint: string
-  readonly connected: boolean
-}
-
-/** facts 订阅面的期望态（顺序 = servers 顺序；spec 字符串依赖它做稳定比较）。 */
-export interface SessionFactsSourcePlan {
-  /** gateway 只读事实源：全部 `kind === 'gateway'` 来源（connected 只进签名）。 */
-  readonly gateway: readonly SessionFactsSourcePlanEntry[]
-  /** 无壳观察者：全部 dsh 协议来源（列表事实，connected 过滤由调用方保持原语义）。 */
-  readonly mux: readonly SessionFactsSourcePlanEntry[]
-}
-
-/**
- * facts 订阅面的**唯一期望态规划器**：spec 签名与两个 effect 的 wanted 收敛共用这一份逻辑
- * （此前两处各自重写过滤条件，A3 开关再复制第三份就会漂移）。
- *
- * `mounted === undefined` = A3 开关关（默认）：**逐字**返回既有行为（每个来源一条订阅）。
- * `mounted` 表在场 = A3 开关开：剔除 `mounted[id] === true` 的已挂载来源。
- * 只读入参、不碰 store，纯函数（单测直接钉两态）。
- */
+/** Only the opt-in A3 diagnostic excludes mounted sources. */
 export function planSessionFactsSources(
   servers: readonly ChamberServerAggregate[],
   mounted?: Readonly<Record<string, true>>,
-): SessionFactsSourcePlan {
-  const gateway: SessionFactsSourcePlanEntry[] = []
-  const mux: SessionFactsSourcePlanEntry[] = []
+): ReadonlyMap<string, FactsTarget> {
+  const plan = new Map<string, FactsTarget>()
   for (const server of servers) {
-    if (mounted !== undefined && mounted[server.id] === true) continue
-    if (server.kind === 'gateway') {
-      gateway.push({ id: server.id, fingerprint: server.sourceFingerprint, connected: server.connected })
-      continue
-    }
-    if (isMuxObservableSourceKind(server.kind)) {
-      mux.push({ id: server.id, fingerprint: server.sourceFingerprint, connected: server.connected })
-    }
+    if (mounted?.[server.id] === true) continue
+    const kind = server.kind === 'gateway' ? 'gateway' : isMuxObservableSourceKind(server.kind) ? 'mux' : undefined
+    if (kind && (kind === 'gateway' || server.connected))
+      plan.set(server.id, { kind, fingerprint: server.sourceFingerprint, connected: server.connected })
   }
-  return { gateway, mux }
-}
-
-/** 期望态的稳定签名（既有格式逐字保留：`id:fingerprint:connected` 以 `|` 连接）。 */
-export function sessionFactsSpecSignature(sources: readonly SessionFactsSourcePlanEntry[]): string {
-  return sources.map(source => source.id + ':' + source.fingerprint + ':' + (source.connected ? '1' : '0')).join('|')
+  return plan
 }
 
 export interface SessionFactsLifecycleDeps {
@@ -105,13 +67,9 @@ export interface SessionFactsLifecycleDeps {
   mountedSources: MountedSourcesStore
   /** 已挂载来源的运行时事实（步进/收敛的输入之一）。 */
   factsStore: FactsStore
-  /** 活跃事实源实例（gateway 来源；指纹变化 = 新化身重探）。 */
-  sessionFactsSourcesRef: { current: Map<string, SessionFactsSource> }
-  /** 每个实例的退订 + stop 合成器（来源退役/降级时调用一次）。 */
-  sessionFactsTeardownRef: { current: Map<string, () => void> }
-  /** 非 gateway 来源的无壳观察者退订与身份表。 */
-  sourceMuxTeardownRef: { current: Map<string, () => void> }
-  sourceMuxIdentityRef: { current: Map<string, string> }
+  factsObservers: FactsObservers
+  roster: RosterGateSnapshot
+  rosterGate: Pick<RosterGate, 'getSnapshot'>
   /**
    * 来源撤回（facts 源退役 / 观察者换代）：删该来源的 running 边沿记忆与观测状态、
    * 撤回通知账本易失轨；修正臂冻结不误清。与桥面 report=undefined 撤回同语义；没有它，
@@ -132,18 +90,12 @@ export function useSessionFactsLifecycle(deps: SessionFactsLifecycleDeps): void 
     refreshAggregateRef,
     mountedSources,
     factsStore,
-    sessionFactsSourcesRef,
-    sessionFactsTeardownRef,
-    sourceMuxTeardownRef,
-    sourceMuxIdentityRef,
+    factsObservers,
+    roster,
+    rosterGate,
     withdrawSource,
     reconcileFactsRef,
   } = deps
-
-  /** servers 的渲染期镜像（facts effect 闭包不随每次 servers 重建）。 */
-  const serversRef = useRef(servers)
-  serversRef.current = servers
-  const sourceMuxObserversRef = useRef(new Map<string, SourceMuxFacts>())
   const factsHealthRef = useRef<FactsHealthRecorder | null>(null)
   factsHealthRef.current ??= createFactsHealthRecorder()
   /** 步骤级 never-throw 包装：每个 listener 注册边界（emit 环看不到 chamber listener 抛错）。 */
@@ -152,20 +104,13 @@ export function useSessionFactsLifecycle(deps: SessionFactsLifecycleDeps): void 
   const factsStepGuard = factsStepGuardRef.current
 
   useEffect(() => {
-    const { reconcileOnResume, dispose } = bindFactsReconciliation(
-      window,
-      sessionFactsSourcesRef.current,
-      sourceMuxObserversRef.current,
-      sessionFactsTeardownRef.current,
-      sourceMuxTeardownRef.current,
-      sourceMuxIdentityRef.current,
-    )
+    const { reconcileOnResume, dispose } = bindFactsReconciliation(window, factsObservers)
     reconcileFactsRef.current = reconcileOnResume
     return () => {
       reconcileFactsRef.current = () => {}
       dispose()
     }
-  }, [reconcileFactsRef, sessionFactsSourcesRef, sessionFactsTeardownRef, sourceMuxIdentityRef, sourceMuxTeardownRef])
+  }, [reconcileFactsRef, factsObservers])
 
   /**
    * 行刷新提示：facts 的 session-added/removed/changed ⇒ 该来源一次 unary 聚合拉取
@@ -184,11 +129,10 @@ export function useSessionFactsLifecycle(deps: SessionFactsLifecycleDeps): void 
       // title projection can also replace a mounted display title with cwd's
       // basename until the next official ctx snapshot arrives.
       if (mountedSources.getSnapshot()[sourceId] === true) return
-      const server = serversRef.current.find(candidate => candidate.id === sourceId)
       const now = Date.now()
       if (
         !shouldDispatchRefreshHint({
-          connected: server?.connected === true,
+          connected: factsObservers.connected(sourceId),
           unverified: unverifiedSourcesRef.current.includes(sourceId),
           inFlight: (factsPullInFlightRef.current[sourceId] ?? 0) > 0,
           visible: shouldRunBackgroundPhase(document.visibilityState),
@@ -200,7 +144,7 @@ export function useSessionFactsLifecycle(deps: SessionFactsLifecycleDeps): void 
       refreshHintAtRef.current[sourceId] = now
       refreshAggregateRef.current(sourceId)
     },
-    [mountedSources, factsPullInFlightRef, refreshAggregateRef, refreshHintAtRef, unverifiedSourcesRef],
+    [factsObservers, mountedSources, factsPullInFlightRef, refreshAggregateRef, refreshHintAtRef, unverifiedSourcesRef],
   )
 
   /**
@@ -215,7 +159,7 @@ export function useSessionFactsLifecycle(deps: SessionFactsLifecycleDeps): void 
   )
 
   // A3 调试开关（默认关）：每次渲染读取，无缓存。关闭时下面的 mounted 订阅是 no-op、
-  // 规划器收到 undefined ⇒ 期望态与改动前逐字相同（行为零变化）。
+  // 规划器收到 undefined，挂载状态不参与筛选。
   const a3SkipMountedFacts = readA3SkipMountedFacts()
   // mounted 表只在 A3 开时才驱动重算：关时故意**不订阅**（默认路径不新增 listener）。
   const subscribeMountedFacts = useCallback(
@@ -227,169 +171,34 @@ export function useSessionFactsLifecycle(deps: SessionFactsLifecycleDeps): void 
     mountedSources.getSnapshot,
     mountedSources.getSnapshot,
   )
-  /** facts 订阅面的期望态（spec 签名与两个 effect 的唯一输入；A3 开时才剔除已挂来源）。 */
   const factsSourcePlan = useMemo(
     () => planSessionFactsSources(servers, a3SkipMountedFacts ? mountedFactsTable : undefined),
     [servers, a3SkipMountedFacts, mountedFactsTable],
   )
-  /** facts 生命周期稳定签名：来源 id + 化身指纹 + connected；指纹变化 = 新化身，
-   *  connected 边沿 = 重探/停流。A3 开时 mounted 边沿会改签名 ⇒ effect 重算（含 teardown）。 */
-  const gatewayFactsSpec = useMemo(() => sessionFactsSpecSignature(factsSourcePlan.gateway), [factsSourcePlan])
+
   useEffect(() => {
-    // 期望态与渲染期 spec 同源（规划器唯一）：effect 只读最新 servers/mounted 事实。
-    const plan = planSessionFactsSources(
-      serversRef.current,
-      a3SkipMountedFacts ? mountedSources.getSnapshot() : undefined,
+    if (rosterGate.getSnapshot() !== roster) return
+    const health = factsHealthRef.current!
+    factsObservers.sync(
+      factsSourcePlan,
+      (sourceId, target) =>
+        createFactsTransport(sourceId, target, { applySessionFacts, stepRowHint, factsStepGuard, health }),
+      (sourceId, kind) => {
+        // S2: gateway replacement drops the row synchronously. Mux stop
+        // publishes its stale snapshot before withdrawal (design 19 §3.5).
+        if (kind === 'gateway') factsStore.dropSession(sourceId)
+        withdrawSource(sourceId)
+      },
     )
-    const wanted = new Map<string, { fingerprint: string; connected: boolean }>()
-    for (const source of plan.gateway) {
-      wanted.set(source.id, { fingerprint: source.fingerprint, connected: source.connected })
-    }
-    for (const [sourceId, teardown] of [...sessionFactsTeardownRef.current]) {
-      if (wanted.has(sourceId)) continue
-      // teardown 自身负责 facts 行删除（S2 单点）；这里只收敛引用。
-      teardown()
-      sessionFactsTeardownRef.current.delete(sourceId)
-      sessionFactsSourcesRef.current.delete(sourceId)
-    }
-    for (const [sourceId, input] of wanted) {
-      let source = sessionFactsSourcesRef.current.get(sourceId)
-      if (source === undefined) {
-        const sourceFingerprint = window.dshChamber?.desktopSsh ? input.fingerprint : undefined
-        const created = createSessionFactsSource({
-          sourceId,
-          basePath:
-            sourceFingerprint === undefined ? undefined : sourceBoundBasePath('/api/i/' + sourceId, sourceFingerprint),
-          onDiagnostic: (message, error) => console.warn(message, error ?? ''),
-          // 增量面 = 页面唯一长连接上的一条逻辑订阅：通道自己重连、重订阅与按字节确认，
-          // 事实源只持有代际/指纹门与 close()（不得自排重连阶梯）。
-          subscribeSessionFacts: handlers =>
-            subscribePageChannel({
-              family: 'sessionFacts',
-              instanceId: sourceId,
-              sourceFingerprint,
-              onItem: handlers.onItem,
-              onOpen: () => {
-                handlers.onOpen?.()
-              },
-              onError: (code, message) => {
-                handlers.onError?.(code, message)
-              },
-            }),
-        })
-        source = created
-        // Single boundary: applySessionFacts IS the 'apply-session-facts' never-throw register boundary.
-        const unsubscribeFacts = created.subscribe(snapshot => applySessionFacts(sourceId, snapshot))
-        const unsubscribeHint = created.onRowHint(() => stepRowHint(sourceId))
-        sessionFactsSourcesRef.current.set(sourceId, created)
-        sessionFactsTeardownRef.current.set(sourceId, () => {
-          unsubscribeFacts()
-          unsubscribeHint()
-          created.stop()
-          // 退役 = 新来源代：fact 行必须同拍删除（S2）。retireSources 直接调这条
-          // teardown（不经过下面「不再需要」循环），缺了它同 id 新化身会继承上一代的
-          // facts 快照（旧 overlay/记忆）。mux 观察者 teardown 不 drop：stop() 先发布
-          // 「保留最后一批行 + degraded/stale」的退役快照（design 19 §3.5 载体终结纪律），
-          // 行的最终删除由 App 注册表收敛的 pruneSourceRecord(factsStore runtime, live)
-          // 承担——这里 drop 会把旧化身最后一批行误当权威空集（两侧不对称是既有纪律）。
-          factsStore.dropSession(sourceId)
-          withdrawSource(sourceId)
-        })
-      }
-      source.update(input)
-    }
   }, [
-    gatewayFactsSpec,
-    a3SkipMountedFacts,
+    rosterGate,
+    roster,
+    factsObservers,
+    factsSourcePlan,
     applySessionFacts,
-    requestFactsRefresh,
     stepRowHint,
     factsStepGuard,
     factsStore,
-    mountedSources,
-    sessionFactsSourcesRef,
-    sessionFactsTeardownRef,
-    withdrawSource,
-  ])
-
-  /**
-   * SSH / 其它 dsh 远端来源的**无壳观察者**：这些来源没有只读镜像，关壳期间没有事实
-   * 通道，完成会丢。观察者讲实例自己的远程协议，产出的快照与 gateway 事实源**同形**，
-   * 直接喂同一条 applySessionFacts 管线（同一份事实、同一套通知判定）；只观察，永不结算瀑布。
-   */
-  const sourceMuxSpec = useMemo(() => sessionFactsSpecSignature(factsSourcePlan.mux), [factsSourcePlan])
-  useEffect(() => {
-    // 与渲染期 spec 同源（规划器唯一）；mux 观察者仍只对 connected 来源建实例（既有语义）。
-    const plan = planSessionFactsSources(
-      serversRef.current,
-      a3SkipMountedFacts ? mountedSources.getSnapshot() : undefined,
-    )
-    const wanted = new Map<string, string>()
-    for (const source of plan.mux) {
-      if (source.connected !== true) continue
-      wanted.set(source.id, source.fingerprint)
-    }
-    for (const [sourceId, teardown] of [...sourceMuxTeardownRef.current]) {
-      // 身份变了（同 id 新指纹）也必须拆：旧观察者的 rows/runningBefore 属于旧化身。
-      if (wanted.get(sourceId) === sourceMuxIdentityRef.current.get(sourceId)) continue
-      teardown()
-      sourceMuxTeardownRef.current.delete(sourceId)
-      sourceMuxIdentityRef.current.delete(sourceId)
-      sourceMuxObserversRef.current.delete(sourceId)
-    }
-    for (const [sourceId, fingerprint] of wanted) {
-      if (sourceMuxTeardownRef.current.has(sourceId)) continue
-      let created: SourceMuxFacts | null = null
-      const sampleFactsHealth = (): void => {
-        const status = created!.status()
-        factsHealthRef.current?.record(sourceId, {
-          ready: status.ready,
-          staleSince: status.staleSince,
-          baselines: status.baselines,
-          baselineFailures: status.baselineFailures,
-          baselineResamples: status.baselineResamples,
-          baselineFailureReason: status.baselineFailureReason,
-          reconnects: status.reconnects,
-          socketErrors: status.socketErrors,
-          rows: status.rows,
-          lastTrustedBaselineAt: status.lastTrustedBaselineAt,
-        })
-      }
-      const managed = sourceId !== LOCAL_INSTANCE_ID && window.dshChamber?.desktopSsh
-      const observer = createSourceMuxFacts({
-        sourceId,
-        origin: window.location.origin,
-        sourceFingerprint: managed ? fingerprint : undefined,
-        acquireOpening: managed ? attempt => pageRecovery.acquireObserver(sourceId, fingerprint, attempt) : undefined,
-        onSnapshot: snapshot => {
-          factsStepGuard.guard(sourceId, 'mux-snapshot', () => {
-            applySessionFacts(sourceId, snapshot)
-            sampleFactsHealth()
-          })
-        },
-        // 行刷新提示：与 gateway 事实源同规 ⇒ 该来源一次 unary 聚合拉取（G1 的真实通路）。
-        onRowHint: () => stepRowHint(sourceId),
-      })
-      created = observer
-      observer.start()
-      sourceMuxObserversRef.current.set(sourceId, observer)
-      sourceMuxTeardownRef.current.set(sourceId, () => {
-        observer.stop()
-        sourceMuxObserversRef.current.delete(sourceId)
-        withdrawSource(sourceId)
-      })
-      sourceMuxIdentityRef.current.set(sourceId, fingerprint)
-    }
-  }, [
-    sourceMuxSpec,
-    a3SkipMountedFacts,
-    applySessionFacts,
-    requestFactsRefresh,
-    stepRowHint,
-    factsStepGuard,
-    mountedSources,
-    sourceMuxIdentityRef,
-    sourceMuxTeardownRef,
     withdrawSource,
   ])
 

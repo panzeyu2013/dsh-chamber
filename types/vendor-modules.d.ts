@@ -659,3 +659,10 @@ declare module '@deepseek-ai/dsh-client-ui-tool/client'
 declare module '@deepseek-ai/dsh-client-ui-trajectory/client'
 declare module '@deepseek-ai/dsh-client-ui-user-questions/client'
 declare module '@deepseek-ai/dsh-client-ui-workspace/client'
+
+declare module '@deepseek-ai/dsh-util-workspace-path/src/index.ts' {
+  export function listedWorkingDirectory<Id extends string>(
+    list: { readonly byId: Readonly<Partial<Record<Id, { cwd?: string; projectionValues?: { workingDirectory?: unknown } }>>> },
+    id: Id,
+  ): string | undefined
+}

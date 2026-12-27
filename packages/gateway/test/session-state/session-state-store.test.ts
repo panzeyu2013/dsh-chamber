@@ -16,6 +16,7 @@ import {
   MAX_SSE_PENDING_FRAMES,
   MAX_SSE_STREAMS,
   SSE_KEEPALIVE_MS,
+  SSE_RING_MAX,
   createSessionStateStore,
   normalizeHostState,
 } from '../../src/session-state.ts'
@@ -51,6 +52,21 @@ test('status true -> false yields one edge and arms nothing before classificatio
   assert.equal(row.lastRunningAt, 10)
   // A duplicate status(false) cannot produce a second edge (one follow per edge).
   assert.deepEqual(store.applyStatus('s1', false, 21), [])
+})
+
+test('a reentrant replacement cannot inherit the completion being published', t => {
+  const store = storeWithList(t)
+  store.applyStatus('s1', true, 10)
+  const unsubscribe = store.subscribe(() => {
+    unsubscribe()
+    store.applyRemoved('s1', 21)
+    store.applyAdded(baselineItem('s1', false, 22), 22)
+  })
+  const [old] = store.applyStatus('s1', false, 20)
+  assert.equal(store.settleCompletion(old!, {
+    at: 23, turnEnd: { kind: 'completed', cause: null, at: 20, seq: 8 }, unreadable: false,
+  }), false)
+  assert.equal(store.snapshotFor('sse', store.host()).sessions[0].completedAt, null)
 })
 
 test('a false status without a running edge produces no edge', t => {
@@ -790,6 +806,34 @@ test('pending facts are applied and cleared without touching completion state', 
 // Cursor ring (SSE resume)
 // ---------------------------------------------------------------------------
 
+test('concurrent requests retain their order across duplicates and out-of-order cancellation', t => {
+  const store = storeWithList(t)
+  const current = () => store.snapshotFor('sse', store.host()).sessions[0].pendingKind
+  store.applyPending('s1', 'approval', 2, 'first')
+  store.applyPending('s1', 'question', 3, 'middle')
+  store.applyPending('s1', 'question', 4, 'last')
+  store.applyPending('s1', 'approval', 5, 'first')
+  assert.equal(current(), 'question')
+  store.cancelPending('middle', 6)
+  assert.equal(current(), 'question')
+  store.cancelPending('last', 7)
+  assert.equal(current(), 'approval')
+  store.cancelPending('first', 8)
+  assert.equal(current(), null)
+})
+
+test('nested store writes reach all subscribers in cursor order, including replay', t => {
+  const store = storeFor(t)
+  const seen: number[] = []
+  store.subscribe(delta => {
+    if (delta.cursor === 1) store.applyActivity('s1', 8, 102)
+  })
+  store.subscribe(delta => seen.push(delta.cursor))
+  store.applyBaseline([baselineItem('s1', false, 5)], { at: 100 })
+  assert.deepEqual(seen, [1, 2])
+  assert.deepEqual(store.replayFrom(0)?.map(delta => delta.cursor), seen)
+})
+
 test('replayFrom distinguishes satisfiable, current, future and expired cursors', t => {
   const store = storeFor(t)
   store.applyBaseline([baselineItem('s1', false, 5)], { at: 100 })
@@ -798,8 +842,12 @@ test('replayFrom distinguishes satisfiable, current, future and expired cursors'
   assert.equal(store.replayFrom(cursor + 1), null, 'a future cursor is not satisfiable')
   assert.equal(store.replayFrom(cursor - 1)?.length, 1)
   // Push the ring past its window, then ask for a cursor it no longer holds.
-  for (let index = 0; index < 1_100; index += 1) store.applyActivity('s1', 6 + index, 200 + index)
+  for (let index = 0; index < SSE_RING_MAX + 1; index += 1) store.applyActivity('s1', 6 + index, 200 + index)
   assert.equal(store.replayFrom(cursor - 1), null, 'expired cursors fall back to a snapshot')
+  const end = store.status().cursor
+  const window = store.replayFrom(end - SSE_RING_MAX)
+  assert.deepEqual(window?.map(delta => delta.cursor), Array.from({ length: SSE_RING_MAX }, (_, i) => end - SSE_RING_MAX + 1 + i))
+  assert.deepEqual(store.replayFrom(end - 2)?.map(delta => delta.cursor), [end - 1, end])
 })
 
 // ---------------------------------------------------------------------------
@@ -859,6 +907,21 @@ test('P2a lineage: before any complete baseline the parent carries known childre
   assert.equal(parent?.subagentKnown, true, 'durable children with an unverified lineage fail closed')
 })
 
+
+test('a top-level row arriving after its child reflects the current lineage even after replacement', t => {
+  const store = storeFor(t)
+  store.applyBaseline([baselineItem('c', true, 1, { origin: 'subagent', parentSessionId: 'p' })], { at: 1 })
+  const parent = () => store.snapshotFor('sse', store.host()).sessions.find(row => row.sessionId === 'p')
+  store.applyAdded(baselineItem('p', false, 2), 2)
+  assert.equal(parent()?.subagentRunningCount, 1)
+  store.applyRemoved('p', 2)
+  store.applyStatus('c', false, 3)
+  store.applyAdded(baselineItem('p', false, 4), 4)
+  assert.equal(parent()?.subagentCount, 1)
+  assert.equal(parent()?.subagentRunningCount, 0)
+  store.applyRemoved('c', 5)
+  assert.equal(parent()?.subagentCount, 0)
+})
 
 test('P2a lineage: nested delegation attributes a running grandchild to every ancestor', t => {
   // P → C（空闲）→ G（运行）：P2b/侧栏把 running 归并到所有祖先，网关必须同规则；
@@ -1121,6 +1184,20 @@ test('P2a evidence: removing a running child walks the parent evidence back in t
   const parent = edge[0]!.sessions.find(row => row.sessionId === 'p')
   assert.equal(parent?.subagentRunningCount, 0, '父行证据必须随 removal 同拍回落')
   assert.notEqual(parent?.lineageVerified, true)
+})
+
+test('removal before the first baseline retires the previous run of a reused id', async t => {
+  const stateDir = scratch(t)
+  const start = () => createSessionStateStore({ stateDir, logger: silentLogger, now: () => 100 })
+  const first = start()
+  first.applyBaseline([baselineItem('s1', true, 10)], { at: 20 })
+  await first.flush()
+  first.dispose()
+  const second = start()
+  t.after(() => second.dispose())
+  assert.equal(second.applyRemoved('s1', 25), true)
+  second.applyAdded(baselineItem('s1', true, 30), 40)
+  assert.equal(second.applyStatus('s1', false, 50)[0]?.source, 'observed')
 })
 
 test('P2a evidence: a persisted running row missing from the first baseline is not a reconstructed completion', async t => {

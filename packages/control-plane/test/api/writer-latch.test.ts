@@ -34,6 +34,8 @@ import { fakeWire, fetchJson, waitFor } from '../support/utils.ts'
 const silentLogger = { log() {}, warn() {}, error() {} }
 
 interface ScanScript {
+  wait?: Promise<void>
+  failure?: Error
   kept?: number
   reclaimed?: number
   errors?: string[]
@@ -48,6 +50,8 @@ async function makePlane(scans: ScanScript[], options: { canStartLocal?: () => {
   const reaper = async (options: { takeover?: boolean; onEntry?: (o: unknown) => void }) => {
     const script = scans.shift() ?? { kept: 0, reclaimed: 0, errors: [] }
     calls.push({ takeover: options.takeover === true })
+    if (script.wait) await script.wait
+    if (script.failure) throw script.failure
     for (const entry of script.entries ?? []) options.onEntry?.(entry)
     return { reclaimed: script.reclaimed ?? 0, kept: script.kept ?? 0, errors: script.errors ?? [] }
   }
@@ -633,5 +637,95 @@ test('writer latch: pre-ready failure needs a whole-tree proof before DELETE suc
   } finally {
     await plane.stop().catch(() => {})
     rmSync(stateDir, { recursive: true, force: true })
+  }
+})
+
+test('ordinary re-proof and double reclaim serialize ledger scans before any spawn', async () => {
+  let finish!: () => void
+  const wait = new Promise<void>(resolve => { finish = resolve })
+  const holder = await makePlane([{ kept: 1 }, { wait, kept: 1 }, {}])
+  try {
+    const start = holder.plane.startLocal()
+    const a = holder.plane.reclaimLocal!()
+    const b = holder.plane.reclaimLocal!()
+    await new Promise(resolve => setImmediate(resolve))
+    const during = { calls: holder.calls.map(call => call.takeover), spawns: holder.wire.spawns }
+    finish()
+    const results = await Promise.allSettled([start, a, b])
+    assert.deepEqual(during, { calls: [false, false], spawns: 0 })
+    assert.deepEqual(holder.calls.map(call => call.takeover), [false, false, true])
+    assert.deepEqual(results.map(result => result.status), ['fulfilled','fulfilled','fulfilled'])
+    assert.equal(holder.wire.spawns, 1)
+  } finally {
+    finish()
+    await holder.plane.stop()
+    holder.dispose()
+  }
+})
+
+test('a delayed runtime ensure cannot start a writer after stop and a new plane epoch', async () => {
+  let finish!: () => void
+  const wait = new Promise<void>(resolve => { finish = resolve })
+  let blocked = true
+  const holder = await makePlane([], {
+    canStartLocal: () => blocked ? { ok: false, reason: 'waiting', retryable: true } : { ok: true },
+    ensureLocalStartable: async () => { await wait; blocked = false },
+  })
+  try {
+    const start = holder.plane.startLocal()
+    await new Promise(resolve => setImmediate(resolve))
+    await holder.plane.stop()
+    await holder.plane.start()
+    finish()
+    await assert.rejects(start, { code: 'connection_busy' })
+    assert.equal(holder.wire.spawns, 0)
+    await holder.plane.startLocal()
+    assert.equal(holder.wire.spawns, 1)
+  } finally {
+    finish()
+    await holder.plane.stop()
+    holder.dispose()
+  }
+})
+
+test('DELETE supersedes a pending runtime retry in the same listener epoch', async () => {
+  let finish!: () => void
+  const wait = new Promise<void>(resolve => { finish = resolve })
+  let blocked = false
+  const holder = await makePlane([], {
+    canStartLocal: () => blocked ? { ok: false, reason: 'waiting', retryable: true } : { ok: true },
+    ensureLocalStartable: async () => { await wait; blocked = false },
+  })
+  try {
+    await holder.plane.startLocal()
+    await holder.plane.stopLocal()
+    blocked = true
+    const start = holder.plane.startLocal()
+    await new Promise(resolve => setImmediate(resolve))
+    const stopped = await fetchJson(holder.base, '/api/connections/local', { method: 'DELETE' })
+    finish()
+    await assert.rejects(start, { code: 'connection_busy' })
+    assert.equal(stopped.status, 200)
+    assert.equal(holder.wire.spawns, 1)
+  } finally {
+    finish()
+    await holder.plane.stop()
+    holder.dispose()
+  }
+})
+
+test('a thrown ledger scan revokes an old proof and allows a fresh proof on retry', async () => {
+  const holder = await makePlane([{}, { failure: new Error('ledger read failed') }, {}])
+  try {
+    await assert.rejects(holder.plane.reproveLocalWriters!(), /ledger read failed/)
+    assert.equal(holder.plane.localWritersQuiescent, false)
+    assert.deepEqual(holder.plane.localWriterDiagnosis!().errors, ['Error: ledger read failed'])
+    await holder.plane.startLocal()
+    assert.equal(holder.calls.length, 3)
+    assert.equal(holder.plane.localWritersQuiescent, true)
+    assert.equal(holder.wire.spawns, 1)
+  } finally {
+    await holder.plane.stop()
+    holder.dispose()
   }
 })

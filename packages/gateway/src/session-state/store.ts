@@ -1,25 +1,21 @@
 /**
- * gateway session-state store: the persisted, bounded row projection. Merge semantics
- * (baseline/status/activity/added/removed/pending/goal), the delta ring, the durable
- * document with corrupt-aside recovery, and the observer-owned completion edges all
- * live here. Split out of session-state.ts (B3-3); the facade keeps the service.
+ * Merge session observations and persist the local state. The delta log
+ * owns cursor assignment, replay and subscriber ordering.
  */
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import {
-  SESSION_STATE_PROTOCOL_VERSION,
   classifyTurnEnd,
   createJsonStore,
   ensurePrivateDirectoryNoFollow,
   type JsonStore,
-  type SessionStateCompletedAtSource,
-  type SessionStateDelta,
   type SessionStateGoalActivation,
   type SessionStateHostInfo,
   type SessionStateMode,
   type SessionStateSnapshot,
 } from '@dsh-chamber/control-plane'
 import { isWatermark } from '@dsh-chamber/dsh-chamber-wire/json-guards'
+import { createPendingRequestIndex } from '@dsh-chamber/dsh-chamber-wire/session-index'
 import type {
   CompletionEdge,
   SessionStateStore,
@@ -37,7 +33,8 @@ import {
   type StoredRow,
 } from './store-codec.ts'
 import { SESSION_STATE_SCHEMA_VERSION, emptyDocument, persistedRow, validateDocument } from './store-document.ts'
-import { featuresForMode } from './features.ts'
+import { isDeliverable, sessionSnapshot } from './snapshot.ts'
+import { createDeltaLog } from './delta-log.ts'
 import { recomputeSubagentEvidence } from './subagent-evidence.ts'
 
 export { SESSION_STATE_SCHEMA_VERSION } from './store-document.ts'
@@ -52,7 +49,7 @@ export const MAX_SESSIONS = 2_000
  */
 export const MAX_PENDING_GOAL_ACTIVATIONS = MAX_SESSIONS
 /** In-memory SSE resume window (deltas, not bytes). */
-export const SSE_RING_MAX = 1_024
+export { SSE_RING_MAX } from './delta-log.ts'
 export const PERSIST_DEBOUNCE_MS = 1_000
 
 const SESSION_STATE_DIR_MODE = 0o700
@@ -74,9 +71,9 @@ export function createSessionStateStore(deps: SessionStateStoreDeps): SessionSta
   ensurePrivateDirectoryNoFollow(sessionStateDir, SESSION_STATE_DIR_MODE)
 
   const rows = new Map<string, StoredRow>()
-  const ring: SessionStateDelta[] = []
-  const listeners = new Set<(delta: SessionStateDelta) => void>()
   const gapCandidates = new Set<string>()
+  const requests = createPendingRequestIndex()
+  let projectEvidence: ((row: StoredRow) => void) | undefined
   // The edge object is an opaque per-run capability. An older follow cannot
   // settle a newly running session, a later prompt, or a replacement edge.
   const pendingEdges = new Map<string, CompletionEdge>()
@@ -117,7 +114,6 @@ export function createSessionStateStore(deps: SessionStateStoreDeps): SessionSta
    */
   let baselinesApplied = 0
 
-  let cursor = 0
   let mode: SessionStateMode = 'poll'
   let host: StoredHost = { state: 'unknown', serviceable: false, since: now() }
   let dropped = { sessions: 0, goalActivations: 0 }
@@ -183,9 +179,10 @@ export function createSessionStateStore(deps: SessionStateStoreDeps): SessionSta
     loaded = false
   }
 
+  const deltas = createDeltaLog(isWatermark(doc.cursor) ? doc.cursor : 0, warn)
+
   function adoptDocument(loadedDoc: SessionStateDocument): void {
     doc = loadedDoc
-    cursor = isWatermark(doc.cursor) ? doc.cursor : 0
     mode = doc.mode === 'sse' || doc.mode === 'poll' || doc.mode === 'off' ? doc.mode : 'poll'
     host = doc.host
     dropped = {
@@ -202,7 +199,7 @@ export function createSessionStateStore(deps: SessionStateStoreDeps): SessionSta
       if (restored.running) gapCandidates.add(restored.sessionId)
     }
     // 派生证据不落盘但加载后立即重建（首基线前 ⇒ verified=false、有子行 ⇒ known=fail-closed）。
-    recomputeSubagentEvidence(rows, 0, () => {})
+    projectEvidence = recomputeSubagentEvidence(rows, 0, () => {}).project
   }
 
   // --- persistence ---------------------------------------------------------
@@ -218,28 +215,35 @@ export function createSessionStateStore(deps: SessionStateStoreDeps): SessionSta
     persistTimer.unref?.()
   }
 
-  function enforceLimits(): void {
-    if (rows.size <= MAX_SESSIONS) return
-    const ordered = [...rows.values()].sort((a, b) => a.observedAt - b.observedAt)
-    for (const row of ordered.slice(0, rows.size - MAX_SESSIONS)) {
-      const wasDeliverable = isDeliverable(row)
-      rows.delete(row.sessionId)
-      // Eviction is a deletion, not a quiet field wipe: a row that once rode the
-      // wire must be retracted (applyRemoved discipline), or an SSE client keeps
-      // a phantom row forever. A never-delivered row (unconfirmed identity) is
-      // removed silently — a removal for it would be a phantom retraction.
-      deltaSessions.delete(row.sessionId)
-      if (wasDeliverable) deltaRemoved.add(row.sessionId)
-      // 完成边与 goal 边随行消亡：其余删除路径都做（applyRemoved / baseline 缺席 prune），
-      // 漏掉会让陈旧边在重列后复活，也会让 map 无界残留。
-      pendingEdges.delete(row.sessionId)
-      if (pendingGoalActivations.delete(row.sessionId)) dropped.goalActivations += 1
-      dropped.sessions += 1
+  // All removal paths retire the same run. A retained goal can precede its
+  // row. Only a previously deliverable row needs a retraction on the wire.
+  function retireSession(sessionId: string, evicted = false): StoredRow | undefined {
+    if (pendingGoalActivations.delete(sessionId) && evicted) dropped.goalActivations += 1
+    gapCandidates.delete(sessionId)
+    requests.forget(sessionId)
+    pendingEdges.delete(sessionId)
+    deltaSessions.delete(sessionId)
+    const row = rows.get(sessionId)
+    if (row) {
+      rows.delete(sessionId)
+      if (isDeliverable(row)) deltaRemoved.add(sessionId)
     }
+    return row
+  }
+
+  function enforceLimits(): void {
+    const excess = rows.size - MAX_SESSIONS
+    if (excess <= 0) return
+    const ordered = [...rows.values()].sort((a, b) => a.observedAt - b.observedAt)
+    let removedChild = false
+    for (let i = 0; i < excess; i++) {
+      const row = ordered[i]!
+      retireSession(row.sessionId, true)
+      if (row.origin === 'subagent') removedChild = true
+    }
+    dropped.sessions += excess
     warn('session cap reached; dropped ' + dropped.sessions + ' oldest row(s) (never silent)')
-    // 淘汰是删除：子代理行被淘汰时父的 subagentCount 必须同拍回落（与 applyRemoved / 基线
-    // 缺席同一纪律），否则陈旧计数会随本次 flush 一起落盘。
-    recomputeSubagentCounts()
+    if (removedChild) recomputeSubagentCounts()
     commitDelta()
   }
 
@@ -269,7 +273,7 @@ export function createSessionStateStore(deps: SessionStateStoreDeps): SessionSta
         revision += 1
         doc.schemaVersion = SESSION_STATE_SCHEMA_VERSION
         doc.revision = revision
-        doc.cursor = cursor
+        doc.cursor = deltas.cursor
         doc.watcherEpoch = epoch
         doc.mode = mode
         doc.host = host
@@ -300,61 +304,33 @@ export function createSessionStateStore(deps: SessionStateStoreDeps): SessionSta
     return { now: now(), serviceable: host.serviceable, state: host.state }
   }
 
-  /**
-   * 单点投递判定（snapshot 与 delta 同规，S1）：子代理行不是桌面事实主体
-   *  （design 19 §3.2）；**行身份只能由列表事实确认**——只有 applyBaseline/applyAdded
-   *  置真的 originKnown 才算数，仅由 status/activity/pending 建的行（originKnown=false）
-   *  一律不投递，直到某次基线或 added 把它确认为顶层。该硬门覆盖进程重启、每次 $events
-   *  换代与任何 added 丢失窗口，绝不依赖「本进程见过基线」这类进程级一次性状态。
-   *  代价：顶层新会话若 added 丢失，其 status-only 行最晚等一次基线（poll 15s /
-   *  sse ≤60s）才进入判定面——以硬约束「子代理绝不通知」为先。
-   *  基线缺席行已在 applyBaseline 里直接删除（S3 单阶段），不会走到这里。
-   */
-  function isDeliverable(row: StoredRow): boolean {
-    return row.present && row.origin !== 'subagent' && row.originKnown
-  }
-
   function commitDelta(): void {
-    const sessions = [...deltaSessions.values()].filter(isDeliverable).map(toWireRow)
-    if (sessions.length === 0 && deltaRemoved.size === 0 && !deltaHost && !deltaMode) {
-      // 只有被过滤的行发生变化：游标不前进、payload 为空。
-      deltaSessions.clear()
-      deltaRemoved.clear()
-      return
+    const sessions = []
+    for (const row of deltaSessions.values()) {
+      if (isDeliverable(row)) sessions.push(toWireRow(row))
     }
-    cursor += 1
-    const delta: SessionStateDelta = {
-      cursor,
+    deltaSessions.clear()
+    if (!sessions.length && !deltaRemoved.size && !deltaHost && !deltaMode) return
+    const change = {
       sessions,
       removedSessionIds: [...deltaRemoved],
       host: deltaHost ? hostInfo() : null,
       mode: deltaMode ? mode : null,
     }
-    deltaSessions.clear()
     deltaRemoved.clear()
     deltaHost = false
     deltaMode = false
-    ring.push(delta)
-    if (ring.length > SSE_RING_MAX) ring.splice(0, ring.length - SSE_RING_MAX)
-    for (const listener of [...listeners]) {
-      try {
-        listener(delta)
-      } catch (error) {
-        warn('delta listener failed: ' + (error instanceof Error ? error.message : String(error)))
-      }
-    }
+    deltas.append(change)
     markDirty()
   }
 
   let lineageInvalidWarned = false
   const recomputeSubagentCounts = (): void => {
-    // 实现见 ./subagent-evidence.ts
-    if (
-      recomputeSubagentEvidence(rows, baselinesApplied, row => {
-        deltaSessions.set(row.sessionId, rows.get(row.sessionId)!)
-      }) &&
-      !lineageInvalidWarned
-    ) {
+    const evidence = recomputeSubagentEvidence(rows, baselinesApplied, row => {
+      deltaSessions.set(row.sessionId, row)
+    })
+    projectEvidence = evidence.project
+    if (evidence.invalid && !lineageInvalidWarned) {
       lineageInvalidWarned = true
       warn('subagent lineage unjudgeable (missing/self/cyclic parent edge); descendants fail closed')
     }
@@ -368,6 +344,20 @@ export function createSessionStateStore(deps: SessionStateStoreDeps): SessionSta
       deltaSessions.set(sessionId, row)
     }
     return row
+  }
+
+  /** Pending and cancel frames both witness a row, including a restored hidden row. */
+  function projectPending(sessionId: string, kind: StoredRow['pendingKind'], at: number): boolean {
+    const row = kind === null ? rows.get(sessionId) : getOrCreate(sessionId, at)
+    if (!row || row.pendingKind === kind) return false
+    const wasPresent = row.present
+    row.present = true
+    if (!wasPresent && row.origin === 'subagent') recomputeSubagentCounts()
+    row.pendingKind = kind
+    row.observedAt = at
+    deltaSessions.set(sessionId, row)
+    commitDelta()
+    return true
   }
 
   function clearConclusion(row: StoredRow): void {
@@ -385,12 +375,19 @@ export function createSessionStateStore(deps: SessionStateStoreDeps): SessionSta
    */
   function clearConclusionAtSubagentBoundary(row: StoredRow): void {
     clearConclusion(row)
+    requests.forget(row.sessionId)
+    row.pendingKind = null
     pendingEdges.delete(row.sessionId)
   }
 
-  function newCompletionEdge(sessionId: string, source: SessionStateCompletedAtSource): CompletionEdge {
-    const edge = { sessionId, source }
+  /** Record the edge before notifying listeners. A synchronous restart or
+   * removal must revoke it before the observer can settle the previous run. */
+  function finishRun(row: StoredRow): CompletionEdge {
+    const { sessionId } = row
+    row.running = false
+    const edge: CompletionEdge = { sessionId, source: gapCandidates.delete(sessionId) ? 'reconstructed' : 'observed' }
     pendingEdges.set(sessionId, edge)
+    deltaSessions.set(sessionId, row)
     return edge
   }
 
@@ -425,7 +422,7 @@ export function createSessionStateStore(deps: SessionStateStoreDeps): SessionSta
         recoveryDetail,
         loaded,
         persistedAt,
-        cursor,
+        cursor: deltas.cursor,
         sessions: rows.size,
         dropped: { ...dropped },
         turnEnds: { ...turnEnds },
@@ -463,7 +460,6 @@ export function createSessionStateStore(deps: SessionStateStoreDeps): SessionSta
       for (const item of items) {
         seen.add(item.sessionId)
         // 「曾经存在」是翻转补移除的前提：首见即子代理的行从未上线，补移除只会造假删除与假提示。
-        const existed = rows.has(item.sessionId)
         const row = getOrCreate(item.sessionId, opts.at)
         // 变更**前**该行是否可能已经被投递：补移除只对已上线的行有意义。身份未确认
         // （仅由 status 首建）的行从未投递，翻成子代理时补移除只会造出幽灵撤回（S1）。
@@ -485,7 +481,7 @@ export function createSessionStateStore(deps: SessionStateStoreDeps): SessionSta
         // 只被后续整量快照看见，delta-only 客户端会缺这一行。
         const becameDeliverable = !wasDeliverable && isDeliverable(row)
         // 曾以顶层身份上线又变成子代理：补移除，桌面才能丢掉它（并清掉可能已武装的行）。
-        if (item.origin === 'subagent' && existed && wasDeliverable) deltaRemoved.add(item.sessionId)
+        if (item.origin === 'subagent' && wasDeliverable) deltaRemoved.add(item.sessionId)
         // Baseline refresh is the phase/watermark authority; activation (if any)
         // survives an unchanged goalId, and a retained edge for THIS goal id
         // lands the moment the create reaches the projection.
@@ -503,12 +499,7 @@ export function createSessionStateStore(deps: SessionStateStoreDeps): SessionSta
             deltaSessions.set(item.sessionId, row)
           }
         } else if (previousRunning) {
-          // The edge is armed by the observer after ONE classified follow read; the baseline never arms completedAt raw.
-          row.running = false
-          const source: SessionStateCompletedAtSource = gapCandidates.has(item.sessionId) ? 'reconstructed' : 'observed'
-          gapCandidates.delete(item.sessionId)
-          edges.push(newCompletionEdge(item.sessionId, source))
-          deltaSessions.set(item.sessionId, row)
+          edges.push(finishRun(row))
         } else {
           if (row.updatedAt > previousUpdatedAt) {
             // The official list watermark is lastPromptAt. A newer prompt
@@ -526,21 +517,10 @@ export function createSessionStateStore(deps: SessionStateStoreDeps): SessionSta
           }
         }
       }
-      for (const row of [...rows.values()]) {
-        if (seen.has(row.sessionId)) continue
-        // 单阶段删除（按上游 ready-即删对齐；design 17 §10.7）：一次
-        // **成功且完整**的基线缺席即离表——进 removedSessionIds 并从 store 删除，不再有
-        // 「首次隐藏、二次剪枝」的容忍窗。删除不是完成：不发 running:false、不产完成
-        // 边沿（缺 wire 行 = 客户端离表清臂 + 随行退役记忆）。
-        const wasDeliverable = isDeliverable(row)
-        rows.delete(row.sessionId)
-        pendingEdges.delete(row.sessionId)
-        // The retained edge dies with the pruned row: a re-listed session id
-        // must never inherit it (same rule as applyRemoved / the row cap).
-        pendingGoalActivations.delete(row.sessionId)
-        deltaSessions.delete(row.sessionId)
-        // 从未上线的行（首基线前的 status 行、子代理行）删除时静默：补移除是幽灵撤回。
-        if (wasDeliverable) deltaRemoved.add(row.sessionId)
+      // A complete baseline retires absent rows immediately (design 17 §10.7).
+      // Deleting the current key preserves Map iteration and creates no completion.
+      for (const id of rows.keys()) {
+        if (!seen.has(id)) retireSession(id)
       }
       // A persisted running candidate is recognized on the first complete
       // baseline after load; an unreadable classification may still retry.
@@ -558,6 +538,7 @@ export function createSessionStateStore(deps: SessionStateStoreDeps): SessionSta
     applyStatus(sessionId, running, at): CompletionEdge[] {
       const row = getOrCreate(sessionId, at)
       const wasPresent = row.present
+      const started = !wasPresent || !row.running
       row.observedAt = at
       row.present = true
       if (running) {
@@ -571,21 +552,19 @@ export function createSessionStateStore(deps: SessionStateStoreDeps): SessionSta
         row.lastRunningAt = at
         clearConclusion(row)
         pendingEdges.delete(sessionId)
+        requests.forget(sessionId)
         row.pendingKind = null
         gapCandidates.delete(sessionId)
         if (changed) deltaSessions.set(sessionId, row)
-        if (row.origin === 'subagent') recomputeSubagentCounts()
+        if (started && row.origin === 'subagent') recomputeSubagentCounts()
         commitDelta()
         return []
       }
       if (row.running) {
-        row.running = false
-        const source: SessionStateCompletedAtSource = gapCandidates.has(sessionId) ? 'reconstructed' : 'observed'
-        gapCandidates.delete(sessionId)
-        deltaSessions.set(sessionId, row)
+        const edge = finishRun(row)
         if (row.origin === 'subagent') recomputeSubagentCounts()
         commitDelta()
-        return [newCompletionEdge(sessionId, source)]
+        return [edge]
       }
       // Already stopped: nothing changed (a duplicate status(false) must not advance the cursor).
       // （S3 起行在即 present；旧文档 present:false 的子代理行被这一帧翻可见时，父行证据必须
@@ -619,7 +598,6 @@ export function createSessionStateStore(deps: SessionStateStoreDeps): SessionSta
     },
 
     applyAdded(item, at): boolean {
-      const existed = rows.has(item.sessionId)
       const row = getOrCreate(item.sessionId, at)
       const wasDeliverable = isDeliverable(row)
       const previousOrigin = row.origin
@@ -632,7 +610,7 @@ export function createSessionStateStore(deps: SessionStateStoreDeps): SessionSta
       if (item.origin === 'subagent' || previousOrigin === 'subagent') {
         clearConclusionAtSubagentBoundary(row)
       }
-      if (item.origin === 'subagent' && existed && wasDeliverable) deltaRemoved.add(item.sessionId)
+      if (item.origin === 'subagent' && wasDeliverable) deltaRemoved.add(item.sessionId)
       const previousUpdatedAt = row.updatedAt
       row.updatedAt = Math.max(row.updatedAt, item.updatedAt)
       mergeGoalFact(row, item.goal)
@@ -648,28 +626,17 @@ export function createSessionStateStore(deps: SessionStateStoreDeps): SessionSta
         clearConclusion(row)
         pendingEdges.delete(item.sessionId)
       }
-      recomputeSubagentCounts()
+      if (item.origin === 'subagent' || previousOrigin === 'subagent') recomputeSubagentCounts()
+      else projectEvidence?.(row)
       deltaSessions.set(item.sessionId, row)
       commitDelta()
       return true
     },
 
     applyRemoved(sessionId): boolean {
-      // The retained edge dies with the session even when no row ever existed
-      // (an activation edge that outraced its create): a re-created session id
-      // must never inherit it. Delete BEFORE the early return.
-      pendingGoalActivations.delete(sessionId)
-      const row = rows.get(sessionId)
-      if (row === undefined) return false
-      const wasDeliverable = isDeliverable(row)
-      // The goal fact and the completion edge die with the row.
-      rows.delete(sessionId)
-      pendingEdges.delete(sessionId)
-      deltaSessions.delete(sessionId)
-      // 补移除只对「曾可投递」的行有意义（与 baseline 缺席删除同一门槛）：身份未确认的
-      // status 行从未上线，补 removed 只会造出幽灵撤回与多余的整量重取提示。
-      if (wasDeliverable) deltaRemoved.add(sessionId)
-      recomputeSubagentCounts()
+      const row = retireSession(sessionId)
+      if (!row) return false
+      if (row.origin === 'subagent') recomputeSubagentCounts()
       commitDelta()
       return true
     },
@@ -737,33 +704,19 @@ export function createSessionStateStore(deps: SessionStateStoreDeps): SessionSta
       return changed
     },
 
-    applyPending(sessionId, kind, at): boolean {
-      const row = getOrCreate(sessionId, at)
-      if (row.pendingKind === kind) return false
-      // 兼容位（S3）：旧文档的 present:false 行仍按隐藏读；瀑布帧是行在场的证据，与
-      // applyStatus/applyActivity 同规置回 present（身份门不受影响），子代理行再同拍重算父行证据。
-      const wasPresent = row.present
-      row.present = true
-      if (!wasPresent && row.origin === 'subagent') recomputeSubagentCounts()
-      row.pendingKind = kind
-      row.observedAt = at
-      deltaSessions.set(sessionId, row)
-      commitDelta()
-      return true
+    applyPending(sessionId, kind, at, eventId): boolean {
+      if (eventId !== undefined && !requests.add(eventId, sessionId, kind)) return false
+      return projectPending(sessionId, kind, at)
+    },
+
+    cancelPending(eventId, at): boolean {
+      const remaining = requests.remove(eventId)
+      return remaining ? projectPending(remaining.sessionId, remaining.kind, at) : false
     },
 
     clearPending(sessionId, at): boolean {
-      const row = rows.get(sessionId)
-      if (row === undefined || row.pendingKind === null) return false
-      // 同上：cancel 帧同样证明行在场，与 status/activity 同规置回 present，子代理行同拍重算父行证据。
-      const wasPresent = row.present
-      row.present = true
-      if (!wasPresent && row.origin === 'subagent') recomputeSubagentCounts()
-      row.pendingKind = null
-      row.observedAt = at
-      deltaSessions.set(sessionId, row)
-      commitDelta()
-      return true
+      requests.forget(sessionId)
+      return projectPending(sessionId, null, at)
     },
 
     settleCompletion(edge, input): boolean {
@@ -799,40 +752,11 @@ export function createSessionStateStore(deps: SessionStateStoreDeps): SessionSta
     },
 
     snapshotFor(snapshotMode, snapshotHost): SessionStateSnapshot {
-      const sessions = [...rows.values()]
-        .filter(isDeliverable)
-        .sort((a, b) => {
-          const aw = Math.max(a.updatedAt, a.completedAt ?? 0, a.observedAt)
-          const bw = Math.max(b.updatedAt, b.completedAt ?? 0, b.observedAt)
-          return bw - aw || (a.sessionId < b.sessionId ? -1 : a.sessionId > b.sessionId ? 1 : 0)
-        })
-        .map(toWireRow)
-      return {
-        protocol: SESSION_STATE_PROTOCOL_VERSION,
-        features: featuresForMode(snapshotMode),
-        mode: snapshotMode,
-        cursor,
-        host: snapshotHost,
-        sessions,
-      }
+      return sessionSnapshot(rows, snapshotMode, snapshotHost, deltas.cursor)
     },
 
-    subscribe(listener): () => void {
-      listeners.add(listener)
-      return () => {
-        listeners.delete(listener)
-      }
-    },
-
-    replayFrom(sinceCursor): SessionStateDelta[] | null {
-      if (!isWatermark(sinceCursor) || sinceCursor > cursor) return null
-      if (sinceCursor === cursor) return []
-      const events = ring.filter(delta => delta.cursor > sinceCursor)
-      if (events.length === 0) return null
-      if (events[0].cursor !== sinceCursor + 1) return null
-      return events
-    },
-
+    subscribe: deltas.subscribe,
+    replayFrom: deltas.replayFrom,
     flush,
 
     dispose: cancelScheduledFlush,

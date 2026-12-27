@@ -2,6 +2,8 @@
  *  only changes link health must NOT re-register: the proxy revokes every
  *  in-flight HTTP response and WS splice when a connectionId is replaced. */
 import { createHash } from 'node:crypto'
+import type { RegistrationTarget } from './registration-facts.ts'
+export type { RegistrationTarget } from './registration-facts.ts'
 
 export function authHeadersFingerprint(headers: Record<string, string> | undefined): string {
   // JSON-encoded [name, value] pairs: a ':' / '|' INSIDE a value must never be
@@ -21,26 +23,6 @@ export function authHeadersFingerprint(headers: Record<string, string> | undefin
 
 export function sanitizedRegistrationHeaders(headers: Record<string, string>): Record<string, string> | undefined {
   return Object.keys(headers).length === 0 ? undefined : headers
-}
-
-/**
- * Everything that identifies one registered proxy target. An OBJECT, not five
- * positional strings: with positional parameters a simple pin/authority swap at
- * one of the four call sites is type-compatible and would silently turn a real
- * re-registration into a health-only update (or the reverse).
- */
-export interface RegistrationTarget {
-  readonly url: string
-  /** The transport mechanism ('ssh' | 'http'); undefined = not reported. */
-  readonly transport?: string | undefined
-  /** The sanctioned auth headers AFTER sanitization (undefined = none). */
-  readonly headers?: Record<string, string> | undefined
-  readonly spkiPin?: string | undefined
-  readonly authority?: string | undefined
-  /** POSIX ssh tunnel UDS listener; undefined = TCP. Part of the identity: a
-   *  shape switch (TCP ↔ UDS) must re-register instead of keeping a forward
-   *  table that dials the wrong listener. */
-  readonly socketPath?: string | undefined
 }
 
 export function registrationKey(target: RegistrationTarget): string {

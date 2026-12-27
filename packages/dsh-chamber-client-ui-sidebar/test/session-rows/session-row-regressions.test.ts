@@ -1,3 +1,4 @@
+import { readServerSection } from '../support/server-section-source.ts'
 /**
  * 行为/接线锁：置顶拖放门与 blank 落半归一、拖拽看门狗、待办区归档排除、
  * sessionFacts 发布签名、提升簿记保留、焦点归还、归档悬停卡、普通警示 role/断连门、flat 哨兵键
@@ -18,7 +19,7 @@ import { server as aggregate } from '../support/derive-fixtures.ts'
 const read = (rel: string): string => stripComments(readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8'))
 const ROOT = read('../../src/client/SidebarRoot.tsx')
 const CTX = read('../../src/client/sidebar-context.ts')
-const SECTION = read('../../src/client/ServerSection.tsx')
+const SECTION = readServerSection(read)
 const ORDER = read('../../src/client/server-section-order.ts')
 const REVEAL = read('../../src/client/use-server-section-reveal.ts')
 const ROWS = read('../../src/client/ServerSectionRows.tsx')

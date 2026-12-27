@@ -49,6 +49,7 @@
     "./local-file-drag-resource": "./src/local-file-drag-resource.ts",
     "./local-plugin-operation": "./src/local-plugin-operation.ts",
     "./local-host-diagnostic": "./src/local-host-diagnostic.ts",
+    "./session-index": "./src/session-index.ts",
     "./session-state": {
       "types": "./src/session-state.ts",
       "default": "./src/session-state.ts"

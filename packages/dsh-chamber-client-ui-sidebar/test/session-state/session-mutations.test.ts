@@ -20,6 +20,8 @@ import {
 import {
   archiveSessionForSource,
   createSessionForSource,
+  sessionCreateStarted,
+  sessionCreateEnded,
   forkSessionForSource,
   pinSessionForSource,
   unarchiveSessionForSource,
@@ -28,6 +30,7 @@ import {
 import { onSessionRestored } from '@dsh-chamber/dsh-chamber-client-core/session-restore'
 import { createWorkspaceForSource } from '@dsh-chamber/dsh-chamber-client-core/workspace-mutations'
 import { beginSessionNavigation, cancelSessionNavigation } from '@dsh-chamber/dsh-chamber-client-core/open-intent'
+import { addWorkspaceSession } from '../../src/client/workspace-session.ts'
 import { startSidebarFork, startSidebarWorkspaceSession } from '../../src/client/sidebar-root-sessions.ts'
 import { session as sessionRow, snapshot as instanceSnapshot, server as serverFixture } from '../support/derive-fixtures.ts'
 
@@ -423,7 +426,20 @@ test('createWorkspaceForSource publishes the HOST identity (id + canonical path)
     assert.deepEqual(created, { workspaceId: 'w1', path: '/canonical/path', created: true },
       'the host canonical path wins over the requested spelling (symlinked picks)')
     assert.equal(calls.length, 1, 'exactly one wire call')
-    assert.deepEqual(facts, [{ sourceId, workspaceId: 'w1', path: '/canonical/path', afterWorkspaceId: 'main' }])
+    assert.deepEqual(facts, [{ sourceId, workspaceId: 'w1', path: '/canonical/path', requestedPath: 'picked/lexical/path', afterWorkspaceId: 'main' }])
+  } finally { off(); releaseInstanceClient(sourceId) }
+})
+
+test('an anchored creation withdraws its own request on failure and leaves unanchored failures alone', async () => {
+  const sourceId = 'funnel-workspace-failed'
+  const client = getInstanceClient(sourceId)
+  const withdrawn: unknown[] = []
+  const off = chamberBridge.onWorkspacePlacementFailed(fact => withdrawn.push(fact))
+  client.workspace.create = async () => { throw new Error('creation refused') }
+  try {
+    await assert.rejects(createWorkspaceForSource(sourceId, '/a', { afterWorkspaceId: 'main' }), /creation refused/)
+    await assert.rejects(createWorkspaceForSource(sourceId, '/b'), /creation refused/)
+    assert.deepEqual(withdrawn, [{ sourceId, path: '/a' }])
   } finally { off(); releaseInstanceClient(sourceId) }
 })
 
@@ -844,4 +860,93 @@ test('fork title skip-taken: at 401s the reservation retires and the number is r
     assert.equal((stubs.renames[1] as { title?: string }).title, '排障 (1)',
       'the expired reservation no longer blocks the number')
   } finally { Date.now = originalNow; facts.off(); probe() }
+})
+
+test('picker starts preparation before workspace reply, coalesces a repeated path and passes the newest intent', async t => {
+  const source = serverFixture('slow-new-workspace')
+  const client = getInstanceClient(source.id)
+  const workspace = deferredCreate()
+  const events: string[] = []
+  const starts = sessionCreateStarted.subscribe((id, navigation, path) => {
+    assert.equal(navigation.aborted, false)
+    if (id === source.id) events.push('prepare ' + path)
+  })
+  t.after(() => { starts(); releaseInstanceClient(source.id); cancelSessionNavigation() })
+  client.workspace.create = () => { events.push('wire'); return workspace.promise }
+  const open = (id: string, ws: string, owner: AbortSignal) => {
+    assert.equal(owner, latest)
+    events.push(id + '/' + ws)
+  }
+  const earlier = addWorkspaceSession(client, '/work', beginSessionNavigation(), () => assert.fail('obsolete picker'))
+  const latest = beginSessionNavigation()
+  const later = addWorkspaceSession(client, '/work', latest, open)
+  assert.deepEqual(events, ['wire', 'prepare /work', 'prepare /work'])
+  workspace.resolve({ ok: true, value: { workspace: { workspaceId: 'real', path: '/canonical/work' }, created: true } })
+  await Promise.all([earlier, later])
+  assert.deepEqual(events.slice(3), [source.id + '/real'])
+})
+
+test('a retired workspace client can never start a session on a replacement with the same name', async t => {
+  const id = 'new-workspace-replaced'
+  bindInstanceClient(id, 'a'.repeat(64))
+  const client = getInstanceClient(id)
+  const response = deferredCreate()
+  const owner = beginSessionNavigation()
+  const ended: AbortSignal[] = []
+  const off = sessionCreateEnded.subscribe(signal => ended.push(signal))
+  t.after(() => { off(); releaseInstanceClient(id); cancelSessionNavigation() })
+  client.workspace.create = () => response.promise
+  const pending = addWorkspaceSession(client, '/before', owner, () => assert.fail('stale owner'))
+  bindInstanceClient(id, 'b'.repeat(64))
+  response.resolve({ ok: true, value: { workspace: { workspaceId: 'old-id', path: '/before' }, created: true } })
+  await assert.rejects(pending, { name: 'AbortError' })
+  assert.deepEqual(ended, [owner])
+})
+
+test('retiring and reattaching the same fingerprint immediately frees the create slot', async t => {
+  const sourceId = 'sidebar-same-fingerprint'
+  const fingerprint = 'a'.repeat(64)
+  const replies = [deferredCreate(), deferredCreate()]
+  const opens: string[] = []
+  const off = chamberBridge.onOpenSession(open => opens.push(open.sessionId))
+  t.after(() => { off(); releaseInstanceClient(sourceId); cancelSessionNavigation() })
+  let calls = 0
+  const start = () => {
+    bindInstanceClient(sourceId, fingerprint)
+    getInstanceClient(sourceId).session.create = () => replies[calls++]!.promise
+    return startSidebarWorkspaceSession(sourceId, 'ws', beginSessionNavigation(), (_key, action) => action())
+  }
+  const old = start()
+  releaseInstanceClient(sourceId)
+  const current = start()
+  assert.equal(calls, 2)
+  replies[0]!.resolve({ ok: true, value: { sessionId: 'old' } })
+  await old
+  const joined = start()
+  assert.equal(calls, 2)
+  replies[1]!.resolve({ ok: true, value: { sessionId: 'current' } })
+  await Promise.all([current, joined])
+  assert.deepEqual(opens, ['current'])
+})
+
+test('only the adopting sidebar receives a joined failure, for both directory and session writes', async t => {
+  const sourceId = 'sidebar-joined-failure'
+  const client = getInstanceClient(sourceId)
+  t.after(() => { releaseInstanceClient(sourceId); cancelSessionNavigation() })
+  for (const kind of ['directory', 'session']) {
+    const response = deferredCreate()
+    let calls = 0
+    const create = () => { calls++; return response.promise }
+    client.workspace.create = create
+    client.session.create = create
+    const start = () => kind === 'directory'
+      ? addWorkspaceSession(client, '/project', beginSessionNavigation(), () => assert.fail('failed creation opened'))
+      : startSidebarWorkspaceSession(sourceId, 'ws', beginSessionNavigation(), (_key, task) => task())!
+    const first = start()
+    const second = start()
+    assert.equal(calls, 1)
+    const results = Promise.allSettled([first, second])
+    response.resolve({ ok: false, error: { code: 'gateway/bad-request', message: 'write denied', details: {} } })
+    assert.deepEqual((await results).map(result => result.status), ['fulfilled', 'rejected'])
+  }
 })

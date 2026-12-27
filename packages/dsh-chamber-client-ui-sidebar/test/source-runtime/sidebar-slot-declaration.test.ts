@@ -1,3 +1,4 @@
+import { readServerSection } from '../support/server-section-source.ts'
 /**
  * I-4 lock: `sidebar.workspaces` stays DECLARED but never rendered.
  *
@@ -53,6 +54,7 @@ test('sidebar.workspaces is declared for registrant compatibility but never rend
   const calls = [...shell.matchAll(/renderSlot\(\s*'([^']+)'/g)].map(match => match[1])
   assert.ok(calls.length > 0, 'the rendered-slot list must be extractable, otherwise this lock is vacuous')
   assert.equal(calls.includes('sidebar.workspaces'), false, 'no render call may be added later')
+  assert.doesNotMatch(shell, /sidebar\.workspaces\.header\.action/u, 'the upstream remote directory entry stays declaration-only')
 })
 
 test('the sidebar declares each transferred session-row seat once', () => {
@@ -119,6 +121,6 @@ test('sidebar.session.action is declared as an rc.3 HOC layer and rendered once 
   // 同形不装饰该槽（上游 HeaderLeadingControls 也不装饰），避免误判漏做或重复入口。
   assert.doesNotMatch(stripComments(read('../../src/client/SidebarLeadingControls.tsx')), /'sidebar\.session\.action'/,
     'the hidden-sidebar window chrome stays undecorated (upstream HeaderLeadingControls parity)')
-  assert.doesNotMatch(stripComments(read('../../src/client/ServerSection.tsx')), /'sidebar\.session\.action'/,
+  assert.doesNotMatch(stripComments(readServerSection(read)), /'sidebar\.session\.action'/,
     'the workspace "+" entry is not an HOC site')
 })

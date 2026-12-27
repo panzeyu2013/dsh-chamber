@@ -186,25 +186,6 @@ test('projectInstanceSnapshot does not synthesize workspace membership from sess
   assert.deepEqual(projected?.sessions.map(row => row.sessionId), ['s1', 's2', 's3'])
 })
 
-test('projectInstanceSnapshot preserves optional defaultEnvironmentId without adding environments state', () => {
-  const workspaceState = wsState([], [
-    { ...workspace('w1', 'Work', ['s1']), defaultEnvironmentId: 'env-1' },
-    workspace('w2', 'Other', []),
-  ])
-  const sessionState = {
-    ids: ['s1'],
-    phase: 'ready',
-    byId: { s1: { id: 's1', title: 'One', cwd: '/w1', running: false, blank: false } },
-  }
-  const projected = projectInstanceSnapshot(workspaceState, sessionState)
-  assert.equal(projected?.workspaces[0]?.defaultEnvironmentId, 'env-1',
-    'the wire WorkspaceView field is carried through')
-  assert.equal(Object.hasOwn(projected!.workspaces[0]!, 'defaultEnvironmentId'), true)
-  assert.equal(Object.hasOwn(projected!.workspaces[1]!, 'defaultEnvironmentId'), false,
-    'an old/synthetic row without the field stays without it')
-  assert.equal('environments' in projected!, false, 'no environments field is invented')
-})
-
 test('projectInstanceSnapshot keeps same-path workspaces distinct by sessionIds, never by cwd', () => {
   const workspaceState = wsState([], [
     { ...workspace('w1', 'One', ['a']), path: '/same' },
@@ -809,6 +790,26 @@ test('findReusableBlankSession mirrors connectWorkspace and reuse stays off with
   assert.equal('reusableBlankSessionId' in (unknown[0] ?? {}), false, 'an unknown archive set could make an archived row look reusable')
 })
 
+test('blank reuse follows raw order within each membership without rescanning the source per workspace', () => {
+  let reads = 0
+  const groups = Array.from({ length: 64 }, (_, i) => ({
+    ...workspace(String(i), 'same path', ['later-' + i, 'early-' + i]),
+    path: '/shared',
+  }))
+  const sessions = groups.flatMap(({ sessionIds }) => [...sessionIds].reverse().map(id => ({
+    ...session(id, 0, { cwd: '/shared' }),
+    get blank() { reads += 1; return true },
+  })))
+  const projected = deriveServerWorkspaces({
+    ...snapshot(groups, sessions),
+    archiveSetKnown: true,
+    archivedSessionIds: ['early-1'],
+  }, 'source', '', undefined, 1_000)
+  assert.deepEqual(projected.map(row => row.reusableBlankSessionId),
+    groups.map((_, i) => i === 1 ? 'later-1' : 'early-' + i))
+  assert.ok(reads <= 4 * sessions.length, 'blank reads should be linear, observed ' + reads)
+})
+
 // ---- ordering: sources, updated mode, local search ----
 
 test('orderServersForDisplay leads with stored-known ids and nextServerOrder keeps the drop math exact', () => {
@@ -872,7 +873,11 @@ test('mergeSearchResults: local lead, remote-snippet adoption, dedupe, limit and
 
 test('deriveArchivedSessions/groupArchivedRows: newest-first, authoritative membership only, ungrouped last', () => {
   const snap: InstanceSnapshot = {
-    workspaces: [workspace('w1', 'Alpha', []), workspace('w2', 'Beta', ['a2'])],
+    workspaces: [
+      workspace('w1', 'Alpha', []),
+      workspace('w2', 'Beta', ['a2']),
+      { ...workspace('__cwd__:/gone', 'Synthetic', ['orphan']), synthetic: true },
+    ],
     archivedSessionIds: ['a1', 'a2', 'orphan'],
     sessions: [
       session('a1', 100, { cwd: '/w1' }), session('a2', 300, { cwd: '/elsewhere' }),
@@ -1372,7 +1377,7 @@ test('round-3 restore: serversProjectionSignature tracks render-relevant fields 
 })
 
 test('round-3 restore: InstanceRuntimeReport declares the optional judgment facts', () => {
-  const store = stripComments(readFileSync(fileURLToPath(new URL('../../../dsh-chamber-client-core/src/aggregate-store.ts', import.meta.url)), 'utf8'))
+  const store = stripComments(readFileSync(fileURLToPath(new URL('../../../dsh-chamber-client-core/src/aggregate-contracts.ts', import.meta.url)), 'utf8'))
   assert.match(store, /listComplete\?: boolean/, 'listComplete is an optional additive field')
   assert.match(store, /stale\?: boolean/, 'the stale marker is optional')
 })

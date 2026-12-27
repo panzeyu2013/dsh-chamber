@@ -807,7 +807,7 @@ test('退出码分级常量（0/3/70/1）', () => {
 // 退出清理并行
 // ---------------------------------------------------------------------------
 test('S2·F13 settleShutdownLegs：两条腿同时启动（并行非串行）、单腿失败只 loud 不阻断', async () => {
-  const { settleShutdownLegs } = await import('./sidecar-ctx.ts')
+  const { settleShutdownLegs } = await import('./shutdown.ts')
   const events: string[] = []
   const legErrors: Array<{ label: string; message: string }> = []
   let releaseDispose!: () => void

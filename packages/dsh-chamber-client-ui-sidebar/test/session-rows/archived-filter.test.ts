@@ -1,3 +1,4 @@
+import { readServerSection } from '../support/server-section-source.ts'
 /**
  * 归档筛选（design 06 §3.4，per-source 三态）：
  *  - deriveServerWorkspaces：default 隐藏 / show 原槽位混入并打稀疏 archived 标记 /
@@ -11,7 +12,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { deriveLocalSearchMatches, deriveServerWorkspaces } from '@dsh-chamber/dsh-chamber-client-core/derive'
+import { deriveLocalSearchMatches, deriveServerWorkspaces, serversProjectionSignature } from '@dsh-chamber/dsh-chamber-client-core/derive'
 import { stripComments } from '../../../../scripts/dev/test-support/source-text.ts'
 import { server as aggregate, session, snapshot, workspace } from '../support/derive-fixtures.ts'
 import { projectionToLocalSearchSnapshot } from '../../src/client/server-section-model.ts'
@@ -111,7 +112,7 @@ test('local search follows the filter: default excludes archived hits, show/only
 
 test('the renderer projection wires the per-source filter as a projection input (source lock)', () => {
   const SERVERS = read('../../../../packages/renderer/src/host/servers.ts')
-  const SECTION = stripComments(read('../../src/client/ServerSection.tsx'))
+  const SECTION = stripComments(readServerSection(read))
   assert.ok(SERVERS.includes('archivedFilters?: Readonly<Record<string, ArchivedFilter>>'),
     'deriveServers takes the per-source filter map')
   assert.ok(/const archivedFilter: ArchivedFilter =\s+aggregate\?\.archiveSetKnown === true/u.test(SERVERS),
@@ -148,9 +149,15 @@ test('the renderer projection wires the per-source filter as a projection input 
     'archive-all checks unfiltered membership and the authoritative workspace snapshot')
   assert.ok(menu.includes("t('menu.archiveAllSessions')") && menu.includes('onArchiveWorkspace(request)'),
     'the workspace kebab carries the archive-all label and opens the confirmation')
-  const DERIVE = read('../../../../packages/dsh-chamber-client-core/src/derive.ts')
-  assert.ok(DERIVE.includes('archived: x.archived === true,'),
-    'the publish signature carries the archived bit (a filter change must republish)')
+})
+
+test('a change to the archived bit alone must republish the visible row', () => {
+  const signature = (archived: boolean) => serversProjectionSignature([aggregate('srv-a', {
+    workspaces: [{ id: 'w', title: 'Work', sessions: [
+      { id: 's', title: 'Session', displayTitle: 'Session', running: false, ...(archived ? { archived: true } : {}) },
+    ] }],
+  })])
+  assert.notEqual(signature(false), signature(true))
 })
 
 test('the local-search snapshot rebuilds archivedSessionIds so the only leg can classify hits', () => {

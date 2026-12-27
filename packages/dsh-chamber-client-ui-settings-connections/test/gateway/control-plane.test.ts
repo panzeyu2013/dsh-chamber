@@ -340,15 +340,26 @@ test('gatewayInstalled: a body-less fenced 409 still yields the busy arm (status
   }
 })
 
-test('gatewayInstalled: an aborted read stays single-shot (an unmounted dialog fires no retry)', async () => {
-  const restoreOrigin = withPageOrigin('http://127.0.0.1:17500')
-  const controller = new AbortController()
-  controller.abort()
+test('gatewayInstalled: an already closed dialog never dispatches', async () => {
   const stub = stubFetchSequence([{ status: 409, body: FENCE_BODY }])
   try {
-    const result = await gatewayInstalled('gw-prod', { signal: controller.signal })
-    assert.deepEqual(result, { ok: false, code: 'runtime_busy', refusalCode: 'runtime_busy' })
-    assert.equal(stub.calls.length, 1, 'the retry loop is aborted with the read that asked for it')
+    await assert.rejects(gatewayInstalled('gw-prod', { signal: AbortSignal.abort() }), {name: 'AbortError'})
+    assert.equal(stub.calls.length, 0)
+  } finally {
+    stub.restore()
+  }
+})
+
+test('gatewayInstalled: cancelling a fence backoff preserves the refusal and drops the retry', async () => {
+  const restoreOrigin = withPageOrigin('http://127.0.0.1:17500')
+  const controller = new AbortController()
+  const stub = stubFetchSequence([{ status: 409, body: FENCE_BODY }])
+  try {
+    const pending = gatewayInstalled('gw-prod', { signal: controller.signal })
+    await new Promise(resolve => setImmediate(resolve))
+    controller.abort()
+    assert.deepEqual(await pending, { ok: false, code: 'runtime_busy', refusalCode: 'runtime_busy' })
+    assert.equal(stub.calls.length, 1)
   } finally {
     stub.restore()
     restoreOrigin()

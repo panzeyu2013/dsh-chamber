@@ -116,8 +116,7 @@ export const LOCAL_TASK_PROTECTION = controlPlaneModule.LOCAL_TASK_PROTECTION
 
 // Cordis loader insert primitives (cordis-inserts.ts) — consumed by plugin-sync.
 export const renderCordisInserts = controlPlaneModule.renderCordisInserts
-export const hasExactInsert = controlPlaneModule.hasExactInsert
-export const insertConflict = controlPlaneModule.insertConflict
+export const indexCordisPatch = controlPlaneModule.indexCordisPatch
 
 // Chamber host-package insert facts (host-graph-seed.ts, re-exported by the control-plane
 // index) — plugin-sync derives its package-name/insert-id constants from these, so the local

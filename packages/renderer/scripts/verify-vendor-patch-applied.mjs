@@ -101,9 +101,30 @@ export const VENDOR_PATCH_MARKERS = [
     present: /releaseTrajectoryView\(\)\s*\{\s*this\.activeTargets\.delete\(["']trajectory["']\)/u,
   },
   {
+    vendorFile: 'dsh-client-ui-model-selection/src/client/service.ts',
+    what: 'model writes follow binding lifetime',
+    present: /\.chamberModelWrites/u,
+  },
+  {
+    vendorFile: 'dsh-client-ui-conversation/src/client/service.ts',
+    what: 'prompt waits for the selected model',
+    present: /\.confirmForPrompt\(\)/u,
+  },
+  {
+    vendorFile: 'dsh-client-ui-conversation/src/client/input/hub.ts',
+    what: 'session input binds the model dependency before serialization',
+    present: /chamberOrderPrompt\s*:/u,
+  },
+  {
+    vendorFile: 'dsh-client-ui-conversation/src/client/input/facade.ts',
+    what: 'unconfirmed drafts retain their persistence fallback',
+    present: /\.outgoing\.savedDraft\(/u,
+  },
+  {
     vendorFile: 'dsh-client-ui-model-selection/src/client/ModelSelect.tsx',
-    what: 'the model button retains one independently measurable label group',
-    present: /["']data-chamber-model-trigger["']\s*:[\s\S]{0,1200}?["']data-chamber-model-labels["']\s*:/u,
+    what: 'the model button retains trigger, independently measurable glyph and label markers',
+    present:
+      /["']data-chamber-model-trigger["']\s*:[\s\S]{0,1200}?["']data-chamber-model-glyph["']\s*:[\s\S]{0,1200}?["']data-chamber-model-labels["']\s*:/u,
   },
   {
     vendorFile: 'dsh-client-ui-conversation/src/client/skeleton/InputBar.tsx',

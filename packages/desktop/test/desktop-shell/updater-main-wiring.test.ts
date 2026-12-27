@@ -46,7 +46,7 @@ test('F8 main.ts: createUpdateController 必须注入 flashFrame 窗口注意力
   assert.notEqual(start, -1, 'createUpdateController 构造点消失')
   const options = balancedBlock(main, start)
   assert.match(options, /flashFrame:/, 'F8：flashFrame 必须在构造对象里接线（修复前 Windows 注意力永不触发）')
-  assert.match(options, /flashUpdateAttentionWindow\(on,\s*\{\s*window:\s*mainWindow\s*\}\)/,
+  assert.match(options, /flashUpdateAttentionWindow\(on,\s*\{\s*window:\s*getMainWindow\(\)\s*\}\)/,
     'flashFrame 必须转发给 seam，并在调用时取当前主窗（无窗/已销毁由 seam 静默）')
 })
 
@@ -93,7 +93,7 @@ test('Windows 更新退出链：quitAndInstall 的关窗豁免/原生退出桥/�
   assert.notEqual(exemptStart, -1, 'updateQuitExempt 接线消失')
   const exempt = balancedBlock(main, exemptStart)
   assert.match(exempt, /state\.phase === 'downloaded'/, 'downloaded 相位豁免')
-  assert.match(exempt, /state\.phase === 'installing'[\s\S]*?updateInstallAuthorized \|\| updateTasksPrepared \|\| updaterQuitArmed/,
+  assert.match(exempt, /state\.phase === 'installing'[\s\S]*?quit\.installing/,
     'installing 仅在授权/准备/武装后豁免（显式重启退出腿）')
   assert.match(exempt, /state\.installBlockedReason !== null\) return false/, '安装被阻塞时绝不豁免')
 })

@@ -6,11 +6,13 @@
  * the single view-id/transport parser.
  */
 
+import { listedWorkingDirectory } from '@deepseek-ai/dsh-util-workspace-path/src/index.ts'
+
 /** One session-list row as the framework `useSessions` selector publishes it
  *  (the structural subset the directory lookup needs; vendor SessionSummary). */
 export interface OpenInSessionRow {
   /** Header directory the session was created in (upstream `cwd`). */
-  cwd?: string | null
+  cwd?: string
   /** Host-computed projection values (upstream store row `projectionValues`). */
   projectionValues?: Readonly<Record<string, unknown>>
 }
@@ -18,42 +20,18 @@ export interface OpenInSessionRow {
 /** The sessions-list snapshot subset the directory lookup reads. */
 export interface OpenInSessionsState {
   byId?: Readonly<Record<string, OpenInSessionRow>>
-  /** Shared projection values, including unopened Sessions. */
-  projectionsBySession?: Readonly<Record<string, { values?: Readonly<Record<string, unknown>> }>>
-}
-
-function projectedString(values: Readonly<Record<string, unknown>> | undefined, key: string): string | undefined {
-  if (values === undefined) return undefined
-  const value = values[key]
-  return typeof value === 'string' ? value : undefined
 }
 
 /**
- * Gate 2 — the directory one session WORKS IN, as the Client knows it: a chamber
- * fork of the baseline 0.3 `selectSessionDirectory` selector (dsh-api-session-controller
- * client/sessions/directories -> `projectedString('workingDirectory')` from the
- * shared projection bag, then the store row's own projection bag, then the
- * header `cwd`). The alpha.1 target removed that export; its open-in consumer now
- * reads the row bag through `@deepseek-ai/dsh-util-workspace-path`'s
- * `listedWorkingDirectory` (`projectionValues`/`cwd` with an `Object.hasOwn` guard).
- * This fork keeps the older shared-bag-first order for the chamber session-list
- * snapshot and applies the same own-property guard to both bags. The projected
+ * Gate 2 — the directory one session WORKS IN, as the Client knows it: the
+ * upstream `listedWorkingDirectory` helper (the Session row's projectionValues,
+ * then its header `cwd`, with the own-property row guard). The projected
  * `workingDirectory` is the effective checkout — a session moved into a worktree
  * opens the worktree, not the workspace root.
  */
 export function selectSessionDirectory(state: OpenInSessionsState, sessionId: string): string | undefined {
-  if (typeof sessionId !== 'string' || sessionId === '') return undefined
-  const row = state.byId !== undefined && Object.hasOwn(state.byId, sessionId) ? state.byId[sessionId] : undefined
-  const sharedValues =
-    state.projectionsBySession !== undefined && Object.hasOwn(state.projectionsBySession, sessionId)
-      ? state.projectionsBySession[sessionId]?.values
-      : undefined
-  const cwd = row?.cwd
-  return (
-    projectedString(sharedValues, 'workingDirectory') ??
-    projectedString(row?.projectionValues, 'workingDirectory') ??
-    (typeof cwd === 'string' ? cwd : undefined)
-  )
+  if (typeof sessionId !== 'string' || sessionId === '' || state.byId === undefined) return undefined
+  return listedWorkingDirectory({ byId: state.byId }, sessionId)
 }
 
 /**
