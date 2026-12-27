@@ -11,13 +11,13 @@
     },
     "memcurio": {
       "name": "@dsh-chamber/memcurio",
-      "version": "0.1.1",
+      "version": "0.1.2",
       "repository": "https://github.com/panzeyu2013/dsh-chamber-memcurio",
       "entryId": "memcurio"
     },
     "free-search": {
-      "name": "dsh-free-search",
-      "version": "1.5.6-chamber.1",
+      "name": "@dsh-chamber/free-search",
+      "version": "1.5.6-chamber.2",
       "repository": "https://github.com/panzeyu2013/dsh-chamber-free-search",
       "entryId": "web-search-free"
     },
