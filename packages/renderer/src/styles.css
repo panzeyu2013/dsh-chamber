@@ -652,6 +652,19 @@ html[data-chamber-phase='background'] *::after {
   position: relative;
 }
 
+/* A reconnect blocks interaction without pulsing the caption on every retry.
+   Ordinary locks still use the upstream disabled appearance. */
+button[data-chamber-refreshing]:disabled {
+  color: var(--dsw-alias-label-secondary);
+  cursor: wait;
+}
+
+/* Team mode tints the icons and effort, leaving the model name alone. */
+button[data-chamber-refreshing='team']:disabled > :not([data-chamber-model-labels]),
+button[data-chamber-refreshing='team']:disabled [data-chamber-model-labels] > :not(:first-child) {
+  color: var(--dsw-alias-button-info-fill);
+}
+
 [data-chamber-model-labels] {
   display: flex;
   align-items: center;

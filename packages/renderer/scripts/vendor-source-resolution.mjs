@@ -30,6 +30,7 @@ export const CHAMBER_SOURCE_ALIASES = Object.freeze(
       join(repo, 'packages/dsh-chamber-client-ui-layout/src/client/vendor-wiring.ts'),
     ],
     ['@dsh-chamber/renderer/model-order', join(repo, 'packages/renderer/src/composer/model-order.ts')],
+    ['@dsh-chamber/renderer/refresh-display', join(repo, 'packages/renderer/src/composer/refresh-display.ts')],
     ['@dsh-chamber/renderer/outgoing-draft', join(repo, 'packages/renderer/src/composer/outgoing-draft.ts')],
     ['@dsh-chamber/renderer/unconfirmed-draft', join(repo, 'packages/renderer/src/composer/UnconfirmedDraft.tsx')],
     ['@dsh-chamber/renderer/composer-control-layout', join(repo, 'packages/renderer/src/composer-control-layout.ts')],

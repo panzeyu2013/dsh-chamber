@@ -444,6 +444,7 @@ test('a reopened model picker accepts a new model and effort while the first cho
     IconChevronRightOutlineRegular: () => null, IconCheckOutlineRegular: () => null,
   }
   new Function('module', 'require', component.code)(module, path => {
+    if (path === '@dsh-chamber/renderer/refresh-display') return requireFromRenderer(CHAMBER_SOURCE_ALIASES[path])
     if (path.endsWith('ui-primitives/client')) return slots
     if (path.endsWith('.module.css')) return {}
     if (path.endsWith('provider-order.ts')) return { pickerGroups: groups => groups }
@@ -464,7 +465,7 @@ test('a reopened model picker accepts a new model and effort while the first cho
     available: true, locked: false, directory: { subscribe: () => () => {}, getSnapshot: () => snapshot },
     load() {}, async select(value) { selected.push(value); return { ok: true } },
     t: key => key, renderSlot: (_name, _params, options) => options?.fallback ?? null,
-    useMobile: () => false, useProjection: () => false, useDocumentPortal: () => React.Fragment,
+    useMobile: () => false, useProjection: () => false, useChamberProjectionRefresh: () => false, useDocumentPortal: () => React.Fragment,
   }
   const click = element => React.act(async () => { element.click() })
   try {

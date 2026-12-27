@@ -1150,6 +1150,58 @@ export const SESSION_INTERACTION_PATCHES = Object.freeze([
   ...COMPOSER_PATCHES,
   Object.freeze({
     idSuffixes: Object.freeze([
+      'dsh-api-session-controller/src/client/sessions/projection-store.ts',
+      'packages/api/session-controller/src/client/sessions/projection-store.ts',
+    ]),
+    vendorFile: 'dsh-api-session-controller/src/client/sessions/projection-store.ts',
+    reason:
+      'A generation reset and a real removal both publish absent values. In two delayed reconnects this collapsed the composer by 4px and moved the pinned transcript twice each time. Expose the wait for a complete replacement separately. Values and sequence numbers still clear immediately.',
+    noRetireForm: 'Remove when the controller distinguishes a refreshing projection from an absent capability.',
+    edits: Object.freeze([
+      Object.freeze({
+        expect: "import { Notifier } from './notifier.ts'",
+        replace: `import { Notifier } from './notifier.ts'
+declare module '../contract/session.ts' {
+  interface ProjectionsFace {
+    chamberProjectionRefresh(): ObservableSnapshot<boolean>
+  }
+}`,
+      }),
+      Object.freeze({
+        expect: '  seed(baseline: ProjectionsBaseline): void {',
+        replace: `  seed(baseline: ProjectionsBaseline): void {
+    this.setChamberRefreshing(false)`,
+      }),
+      Object.freeze({
+        expect: 'export class ProjectionValueStore {',
+        replace: `export class ProjectionValueStore {
+  private chamberRefreshing = false
+  private chamberRefreshNotifier?: Notifier
+
+  chamberProjectionRefresh(): ObservableSnapshot<boolean> {
+    const notifier = this.chamberRefreshNotifier ??= new Notifier(() => {})
+    return {
+      getSnapshot: () => this.chamberRefreshing,
+      subscribe: listener => notifier.subscribe(listener),
+    }
+  }
+
+  private setChamberRefreshing(refreshing: boolean): void {
+    if (this.chamberRefreshing === refreshing) return
+    this.chamberRefreshing = refreshing
+    this.chamberRefreshNotifier?.markDirty()
+  }
+`,
+      }),
+      Object.freeze({
+        expect: '  clear(): void {',
+        replace: `  clear(reconnecting = false): void {
+    this.setChamberRefreshing(reconnecting)`,
+      }),
+    ]),
+  }),
+  Object.freeze({
+    idSuffixes: Object.freeze([
       'dsh-api-session-controller/src/client/sessions/manager.ts',
       'packages/api/session-controller/src/client/sessions/manager.ts',
     ]),
@@ -1158,6 +1210,10 @@ export const SESSION_INTERACTION_PATCHES = Object.freeze([
       'ADMITTED (2026-12-07 owner ruling: rides the release; the existing same-machine Swift WKWebView fixture evidence in this reason is accepted as the admission record; no further A/B run). The live Swift WebContent profile sampled buildListSnapshot and its full lineage rebuild while receiving per-session projection frames. Preserve the catalog order, all projection values and the existing microtask publication. Rebuild only the affected rows when the catalog keeps its structure. In the foreground Swift fixture on the same 120 Hz display and two loopback SSH sources, a 742-row transcript with 480 live chunks and 120 projection frames went from 129 lineage rebuilds to 3.',
     noRetireForm: 'Retire when projection-only changes update affected rows without rebuilding the catalog order.',
     edits: Object.freeze([
+      Object.freeze({
+        expect: '    for (const store of this.projectionStores.values()) store.clear()',
+        replace: '    for (const [id, store] of this.projectionStores) store.clear(this.sessions.has(id))',
+      }),
       Object.freeze({
         expect: '  private itemsCache: readonly SessionListEntry[] = []',
         replace: `  private itemsCache: readonly SessionListEntry[] = []
@@ -2129,7 +2185,7 @@ interface ChatScrollState extends ChatReadingState {
     ]),
     vendorFile: 'dsh-client-ui-model-selection/src/client/ModelSelect.tsx',
     reason:
-      'On a 380 ms RTT link the official picker held focus and stayed open for 383 ms. Project its pending value only in the picker and close on intent. Retire when the picker closes locally. The composer sizing patch needs the real model label and effort width even in compact mode. Keep one set of label markup (including plugin-provided badges) and take it out of the compact button layout, so a read never needs to expand the controls.',
+      'On a 380 ms RTT link the official picker held focus and stayed open for 383 ms. Project its pending value only in the picker and close on intent. In two delayed reconnects the trigger reverted to loading for over 600 ms each time. Retain the confirmed trigger while waiting, with no menu or selection. Retire when the picker closes locally and preserves its label on reconnect. The composer sizing patch needs the real model label and effort width even in compact mode. Keep one set of label markup (including plugin-provided badges) and take it out of the compact button layout, so a read never needs to expand the controls.',
     noRetireForm: 'Retire with the paired InputBar compact measurement seam.',
     edits: Object.freeze([
       ...MODEL_FEEDBACK_EDITS,
@@ -2150,10 +2206,10 @@ interface ChatScrollState extends ChatReadingState {
         {effortLabel !== undefined && <span className={css.triggerCaption}>{effortLabel}</span>}`,
         replace: `        <span data-chamber-model-labels="">
           <span className={css.triggerLabel}>
-            {currentChoice === undefined ? modelLabel : renderModelLabel(currentChoice.group.provider, currentChoice.model, 'trigger', true)}
+            {triggerChoice === undefined ? modelLabel : renderModelLabel(triggerChoice.provider, triggerChoice.model, 'trigger', true)}
           </span>
           {showTeam && <span className={css.teamIcon}>{renderSlot('conversation.input.model.teamIcon', { size: 14 })}</span>}
-          {effortLabel !== undefined && <span className={css.triggerCaption}>{effortLabel}</span>}
+          {triggerEffort !== undefined && <span className={css.triggerCaption}>{triggerEffort}</span>}
         </span>`,
       }),
     ]),

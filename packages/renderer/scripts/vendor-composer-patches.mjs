@@ -18,8 +18,181 @@ function composerPatch(plugin, file, reason, noRetireForm, edits) {
 }
 
 const service = "import { Service } from '@deepseek-ai/cordis'"
+const refreshDisplay = "import { useRefreshDisplay } from '@dsh-chamber/renderer/refresh-display'"
+const reconnectReason =
+  'In two delayed reconnects the permission trigger vanished for about 1.6s, and the loss of both stats and the context meter changed the composer height by 4px. Keep the last committed reading on the same mounted binding during replacement. The original catalog, projection and command paths still invalidate immediately.'
 
 export const COMPOSER_PATCHES = Object.freeze([
+  composerPatch(
+    'session',
+    'index.ts',
+    reconnectReason,
+    'Remove with the projection-store refresh signal when upstream exposes baseline readiness to the UI.',
+    [
+      edit(
+        '  interface SessionStandardProps {',
+        '  interface SessionStandardProps {\n    useChamberProjectionRefresh: SnapshotSelectorHook<boolean>',
+      ),
+      edit(
+        '  interface SessionMaybeStandardProps {',
+        '  interface SessionMaybeStandardProps {\n    useChamberProjectionRefresh: MaybeSnapshotSelectorHook<boolean>',
+      ),
+      edit("  hooks: ['session'],", "  hooks: ['session', 'chamberProjectionRefresh'],"),
+      edit("  readonly ['session'],", "  readonly ['session', 'chamberProjectionRefresh'],"),
+      edit(
+        '    hooks: { session: binding.session },',
+        `    hooks: {
+      session: binding.session,
+      chamberProjectionRefresh: binding.session.projections.chamberProjectionRefresh(),
+    },`,
+      ),
+    ],
+  ),
+  composerPatch(
+    'chat',
+    'chat/StatsPills.tsx',
+    reconnectReason,
+    'Remove when the composer statistics survive a pending baseline without masking an absent metric.',
+    [
+      edit(
+        "import { createPortal } from 'react-dom'",
+        `import { createPortal } from 'react-dom'
+${refreshDisplay}`,
+      ),
+      edit(
+        '  useProjection: UseProjection',
+        "  useProjection: UseProjection\n  useChamberProjectionRefresh: ChatViewSlotProps['useChamberProjectionRefresh']",
+      ),
+      ...[
+        ['ActivityPill', 'stats', 'sessionStats'],
+        ['UsagePill', 'usage', 'tokenUsage'],
+      ].flatMap(([name, variable, key]) => [
+        edit(`function ${name}({ useProjection,`, `function ${name}({ useProjection, useChamberProjectionRefresh,`),
+        edit(
+          `  const ${variable} = useProjection('${key}')`,
+          `  const ${variable} = useRefreshDisplay(useProjection, useProjection('${key}'), useChamberProjectionRefresh(value => value))`,
+        ),
+      ]),
+    ],
+  ),
+  composerPatch(
+    'conversation',
+    'skeleton/ContextMeter.tsx',
+    reconnectReason,
+    'Remove when a refreshing context reading remains visible until capacity is known again.',
+    [
+      edit(
+        "import { contextOccupancy } from '../context-occupancy.ts'",
+        `import { contextOccupancy } from '../context-occupancy.ts'
+${refreshDisplay}`,
+      ),
+      edit(
+        '  useProjection: UseProjection',
+        "  useProjection: UseProjection\n  useChamberProjectionRefresh: ComposerBarProps['useChamberProjectionRefresh']",
+      ),
+      edit(
+        'function ContextMeter({ useProjection,',
+        'function ContextMeter({ useProjection, useChamberProjectionRefresh,',
+      ),
+      edit(
+        "  const pressure = useProjection('contextPressure')\n  const breakdown = useProjection('contextBreakdown')",
+        `  const chamberRefreshing = useChamberProjectionRefresh(value => value) === true
+  const livePressure = useProjection('contextPressure')
+  const pressure = useRefreshDisplay(useProjection, livePressure, chamberRefreshing)
+  const breakdown = useRefreshDisplay(useProjection, useProjection('contextBreakdown'), chamberRefreshing && livePressure === undefined)`,
+      ),
+    ],
+  ),
+  composerPatch(
+    'permission-presets',
+    'catalog.ts',
+    reconnectReason,
+    'Remove once a catalog invalidated by generation loss is distinguishable from a failed read.',
+    [
+      edit(
+        'export interface PermissionCatalogState {',
+        'export interface PermissionCatalogState {\n  chamberReloading?: boolean\n  chamberGeneration?: number',
+      ),
+      edit(
+        '    this.store.set({ value: null })\n    if (generationId',
+        '    this.store.set({ value: null, chamberReloading: true })\n    if (generationId',
+      ),
+      edit(
+        'this.store.set({ value: result.value })',
+        'this.store.set({ value: result.value, chamberGeneration: generationId })',
+      ),
+    ],
+  ),
+  composerPatch(
+    'permission-presets',
+    'PermissionSelect.tsx',
+    reconnectReason,
+    'Remove when the permission seat can retain a read-only caption during a catalog or projection reset.',
+    [
+      edit(
+        "import css from './PermissionSelect.module.css'",
+        `import css from './PermissionSelect.module.css'
+${refreshDisplay}`,
+      ),
+      edit(
+        '  locked, select, usePermissionCatalog, useProjection, t,',
+        '  locked, select, usePermissionCatalog, useProjection, useChamberProjectionRefresh, t,',
+      ),
+      edit(
+        '  const catalog = usePermissionCatalog(state => state.value)',
+        `  const { value: catalog, chamberReloading, chamberGeneration } = usePermissionCatalog(state => state)
+  const refreshing = useChamberProjectionRefresh(value => value)
+  const live = selection !== undefined && catalog !== null
+  const display = useRefreshDisplay(useProjection, live ? {
+    value: selection.currentValue,
+    option: catalog.options.find(option => option.value === selection.currentValue),
+  } : undefined, (selection !== undefined || refreshing) && (catalog !== null || chamberReloading === true))`,
+      ),
+      // A command can outlive both the catalog it came from and a later pick
+      // of the same preset. Only its own request may clear its pending label.
+      edit(
+        '  const [pick, setPick] = useState<string | null>(null)',
+        `  const [request, setRequest] = useState<{ id: string; generation: number; owner: typeof useProjection } | null>(null)
+  const pick = request?.owner === useProjection && request.generation === chamberGeneration ? request.id : null`,
+      ),
+      edit(
+        '    setPick(id)',
+        `    if (chamberGeneration === undefined) return
+    const pending = { id, generation: chamberGeneration, owner: useProjection }
+    setRequest(pending)`,
+      ),
+      edit(
+        '      .then(() => { setPick(null) })\n  }, [select])',
+        '      .then(() => setRequest(active => active === pending ? null : active))\n  }, [select, chamberGeneration, useProjection])',
+      ),
+      edit('    if (selection === undefined) return', '    if (!live) return'),
+      edit('  }, [selection, submit])', '  }, [live, selection, submit])'),
+      edit(
+        `  if (selection === undefined || catalog === null) return null
+
+  const currentValue = pick !== null && catalog.options.some(option => option.value === pick)
+    ? pick : selection.currentValue
+  const current = catalog.options.find(option => option.value === currentValue)`,
+        `  if (display === undefined) return null
+
+  const picked = live && pick !== null ? catalog.options.find(option => option.value === pick) : undefined
+  const current = picked ?? display.option
+  const currentValue = picked?.value ?? display.value`,
+      ),
+      edit(
+        '  const items: MenuEntry[] = catalog.options.map',
+        '  const items: MenuEntry[] = (live ? catalog.options : []).map',
+      ),
+      edit('        open={open}', '        open={open && live}'),
+      edit(
+        '            disabled={locked || busy}',
+        `            aria-busy={!live}
+            data-chamber-refreshing={!live && !locked && !busy ? '' : undefined}
+            disabled={locked || busy || !live}`,
+      ),
+      edit('      {confirmation !== null && (', '      {live && confirmation !== null && ('),
+    ],
+  ),
   composerPatch(
     'model-selection',
     'service.ts',
@@ -184,6 +357,16 @@ import { OutgoingDraft } from '@dsh-chamber/renderer/outgoing-draft'`,
 ])
 
 export const MODEL_FEEDBACK_EDITS = Object.freeze([
+  edit(
+    "import { pickerGroups } from './provider-order.ts'",
+    `import { pickerGroups } from './provider-order.ts'
+${refreshDisplay}`,
+  ),
+  edit('renderSlot, useProjection, useMobile,', 'renderSlot, useProjection, useChamberProjectionRefresh, useMobile,'),
+  edit(
+    "'locked' | 'useProjection' | 'useMobile'",
+    "'locked' | 'useProjection' | 'useChamberProjectionRefresh' | 'useMobile'",
+  ),
   edit('  const state = useSyncExternalStore(', '  const snapshot = useSyncExternalStore('),
   edit(
     "  const teamEnabled = useProjection('agentTeam',",
@@ -192,9 +375,53 @@ export const MODEL_FEEDBACK_EDITS = Object.freeze([
   ),
   // Only the model and effort rows use the per-session write queue. Keep the
   // pending indicator on the trigger and keep plugin actions locked until ACK.
-  edit('  const busy = pending !== null', '  const selecting = pending !== null\n  const busy = locked'),
+  edit(
+    '  const busy = pending !== null',
+    `  const selecting = pending !== null
+  const busy = locked
+  const refreshing = useChamberProjectionRefresh(value => value)
+  const hasSelection = useProjection('modelSelection', value => value !== undefined)
+  // The session reset can precede the catalog reset. The directory still
+  // exposes its last choice in this interval even though the projection is gone.
+  const projectionPending = refreshing && !hasSelection
+  const loading = projectionPending || (state.status === 'loading' && (!hasSelection || currentChoice === undefined))
+  const trigger = useRefreshDisplay(directory,
+    loading ? undefined : {
+      choice: currentChoice && { provider: currentChoice.group.provider, model: currentChoice.model },
+      effortLabel, teamEnabled,
+    },
+    loading && (refreshing || hasSelection), selecting)
+  const triggerChoice = trigger?.choice
+  const triggerEffort = trigger?.effortLabel
+  const holding = projectionPending || (loading && trigger !== undefined)
+  useLayoutEffect(() => {
+    if (holding) setOpen(false)
+  }, [holding])`,
+  ),
+  edit(
+    "  const waiting = currentChoice === undefined && state.status === 'loading'",
+    '  const waiting = loading && trigger === undefined',
+  ),
+  edit('    : currentChoice?.model.name', '    : triggerChoice?.model.name'),
+  edit(
+    '  const showTeam = teamEnabled && !waiting',
+    '  const showTeam = (trigger?.teamEnabled ?? teamEnabled) && !waiting',
+  ),
+  edit(
+    '  const triggerLabel = effortLabel === undefined ? modelLabel : `${modelLabel} · ${effortLabel}`',
+    '  const triggerLabel = triggerEffort === undefined ? modelLabel : `${modelLabel} · ${triggerEffort}`',
+  ),
+  edit('  else if (currentChoice === undefined) triggerAria', '  else if (triggerChoice === undefined) triggerAria'),
+  edit('  else if (showTeam || effortLabel === undefined)', '  else if (showTeam || triggerEffort === undefined)'),
+  edit('model: modelLabel, effort: effortLabel', 'model: modelLabel, effort: triggerEffort'),
+  edit(
+    '        disabled={locked}',
+    `        data-chamber-refreshing={holding && !locked ? showTeam ? 'team' : '' : undefined}
+        disabled={locked || holding}`,
+  ),
+  edit('      {open && <Portal>', '      {open && !holding && <Portal>'),
   edit('    locked: locked || busy,', '    locked: locked || selecting,'),
-  edit('        aria-busy={busy}', '        aria-busy={selecting}'),
+  edit('        aria-busy={busy}', '        aria-busy={selecting || holding}'),
   edit('        {busy\n          ? <StateDot', '        {selecting\n          ? <StateDot'),
   edit(
     `    if (result.ok) {
@@ -214,6 +441,11 @@ export const MODEL_FEEDBACK_EDITS = Object.freeze([
 ])
 
 export const NEXT_DRAFT_EDITS = Object.freeze([
+  edit('  useProjection, sessionId, variant,', '  useProjection, useChamberProjectionRefresh, sessionId, variant,'),
+  edit(
+    '<ContextMeter useProjection={useProjection}',
+    '<ContextMeter useChamberProjectionRefresh={useChamberProjectionRefresh} useProjection={useProjection}',
+  ),
   edit(
     "import { DraftEditor } from '../input/editor/DraftEditor.tsx'",
     `import { DraftEditor } from '../input/editor/DraftEditor.tsx'

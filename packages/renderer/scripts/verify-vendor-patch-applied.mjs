@@ -40,6 +40,36 @@ const WEB = join(ROOT, 'desktop', 'dist', 'web')
  */
 export const VENDOR_PATCH_MARKERS = [
   {
+    vendorFile: 'dsh-api-session-controller/src/client/sessions/projection-store.ts',
+    what: 'the projection store signals replacement without carrying old sequence numbers',
+    present: /\.setChamberRefreshing\(/u,
+  },
+  {
+    vendorFile: 'dsh-client-ui-session/src/client/index.ts',
+    what: 'the session binding exposes projection readiness',
+    present: /\.chamberProjectionRefresh\(\)/u,
+  },
+  {
+    vendorFile: 'dsh-client-ui-chat/src/client/chat/StatsPills.tsx',
+    what: 'composer statistics observe projection refreshes',
+    present: /useChamberProjectionRefresh:[\w$]+[\s\S]{0,200}?["']sessionStats["']/u,
+  },
+  {
+    vendorFile: 'dsh-client-ui-conversation/src/client/skeleton/ContextMeter.tsx',
+    what: 'the context meter observes the refresh of its binding',
+    present: /useChamberProjectionRefresh:[\w$]+[\s\S]{0,260}?["']contextPressure["']/u,
+  },
+  {
+    vendorFile: 'dsh-client-ui-permission-presets/src/client/catalog.ts',
+    what: 'the permission catalog marks connection resets separately from errors',
+    present: /chamberReloading:(?:true|!0)/u,
+  },
+  {
+    vendorFile: 'dsh-client-ui-permission-presets/src/client/PermissionSelect.tsx',
+    what: 'the permission selector waits for both catalog and projection',
+    present: /useChamberProjectionRefresh:[\w$]+[\s\S]{0,220}?chamberReloading/u,
+  },
+  {
     vendorFile: 'dsh-client-ui-settings-general/src/client/index.ts',
     what: 'settings.open routes to the active Chamber settings shell',
     present: /\.get\(["']chamberSettingsNavigation["'],\s*(?:!1|false)\)/u,

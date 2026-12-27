@@ -36,6 +36,7 @@ export const GROUPS = {
     'scripts/verify-profile-plugin-adapter.test.mjs',
     'scripts/vendor-patches.test.mjs',
     'scripts/vendor-composer.test.mjs',
+    'scripts/vendor-reconnect.test.mjs',
     'scripts/vendor-settings-patches.test.mjs',
     'scripts/markdown-autolink.test.mjs',
     // E1: simple-icons 必须解析到 ESM 入口（回落到 CJS 会把全量图标表带回 chamber 首屏）。
