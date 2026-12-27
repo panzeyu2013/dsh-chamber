@@ -10,6 +10,21 @@ Release artifacts and per-release notes also live on the GitHub Releases page
 
 > 中文版: [CHANGELOG.md](../CHANGELOG.md)
 
+## [0.4.8-beta.4] - 2026-12-27
+
+### Before upgrading
+
+- If you are upgrading from a version that uses dsh 0.3, stop the instance and back up the entire `DSH_HOME` directory and any external storage first. Bundled dsh `0.4.0-rc.1` migrates workspace and scheduled task data on first launch. Older versions may be unable to read it.
+- The Windows installer is unsigned. SmartScreen may flag the publisher as unknown. The macOS app remains signed and notarized.
+
+### Fixed
+
+- Fixed a clipped installed plugins list in Settings → Plugins. The list and details now adjust to the height of the settings window and scroll independently.
+
+### Plugin compatibility
+
+- If you use older plugins, update them separately to MCP `0.4.0`, Memcurio `0.1.1` and Free Search `1.5.6-chamber.1`. Upgrading Chamber does not automatically replace these plugins.
+
 ## [0.4.8-beta.3] - 2026-12-27
 
 ### Before upgrading
