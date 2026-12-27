@@ -34,9 +34,11 @@ test('容纳层仍以上游自有属性为缝（类名是构建期哈希，不�
     '分组提轨规则已退役：当前 pin 的分组在 installedPanel 包装下，直系选择器本来就不命中；重新引入必须同时改 DOM 契约与 design 05 §5。')
 })
 
-test('root 只去主面板的 padding/height/scroll 并中和 inset，且只命中 wrapper 的直接子页根', () => {
-  assert.match(css, /\.embedded\s*>\s*\[data-plugin-panel\]\s*\{[^}]*--plugin-page-inset:\s*0px[^}]*height:\s*auto[^}]*overflow:\s*visible[^}]*padding:\s*0/u,
-    '页根必须退回设置分节体：--plugin-page-inset:0px（中和目标页 pageBody 的负 margin/根 padding 计算）/ height:auto / overflow:visible / padding:0；使用 > 以免误伤贡献分页里的嵌套 [data-plugin-panel]。')
+test('root 按设置区可用高度布局并中和 inset，且只命中 wrapper 的直接子页根', () => {
+  const shell = readFileSync(new URL('../../../dsh-chamber-client-ui-settings-bridge/src/client/SettingsShell.module.css', import.meta.url), 'utf8')
+  assert.match(stripCssComments(shell), /\.options:has\(\[data-plugin-panel\]\)\s*\{[^}]*container-type:\s*size/u)
+  assert.match(css, /\.embedded\s*>\s*\[data-plugin-panel\]\s*\{[^}]*--plugin-page-inset:\s*0px[^}]*height:\s*100cqh[^}]*padding:\s*0/u,
+    '页根必须退回设置分节体：--plugin-page-inset:0px（中和目标页 pageBody 的负 margin/根 padding 计算）/ height:100cqh / padding:0；使用 > 以免误伤贡献分页里的嵌套 [data-plugin-panel]。')
 })
 
 test('两条 chrome 行（页头/详情头）只清零 28px inset，不再按页头子序列做任何重排', () => {

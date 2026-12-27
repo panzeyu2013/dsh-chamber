@@ -5,19 +5,19 @@
   "plugins": {
     "mcp": {
       "name": "@dsh-chamber/mcp",
-      "version": "0.3.1",
+      "version": "0.4.0",
       "repository": "https://github.com/panzeyu2013/dsh-chamber-mcp",
       "entryId": "mcp-scope"
     },
     "memcurio": {
       "name": "@dsh-chamber/memcurio",
-      "version": "0.0.18",
+      "version": "0.1.1",
       "repository": "https://github.com/panzeyu2013/dsh-chamber-memcurio",
       "entryId": "memcurio"
     },
     "free-search": {
       "name": "@dsh-chamber/free-search",
-      "version": "1.0.9-chamber.2",
+      "version": "1.0.9-chamber.3",
       "repository": "https://github.com/panzeyu2013/dsh-chamber-free-search",
       "entryId": "web-search-free"
     },

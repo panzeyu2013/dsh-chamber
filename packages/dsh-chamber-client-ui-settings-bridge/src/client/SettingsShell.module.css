@@ -583,6 +583,11 @@
   background: var(--dsw-alias-interactive-bg-hover);
 }
 
+/* Give the embedded plugin page a definite content box across slot wrappers. */
+.options:has([data-plugin-panel]) {
+  container-type: size;
+}
+
 .options {
   flex: 1;
   min-height: 0;

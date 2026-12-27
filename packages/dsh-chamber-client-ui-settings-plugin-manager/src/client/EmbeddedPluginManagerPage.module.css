@@ -1,16 +1,9 @@
-/* Containment for the upstream plugin manager page inside a Settings section
-   (design 05 §5): the settings options area owns the scroll and the side/bottom
-   insets, and the settings dialog owns the top chrome. The page keeps its own
-   h1 + toolbar + page-tabs header, groups, and detail chrome. */
-
-/* Section body, not main panel: the options area already scrolls and pads.
-   The target page derives its root inline padding and its pageBody bleed margins
-   from --plugin-page-inset; neutralizing the inset keeps the page's content inside
-   the settings column without a horizontal overflow into the options area. */
+/* Settings supplies the available content height and side insets. The
+   upstream size container needs a definite height for its own cqh-based
+   navigation and detail scrollers. Auto height collapses under containment. */
 .embedded > [data-plugin-panel] {
   --plugin-page-inset: 0px;
-  height: auto;
-  overflow: visible;
+  height: 100cqh;
   padding: 0;
 }
 
