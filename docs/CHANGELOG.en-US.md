@@ -10,6 +10,39 @@ Release artifacts and per-release notes also live on the GitHub Releases page
 
 > 中文版: [CHANGELOG.md](../CHANGELOG.md)
 
+## [0.4.8] - 2026-12-27
+
+### Before upgrading
+
+- **Bundled dsh updated to `0.4.0-rc.1`.** The first launch migrates workspace and scheduled task data. Older versions may be unable to read it. If you might roll back, stop the instance and back up the entire `DSH_HOME` directory and any external storage before upgrading. Restoring the snapshot overwrites changes made after the backup.
+- **The Windows installer is unsigned.** SmartScreen may flag the publisher as unknown. The macOS app remains signed and notarized.
+- Update older plugins separately to MCP `0.4.0`, Memcurio `0.1.2` and Free Search `1.5.6-chamber.2`. Upgrading the app does not replace installed plugins.
+
+### Added
+
+- **The Windows 11 x64 desktop app is back.** Manage local and remote instances in one window, use system notifications, the tray and keyboard shortcuts, and open files in the current workspace. Live previews of computer use show windows from the local instance only.
+- **Follow the virtual pointer in live previews.** On macOS and Windows, you can see where the agent moves the pointer, clicks and drags.
+- Sign in to a separate DeepSeek account for each trusted remote instance. Confirm the host identity in the sidebar’s More menu. Authorization stays on that host.
+- The More menu at the bottom of the sidebar groups settings, account controls and feedback. Opening Settings selects the current instance.
+- **Search conversation text by source.** The sidebar highlights matches. Select More to see additional results. Each source has its own search and cancellation controls. If an older instance cannot search message text, the sidebar tells you what it can search.
+- **Start a draft while a new session opens.** The draft moves into the corresponding session when the workspace opens. If the transfer fails, you can still copy the text.
+- **Six more desktop languages.** Japanese, Spanish, French, German, Russian and Portuguese are now available alongside Chinese and English.
+
+### Changed
+
+- Computer use is on by default. If you switched it off, it stays off. A notice appears on first use. By default, unanswered app access requests are denied after 30 seconds. You can turn off Computer use under Built-in plugin settings in Plugins.
+- **Chat mode uses only web search and fetch.** The default Chat preset also omits the usual working directory reminder. Start a new session in Standard mode to work with files or use other tools.
+
+### Fixed
+
+- Fixed a clipped installed plugins list in Settings → Plugins. The list and details now adjust to the height of the settings window and scroll independently.
+- **Sending immediately after switching models on a slow connection** now waits for confirmation of the switch. If the switch is unconfirmed, the app holds the message and asks you to check the model. If delivery is uncertain, you can expand the message to review and copy the original text.
+- **Switching sources or reconnecting** keeps searches on other sources running. Only the latest query runs when the connection returns. Switching sources also closes any pending archive confirmation from the previous source.
+- **File previews and exports across hosts** now read from the host running the session. The preview pane explains when a PDF cannot be displayed or an Office document cannot be converted to PDF.
+- **Shortcuts follow the visible source.** Background sessions no longer intercept keyboard actions. Moving the pointer into and out of a long session list also causes less stutter.
+- Switching instances or sessions hides the previous session’s local previews. Automation continues in the background.
+- A failed update check or download no longer puts a red dot on the Settings button in the sidebar. Error details remain available in Settings.
+
 ## [0.4.8-beta.4] - 2026-12-27
 
 ### Before upgrading
