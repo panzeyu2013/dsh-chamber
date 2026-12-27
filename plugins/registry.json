@@ -16,8 +16,8 @@
       "entryId": "memcurio"
     },
     "free-search": {
-      "name": "@dsh-chamber/free-search",
-      "version": "1.0.9-chamber.3",
+      "name": "dsh-free-search",
+      "version": "1.5.6-chamber.1",
       "repository": "https://github.com/panzeyu2013/dsh-chamber-free-search",
       "entryId": "web-search-free"
     },
