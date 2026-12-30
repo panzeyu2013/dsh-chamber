@@ -6,7 +6,7 @@ Web 外壳内核：`new AppWebEntry(container, options?).run()` 通过两阶段�
 
 外壳自给自足（web2 硬性规则）：内核除两个 bootstrap 身份外不对任何插件包执行值导入——modules 包（`@deepseek-ai/dsh-client-modules`，模块系统不能经由自身抵达）与 ui-renderer 包（`@deepseek-ai/dsh-client-ui-renderer`，rc.8 把渲染器移出外壳；chamber 内核收编其 client half，挂载与后端版本无关）。其余全部作为 loader 行抵达。
 
-`PLATFORM_MODULES`（src/platform.ts）是共享模块接口的唯一真源：种子表 key、tsdown 客户端 external 和 vite alias 集都是它的投影。
+`PLATFORM_MODULES`（src/platform.ts）是共享模块接口的唯一真源：种子表 key、tsdown 客户端 external 和 vite alias 集都是它的投影。种子表中的 `@deepseek-ai/cordis` 和 `cordis` 指向同一命名空间，两种写法的插件共享注册表。
 
 可选的覆盖参数 `options` 会为外部 `<script>` 执行或包资产 URL 无法到达页面上下文的环境转发模块系统的 `loadBundle`/`resolveAsset` 传输覆盖（`BootSeams`，预注入的 `__DSH_TRANSPORT__` 读同样两个成员），另含 chamber 补丁的每实例 `extraRows`（宿主图客户端插件行合并进 boot rows；bundle 由 chamber 外壳预加载，其激活失败降级而非让 boot 失败——版本容忍）。
 

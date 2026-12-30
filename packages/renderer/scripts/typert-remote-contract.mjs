@@ -30,6 +30,7 @@ export const EXPECTED_MOUNT_PACKAGES = Object.freeze([
   '@deepseek-ai/dsh-agent-team',
   '@deepseek-ai/dsh-api-settings-controller',
   '@deepseek-ai/dsh-deepseek-account',
+  '@deepseek-ai/dsh-deepseek-account-notifications',
   '@deepseek-ai/dsh-goal',
   '@deepseek-ai/dsh-llm',
   '@deepseek-ai/dsh-cordis-host-runner',
@@ -39,7 +40,7 @@ export const EXPECTED_MOUNT_PACKAGES = Object.freeze([
   '@deepseek-ai/dsh-mcp-manager',
   '@deepseek-ai/dsh-plugin-market',
   '@deepseek-ai/dsh-client-ui-plugin-manager',
-  // 0.2.3-alpha.1: connector accounts (Plugins page) — mounted at position 16.
+  // Connector accounts (Plugins page).
   '@deepseek-ai/dsh-client-ui-connector-account',
   '@deepseek-ai/dsh-client-ui-trajectory',
   '@deepseek-ai/dsh-message-feedback',

@@ -405,7 +405,7 @@ function withStderrCapture(fn: () => void): string {
 /**
  * Async twin of `withStderrCapture` for legs whose writes happen across an
  * `await`. The real-Cordis mount announces itself while the plugin applies
- * (`ctx.plugin(...)` + `await fiber`), so a capture window that opens only
+ * (`ctx.use(...)` + `await fiber`), so a capture window that opens only
  * after the fiber settled misses the startup marker. Node:test runs these
  * tests sequentially, so the global patch is safe (same as the sync helper).
  */
@@ -667,11 +667,11 @@ test('real cordis (optional leg): the host LoggerService honors the baked level'
     const plugin = await loadGeneratedPlugin(levelName, dir)
     // Capture from BEFORE the plugin mount through disposal: the bridge's
     // startup marker ('host log bridge active (level=…)') is written while the
-    // plugin applies, i.e. inside ctx.plugin() / the awaited fiber — a window
+    // plugin applies, i.e. inside ctx.use() / the awaited fiber — a window
     // opened after the mount can never see it.
     return await withStderrCaptureAsync(async () => {
       const ctx = new Context()
-      const fiber = ctx.plugin(plugin)
+      const fiber = ctx.use(plugin)
       await fiber
       await new Promise(resolve => setTimeout(resolve, 0))
       ctx.logger.error('an %s happened', 'error')

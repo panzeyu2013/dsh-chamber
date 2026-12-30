@@ -40,8 +40,8 @@ test('real Cordis: a child plugin apply sees its own per-entry base path', async
   let seenLocal
   let seenSsh
   const route = child => [child.get('chamberBasePath'), child.get('chamberSourceBoundBasePath')]
-  local.plugin({ name: 'local-probe', apply(child) { seenLocal = route(child) } })
-  ssh.plugin({ name: 'ssh-probe', apply(child) { seenSsh = route(child) } })
+  local.use({ name: 'local-probe', apply(child) { seenLocal = route(child) } })
+  ssh.use({ name: 'ssh-probe', apply(child) { seenSsh = route(child) } })
   await tick()
 
   assert.deepEqual(seenLocal, ['/api/i/local', undefined])
@@ -121,7 +121,7 @@ test('a legacy settings plugin sends its own GET and POST through the owning sou
     createChamberContextSetup(instanceId, base, proof)(ctx)
     const section = Promise.withResolvers()
     ctx.provide('slots', { register: entry => { section.resolve(entry.inject()) } })
-    ctx.plugin(plugin)
+    ctx.use(plugin)
     return section.promise
   }
   const [local, original] = await Promise.all([
@@ -152,7 +152,7 @@ test('real Cordis: a native context has no base path and the property read is no
   const native = new Context()
   let get
   let propertyRead
-  native.plugin({
+  native.use({
     name: 'native-probe',
     apply(child) {
       get = child.get('chamberBasePath')

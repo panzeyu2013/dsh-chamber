@@ -221,7 +221,7 @@ export class AppWebEntry {
 
   /** Mount the Loader, create all graph entries, await quiescence, and audit activation. */
   private async runPluginBoot(ctx: Context, prefetching: Promise<void>, isolatedRows: readonly BootModuleRow[]): Promise<void> {
-    await ctx.plugin(Loader)
+    await ctx.use(Loader)
     const loader = ctx.loader
     // The upstream enrollment plugin reads loader.internal and publishes that
     // exact page object as ctx.modules, including its entries and config lookup.

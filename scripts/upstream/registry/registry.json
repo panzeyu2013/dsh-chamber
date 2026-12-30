@@ -169,8 +169,8 @@
     },
     {
       "origin": "upstream-mirror",
-      "spec": "@earendil-works/pi-ai@1.11.0",
-      "file": "patches/@earendil-works__pi-ai@1.11.0.patch",
+      "spec": "@earendil-works/pi-ai@1.12.0",
+      "file": "patches/@earendil-works__pi-ai@1.12.0.patch",
       "runtimeClosure": true,
       "note": "upstream-mirror：与 vendor pin 的 @earendil-works/pi-ai 补丁逐字节相同（openai-completions 单文件，回放 Gemini thought_signature：写入 block.thoughtSignature + convertMessages 透传 extra_content.google.thought_signature）；chamber 不加语义增量，dist 通道只收上游字节；运行期闭包内依赖（runtime lock 记录 patch_hash）；补丁随上游 pin 重锚；alpha.4 起 1.3 的流式 tool-call delta 抑制已退役：1.8 的 ToolCallArgumentsStream 对参数文本做线性增量解析，dsh 的 toStreamChunks 只消费 delta 与终态 arguments（303 个 chunk 与抑制版逐字节相同），故保持上游字节、不回填 chamber partial 抑制"
     },
@@ -339,8 +339,8 @@
           "package.json": "[patch-mod] 描述/测试脚本/deps·peerDeps 面差异 + 删除死发布面 files/main/types（本仓不构建 lib、无发布路径；exports 面保持上游 lib 目标供 renderer 按包名消费；版本行随上游推进）；本代 pin delta = 新增 devDep @deepseek-ai/dsh-package-manifest（seed 静态 module-manifest 类型面）；deps 面不逐字镜像上游 host/dev 依赖集合",
           "src/boot.ts": "[patch-mod] N-ctx boot kernel（extraRows / __ModuleLoader__ / configureContext / 异步 dispose）；本代 pin：上游把 module system dispose 收进单壳 dispose，chamber 的 module system 是页面级共享（window.__DSH_MODULES__ 缓存、页面 teardown 才拥有生命周期）⇒ 单壳 dispose 不销毁 modules（:177 偏差注释 + boot-nctx-dispose.test.ts 源锁钉住）",
           "src/index.ts": "[patch-mod] 入口差异（module-system 宿主接线）",
-          "src/platform.ts": "[patch-mod] PLATFORM_MODULES 11 词按上游顺序拆为 SEEDED（cordis/zod/client-store 3 词）、PROVIDED（react/jsx-runtime/react-dom/react-dom-client/@tanstack/react-virtual 5 词，ui-react provides 面）与 COMPOSITE（ui-slots/ui-primitives/ui-dockkit 3 词）；seed 词/供给词/组合词不再混为一张表",
-          "src/seed.ts": "[patch-mod] seed 与本代 pin 对齐为 3 个 staticLinked 词（cordis/zod/client-store）；React/ReactDOM/jsx-runtime/react-dom-client/@tanstack/react-virtual 不再静态 seed，由 ui-react immediate 行的 provides 供给（renderer react-provides.ts 三方锁）；compiledModule 在 vendor 源码消费形态下缺 __$dsh_client_module_manifest 导出时用本仓 platform(id, exports) 等价包装（manifest 存在则按上游严格校验、损坏即 throw；seed-manifest.test.ts 钉住）",
+          "src/platform.ts": "[patch-mod] PLATFORM_MODULES 12 词按上游顺序拆为 SEEDED（@deepseek-ai/cordis 与 cordis 指向同一命名空间，加上 zod/client-store 共 4 词）、PROVIDED（react/jsx-runtime/react-dom/react-dom-client/@tanstack/react-virtual 5 词，ui-react provides 面）与 COMPOSITE（ui-slots/ui-primitives/ui-dockkit 3 词）；seed 词/供给词/组合词不再混为一张表",
+          "src/seed.ts": "[patch-mod] seed 与本代 pin 对齐为 4 个 staticLinked 词（@deepseek-ai/cordis、cordis、zod、client-store）；React/ReactDOM/jsx-runtime/react-dom-client/@tanstack/react-virtual 不再静态 seed，由 ui-react immediate 行的 provides 供给（renderer react-provides.ts 三方锁）；compiledModule 在 vendor 源码消费形态下缺 __$dsh_client_module_manifest 导出时用本仓 platform(id, exports) 等价包装（manifest 存在则按上游严格校验、损坏即 throw；seed-manifest.test.ts 钉住）",
           "src/window-drag/recall.ts": "[patch-doc] 仅注释差异：同上；说明本仓两出货壳均不安装 recall watcher（Swift 走 ShellWindowDrag，Windows Electron 走自有 titlebar/AppFrame），运行时逻辑与上游一致",
           "src/window-drag/regions.ts": "[patch-doc] 仅注释差异：上游注释以 macOS desktop shell Electron 为默认；本仓 Electron 仅 Windows，Swift 壳走 ShellWindowDrag/AppFrame，更新说明以免残留 macOS Electron 口径（运行时逻辑与上游一致）",
           "tsconfig.json": "[patch-mod] Chamber 用一份无输出配置检查客户端内核、platform 与测试，按 vendor 源码解析依赖"
@@ -406,7 +406,7 @@
         "patched": {
           "README.md": "[own-divergent] chamber 包契约（职责/边界/模块；补丁与载体语义见 design 14 §D4），非上游镜像",
           "package.json": "[patch-mod] description/peer 集裁剪（host 依赖 dropped）+ chamber test 脚本 + 删除死发布面 files/main/types（本仓不构建 lib、无发布路径；exports 面保持上游 lib 目标供 renderer 按包名消费；版本行随上游推进）",
-          "src/client/index.ts": "[patch-mod] apply(ctx) 从本 entry Context 优先读 chamberSourceBoundBasePath，缺席时读 chamberBasePath → /api/remote.mux 落到实例前缀 + start(sinks, recoveryOverridesForTransport(transport))（design 05 §6）+ $stream 工厂组合 carrierFailed 发布 dsh-chamber:stream-carrier-failed 页面事实（design 14 §D4）+ 生命周期取证通道 dsh-chamber:stream-forensics（generation 就绪/丢失；卡死排查）；session/follow 调度与 $waitForJournalProbe 共用每次引导的会话需求判定，session/events 本地传输错误保留只读丢失标记。转出 isRemoteStreamCarrierFailure/RemoteStreamCarrierFailure，$stream carrierFailed 类型与 openRemoteStream reporter 谓词改 code 判定（auth 先于 carrier 的终态/重试顺序不变）",
+          "src/client/index.ts": "[patch-mod] 用 ctx.use 安装客户端服务，apply(ctx) 从本 entry Context 优先读 chamberSourceBoundBasePath，缺席时读 chamberBasePath → /api/remote.mux 落到实例前缀 + start(sinks, recoveryOverridesForTransport(transport))（design 05 §6）+ $stream 工厂组合 carrierFailed 发布 dsh-chamber:stream-carrier-failed 页面事实（design 14 §D4）+ 生命周期取证通道 dsh-chamber:stream-forensics（generation 就绪/丢失；卡死排查）；session/follow 调度与 $waitForJournalProbe 共用每次引导的会话需求判定，session/events 本地传输错误保留只读丢失标记。转出 isRemoteStreamCarrierFailure/RemoteStreamCarrierFailure，$stream carrierFailed 类型与 openRemoteStream reporter 谓词改 code 判定（auth 先于 carrier 的终态/重试顺序不变）",
           "src/client/journal-stream.ts": "[patch-mod] 静默看门狗在启动超时前按地址等候探测需求，对照游标与域进度，丢弃换代或有新发布期间的迟到探针（design 14 §D4）。初开总期限 90s，用户分页、复连补前段、一次缺口修复各有 60s 上界。补前段与缺口修复各最多暂存 4096 帧，超限、失联或代理丢失读响应时对同一未解决缺口只重开一次。保留紧凑复连和普通窗口回落，普通快照缺前段时按游标补齐并持续读取主流（design 09 §3.6）。保留上游 protected releaseBefore(cursor)",
           "src/client/remote-events.ts": "[patch-mod] 来源换代立即取消事件交付。插件回调自行释放持有的 Context，退役代不能投递回答或阻塞下一代握手（design 14 §D4）",
           "src/client/remote-stream.ts": "[patch-mod] 共享载波失连后在总期限内等待新连接代就绪，错峰后复核连接代。其他载波故障走有界退避，活载波上的开流超时只通知并重试当前请求。4401/4403 先映射为终态 gateway/auth，再判断 gateway/carrier-lost（排除 Host RemoteError）",
@@ -742,8 +742,8 @@
           "README.zh.md": "[own-divergent] 同 README.md（中文镜像）",
           "package.json": "[patch-mod] chamber 包名/版本/测试脚本（版本行走 chamber 发布）",
           "src/client/PanelIcon.tsx": "[pure] 上游 PanelIcon 和 PanelTrailing 逐字副本，使用注册者的字形与计数。",
-          "src/client/SidebarRoot.module.css": "[patch-mod] 多来源侧栏样式、rail 图标和审阅计数。保留本仓栏距和 --dsh-sidebar-* 变量契约，宽态布局归来源头。",
-          "src/client/SidebarRoot.tsx": "[patch-mod] 多来源会话列表、来源头面板轴、rail、每来源固定状态和 More。仅屏上的壳承载 More 菜单。",
+          "src/client/SidebarRoot.module.css": "[patch-mod] 多来源侧栏样式、rail 图标和审阅计数。同步 Windows 标题栏按钮布局，保留本仓栏距和 --dsh-sidebar-* 变量契约，宽态布局归来源头。",
+          "src/client/SidebarRoot.tsx": "[patch-mod] 多来源会话列表、来源头面板轴、rail、每来源固定状态和 More。仅屏上的壳承载 More 菜单。Windows 原生标题栏下折叠时直接收起，隐藏 rail。",
           "src/client/contract/slots.ts": "[patch-mod] 多来源侧栏契约，承接三条会话行座席，复用上游的面板图标、计数工厂和 More 座席。",
           "src/client/index.ts": "[patch-mod] 注册侧栏、会话座席、面板工厂和 More。按来源发布可见面板入口并由目标来源消费切换意图。保留 shell.leading、快捷键和已读座席。",
           "src/client/locales.ts": "[patch-mod] 多来源侧栏的会话、工作区、来源和面板菜单文案。",

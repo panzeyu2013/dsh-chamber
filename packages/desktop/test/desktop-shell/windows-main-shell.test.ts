@@ -54,6 +54,13 @@ const electronEdges = code(join(DESKTOP, 'electron', 'electron-edges.ts'))
 const upstreamMain = code(join(REPO_ROOT, 'vendor', 'harness-checkout', 'apps', 'desktop', 'src', 'main.ts'))
 const upstreamLayout = code(join(REPO_ROOT, 'vendor', 'harness-checkout', 'apps', 'desktop', 'src', 'windows-layout.ts'))
 
+test('only the painted sidebar reserves New Session space beside the shared Windows menu', () => {
+  const css = read(join(REPO_ROOT, 'packages/renderer/src/styles.css'))
+  assert.match(preload, /host\.dataset\.windowsMenu = ''/)
+  assert.match(css, /html\[data-windows-titlebar\] body > \[data-windows-menu\] \{\s*--dsh-windows-menu-start: 48px/)
+  assert.match(css, /body:has\(\.instance-view:not\(\.instance-hidden, \.instance-pending\) \[data-chamber-sidebar-column='rail'\]\) > \[data-windows-menu\] \{\s*--dsh-windows-menu-start: 84px/)
+})
+
 test('Windows caption: hidden titlebar + 40dip overlay + theme-following opaque background mirror upstream', () => {
   const layoutHeight = Number(upstreamLayout.match(/WINDOWS_TITLEBAR_HEIGHT = (\d+)/)?.[1])
   assert.equal(layoutHeight, 40, 'upstream windows-layout.ts stays the source of the caption height')
@@ -254,7 +261,7 @@ test('P2 main wiring: visible-parent dialogs, host-root lock conflict, startupPl
   const cpAt = main.indexOf('createControlPlane({')
   assert.notEqual(cpAt, -1)
   const cp = balancedBlock(main, cpAt)
-  assert.match(cp, /startupPluginCapabilities: \{\s*primaryRuntimeDir: app\.isPackaged\s*\? path\.join\(process\.resourcesPath, 'primary-runtime'\)\s*: path\.join\(pkgDir, 'resources', 'primary-runtime'\),\s*officeSkillsDir: app\.isPackaged\s*\? path\.join\(process\.resourcesPath, 'office-skills'\)\s*: path\.join\(pkgDir, 'resources', 'office-skills'\),\s*\},/)
+  assert.match(cp, /startupPluginCapabilities: \{\s*\.\.\.\(app\.isPackaged \? \{ windowsInstallationDirectory: path\.win32\.dirname\(process\.execPath\) \} : \{\}\),\s*primaryRuntimeDir: app\.isPackaged\s*\? path\.join\(process\.resourcesPath, 'primary-runtime'\)\s*: path\.join\(pkgDir, 'resources', 'primary-runtime'\),\s*officeSkillsDir: app\.isPackaged\s*\? path\.join\(process\.resourcesPath, 'office-skills'\)\s*: path\.join\(pkgDir, 'resources', 'office-skills'\),\s*\},/)
   // Main-frame did-fail-load/preload-error share the renderer recovery budget.
   assert.match(rendererRecovery, /win\.webContents\.on\('did-fail-load', \(_event, errorCode, description, validatedURL, isMainFrame\) => \{[\s\S]*?if \(!isMainFrame\) return;?\s*if \(!shouldRecoverMainFrameLoadFailure\(errorCode, isQuitting\(\), win\.isDestroyed\(\)\)\) return;?\s*rendererFailure = \{[\s\S]*?loadFailure: createMainFrameLoadFailure\(errorCode, description, validatedURL, isMainFrame\),[\s\S]*?if \(startupLoadPending\) return;?[\s\S]*?reload\(\);?$/m)
   assert.match(rendererRecovery, /win\.webContents\.on\('preload-error', \(_event, preloadPath, error\) => \{[\s\S]*?preloadFailure: createPreloadFailure\(preloadPath, errorText\),[\s\S]*?reload\(\);?$/m)

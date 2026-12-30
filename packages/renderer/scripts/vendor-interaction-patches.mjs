@@ -950,7 +950,15 @@ export const CHAT_VIEW_PREPEND_EDITS = Object.freeze([
     expect:
       "    isOpen: openState === 'open',\n    order, firstSeq, lastKey, running, loadingOlder, historyLoadStatus, hasMore, chatScroll,",
     replace:
-      "    isOpen: openState === 'open', historyStaged, sessionId,\n    order, firstSeq, lastKey, running, loadingOlder, historyLoadStatus, hasMore, chatScroll, pendingInputs,",
+      "    isOpen: openState === 'open', historyStaged, sessionId,\n    order, firstSeq, lastKey, running, loadingOlder, historyLoadStatus, hasMore, chatScroll, pendingInputs: visibleInputs,",
+  }),
+  Object.freeze({
+    expect: '  const pendingInputs = inbox.steering',
+    replace: `  const pendingInputs = inbox.steering
+  // Scroll clamping tracks both sides of RunningStatus, excluding QueueDock.
+  const visibleInputs = useMemo(() => admittingInputs.length === 0 ? pendingInputs
+    : pendingInputs.length === 0 ? admittingInputs : [...admittingInputs, ...pendingInputs],
+  [admittingInputs, pendingInputs])`,
   }),
   Object.freeze({
     expect: '  const lastKey = order.at(-1) ?? null',
@@ -968,7 +976,7 @@ export const CHAT_VIEW_PREPEND_EDITS = Object.freeze([
   }),
   Object.freeze({
     expect:
-      "            <MarkdownDelegateProvider\n              selectionRef={textInteraction.selectionRef}\n              getTriggerProps={getMarkdownTriggerProps}\n              openFile={requestOpenFile}\n              openExternalLink={openExternalLink}\n              fileImages={fileImages}\n              renderCode={renderCode}\n            >\n              {renderSlot('conversation.chat.flow', {\n                entries, pendingInputs, lastInputTurn, deferCollapse,\n                cwd, openFile: requestOpenFile, inspectCall, inspectRequest, forkAt, loadImage,\n              }, { hookContext: flowContext })}\n            </MarkdownDelegateProvider>",
+      "            <MarkdownDelegateProvider\n              selectionRef={textInteraction.selectionRef}\n              getTriggerProps={getMarkdownTriggerProps}\n              openFile={requestOpenFile}\n              openExternalLink={openExternalLink}\n              fileImages={fileImages}\n              renderCode={renderCode}\n            >\n              {renderSlot('conversation.chat.flow', {\n                entries, admittingInputs, pendingInputs, lastInputTurn, deferCollapse,\n                cwd, openFile: requestOpenFile, inspectCall, inspectRequest, forkAt, loadImage,\n              }, { hookContext: flowContext })}\n            </MarkdownDelegateProvider>",
     replace: `            <ChatPrependAnchor sessionId={sessionId} firstSeq={firstSeq} beforePrepend={scroll.beforePrepend}
               windowLayout={chamberTranscript} beforeWindowReflow={scroll.beforeWindowReflow}>
               <MarkdownSessionContext.Provider key={sessionId} value={sessionId}>
@@ -982,7 +990,7 @@ export const CHAT_VIEW_PREPEND_EDITS = Object.freeze([
                     renderCode={renderCode}
                   >
                     {renderSlot('conversation.chat.flow', {
-                      entries, pendingInputs, lastInputTurn, deferCollapse, chamberTranscript, chamberTranscriptGroups,
+                      entries, admittingInputs, pendingInputs, lastInputTurn, deferCollapse, chamberTranscript, chamberTranscriptGroups,
                       cwd, openFile: requestOpenFile, inspectCall, inspectRequest, forkAt, loadImage,
                     }, { hookContext: flowContext })}
                   </MarkdownDelegateProvider>

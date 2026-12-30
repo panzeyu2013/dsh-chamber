@@ -16,7 +16,7 @@
 import { monotonicNow } from './monotonic-now.ts'
 
 /**
- * One plugin the composite registered with `ctx.plugin()`, paired with the id
+ * One plugin the composite registered with `ctx.use()`, paired with the id
  * it was registered under. `inject` is that plugin namespace's exported cordis
  * declaration VERBATIM (the composite never rewrites it).
  */

@@ -199,8 +199,8 @@ declare module '../contract/slots.ts' {
 }`,
   },
   {
-    expect: `  entries, pendingInputs, lastInputTurn, deferCollapse,`,
-    replace: `  entries, pendingInputs, lastInputTurn, deferCollapse, chamberTranscript, chamberTranscriptGroups,`,
+    expect: `  entries, admittingInputs, pendingInputs, lastInputTurn, deferCollapse,`,
+    replace: `  entries, admittingInputs, pendingInputs, lastInputTurn, deferCollapse, chamberTranscript, chamberTranscriptGroups,`,
   },
   {
     expect: `  const rows = entries.map((entry) => {`,
@@ -213,7 +213,7 @@ declare module '../contract/slots.ts' {
   },
   {
     expect: `  })
-  // Transcript echoes open the running Turn`,
+  const tail = entries.at(-1)`,
     replace: `  }
   const rows = chamberTranscript === undefined ? entries.map(renderRow) : []
   if (chamberTranscript !== undefined) {
@@ -231,7 +231,7 @@ declare module '../contract/slots.ts' {
       previousEnd = end
     }
   }
-  // Transcript echoes open the running Turn`,
+  const tail = entries.at(-1)`,
   },
 ]
 

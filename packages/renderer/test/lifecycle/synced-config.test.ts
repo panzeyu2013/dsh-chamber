@@ -8,7 +8,7 @@
  * api-gateway → remote → api-remotes PENDING chain).
  *
  * The tests cover the two supply paths the composite uses:
- *  1. COVERED rows — `register()` passes {@link syncedConfigActivationFor} as `ctx.plugin`'s
+ *  1. COVERED rows — `register()` passes {@link syncedConfigActivationFor} as `ctx.use`'s
  *     second argument (roster-gated, so a plugin with its own Config schema is untouched);
  *  2. EXTRA rows — the per-instance `internal/config` listener turns `loader.create({ name })`
  *     into an activation with the same per-field reference object.
@@ -283,12 +283,12 @@ test('wiring: the shell captures covered config before the merge and publishes t
 
 test('wiring: chamber-entry passes the roster activation to BOTH mount paths', () => {
   const entry = readSource('../../src/chamber-entry.ts')
-  // First-screen register: the second ctx.plugin argument.
+  // First-screen register: the second ctx.use argument.
   assert.match(entry, /const syncedConfig = syncedConfigActivationFor\(ctx, id\)/)
-  assert.match(entry, /ctx\.plugin\(decorateMount\(id, plugin\), syncedConfig\)/)
+  assert.match(entry, /ctx\.use\(decorateMount\(id, plugin\), syncedConfig\)/)
   // Deferred cluster: the same supply (ui-settings-models is a deferred roster member).
   assert.match(entry, /const syncedConfig = syncedConfigActivationFor\(ctx, outcome\.id\)/)
-  assert.match(entry, /ctx\.plugin\(deferredPlugin, syncedConfig\)/)
+  assert.match(entry, /ctx\.use\(deferredPlugin, syncedConfig\)/)
 })
 
 test('wiring: the live reconciler lets the per-instance listener activate a newly added extra row', () => {

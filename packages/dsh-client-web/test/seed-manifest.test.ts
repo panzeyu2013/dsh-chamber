@@ -8,7 +8,7 @@
  * registers nothing by id, so this suite imports the SHIPPED seed against the boot
  * runtime fixture and pins the protocol shape (ids, factories, stable identities).
  *
- * M05-B′: the seed answers only upstream alpha.4's 3 words (cordis / zod / client-store).
+ * The seed answers both Cordis names, Zod and the client store.
  * React/ReactDOM/jsx-runtime/TanStack Virtual and the three `immediately` client packages
  * are NOT seeded — they are provided by the composite boot row or answered by composite
  * factories. Seeding any of them is boot-fatal (the seed registers first), which is why
@@ -29,14 +29,14 @@ import {
 /** The require a module factory receives; the seed's factories bundle their namespace. */
 const refusingRequire = (() => { throw new Error('the seed namespace must be fully bundled') }) as never
 
-test('the platform list is a disjoint three-owner partition of the upstream 11 words', () => {
+test('the platform list is a disjoint three-owner partition of the upstream 12 specifiers', () => {
   const union = [...SEEDED_PLATFORM_MODULES, ...PROVIDED_PLATFORM_MODULES, ...COMPOSITE_PLATFORM_MODULES]
   assert.deepEqual([...union].sort(), [...PLATFORM_MODULES].sort(),
     'PLATFORM_MODULES = seed words + provided ids + composite-answered words (no fourth owner)')
   assert.equal(new Set(union).size, union.length, 'the three supply sets are disjoint')
-  assert.equal(PLATFORM_MODULES.length, 11, 'the upstream platform oracle keeps all 11 identities')
-  assert.deepEqual([...SEEDED_PLATFORM_MODULES], ['@deepseek-ai/cordis', 'zod', '@deepseek-ai/dsh-client-store'],
-    'the chamber seed is the platform provider\'s 3-word table')
+  assert.equal(PLATFORM_MODULES.length, 12, 'the upstream platform list includes both Cordis names')
+  assert.deepEqual([...SEEDED_PLATFORM_MODULES], ['@deepseek-ai/cordis', 'cordis', 'zod', '@deepseek-ai/dsh-client-store'],
+    'both Cordis specifiers are seeded')
   assert.deepEqual([...PROVIDED_PLATFORM_MODULES], [
     'react', 'react/jsx-runtime', 'react-dom', 'react-dom/client', '@tanstack/react-virtual',
   ], 'the provided ids are the vendored ui-react row\'s provides map')
@@ -72,6 +72,7 @@ test('every factory materializes the shell-static namespace without evaluating m
 test('the namespace identity is the shell-static one (one instance per word, per page)', () => {
   const modules = getStaticModules()
   const first = modules.map(module => module.factory(refusingRequire))
+  assert.equal(first[0], first[1], 'published and bare Cordis imports must share the same namespace')
   const second = getStaticModules().map(module => module.factory(refusingRequire))
   for (const [index, value] of first.entries()) {
     assert.equal(second[index], value, modules[index]?.id + ' must reuse the same shared identity')

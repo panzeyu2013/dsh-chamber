@@ -355,7 +355,7 @@ const KERNEL_ADOPTED_IDS: readonly string[] = ['@deepseek-ai/dsh-client-modules'
  * (hmr / directory-picker-native / ui-react — the last one is skipped BECAUSE the
  * composite provides its ids) are never loaded; the deferred families
  * (the desktop account family among them, its onboarding overlay gated off at build
- * time) are mounted with `ctx.plugin` but never register a module-table factory;
+ * time) are mounted with `ctx.use` but never register a module-table factory;
  * page-own and replaced official rows register nothing either.
  * This is NOT a timing claim — there is no later moment at which those ids resolve,
  * which is why every qualifying id is reported the same way. Only this merge knows
@@ -979,7 +979,7 @@ export async function collectExtraRows(
                 .map(miss => `${miss.rowId} → ${miss.dependencies.join(', ')}`)
                 .join('; ')}` +
               ' — 这些 id 在覆盖集内，而覆盖集内可被模块表应答的只有首屏 factory、seed 平台词与内核收编的 ' +
-              `${KERNEL_ADOPTED_IDS.join(' / ')}；有意跳过行、延迟族（只以 ctx.plugin 挂载）、页面自有/被替换的` +
+              `${KERNEL_ADOPTED_IDS.join(' / ')}；有意跳过行、延迟族（只以 ctx.use 挂载）、页面自有/被替换的` +
               '官方行都不注册 factory，任何时刻都拿不到；相关功能在本 boot 缺失（extra 行的 create 期 require 落空）',
           }
     if (unsatisfiableFact !== null) console.error(`[shell] instance ${instanceId} ${unsatisfiableFact.message}`)

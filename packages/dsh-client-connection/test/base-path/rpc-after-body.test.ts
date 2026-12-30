@@ -19,6 +19,29 @@ function clientWith(response: Response) {
 
 const JSON_HEADERS = { 'content-type': 'application/json' }
 
+test('a workspace file keeps its multipart Blob through the per-instance RPC carrier', async () => {
+  const rpc = createWebConnectionRpc({
+    basePath: '/api/i/work',
+    doFetch: async (url, init) => {
+      assert.equal(url, '/api/i/work/api/workspaceFiles/readBytes')
+      const { rpcId } = JSON.parse(init.body as string)
+      const parts = new FormData()
+      parts.set('metadata', JSON.stringify({
+        type: 'server-response', rpcId, result: { ok: true, value: { data: null } },
+        attachments: [{ path: ['data'], part: 'file', codec: 'bytes' }],
+      }))
+      parts.set('file', new Blob([Uint8Array.of(0, 255, 128)], { type: 'application/pdf' }))
+      return new Response(parts)
+    },
+  })
+  const result = await rpc.call('/api', 'workspaceFiles/readBytes', {})
+  assert.ok(result.ok)
+  const { data } = result.value as { data: unknown }
+  assert.ok(data instanceof Blob)
+  assert.equal(data.type, 'application/pdf')
+  assert.deepEqual(new Uint8Array(await data.arrayBuffer()), Uint8Array.of(0, 255, 128))
+})
+
 test('a 504 after-body answer says the call may have applied', async () => {
   const rpc = clientWith(new Response(JSON.stringify({
     error: 'upstream timed out after the body was sent',

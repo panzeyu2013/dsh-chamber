@@ -1101,12 +1101,10 @@ if (!gotTheLock) {
           hostOpenInPackageSourceDir: app.isPackaged
             ? path.join(pkgDir, 'dist', 'host-open-in-package')
             : path.join(repoRoot, 'packages', 'dsh-chamber-seed-open-in'),
-          // 随包载荷消费（与 Swift sidecar-entry 同一契约）：Windows Electron 把
-          // primary-runtime payload 与 office-skills 资源根交给控制面规划启动行。
-          // 打包态在 process.resourcesPath（extraResources 的 primary-runtime/office-skills）；
-          // dev 态与 sidecar 同源在 packages/desktop/resources/；缺失目录由 planner 逐能力
-          // 诊断跳过，不阻塞启动。
+          // 载荷与 Swift sidecar 共用规划器。仅打包态传入 Windows 安装目录，
+          // 由本地宿主判断工作区是否需要用户确认。
           startupPluginCapabilities: {
+            ...(app.isPackaged ? { windowsInstallationDirectory: path.win32.dirname(process.execPath) } : {}),
             primaryRuntimeDir: app.isPackaged
               ? path.join(process.resourcesPath, 'primary-runtime')
               : path.join(pkgDir, 'resources', 'primary-runtime'),

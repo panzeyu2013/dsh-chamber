@@ -26,6 +26,13 @@ import { fileURLToPath } from 'node:url'
 import { runTestManifest } from '../../../scripts/lib/test-manifest.mjs'
 
 const PACKAGE_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
+const slotContextArgs = [
+  '--experimental-transform-types',
+  '--import',
+  '../../scripts/dev/test-loaders/test-cordis-src-register.mjs',
+  '--import',
+  '../../scripts/dev/test-loaders/test-slots-register.mjs',
+]
 
 export const GROUPS = {
   // scripts: 包内构建/契约脚本的自测（留在 scripts/ 原地，不属于 test/<domain>/）
@@ -127,16 +134,8 @@ export const GROUPS = {
     'test/lifecycle/directory-picker-routing.test.ts',
     // M05 contract on the REAL Cordis/SlotRegistry: late hole declaration → occupants,
     // collapse withdraws them, redeclare reruns, and two per-instance roots stay isolated.
-    {
-      file: 'test/lifecycle/directory-picker-routing-real-context.test.ts',
-      nodeArgs: [
-        '--experimental-transform-types',
-        '--import',
-        '../../scripts/dev/test-loaders/test-cordis-src-register.mjs',
-        '--import',
-        '../../scripts/dev/test-loaders/test-slots-register.mjs',
-      ],
-    },
+    { file: 'test/lifecycle/directory-picker-routing-real-context.test.ts', nodeArgs: slotContextArgs },
+    { file: 'test/lifecycle/responsive-real-context.test.mjs', nodeArgs: slotContextArgs },
     // 延迟簇每行的装载期限：悬挂 chunk 是逐行失败报告，不是整簇静默不挂。
     'test/lifecycle/deferred-rows.test.ts',
     // 页面级 chamberForward adapter（design 28）：wire（record/records、snake_case、

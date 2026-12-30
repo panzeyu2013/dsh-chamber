@@ -135,8 +135,8 @@ ${refreshDisplay}`,
 ${refreshDisplay}`,
       ),
       edit(
-        '  locked, select, usePermissionCatalog, useProjection, t,',
-        '  locked, select, usePermissionCatalog, useProjection, useChamberProjectionRefresh, t,',
+        '  usePermissionModes,\n  useProjection,',
+        '  usePermissionModes,\n  useProjection,\n  useChamberProjectionRefresh,',
       ),
       edit(
         '  const catalog = usePermissionCatalog(state => state.value)',
@@ -166,16 +166,16 @@ ${refreshDisplay}`,
         '      .then(() => setRequest(active => active === pending ? null : active))\n  }, [select, chamberGeneration, useProjection])',
       ),
       edit('    if (selection === undefined) return', '    if (!live) return'),
-      edit('  }, [selection, submit])', '  }, [live, selection, submit])'),
+      edit('  }, [confirm, selection, submit])', '  }, [confirm, live, selection, submit])'),
       edit(
-        `  if (selection === undefined || catalog === null) return null
-
-  const currentValue = pick !== null && catalog.options.some(option => option.value === pick)
+        '  if (selection === undefined || catalog === null) return null',
+        '  if (display === undefined) return null',
+      ),
+      edit(
+        `  const currentValue = pick !== null && catalog.options.some(option => option.value === pick)
     ? pick : selection.currentValue
   const current = catalog.options.find(option => option.value === currentValue)`,
-        `  if (display === undefined) return null
-
-  const picked = live && pick !== null ? catalog.options.find(option => option.value === pick) : undefined
+        `  const picked = live && pick !== null ? catalog.options.find(option => option.value === pick) : undefined
   const current = picked ?? display.option
   const currentValue = picked?.value ?? display.value`,
       ),
@@ -183,14 +183,13 @@ ${refreshDisplay}`,
         '  const items: MenuEntry[] = catalog.options.map',
         '  const items: MenuEntry[] = (live ? catalog.options : []).map',
       ),
-      edit('        open={open}', '        open={open && live}'),
+      edit('      open={open}', '      open={open && live}'),
       edit(
-        '            disabled={locked || busy}',
-        `            aria-busy={!live}
-            data-chamber-refreshing={!live && !locked && !busy ? '' : undefined}
-            disabled={locked || busy || !live}`,
+        '          disabled={locked || busy}',
+        `          aria-busy={!live}
+          data-chamber-refreshing={!live && !locked && !busy ? '' : undefined}
+          disabled={locked || busy || !live}`,
       ),
-      edit('      {confirmation !== null && (', '      {live && confirmation !== null && ('),
     ],
   ),
   composerPatch(

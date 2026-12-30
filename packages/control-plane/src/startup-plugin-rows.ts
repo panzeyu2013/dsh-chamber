@@ -51,6 +51,8 @@ import { parseLoaderRows } from './cordis-inserts.ts'
  * resource (no row is mounted); a supplied root must be absolute.
  */
 export interface StartupPluginCapabilities {
+  /** Only the installed Windows shell supplies the directory its updater replaces. */
+  readonly windowsInstallationDirectory?: string
   /** Workspace for the immutable built-in dsh shipped with the Swift app. */
   readonly packagedDshWorkspace?: string
   /** Primary-runtime payload dir (`runtime.json` + `dependencies/`): packaged

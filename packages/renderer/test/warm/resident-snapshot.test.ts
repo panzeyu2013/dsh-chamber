@@ -127,7 +127,7 @@ function fixture() {
   const row = { id: 'session', running: false, retainedBy: { mainView: 1, sidebarView: 1 } as Record<string, number> }
   const catalog = { phase: 'ready', byId: { session: row } }
   const input = { draft: '', phase: 'plain', attachmentIds: [] as string[] }
-  const session = { running: false, historyLoadStatus: 'idle', openState: 'open', awaitingFirstTurn: false, pendingSubmissions: [] as string[] }
+  const session = { running: false, historyLoadStatus: 'idle', openState: 'open', awaitingFirstTurn: false, inbox: { hasUnsettled: false } }
   const state = { tabs: [] as { sessionId: string }[], anchor: false }
   const faces: Record<string, unknown> = {
     chamberHasAnySavedReadingPosition: () => state.anchor,
@@ -148,9 +148,9 @@ test('an idle main conversation and its empty right sidebar can be released toge
   f.row.running = true
   assert.equal(canReleaseIdleView(f.context), false)
   f.row.running = false
-  f.session.pendingSubmissions.push('in-flight')
+  f.session.inbox.hasUnsettled = true
   assert.equal(canReleaseIdleView(f.context), false)
-  f.session.pendingSubmissions.length = 0
+  f.session.inbox.hasUnsettled = false
   f.session.historyLoadStatus = 'pendingConsumption'
   assert.equal(canReleaseIdleView(f.context), false)
 })

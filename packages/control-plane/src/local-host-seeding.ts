@@ -5,7 +5,7 @@
  */
 
 import { existsSync, lstatSync, readFileSync, rmSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, win32 } from 'node:path'
 import { parsePluginManifest } from '@dsh-chamber/dsh-chamber-wire/plugin-manifest'
 import {
   buildPatchOverlay,
@@ -202,21 +202,43 @@ const clientHmrId = 'client-hmr'
 const clientHmrName = '@deepseek-ai/dsh-client-hmr'
 const packagedHmrPollIntervalMs = 15_000
 
-function packagedHmrOverlay(
+/** Override only a unique official web-app row with no user-owned configuration. */
+function webAppOverrides(
   input: LocalHostGraphOverlayInput,
   profilePatch: string | null,
   bundles: readonly string[],
   readBundle: ReturnType<typeof profileBundlePatchReader>,
 ): string {
-  const packaged = input.startupPluginCapabilities?.packagedDshWorkspace
-  if (packaged === undefined || input.dshWorkspacePath !== packaged) return ''
+  const capabilities = input.startupPluginCapabilities
+  const directory = capabilities?.windowsInstallationDirectory
+  const packaged = capabilities?.packagedDshWorkspace
+  const slowHmr = packaged !== undefined && input.dshWorkspacePath === packaged
+  if (!slowHmr && directory === undefined) return ''
   if (!bundles.includes(WEB_APP_BUNDLE_PACKAGE_NAME)) return ''
-  if (profilePatch !== null && parsePatchRows(profilePatch).some(row => row.id === clientHmrId)) return ''
   const bundle = readBundle(WEB_APP_BUNDLE_PACKAGE_NAME)
   if (!bundle.ok) return ''
-  const rows = bundle.patches.flatMap(parsePatchRows).filter(row => row.id === clientHmrId)
-  if (rows.length !== 1 || rows[0]?.names.length !== 1 || rows[0].names[0] !== clientHmrName) return ''
-  return `- id: ${clientHmrId}\n  config:\n    pollIntervalMs: ${packagedHmrPollIntervalMs}\n`
+  const profile = profilePatch === null ? [] : parsePatchRows(profilePatch)
+  const rows = bundle.patches.flatMap(parsePatchRows)
+  function available(id: string, name: string): boolean {
+    if (profile.some(row => row.id === id)) return false
+    const matches = rows.filter(row => row.id === id)
+    return matches.length === 1 && matches[0]?.names.length === 1 && matches[0].names[0] === name
+  }
+  let patch = ''
+  if (slowHmr && available(clientHmrId, clientHmrName)) {
+    patch += `- id: ${clientHmrId}\n  config:\n    pollIntervalMs: ${packagedHmrPollIntervalMs}\n`
+  }
+  // The stock web profile ignores DSH_DESKTOP_INSTALLATION_DIRECTORY.
+  // Keep the policy on the Host so aliases and folder edits use its own checks.
+  if (directory !== undefined && available('workspace-controller', '@deepseek-ai/dsh-api-workspace-controller')) {
+    // A drive-relative root such as "\\App" fails the host's startup validation.
+    const root = win32.parse(directory).root
+    if (!win32.isAbsolute(directory) || root === '\\' || root === '/' || /[\r\n\0]/u.test(directory)) {
+      throw new Error('Invalid installation directory')
+    }
+    patch += `- id: workspace-controller\n  config:\n    installationDirectory: ${JSON.stringify(directory)}\n`
+  }
+  return patch
 }
 
 /**
@@ -233,10 +255,10 @@ function packagedHmrOverlay(
  * cannot be proven is fail-closed). Those disables are NOT insert identities and are emitted
  * even when the profile patch owns every chamber row.
  *
- * Local startup upstream rows (Swift) ride the same overlay as a SECOND top-level
+ * Local desktop startup rows ride the same overlay as a SECOND top-level
  * `- insert:` object (startup-plugin-rows.ts): the primary-runtime/workspace-dependencies
  * row and the office-skills row, each carrying absolute-path config. The capability roots
- * come from the sidecar entry; each row is gated independently on its resources and skipped
+ * come from the owning desktop shell; each row is gated independently on its resources and skipped
  * (with a diagnostic) when absent, and a row the profile patch already owns is skipped.
  * A startup-only overlay is a valid `--patch` too.
  *
@@ -344,7 +366,7 @@ export async function resolveLocalHostGraphOverlay(
   // chamber rows' identity reconciliation below must see the same layer.
   const profilePatchPath = join(dshHome, 'profiles', 'web', 'cordis.patch.yml')
   const profilePatch = existsSync(profilePatchPath) ? readFileSync(profilePatchPath, 'utf8') : null
-  // Startup upstream rows (Swift local-only): pure planning (no writes), gated per
+  // Local desktop startup rows: pure planning (no writes), gated per
   // capability root and appended to this same overlay. Planner failures are limited to
   // relative capability roots (programming errors); a missing payload/assets tree or a
   // user-owned row is a diagnosed skip.
@@ -374,7 +396,7 @@ export async function resolveLocalHostGraphOverlay(
       profileOwnsStartupRow(profilePatch, STARTUP_PLUGIN_ROWS.officeSkills))
   // Resolve and validate bundle-row policy even when this start mounts no seed packages.
   const readBundlePatches = profileBundlePatchReader({ dshHome, dshWorkspacePath: input.dshWorkspacePath })
-  const hmrOverlay = packagedHmrOverlay(input, profilePatch, enabledBundles, readBundlePatches)
+  const webOverrides = webAppOverrides(input, profilePatch, enabledBundles, readBundlePatches)
   const bundleDisables = resolveBundleRowDisables({
     enabledBundles,
     readBundlePatches,
@@ -399,7 +421,7 @@ export async function resolveLocalHostGraphOverlay(
     // serves the skills from the assets that survived pruning.
     officeOverlay = `- id: ${office.id}\n  name: '${office.name}'\n  config:\n    pythonEnvironment: workspace-dependencies\n`
   }
-  const startupOverlay = renderStartupPluginInserts(startupRows) + officeOverlay + hmrOverlay
+  const startupOverlay = renderStartupPluginInserts(startupRows) + officeOverlay + webOverrides
   if (available.length === 0 && bundleDisables.length === 0 && startupOverlay === '') {
     clearHostGraphPatchOverlay(stateDir)
     return null

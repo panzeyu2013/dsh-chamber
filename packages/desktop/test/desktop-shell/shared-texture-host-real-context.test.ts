@@ -28,7 +28,7 @@ interface CordisContext {
   on(name: string, listener: (...args: unknown[]) => void): () => void
   emit(name: string, ...args: unknown[]): void
   effect(start: () => void | (() => void)): unknown
-  plugin(plugin: unknown): FiberFace
+  use(plugin: unknown): FiberFace
   fiber: FiberFace
 }
 interface ClaimLike {
@@ -153,7 +153,7 @@ function createPreference(ctx: CordisContext) {
 /** Mirrors upstream app-cast's cuaPreviewPreference consumer and cua/operation-submit blocked gate. */
 function createAppCastLike(ctx: CordisContext) {
   const state: AppCastLikeState = { blocked: false, captures: 0, captureUnavailable: 0, followCalls: 0 }
-  const fiber = ctx.plugin({
+  const fiber = ctx.use({
     name: 'test-app-cast',
     inject: ['cuaPreviewPreference'],
     apply(scope: CordisContext & { cuaPreviewPreference: PreferenceLike }) {
@@ -194,7 +194,7 @@ test('real Cordis: installed host service binds a claim to the accessing scope a
 
     let firstClaim: ClaimLike | undefined
     let firstScope: unknown
-    const firstFiber = ctx.plugin({
+    const firstFiber = ctx.use({
       name: 'texture-claim-first',
       inject: ['sharedTexture'],
       apply(scope: CordisContext & { sharedTexture: { claim(): ClaimLike } }) {
@@ -207,7 +207,7 @@ test('real Cordis: installed host service binds a claim to the accessing scope a
     assert.notEqual(firstScope, ctx, 'inject gives the plugin its own child scope')
 
     let secondError: unknown
-    const secondFiber = ctx.plugin({
+    const secondFiber = ctx.use({
       name: 'texture-claim-conflict',
       inject: ['sharedTexture'],
       apply(scope: CordisContext & { sharedTexture: { claim(): ClaimLike } }) {
@@ -224,7 +224,7 @@ test('real Cordis: installed host service binds a claim to the accessing scope a
 
     // The same service accepts a fresh claim after the prior scope released it.
     let nextClaim: ClaimLike | undefined
-    const nextFiber = ctx.plugin({
+    const nextFiber = ctx.use({
       name: 'texture-claim-next',
       inject: ['sharedTexture'],
       apply(scope: CordisContext & { sharedTexture: { claim(): ClaimLike } }) {
@@ -235,7 +235,7 @@ test('real Cordis: installed host service binds a claim to the accessing scope a
     assert.ok(nextClaim)
     nextClaim.release()
     secondError = undefined
-    const thirdFiber = ctx.plugin({
+    const thirdFiber = ctx.use({
       name: 'texture-claim-after-release',
       inject: ['sharedTexture'],
       apply(scope: CordisContext & { sharedTexture: { claim(): ClaimLike } }) {
@@ -325,7 +325,7 @@ test('real Cordis: late preference provider and failed initial probe are gated, 
 
   // The preference provider appears after the installer ran; ctx.inject must still gate it.
   const { preference } = createPreference(ctx)
-  const provider = ctx.plugin({
+  const provider = ctx.use({
     name: 'test-preference-late',
     apply(scope: CordisContext) { scope.provide('cuaPreviewPreference', preference) },
   })
@@ -361,7 +361,7 @@ test('real Cordis: replacing the cuaPreviewPreference provider re-gates the new 
   await waitFor(() => channel.sent.length >= 1, 'initial probe')
 
   const first = createPreference(ctx)
-  const providerOne = ctx.plugin({
+  const providerOne = ctx.use({
     name: 'test-preference-one',
     apply(scope: CordisContext) { scope.provide('cuaPreviewPreference', first.preference) },
   })
@@ -372,7 +372,7 @@ test('real Cordis: replacing the cuaPreviewPreference provider re-gates the new 
   await providerOne.dispose()
 
   const second = createPreference(ctx)
-  const providerTwo = ctx.plugin({
+  const providerTwo = ctx.use({
     name: 'test-preference-two',
     apply(scope: CordisContext) { scope.provide('cuaPreviewPreference', second.preference) },
   })

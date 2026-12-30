@@ -19,6 +19,7 @@ export async function addWorkspaceSession(
   path: string,
   navigation: AbortSignal,
   open: OpenWorkspace,
+  acceptInstallationDirectory?: true,
 ): Promise<void> {
   if (navigation.aborted) return
   client.signal.throwIfAborted()
@@ -29,7 +30,12 @@ export async function addWorkspaceSession(
   // previous sidebar may have unmounted, including when the request rejects.
   const request = {
     navigation,
-    result: existing?.result ?? createWorkspaceForSource(sourceId, path, { expectedFingerprint: fingerprint }),
+    result:
+      existing?.result ??
+      createWorkspaceForSource(sourceId, path, {
+        expectedFingerprint: fingerprint,
+        acceptInstallationDirectory,
+      }),
   }
   creating.set(client, paths)
   paths.set(path, request)

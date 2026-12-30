@@ -20,7 +20,7 @@ export interface FakeContext {
   }
   get(name: string): unknown
   effect(execute: () => unknown, label?: string): (() => unknown) & { then?: unknown }
-  plugin(plugin: { name: string; apply(ctx: unknown): void }): unknown
+  use(plugin: { name: string; apply(ctx: unknown): void }): unknown
   emit(name: string): void
   on(name: string, listener: unknown): () => void
   /** Test teardown: run every effect disposer in reverse order, like a fiber unload. */
@@ -75,7 +75,7 @@ export function createFakeContext(connection: unknown, inputs: Record<string, un
     return dispose
   }
 
-  const plugin: FakeContext['plugin'] = definition => {
+  const use: FakeContext['use'] = definition => {
     const child = Object.create(fake) as FakeContext
     const result = definition.apply(child)
     return {
@@ -101,7 +101,7 @@ export function createFakeContext(connection: unknown, inputs: Record<string, un
       return target
     },
     effect,
-    plugin,
+    use,
     emit: () => {},
     on: () => () => {},
     typert: {

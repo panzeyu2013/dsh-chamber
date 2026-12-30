@@ -141,7 +141,9 @@ export function SidebarRoot({
     sessionOrderOverride, setSessionOrderOverride, workspaceOrderOverride, setWorkspaceOrderOverride,
   } = useSidebarProjection(chamberInstanceId)
   const column = useRef<HTMLDivElement>(null)
-  const { wide, lastWideWidth } = useSidebarCollapse(collapsed, width)
+  const windowsTitlebar = document.documentElement.hasAttribute('data-windows-titlebar')
+  const { wide, lastWideWidth } = useSidebarCollapse(collapsed, width, windowsTitlebar)
+  const captionTooltipSide = windowsTitlebar ? 'bottom' : 'right'
   const rowMenuOpener = useRowMenuOpener((opener: string | null) => opener)
   useLayoutEffect(() => {
     if (rowMenuOpener === null) return
@@ -348,6 +350,7 @@ export function SidebarRoot({
       label={collapsed ? t('toggle.open') : t('toggle.collapse')}
       shortcutKeys={toggleShortcut?.keys}
       delayMs={500}
+      side={captionTooltipSide}
       portal={drawer}
     >
       <button
@@ -359,13 +362,13 @@ export function SidebarRoot({
         aria-keyshortcuts={toggleShortcut?.aria}
         onClick={() => { toggleSidebar() }}
       >
-        {!wide && (
+        {!wide && !windowsTitlebar && (
           <span className={css.railMark} aria-hidden="true">
             {renderSlot('sidebar.brand.mark', { size: 24 }, { fallback: <FishLogo size={24} /> })}
           </span>
         )}
         {/* Rail icons render at 18 (figma rail spec); expanded keeps the glyph-native sizes. */}
-        <IconPanelLeftOutlineRegular className={css.panelIcon} size={wide ? 16 : 18} />
+        <IconPanelLeftOutlineRegular className={css.panelIcon} size={wide || windowsTitlebar ? 16 : 18} />
       </button>
     </Tooltip>
   )
@@ -380,7 +383,7 @@ export function SidebarRoot({
       aria-label={drawer ? t('navigation.label') : undefined}
       tabIndex={drawer ? -1 : undefined}
       className={clsx(
-        css.root, !wide && css.collapsed,
+        css.root, windowsTitlebar && css.windowsTitlebar, !wide && css.collapsed,
         collapsed && wide && css.fading,
       )}
       style={wide ? { width: collapsed ? lastWideWidth.current : width } : undefined}
@@ -408,7 +411,7 @@ export function SidebarRoot({
             {brandIdentity}
           </button>
         ))}
-        {/* macOS 已把开关停在顶部带内；其余平台仍停在 logo 行右端。 */}
+        {/* Windows 通过固定定位把开关移到标题栏，Web 保留在 logo 行右端。 */}
         {!darwinDesktop && toggle}
       </div>
 
@@ -421,7 +424,7 @@ export function SidebarRoot({
       {canStartSession && <div className={css.newSessionRow}>
         {renderSlot('sidebar.session.action', { wide }, {
           children: (
-            <Tooltip label={t('session.new.label')} shortcutKeys={newShortcut?.keys} delayMs={500} disabled={wide}>
+            <Tooltip label={t('session.new.label')} shortcutKeys={newShortcut?.keys} delayMs={500} disabled={wide} side={captionTooltipSide}>
               <button
                 type="button"
                 className={css.newSession}
@@ -431,7 +434,7 @@ export function SidebarRoot({
               >
                 <span className={css.newSessionLabelMask}>
                   <span className={css.newSessionContent}>
-                    {wide ? <IconNewChatOutlineMedium size={14} /> : <IconNewChatOutlineRegular size={18} />}
+                    {wide ? <IconNewChatOutlineMedium size={14} /> : <IconNewChatOutlineRegular size={windowsTitlebar ? 16 : 18} />}
                     {wide && <span className={css.newSessionLabel}>{t('session.new')}</span>}
                   </span>
                 </span>

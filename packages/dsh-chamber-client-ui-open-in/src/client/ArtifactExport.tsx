@@ -140,7 +140,7 @@ export function registerArtifactExport(ctx: Context, t: Translate): void {
       const result = await child.remote.workspaceFiles.readBytes(sessionId, location, {}, signal)
       signal.throwIfAborted()
       if (!result.ok) throw new Error('Original file unavailable')
-      return new Blob([new Uint8Array(result.value.data)])
+      return result.value.data
     }
     const notify: Notify = (text, success) => child.contextMenus.notify(text, success)
     // Office Quick Look has only the Swift artifactTransfer carrier; Electron

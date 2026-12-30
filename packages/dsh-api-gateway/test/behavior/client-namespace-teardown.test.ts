@@ -40,19 +40,19 @@ async function createContext(): Promise<Context> {
     rpc: { open: () => { throw new Error('This test never opens a stream') } },
     generation: { subscribe: () => () => {}, getSnapshot: () => undefined },
   })
-  await ctx.plugin({ inject: [...Gateway.inject, 'chamberInstanceId', 'chamberTransport'], apply: Gateway.apply })
+  await ctx.use({ inject: [...Gateway.inject, 'chamberInstanceId', 'chamberTransport'], apply: Gateway.apply })
   return ctx
 }
 
 test('a namespace can retire while its dependent withdraws another contribution', { timeout: 2000 }, async () => {
   const ctx = await createContext()
-  const owner = ctx.plugin({
+  const owner = ctx.use({
     name: 'settings owner',
     inject: ['remote'],
     async apply(scope) { await scope.remote.$mount(contribution('settings')) },
   })
   await owner
-  await ctx.plugin({
+  await ctx.use({
     name: 'settings consumer',
     inject: ['remote', 'remote:settings'],
     async apply(scope) { await scope.remote.$mount(contribution('secondary')) },
@@ -72,7 +72,7 @@ test('a replacement waits for its own provider to retire while unrelated mounts 
   const unmountSettings = await ctx.remote.$mount(settings)
   const disposing = Promise.withResolvers<void>()
   const allowDisposal = Promise.withResolvers<void>()
-  await ctx.plugin({
+  await ctx.use({
     name: 'settings consumer',
     inject: ['remote:settings'],
     apply(scope) {
@@ -106,7 +106,7 @@ test('a loading dependent cannot mount into the provider it is keeping alive', {
   const ctx = await createContext()
   const settings = contribution('settings')
   const unmountSettings = await ctx.remote.$mount(settings)
-  await ctx.plugin({
+  await ctx.use({
     name: 'settings adapter',
     inject: ['remote:settings'],
     apply(scope) { scope.provide('settingsAdapter', true) },
@@ -114,7 +114,7 @@ test('a loading dependent cannot mount into the provider it is keeping alive', {
   const started = Promise.withResolvers<void>()
   const allowMount = Promise.withResolvers<void>()
   const mounted = Promise.withResolvers<() => Promise<void>>()
-  const consumer = ctx.plugin({
+  const consumer = ctx.use({
     name: 'loading settings extension',
     inject: ['remote', 'settingsAdapter'],
     async apply(scope) {
@@ -145,11 +145,10 @@ test('failed provider activation can clean up other contributions before rollbac
   const unmountAuxiliary = await ctx.remote.$mount(contribution('auxiliary'))
   const failure = new Error('fixture activation failure')
   let partialWasProvided = false
-  const removeEffect = ctx.on('internal/plugin', fiber => {
-    if (fiber.name === 'remote:failed') fiber.ctx.effect(() => unmountAuxiliary)
-  })
   const removeFailure = ctx.on('internal/config', (fiber, next) => {
     if (fiber.name !== 'remote:failed') return next()
+    // Cordis only accepts effects once the provider has entered LOADING.
+    fiber.ctx.effect(() => unmountAuxiliary)
     partialWasProvided = ctx.get('remote:partial', false) !== undefined
     throw failure
   })
@@ -161,7 +160,6 @@ test('failed provider activation can clean up other contributions before rollbac
   assert.equal(ctx.get('remote:partial', false), undefined)
   assert.equal(ctx.get('remote:failed', false), undefined)
   assert.equal(ctx.get('remote:auxiliary', false), undefined)
-  removeEffect()
   removeFailure()
   const unmountRetry = await ctx.remote.$mount(group)
   assert.ok(ctx.get('remote:partial', false))

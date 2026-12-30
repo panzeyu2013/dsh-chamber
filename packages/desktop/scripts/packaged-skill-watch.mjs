@@ -4,7 +4,7 @@ import path from 'node:path'
 const intervalMs = 1_000
 const configuredFiles = {
   'dsh-base': ['cordis.patch.yml'],
-  'dsh-web-app': ['presets/standard.patch.yml', 'presets/ptc.patch.yml', 'presets/cordis.patch.yml'],
+  'dsh-web-app': ['presets/standard.patch.yml', 'presets/ptc.patch.yml'],
 }
 
 function withSkillWatchDefault(text) {

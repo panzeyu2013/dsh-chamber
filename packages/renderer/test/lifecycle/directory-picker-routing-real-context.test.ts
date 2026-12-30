@@ -38,7 +38,7 @@ interface SlotsFace {
 interface ChildContext extends TestContext { readonly slots: SlotsFace }
 interface TestContext {
   get(name: 'slots'): SlotsFace
-  plugin(options: { name: string; inject: string[]; apply(ctx: ChildContext): void }): FiberFace
+  use(options: { name: string; inject: string[]; apply(ctx: ChildContext): void }): FiberFace
   fiber: FiberFace
 }
 interface FiberFace {
@@ -69,7 +69,7 @@ function createInstance(surface: DirectoryPickerSurface, flow: unknown, outlet: 
   const ctx = new Context()
   new SlotRegistry(ctx)
   const slots = ctx.get('slots')
-  const routing = ctx.plugin({
+  const routing = ctx.use({
     name: 'routing-' + surface,
     inject: ['slots'],
     apply(child) { registerDirectoryPickerRouting(child, surface, { flow, outlet }) },
@@ -80,7 +80,7 @@ function createInstance(surface: DirectoryPickerSurface, flow: unknown, outlet: 
     slots,
     routing,
     declare() {
-      parent = ctx.plugin({
+      parent = ctx.use({
         name: 'workspace-' + surface,
         inject: ['slots'],
         apply(child) { child.slots.register({ name: 'root', children: HOLES_CHILDREN }, () => null) },

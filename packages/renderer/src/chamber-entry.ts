@@ -78,7 +78,7 @@ import * as ApiRemotes from '@deepseek-ai/dsh-api-remotes/client'
 // over PLATFORM_MODULES) and a second registration is boot-fatal (see chamber-covered.ts).
 // ui-primitives is a platform word whose client face is answered by this covered factory
 // (the seed does not carry it; the package is an `immediately` client plugin with `dsh.client`).
-// Static import, never ctx.plugin'd; the shell's pre-load gate evaluates THIS bundle before
+// Static import, never mounted via ctx.use; the shell's pre-load gate evaluates THIS bundle before
 // any extra-row load, so their require edges land on this factory.
 import * as UiPrimitives from '@deepseek-ai/dsh-client-ui-primitives/client'
 // ui-dockkit is a platform word value-imported by several extra rows; the seed does not
@@ -341,8 +341,8 @@ async function registerDeferred(
     // W4-0; ui-settings-models is a deferred roster member and dereferences it in apply).
     const syncedConfig = syncedConfigActivationFor(ctx, outcome.id)
     const deferredPlugin = decorateMount(outcome.id, { ...loaded, name: outcome.id })
-    if (syncedConfig === undefined) ctx.plugin(deferredPlugin)
-    else ctx.plugin(deferredPlugin, syncedConfig)
+    if (syncedConfig === undefined) ctx.use(deferredPlugin)
+    else ctx.use(deferredPlugin, syncedConfig)
     // The row's OWN exported inject face enters the probe roster, recorded exactly as the
     // first-screen `register` helper records one. Two disciplines differ here:
     //  - normalization is EAGER, so a rejected face fails HERE rather than inside the
@@ -549,8 +549,8 @@ export function apply(ctx: Context): void {
     // plugin that declares its own Config schema must not get a reference object.
     const syncedConfig = syncedConfigActivationFor(ctx, id)
     const fiber = (syncedConfig === undefined
-      ? ctx.plugin(decorateMount(id, plugin))
-      : ctx.plugin(decorateMount(id, plugin), syncedConfig)) as unknown as { inject?: unknown } | undefined
+      ? ctx.use(decorateMount(id, plugin))
+      : ctx.use(decorateMount(id, plugin), syncedConfig)) as unknown as { inject?: unknown } | undefined
     const witness = fiber?.inject
     const witnessKeys =
       witness !== null && typeof witness === 'object' && !Array.isArray(witness)
@@ -807,7 +807,7 @@ const COVERED_FACTORIES: ReadonlyArray<readonly [id: string, factory: ClientPlug
   // The store word is seed-answered and must never appear here (see the import note).
   // The primitives platform word (seed does not answer it); factory only.
   ['@deepseek-ai/dsh-client-ui-primitives', coveredFactory(UiPrimitives)],
-  // The docking-kit word: factory only, never ctx.plugin'd.
+  // The docking-kit word: factory only, never mounted via ctx.use.
   ['@deepseek-ai/dsh-client-ui-dockkit', coveredFactory(UiDockkit)],
   ['@deepseek-ai/dsh-client-ui-slots', coveredFactory(UiSlots)],
   // The module-table face of the service provider; `register()` below provides uiResponsive.

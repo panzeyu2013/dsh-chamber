@@ -3,8 +3,8 @@
  * module-system creation. `staticModules` is an array of `DshClientModuleManifest`s
  * ({ id, factory, meta? }), not a specifier→namespace record.
  *
- * 0.2.3-alpha.4 (M05-B′): the seed is upstream's 3-word table (cordis / zod / the
- * staticLinked client-store). React, React DOM, jsx-runtime and TanStack Virtual moved
+ * The seed supplies Cordis under both module names, Zod and the
+ * staticLinked client-store. React, React DOM, jsx-runtime and TanStack Virtual moved
  * OUT of the seed into the composite's `immediately` boot-row `provides` map
  * (`packages/renderer/src/react-provides.ts`, mirrored by
  * `platform.ts PROVIDED_PLATFORM_MODULES`), so there is exactly one page-level
@@ -54,6 +54,7 @@ export function getStaticModules(): readonly DshClientModuleManifest[] {
   // (or vice versa) fails to compile instead of drifting into a runtime require miss.
   return Object.values({
     '@deepseek-ai/cordis': platform('@deepseek-ai/cordis', Cordis),
+    'cordis': platform('cordis', Cordis),
     'zod': platform('zod', Zod),
     '@deepseek-ai/dsh-client-store': compiledModule('@deepseek-ai/dsh-client-store', ClientStore),
   } satisfies Partial<Record<PlatformModule, DshClientModuleManifest>>)

@@ -16,7 +16,7 @@ interface Snapshot<T> {
 interface PluginContext {
   isolate(name: string): PluginContext
   provide(name: string, service: unknown): void
-  plugin(apply: (ctx: PluginContext) => unknown): Fiber
+  use(apply: (ctx: PluginContext) => unknown): Fiber
   effect(setup: () => () => void): void
   remote: TextureRemote
   sidebarRight: { mounted: Snapshot<string | undefined> }
@@ -316,7 +316,7 @@ function followPeer(ctx: PluginContext, bridge: TextureBridge, cast: boolean, ap
       current = undefined
       if (closed || request !== ticket) return
       if (!cast || available) {
-        child = ctx.plugin(async scope => {
+        child = ctx.use(async scope => {
           if (!cast) return apply(available ? scope : webShortcuts(scope))
           const { textureChannels } = await import('./texture-channels.ts')
           const local = scope.isolate('frameForwarding')

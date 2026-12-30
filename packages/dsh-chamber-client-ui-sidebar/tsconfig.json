@@ -6,6 +6,7 @@
     "paths": {
       "@deepseek-ai/dsh-client-ui-context-menu/client": ["./src/vendor-sidebar-ui.d.ts"],
       "@deepseek-ai/dsh-client-ui-workspace/src/client/tree.ts": ["./src/vendor-sidebar-ui.d.ts"],
+      "@deepseek-ai/dsh-client-ui-workspace/src/client/InstallationDirectoryDialog.tsx": ["./src/vendor-sidebar-ui.d.ts"],
       "@deepseek-ai/dsh-client-ui-workspace/src/client/session-actions/RenameSession.tsx": ["./src/vendor-sidebar-ui.d.ts"]
     }
   },

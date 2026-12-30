@@ -3,7 +3,7 @@ interface IdleSessionState {
   readonly openState: string
   readonly historyLoadStatus: string
   readonly awaitingFirstTurn: boolean
-  readonly pendingSubmissions: readonly unknown[]
+  readonly inbox: { readonly hasUnsettled: boolean }
 }
 
 interface IdleSessionRow {
@@ -75,7 +75,7 @@ export function canReleaseIdleView(context: { get(key: string, required: false):
         session.openState === 'open' &&
         session.historyLoadStatus === 'idle' &&
         !session.awaitingFirstTurn &&
-        session.pendingSubmissions.length === 0 &&
+        session.inbox.hasUnsettled === false &&
         input?.phase === 'plain' &&
         input.chamberUnconfirmed === undefined &&
         input.draft === '' &&

@@ -35,7 +35,7 @@
       "note": "轻量宿主身份探测要求已注册的无参布尔 Remote。返回 false 同样证明宿主可用，不能静默退回全量会话列表。",
       "probe": {
         "anchors": [
-          "packages/api/workspace-files/src/index.ts#=literal:ctx.plugin(DesktopFiles, config)",
+          "packages/api/workspace-files/src/index.ts#=literal:ctx.use(DesktopFiles, config)",
           "packages/api/workspace-files/src/desktop-files.ts#=literal:super(ctx, 'desktopFiles')",
           "packages/api/workspace-files/src/desktop-files.ts#=literal:@Remote\n  canOpen(): boolean"
         ],

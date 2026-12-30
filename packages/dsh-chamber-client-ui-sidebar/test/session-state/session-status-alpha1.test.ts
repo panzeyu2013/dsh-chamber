@@ -223,8 +223,11 @@ seeIt('the optional sidebar entries and document preview are owned by their upst
     import.meta.url))), 'the legacy client/source body is removed (newFilePreview no longer selects a body)')
   const body = upstream(preview + 'client/code/CodeBody.tsx')
   assert.match(body, /renderFactorySlot\('code\.viewer'/u, 'code previews always delegate to the code.viewer factory')
-  assert.match(body, /fallback: <TextBody \{\.\.\.props\} \/>/u, 'an absent/failed viewer falls back to plain text')
-  assert.match(body, /if \(failed\) return <TextBody \{\.\.\.props\} \/>/u, 'a load/mount failure falls back to plain text')
+  assert.match(upstream(preview + 'client/TextPreview.tsx'), /definition\.id === CODE_BODY_ID/u,
+    'ordinary text uses the same code viewer as source files')
+  assert.match(body, /const fallback = <p role="alert".*props\.t\('failed'\)/u)
+  assert.match(body, /if \(failed\) return fallback/u, 'a load failure is visible')
+  assert.match(body, /onLoadFailure,\s*\}, \{ fallback \}\)/u, 'an absent viewer uses the same failure notice')
   assert.doesNotMatch(body, /newFilePreview/u, 'the code body no longer reads the retired newFilePreview switch')
 })
 

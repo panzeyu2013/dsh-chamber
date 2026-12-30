@@ -352,14 +352,8 @@ class InstanceApiClient {
   }
 
   /**
-   * One generic unary Remote call whose payload IS the wire argument map.
-   *
-   * Page-level escape hatch for a consumer that owns a domain but not a
-   * per-entry Context (the open-in catalog describes the machine, not the
-   * source on screen): it supplies the base path, the per-instance proxy's
-   * browser-auth handling, the timeout and the error vocabulary every accessor
-   * below gets. `options` takes a longer `timeoutMs` for a slow mutation domain
-   * and `notFoundAsDomainMissing` when a 404 may mean the host domain is absent.
+   * Unary Remote for page-level callers without an entry Context. Supply the wire
+   * argument map directly. Shared proxy auth, timeout and error handling still apply.
    * @returns the flat `{ok,value}|{ok,error}` envelope; transport failures throw.
    */
   async callUnary(
@@ -372,10 +366,8 @@ class InstanceApiClient {
   }
 
   /**
-   * session-controller unary Remotes (`@Remote` names). Every call wraps the
-   * request in the wire `{args:{...}}` envelope, and the args key must be the
-   * @Remote METHOD PARAMETER name (session-controller calls it `request`); a
-   * bare `{args: payload}` is rejected with arguments-invalid.
+   * Wrap each payload in args under its exact @Remote parameter name.
+   * Session list uses _request, the remaining methods use request.
    */
   readonly session = {
     list: (payload: unknown, signal?: AbortSignal, options?: CallOptions): Promise<UnaryResult<any>> =>
@@ -771,8 +763,14 @@ export interface CreateWorkspaceResult {
   created: boolean
 }
 
-export async function createWorkspace(client: InstanceApiClient, path: string): Promise<CreateWorkspaceResult> {
-  const result = await callAndThrow(() => client.workspace.create({ path }))
+export async function createWorkspace(
+  client: InstanceApiClient,
+  path: string,
+  acceptInstallationDirectory?: true,
+): Promise<CreateWorkspaceResult> {
+  const result = await callAndThrow(() =>
+    client.workspace.create(acceptInstallationDirectory === true ? { path, acceptInstallationDirectory } : { path }),
+  )
   return decodeWorkspaceCreateValue(result.value)
 }
 

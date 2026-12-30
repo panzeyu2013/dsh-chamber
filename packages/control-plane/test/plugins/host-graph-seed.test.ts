@@ -1574,6 +1574,35 @@ function writeWebAppBundle(packageDir: string, patch: string): void {
   writeFileSync(join(packageDir, 'cordis.patch.yml'), patch)
 }
 
+test('installed Windows names the replaceable folder only on the official local web controller', async t => {
+  const dir = tempDir(t)
+  const dshHome = writeLocalProfileFixture(dir, '[]\n')
+  const row = "- insert:\n    - id: workspace-controller\n      name: '@deepseek-ai/dsh-api-workspace-controller'\n"
+  enableWebAppBundle(dshHome, row)
+  const windowsInstallationDirectory = "C:\\User's Apps\\Chamber"
+  const input = {
+    dshHome, stateDir: join(dir, 'state'), entries: [], dshWorkspacePath: join(dir, 'runtime'),
+    startupPluginCapabilities: { windowsInstallationDirectory },
+    bundleRowDisables: [],
+  }
+  const overlay = await resolveLocalHostGraphOverlay(input)
+  assert.ok(overlay)
+  assert.equal(readFileSync(overlay, 'utf8'),
+    `- id: workspace-controller\n  config:\n    installationDirectory: ${JSON.stringify(windowsInstallationDirectory)}\n`)
+  assert.equal(await resolveLocalHostGraphOverlay({ ...input, startupPluginCapabilities: {} }), null)
+  assert.equal(await resolveLocalHostGraphOverlay({ ...input, safeMode: true }), null)
+  for (const invalid of ['App', 'C:App', '\\App', '/App', 'C:\\App\n']) {
+    await assert.rejects(resolveLocalHostGraphOverlay({
+      ...input, startupPluginCapabilities: { windowsInstallationDirectory: invalid },
+    }), /Invalid installation directory/)
+  }
+  enableWebAppBundle(dshHome, row.replace('@deepseek-ai/dsh-api-workspace-controller', '@fixture/custom'))
+  assert.equal(await resolveLocalHostGraphOverlay(input), null)
+  enableWebAppBundle(dshHome, row)
+  writeFileSync(join(dshHome, 'profiles', 'web', 'cordis.patch.yml'), '- id: workspace-controller\n  config: {}\n')
+  assert.equal(await resolveLocalHostGraphOverlay(input), null, 'never overwrite profile-owned controller config')
+})
+
 test('packaged HMR defaults to a slower stat interval and honors a profile-owned rule', async t => {
   const dir = tempDir(t)
   const dshHome = writeLocalProfileFixture(dir, '[]\n')

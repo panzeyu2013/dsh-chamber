@@ -19,6 +19,8 @@ export interface WorkspaceCreationPlacement {
 
 export interface WorkspaceCreationOptions extends WorkspaceCreationPlacement {
   expectedFingerprint?: string
+  /** Only for the exact folder whose installation warning the user accepted. */
+  acceptInstallationDirectory?: true
   /** 该次创建**意图**写入的标题：回声行生来
    *  就是最终标签；缺省 = 账本的路径 basename；权威 follow 基线始终压过两者。 */
   title?: string
@@ -43,7 +45,7 @@ export async function createWorkspaceForSource(
   }
   let created: CreateWorkspaceResult
   try {
-    created = await createWorkspace(client, path)
+    created = await createWorkspace(client, path, options.acceptInstallationDirectory)
   } catch (error) {
     if (options.afterWorkspaceId !== undefined && !client.signal.aborted) {
       chamberBridge.reportWorkspacePlacementFailed({ sourceId, path })

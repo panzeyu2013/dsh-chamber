@@ -114,7 +114,7 @@ test('configureContext: real boot calls it exactly once before first plugin mate
   try {
     const running = entry.run()
     // The immediate-tier prefetch is intentionally still pending. Context
-    // configuration and the first ctx.plugin call must nevertheless already
+    // configuration and the first ctx.use call must nevertheless already
     // have happened synchronously, in that order.
     assert.equal(configured, 1)
     assert.ok(configuredContext instanceof Context)

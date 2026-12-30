@@ -405,7 +405,7 @@ class ClientRemoteService extends Service implements ClientRemote {
         for (const name of groups.keys()) {
           const transition = this.namespaceTransitions.get(name)
           if (transition === undefined) continue
-          // ctx.plugin() returns an awaitable wrapper around the underlying fiber.
+          // ctx.use() returns an awaitable wrapper around the underlying fiber.
           const provider = transition.fiber.ctx.fiber
           // A just-started fiber may already be stable while publication is queued.
           if ((transition.phase === 'retiring' || provider.inertia !== undefined) && dependsOnProvider(callerCtx.fiber, provider)) {
@@ -531,7 +531,7 @@ class ClientRemoteService extends Service implements ClientRemote {
   ): Promise<{ namespace: RemoteNamespaceHandle; installed: InstalledMethod[] }> {
     let service: RemoteNamespaceService | undefined
     let installed: InstalledMethod[] | undefined
-    const fiber = this.ownerCtx.plugin({
+    const fiber = this.ownerCtx.use({
       name: remoteServiceKey(name),
       apply: (ctx: Context) => {
         service = new RemoteNamespaceService(

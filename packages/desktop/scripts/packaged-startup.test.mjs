@@ -62,7 +62,7 @@ test('a new preflight sees modified requirements even with warm package metadata
   assert.ok(check().every(row => !row.disabled))
 })
 
-test('packaged web profile keeps computer use opt-out and restricts the default Chat preset', async t => {
+test('packaged web profile defaults to Agent, keeps computer use opt-out and restricts Chat', async t => {
   const { root, load } = stage(t, ['dsh-app-boot', 'dsh-hmr'])
   assert.ok(adaptPackagedProfileStartup(root))
   const { loadProfileDirectory, composeEntries } = await load('dsh-app-boot')
@@ -82,7 +82,19 @@ test('packaged web profile keeps computer use opt-out and restricts the default 
   assert.equal(defaults.offerSkill, true)
   assert.equal(defaults.requireSystemInputApproval, true)
   assert.equal(defaults.approvalTimeoutMs, 30_000)
-  const chat = rows.find(row => row.id === 'preset-chat').config.plugins
+  assert.equal(rows.find(row => row.id === 'agent-preset-registry').config.default, 'ptc')
+  assert.equal(rows.find(row => row.id === 'preset-standard').config.availability, 'legacy')
+  assert.equal(rows.find(row => row.id === 'preset-minimal').config.availability, 'hidden')
+  const presets = new Map(rows.filter(row => row.name === '@deepseek-ai/dsh-agent-preset')
+    .map(row => [row.config.id, row.config.plugins]))
+  assert.equal(presets.has('cordis'), false)
+  assert.ok(presets.get('ptc').some(row => row.name === '@deepseek-ai/dsh-tool-registry-ptc' && !row.disabled))
+  for (const [id, expected] of Object.entries({ ptc: 'cua', standard: 'cua_run_code', chat: null, minimal: null })) {
+    const tools = presets.get(id).filter(row => row.name === '@deepseek-ai/dsh-tool-cua' && !row.disabled)
+    assert.deepEqual(tools.map(row => row.config.exposedTool), expected === null ? [] : [expected], id)
+  }
+  assert.equal(rows.find(row => row.id === 'deepseek-account-notifications').name, '@deepseek-ai/dsh-deepseek-account-notifications')
+  const chat = presets.get('chat')
   assert.deepEqual(chat.find(row => row.id === 'tool-registry-native').config.allow, ['web_search', 'web_fetch'])
   assert.equal(chat.find(row => row.id === 'optional-working-directory-context').config.required, false)
   assert.equal(chat.find(row => row.id === 'persona').config.includeRuntimeContext, false)

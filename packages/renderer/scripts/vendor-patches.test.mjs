@@ -741,6 +741,15 @@ test('the node view forwards the root standard prop into the markdown component 
   assert.notEqual(upstreamComponent.rendered[0].props.chamberFileApiBase, '/api/i/local')
 })
 
+test('transcript window keeps admission before running status and steering after it', () => {
+  const view = applyVendorPatches(IDS.chatViewReal, readFileSync(FILES.chatView, 'utf8')).code
+  const flow = applyVendorPatches(FILES.chatFlow, readFileSync(FILES.chatFlow, 'utf8')).code
+  assert.match(view, /entries, admittingInputs, pendingInputs, lastInputTurn, deferCollapse, chamberTranscript/)
+  assert.match(view, /pendingInputs: visibleInputs/)
+  assert.match(view, /\[\.\.\.admittingInputs, \.\.\.pendingInputs\]/)
+  assert.match(flow, /\.\.\.rows, \.\.\.admittingRows,\s*<RunningStatus[\s\S]*?\.\.\.pendingRows,/)
+})
+
 test('the chat view file images resolve from the per-entry base path (executed memo)', () => {
   const source = readFileSync(FILES.chatView, 'utf8')
   const patched = applyVendorPatches(IDS.chatViewReal, source)

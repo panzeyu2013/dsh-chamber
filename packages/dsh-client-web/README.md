@@ -6,7 +6,7 @@ Web shell kernel: `new AppWebEntry(container, options?).run()` mounts the whole 
 
 Shell self-sufficiency (web2 hard rule): the kernel value-imports no plugin package except the two bootstrap identities — the modules package (`@deepseek-ai/dsh-client-modules`, the module system cannot arrive through itself) and the ui-renderer package (`@deepseek-ai/dsh-client-ui-renderer`, rc.8 moved the renderer OUT of the shell; the chamber kernel adopts its client half so the mount is version-independent). Everything else arrives as loader rows.
 
-`PLATFORM_MODULES` (src/platform.ts) is the single source of truth for shared modules: seed-table keys, tsdown client externals, and the Vite alias set are its projections.
+`PLATFORM_MODULES` (src/platform.ts) is the single source of truth for shared modules: seed-table keys, tsdown client externals, and the Vite alias set are its projections. The seed exposes the same Cordis namespace through both `@deepseek-ai/cordis` and `cordis`. Plugins using either name share a single registry.
 
 The optional override parameter `options` forwards the module system's transport overrides (`loadBundle` + `resolveAsset`, `BootSeams`, and the same two members read off a pre-injected `__DSH_TRANSPORT__`) for environments where external `<script>` execution or package-asset URLs cannot reach the page context, plus the chamber patch's per-instance `extraRows` (host-graph client-plugin rows merged into the boot rows; their bundles are pre-loaded by the chamber shell, and their activation failures degrade instead of failing the boot — version tolerance).
 

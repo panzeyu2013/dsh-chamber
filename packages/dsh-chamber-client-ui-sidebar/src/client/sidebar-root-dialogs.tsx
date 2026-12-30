@@ -10,11 +10,13 @@ import { chamberBridge, type ChamberServerAggregate } from '@dsh-chamber/dsh-cha
 import {
   createHostDirectory,
   getInstanceClient,
+  InstanceRpcError,
   listHostDirectory,
   renameSession,
 } from '@dsh-chamber/dsh-chamber-client-core/instance-api'
 import { withoutOpenError } from '@dsh-chamber/dsh-chamber-client-core/open-outcome'
 import { getPaintedSource, subscribePaintedSource } from '@dsh-chamber/dsh-chamber-client-core/painted-source'
+import { InstallationDirectoryDialog } from '@deepseek-ai/dsh-client-ui-workspace/src/client/InstallationDirectoryDialog.tsx'
 import {
   SessionRenameDialog,
   type SessionRenameTarget,
@@ -74,6 +76,11 @@ export function useSidebarDialogs({
   t: SidebarRootComponentProps['t']
 }) {
   const [browseClient, setBrowseClient] = useState<ReturnType<typeof getInstanceClient> | null>(null)
+  const [installationPrompt, setInstallationPrompt] = useState<{
+    client: ReturnType<typeof getInstanceClient>
+    path: string
+    navigation: AbortSignal
+  } | null>(null)
   // chamber (design 24): per-source ARCHIVE MANAGER dialog。查看该来源的归档会话（元数据来自
   // ChamberServerAggregate.archivedSessions，对话框自身不发会话读），行/批量恢复（官方
   // workspace/unarchiveSession）与逐行/多选 purge 都在对话框内。整集删除没有独立按钮：勾选
@@ -280,7 +287,7 @@ export function useSidebarDialogs({
     const open = openLayersRef.current
     open.delete = deleteTarget !== null
     open.archive = !!archiveServer
-    open.browser = browseClient !== null
+    open.browser = browseClient !== null || installationPrompt !== null
     open.workspaceArchive = workspaceArchive !== null
   })
 
@@ -376,22 +383,62 @@ export function useSidebarDialogs({
   const browseClose = useCallback(() => {
     openLayersRef.current.browser = false
     setBrowseClient(null)
+    setInstallationPrompt(null)
   }, [])
-  const browsePick = useCallback(
-    (path: string, onNewSession: (sourceId: string, workspaceId: string, navigation: AbortSignal) => void) => {
-      if (!browseClient || !openLayersRef.current.browser) return
-      const navigation = beginSessionNavigation()
-      browseClose()
-      void addWorkspaceSession(browseClient, path, navigation, onNewSession).catch((reason: unknown) => {
-        if (browseClient.signal.aborted) return
-        const key = `${browseClient.sourceId}/add-workspace`
-        setRowErrors(prev => ({ ...prev, [key]: actionErrorText(reason, t) }))
-      })
-    },
-    [browseClient, beginSessionNavigation, setRowErrors, t, browseClose],
-  )
+  useEffect(() => {
+    if (installationPrompt === null) return
+    const { client, navigation } = installationPrompt
+    if (!painted || client.signal.aborted || navigation.aborted) return browseClose()
+    const obsolete = AbortSignal.any([client.signal, navigation])
+    obsolete.addEventListener('abort', browseClose)
+    return () => obsolete.removeEventListener('abort', browseClose)
+  }, [installationPrompt, painted, browseClose])
+  const browsePick = (
+    path: string,
+    onNewSession: (sourceId: string, workspaceId: string, navigation: AbortSignal) => void,
+  ) => {
+    if (!browseClient || !openLayersRef.current.browser) return
+    const navigation = beginSessionNavigation()
+    browseClose()
+    void addWorkspaceSession(browseClient, path, navigation, onNewSession).catch((reason: unknown) => {
+      if (browseClient.signal.aborted) return
+      if (
+        reason instanceof InstanceRpcError &&
+        reason.code === 'workspace/installation-directory' &&
+        !navigation.aborted &&
+        !openLayersRef.current.browser &&
+        !otherChamberDialogOpen('browser')
+      ) {
+        openLayersRef.current.browser = true
+        setInstallationPrompt({ client: browseClient, path, navigation })
+        return
+      }
+      const key = `${browseClient.sourceId}/add-workspace`
+      setRowErrors(prev => ({ ...prev, [key]: actionErrorText(reason, t) }))
+    })
+  }
+  const answerInstallationPrompt = (proceed: boolean, open: Parameters<typeof addWorkspaceSession>[3]) => {
+    if (!installationPrompt || !openLayersRef.current.browser) return
+    const { client, path, navigation } = installationPrompt
+    browseClose()
+    if (!painted || client.signal.aborted || navigation.aborted) return
+    if (!proceed) {
+      openLayersRef.current.browser = true
+      setBrowseClient(client)
+      return
+    }
+    void addWorkspaceSession(client, path, navigation, open, true).catch((reason: unknown) => {
+      if (client.signal.aborted) return
+      setRowErrors(prev => ({
+        ...prev,
+        [`${client.sourceId}/add-workspace`]: actionErrorText(reason, t),
+      }))
+    })
+  }
   return {
     browseClient,
+    installationPrompt,
+    answerInstallationPrompt,
     archiveManager: archiveServer && archiveOwner ? { server: archiveServer, client: archiveOwner.client } : undefined,
     deleteTarget,
     deletePending,
@@ -490,6 +537,17 @@ export function SidebarRootDialogs({
         />
       )}
       {/* 目录浏览器由上游 Factory 注入文案，目录操作由选定来源驱动。 */}
+      {dialogs.installationPrompt && (
+        <InstallationDirectoryDialog
+          t={workspaceT}
+          title={workspaceT('installationDirectory.title')}
+          chooseAgain
+          flowAvailable
+          onDecline={browseClose}
+          onChooseAgain={() => dialogs.answerInstallationPrompt(false, onNewSession)}
+          onProceed={() => dialogs.answerInstallationPrompt(true, onNewSession)}
+        />
+      )}
       {browseClient !== null &&
         renderFactorySlot('directory.browser.dialog', {
           open: true,

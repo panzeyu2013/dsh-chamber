@@ -57,6 +57,21 @@ declare module '@deepseek-ai/dsh-client-ui-workspace/src/client/session-actions/
   }): ReactNode
 }
 
+declare module '@deepseek-ai/dsh-client-ui-workspace/src/client/InstallationDirectoryDialog.tsx' {
+  import type { ReactElement } from 'react'
+  import type { Translate } from '@deepseek-ai/dsh-client-locale/client'
+
+  export function InstallationDirectoryDialog(props: {
+    t: Translate
+    title: string
+    chooseAgain: boolean
+    flowAvailable: boolean
+    onProceed: () => void
+    onChooseAgain: () => void
+    onDecline: () => void
+  }): ReactElement
+}
+
 declare module '@deepseek-ai/dsh-client-ui-workspace/src/client/tree.ts' {
   interface SearchSummary {
     readonly id: string

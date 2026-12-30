@@ -130,6 +130,16 @@ html[data-platform='darwin'][data-window-vibrancy] .instance-view {
 
 /* ---------- 实例视图（每实例一个 dsh shell） ---------- */
 
+/* Every upstream AppFrame can toggle the document's collapsed marker on mount
+   or disposal. Only the painted sidebar owns space in the shared Windows caption. */
+html[data-windows-titlebar] body > [data-windows-menu] {
+  --dsh-windows-menu-start: 48px;
+}
+
+html[data-windows-titlebar] body:has(.instance-view:not(.instance-hidden, .instance-pending) [data-chamber-sidebar-column='rail']) > [data-windows-menu] {
+  --dsh-windows-menu-start: 84px;
+}
+
 .instance-view {
   position: absolute;
   inset: 0;

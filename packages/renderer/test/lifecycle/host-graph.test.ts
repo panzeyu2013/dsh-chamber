@@ -644,7 +644,7 @@ test('findUnsatisfiableExternalDependencies: names covered requires no registrat
   // Covered rows are filtered out of the host graph, so the module table is the
   // only possible source — and it answers the composite's first-screen factories,
   // the seed platform words plus the two kernel-adopted ids, NOTHING else covered —
-  // the deliberate skips are never loaded, the deferred families are mounted via `ctx.plugin` but
+  // the deliberate skips are never loaded, the deferred families are mounted via `ctx.use` but
   // never registered, and page-own / replaced official rows register nothing.
   // Not a timing distinction: those requires miss at create AND later.
   const deferredId = DEFERRED_EXTRA_ROW_IDS[0]!
@@ -712,7 +712,7 @@ test('the kernel-adopted id set stays lockstep with boot-rows.ts / boot.ts (the 
   }
 })
 
-test('the platform 11 words are a disjoint seed / provided / composite-factory partition', () => {
+test('the platform 12 specifiers are a disjoint seed / provided / composite-factory partition', () => {
   // The module table answers PLATFORM_MODULES from THREE owners, and a word answered
   // twice is boot-fatal: the seed registers at creation, the composite boot row PROVIDES
   // its five ids first (assertMayProvide), and covered factories register at bundle
@@ -728,10 +728,10 @@ test('the platform 11 words are a disjoint seed / provided / composite-factory p
   assert.deepEqual([...seeded, ...provided, ...composite].sort(), [...words].sort(),
     'PLATFORM_MODULES = seed words + provided ids + composite-answered words')
   assert.equal(new Set([...seeded, ...provided, ...composite]).size, words.length, 'the three owners are disjoint')
-  assert.equal(words.length, 11, 'the upstream platform oracle keeps all 11 identities')
-  // M05-B′: upstream alpha.4's seed is 3 words; React/ReactDOM/TanStack Virtual are
+  assert.equal(words.length, 12, 'the upstream platform list includes both Cordis names')
+  // The two Cordis names share a namespace. React/ReactDOM/TanStack Virtual are
   // PROVIDED by the composite immediately row, not seeded.
-  assert.deepEqual(seeded, ['@deepseek-ai/cordis', 'zod', '@deepseek-ai/dsh-client-store'])
+  assert.deepEqual(seeded, ['@deepseek-ai/cordis', 'cordis', 'zod', '@deepseek-ai/dsh-client-store'])
   assert.deepEqual(provided, ['react', 'react/jsx-runtime', 'react-dom', 'react-dom/client', '@tanstack/react-virtual'])
   for (const word of composite) {
     assert.ok(CHAMBER_COVERED_FACTORY_IDS.includes(word), word + ' must be answered by a covered factory')
@@ -808,11 +808,11 @@ test('collectExtraRows: an `external` request onto a deferred family id reports 
   assert.equal(diagnostics[0]!.state, 'bundle-load-failed')
   assert.equal(diagnostics[0]!.pluginId, id)
   assert.match(diagnostics[0]!.message ?? '', /@deepseek-ai\/dsh-client-ui-tool/)
-  // The deferred cluster is NOT "late": its chunk is mounted with `ctx.plugin` and
+  // The deferred cluster is NOT "late": its chunk is mounted with `ctx.use` and
   // never registers a module-table factory, so the require misses at every moment —
   // the copy must not claim a delayed registration that never happens.
   assert.match(diagnostics[0]!.message ?? '', /任何时刻都拿不到/)
-  assert.match(diagnostics[0]!.message ?? '', /ctx\.plugin/)
+  assert.match(diagnostics[0]!.message ?? '', /ctx\.use/)
   assert.doesNotMatch(diagnostics[0]!.message ?? '', /延迟注册者|boot 之后|永不加载\)/)
   // The copy must NAME the ids it means: dropping the interpolation would leave a
   // message that still reads plausibly while pointing at nothing.

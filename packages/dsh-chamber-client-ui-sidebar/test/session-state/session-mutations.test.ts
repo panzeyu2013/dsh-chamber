@@ -884,6 +884,32 @@ test('picker starts preparation before workspace reply, coalesces a repeated pat
   assert.deepEqual(events.slice(3), [source.id + '/real'])
 })
 
+test('the installation-directory retry only authorizes the confirmed workspace and live navigation', async t => {
+  const source = serverFixture('installed-windows')
+  const client = getInstanceClient(source.id)
+  t.after(() => { releaseInstanceClient(source.id); cancelSessionNavigation() })
+  const path = 'C:\\Program Files\\Chamber\\project'
+  const requests: unknown[] = []
+  client.workspace.create = async payload => {
+    requests.push(payload)
+    return requests.length === 1
+      ? { ok: false, error: { code: 'workspace/installation-directory', message: 'confirm', details: { path } } }
+      : { ok: true, value: { workspace: { workspaceId: 'accepted', path }, created: true } }
+  }
+  const owner = beginSessionNavigation()
+  const opened: string[] = []
+  const open = (_source: string, id: string) => { opened.push(id) }
+  await assert.rejects(addWorkspaceSession(client, path, owner, open), { code: 'workspace/installation-directory' })
+  assert.deepEqual(requests, [{ path }])
+  assert.deepEqual(opened, [])
+  await addWorkspaceSession(client, path, owner, open, true)
+  assert.deepEqual(requests, [{ path }, { path, acceptInstallationDirectory: true }])
+  assert.deepEqual(opened, ['accepted'])
+  cancelSessionNavigation()
+  await addWorkspaceSession(client, path, owner, open, true)
+  assert.equal(requests.length, 2)
+})
+
 test('a retired workspace client can never start a session on a replacement with the same name', async t => {
   const id = 'new-workspace-replaced'
   bindInstanceClient(id, 'a'.repeat(64))

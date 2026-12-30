@@ -75,10 +75,10 @@ export class Context {
     }
   }
 
-  plugin() {
+  use() {
     events.push('plugin-materialize')
     // A custom thenable records the exact point at which boot.ts awaits the
-    // first plugin application (ctx.plugin(Loader)).
+    // first plugin application (ctx.use(Loader)).
     return {
       then(resolve) {
         events.push('plugin-await')
@@ -109,7 +109,7 @@ export class Context {
   }
 }
 
-// boot.ts imports the loader as a default plugin value. Context.plugin does
+// boot.ts imports the loader as a default plugin value. Context.use does
 // not inspect it; identity alone is sufficient for this seam-level boot.
 const Loader = { name: 'fixture-loader' }
 export default Loader

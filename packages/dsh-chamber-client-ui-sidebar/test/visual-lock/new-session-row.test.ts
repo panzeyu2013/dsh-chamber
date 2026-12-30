@@ -9,11 +9,9 @@
  * beside the button; they follow upstream rc.3's layout but keep chamber's own
  * rhythm (2px inset / 12px below).
  *
- * Two upstream rules are deliberately NOT copied: the `.railIn …` entrance
- * animation selectors (chamber retired the whole entrance-animation group; see
- * `sidebar-entrance-visibility.test.ts`) and the Windows
- * `[data-windows-titlebar]` row margin (the copy is deliberately not carried;
- * chamber's own row geometry owns the anchor). A bare `.newSessionRow > *` rule is
+ * Windows moves the button into the caption when the column has zero width.
+ * The entrance animation stays retired (see `sidebar-entrance-visibility.test.ts`).
+ * A bare `.newSessionRow > *` rule is
  * forbidden too: it only matches the renderer's boxless anchor, so it would look
  * wired while animating nothing (upstream's own sidebar-styles spec locks this).
  */
@@ -124,7 +122,21 @@ test('the rail stacks an occupant’s controls under the 36px icon control', () 
   assert.equal(button.has('align-self'), false, 'the row\'s align-items owns the rail anchor (a leftover align-self would restate it)')
 })
 
-test('no bare star, entrance animation or Windows-titlebar rule may reach the slot anchor', () => {
+test('Windows keeps the toggle and collapsed New Session button in the caption', () => {
+  const toggle = declarations(css, '.windowsTitlebar .toggle')
+  const button = declarations(css, '.windowsTitlebar.collapsed .newSession')
+  for (const control of [toggle, button]) {
+    assert.equal(control?.get('position'), 'fixed')
+    assert.equal(control?.get('-webkit-app-region'), 'no-drag')
+    assert.equal(control?.get('top'), 'calc((var(--dsh-windows-titlebar-height) - 28px) / 2)')
+  }
+  assert.equal(toggle?.get('left'), '12px')
+  assert.equal(button?.get('left'), '48px')
+  assert.equal(declarations(css, '.root.windowsTitlebar:not(.collapsed) .newSessionRow')?.get('margin-top'), '6px')
+  assert.equal(declarations(css, '.windowsTitlebar.collapsed .panelList')?.get('display'), 'none')
+})
+
+test('no bare star or entrance animation may reach the slot anchor', () => {
   const withoutComments = css.replace(/\/\*[\s\S]*?\*\//g, ' ')
   // `.newSessionRow > *` matches the renderer's boxless display:contents anchor, so
   // such a selector animates/hides nothing while looking wired.
@@ -133,6 +145,4 @@ test('no bare star, entrance animation or Windows-titlebar rule may reach the sl
   // Chamber retired its entrance-animation group; the row carries no animation.
   assert.doesNotMatch(withoutComments, /\.newSessionRow[^{}]*\{[^}]*animation:/u,
     'the row keeps no entrance animation (chamber has none to begin with)')
-  assert.doesNotMatch(withoutComments, /\[data-windows-titlebar\][^{}]*\.newSessionRow/u,
-    'the Windows titlebar row margin is upstream-only, deliberately not copied')
 })

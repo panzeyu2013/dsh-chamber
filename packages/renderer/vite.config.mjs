@@ -19,7 +19,7 @@ import { createChunkFileNames, createManualChunks, createNpmFallback, wrapVendor
  * (auth gate / instance sidebar / management view) and the dsh boot kernel
  * (AppWebEntry per instance); the `chamber` entry is the single boot-graph
  * plugin bundle (one entry registering every ui-* client plugin via
- * ctx.plugin()). This mirrors apps/web's vite configuration: workspace
+ * ctx.use()). This mirrors apps/web's vite configuration: workspace
  * packages resolve to SOURCE so CSS rides the vite pipeline, the vendored
  * cordis Loader gets its node-only import stubbed, and the heavy render
  * families split into a stable vendor chunk.

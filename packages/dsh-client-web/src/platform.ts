@@ -2,7 +2,7 @@
  * Shared browser platform modules: seeding, bundling externals and Vite aliases consume
  * this list so identities cannot drift.
  *
- * Mirrors upstream `packages/client/web/src/platform.ts` word for word: the 11 module
+ * Mirrors upstream `packages/client/web/src/platform.ts` word for word: the module
  * identities every dynamic bundle may require from the module table. The list is the
  * ORACLE of those identities, not one supply surface — since 0.2.3-alpha.4 its members
  * are answered by THREE owners, declared below:
@@ -27,10 +27,11 @@ export const STATIC_MODULE_MANIFEST_EXPORT = '__$dsh_client_module_manifest'
 
 /**
  * Seed words: the module system registers these manifests at CREATION, before any
- * bundle executes. This is upstream alpha.4's web seed table (3 words).
+ * bundle executes. Both Cordis names resolve to one namespace.
  */
 export const SEEDED_PLATFORM_MODULES = [
   '@deepseek-ai/cordis',
+  'cordis',
   'zod',
   '@deepseek-ai/dsh-client-store',
 ] as const
@@ -63,9 +64,9 @@ export const COMPOSITE_PLATFORM_MODULES = [
 /** The module specifiers the shell shares into the frozen module table (upstream order). */
 export const PLATFORM_MODULES = [
   ...PROVIDED_PLATFORM_MODULES.slice(0, 4),
-  SEEDED_PLATFORM_MODULES[0], SEEDED_PLATFORM_MODULES[1],
+  ...SEEDED_PLATFORM_MODULES.slice(0, 3),
   PROVIDED_PLATFORM_MODULES[4],
-  SEEDED_PLATFORM_MODULES[2],
+  SEEDED_PLATFORM_MODULES[3],
   ...COMPOSITE_PLATFORM_MODULES,
 ] as const
 

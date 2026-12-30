@@ -386,7 +386,7 @@ test('wiring: the single funnel publishes every workspace fact right after its w
   // create/adopt 漏发、行要等用户点开那个服务器才出现的成因。
   const funnel = readFileSync(new URL('../../../dsh-chamber-client-core/src/workspace-mutations.ts', import.meta.url), 'utf8')
   const code = funnel.replace(/\s+/g, ' ')
-  const createWire = code.indexOf('await createWorkspace(client, path)')
+  const createWire = code.indexOf('await createWorkspace(client, path, options.acceptInstallationDirectory)')
   const decorate = code.indexOf('try { options.beforePublish(created) } catch (error) {')
   const createdFact = code.indexOf('chamberBridge.reportWorkspaceCreated({')
   assert.notEqual(createWire, -1, 'the create funnel performs the wire call')
@@ -434,7 +434,7 @@ test('wiring: the single funnel publishes every workspace fact right after its w
     'the shared rename path keeps its refresh for both kinds')
   assert.match(root, /const navigation = beginSessionNavigation\(\) browseClose\(\) void addWorkspaceSession\(browseClient, path, navigation, onNewSession\)/,
     'the picker releases its modal before the workspace round trip')
-  assert.match(root, /createWorkspaceForSource\(sourceId, path, \{ expectedFingerprint: fingerprint \}\).*await request\.result.*open\(sourceId, workspaceId, request\.navigation\)/,
+  assert.match(root, /createWorkspaceForSource\(sourceId, path, \{ expectedFingerprint: fingerprint, acceptInstallationDirectory, \}\).*await request\.result.*open\(sourceId, workspaceId, request\.navigation\)/,
     'keep the selected client generation and open only the host-selected workspace')
   assert.match(root, /<SidebarRootDialogs[^>]*onNewSession=\{onNewSession\}/,
     'the directory picker and workspace row share the same session action')

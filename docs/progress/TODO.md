@@ -291,7 +291,6 @@ Windows Electron 腿现行（[design 23](../design/desktop/23-windows-support.md
 
 ### 7. 升级工具与真实 ctx 验证（未排期）
 
-- **`ui-responsive` 双图行为。** 下一次能物化 pin 和真实 Cordis ctx 时，用完整图及移除 `ui-responsive` 行的降级图验证 `ctx.get('uiResponsive')`，并核对注册与注入次序。退出条件是行为覆盖与 A§14 的静态闭合检查能分别识别失败。 [首屏覆盖与依赖](../design/client/09-client-plugin-runtime-loading.md)
 - **Registry canonical 与 re-export 复核。** 下一次触点升级出现误报或同一形状产生不稳定 diff 时，再复核字符串排序与 re-export 遍历边界。用真实登记的反例和生成视图稳定性作为退出判据。 [当前 canonical 实现](../../scripts/upstream/registry/registry.mjs) · [升级维护](../checklists/upgrade/upstream-touchpoints.md)
 
 ### 8. 主栏滚动与输入

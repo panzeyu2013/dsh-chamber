@@ -5,7 +5,7 @@
 ## 契约与边界
 
 - 只 fork 客户端半；host-only 依赖与 `stream-server.ts` / `index.ts` 不复制，exports 只保留 `.`、`./client`、`./package.json`（上游的 `./types`、`./src/*`、`./stream-protocol`、`./locale/*.json` 不镜像）。
-- 运行期只做载体与重试语义；会话事实与 UI 归 renderer / 宿主。
+- 运行期只做载体与重试语义；会话事实与 UI 归 renderer / 宿主。浏览器一元 Remote 的二进制字段保留为 `Blob`，导出原件可以直接交给桌面文件载体。
 - pin 升级按 fork 重放：diff 上游、逐补丁核对锚点（`test/patch-lock/`），不得直接覆盖。
 
 ## 主要模块

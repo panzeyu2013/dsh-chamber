@@ -15,7 +15,7 @@ type Fiber = { await(): Promise<void>; dispose(): Promise<void> }
 interface TestContext {
   provide(name: string, service: unknown): void
   get(name: string): unknown
-  plugin(plugin: unknown): Fiber
+  use(plugin: unknown): Fiber
 }
 const { Context } = (await import('@deepseek-ai/cordis')) as unknown as { Context: new () => TestContext }
 const cast = '@deepseek-ai/dsh-app-cast'
@@ -62,11 +62,11 @@ test('the preview toggle tracks late native readiness only in the local CUA plug
   const ctx = new Context()
   const shortcuts = { runtime: 'desktop' }
   ctx.provide('shortcuts', shortcuts)
-  const remote = ctx.plugin(await ssh(cua, original))
+  const remote = ctx.use(await ssh(cua, original))
   await remote.await()
   assert.deepEqual(levels, ['web'])
   assert.equal(probes.length, 0)
-  const fiber = ctx.plugin(await local(cua, original))
+  const fiber = ctx.use(await local(cua, original))
   await fiber.await()
   change(true)
   await setImmediate()
@@ -94,7 +94,7 @@ test('an old availability probe cannot override the newest peer', async () => {
   const levels: string[] = []
   const ctx = new Context()
   ctx.provide('shortcuts', { runtime: 'desktop' })
-  const fiber = ctx.plugin(
+  const fiber = ctx.use(
     await texturePluginAdapter('local', bridge)!(cua, {
       inject: ['shortcuts'],
       apply(ctx: { shortcuts: { runtime: string } }) {
@@ -587,7 +587,7 @@ for (const carrier of ['Swift', 'Windows'] as const) {
     change(true)
     const adapt = texturePluginAdapter('local', carrier === 'Windows' ? undefined : bridge)
     assert.ok(adapt)
-    const fiber = ctx.plugin(await adapt(cast, plugin))
+    const fiber = ctx.use(await adapt(cast, plugin))
     await fiber.await()
     assert.equal(ctx.get('sidebarRight'), sidebar)
     assert.deepEqual(watched, ['A'])
@@ -669,7 +669,7 @@ test('local app-cast reuses upstream snapshots, nonterminal errors and terminal 
   const adapted = (await texturePluginAdapter('local', bridge)!(cast + '/client', plugin)) as typeof plugin
   assert.deepEqual(plugin.inject, ['remote', 'sidebarRight'])
   assert.deepEqual(adapted.inject, ['remote', 'sidebarRight', 'remote:frameForwarding', 'uiSession'])
-  const fiber = ctx.plugin(adapted)
+  const fiber = ctx.use(adapted)
   await fiber.await()
   assert.equal(ctx.get('frameForwarding'), undefined)
   const events: string[] = []
@@ -777,7 +777,7 @@ test('Windows Electron adapter gates only the remote preview chain and keeps the
       pluginCtx.provide('sharedTexture', {})
     },
   }
-  const sharedFiber = ctx.plugin(await remote('@deepseek-ai/dsh-shared-texture/client', shared))
+  const sharedFiber = ctx.use(await remote('@deepseek-ai/dsh-shared-texture/client', shared))
   await sharedFiber.await()
   assert.equal(sharedProvided, false)
   assert.equal(ctx.get('sharedTexture'), undefined)
@@ -789,7 +789,7 @@ test('Windows Electron adapter gates only the remote preview chain and keeps the
       frameApplied = true
     },
   }) as { inject: string[]; apply(): void }
-  const frameFiber = ctx.plugin(frame)
+  const frameFiber = ctx.use(frame)
   await frameFiber.await()
   assert.equal(frameApplied, false)
   assert.deepEqual(frame.inject, ['remote'])
@@ -801,7 +801,7 @@ test('Windows Electron adapter gates only the remote preview chain and keeps the
       castApplied = true
     },
   })
-  const castFiber = ctx.plugin(cast)
+  const castFiber = ctx.use(cast)
   await castFiber.await()
   assert.equal(castApplied, false)
 
@@ -812,7 +812,7 @@ test('Windows Electron adapter gates only the remote preview chain and keeps the
       levels.push(pluginCtx.shortcuts.runtime)
     },
   }
-  const cuaFiber = ctx.plugin(await remote('@deepseek-ai/dsh-cua', cua))
+  const cuaFiber = ctx.use(await remote('@deepseek-ai/dsh-cua', cua))
   await cuaFiber.await()
   assert.deepEqual(levels, ['web'])
 

@@ -87,6 +87,10 @@ legacy 回退）；`data.settings` **带既有 `$DSH_HOME` profile 数据 boot +
 
 **持久化兼容性**。切换运行时只能恢复程序版本。工作区存储升级到 v3 时会引入默认环境，旧版会拒绝迁移后的记录，也无法读取写入过 `environment/change` 的会话。可能回退时，首次启动前备份 `<DSH_HOME>/storages/workspace.json` 与同目录的 `schedule.json`，使用 SQLite 的部署备份对应数据库。停机恢复旧副本会丢失备份后的改动，且无法恢复新会话日志对旧版的兼容性。具体步骤见[上游工作区迁移指南](../../../vendor/harness-checkout/docs/upgrade-guide/v0.4.0-alpha.1/workspace-environment/guide.zh.md)。
 
+**会话模式**。默认 web 配置的新任务使用智能体模式（`ptc`），通过 `run_code` 组合调用工具。传统模式（`standard`）逐个调用工具。两者都遵循会话的权限设置。在「设置 → 会话模式 → 高级设置」里可分别开启聊天模式和传统模式。极简模式默认隐藏。
+
+**旧会话与定时任务**。原标准模式和创造模式（`cordis`）按传统模式恢复，日志保留原 ID。自定义的同名 `cordis` 预设优先。宿主会跳过对已移除的 `preset-cordis` 行的覆盖。若曾定制工具权限，先备份 profile 和外部组合包，按[上游迁移指南](../../../vendor/harness-checkout/docs/upgrade-guide/v0.4.1-alpha.1/session-modes/guide.zh.md)在恢复任务前核实目标预设的限制。自定义预设要使用电脑操作，需显式装入 `@deepseek-ai/dsh-tool-cua`。
+
 **搜索索引与回退**。正文搜索使用 `sessionSearch`，默认从会话持久层建索引，缓存位于 `<DSH_HOME>/cache/session-search/`。`session-query-sqlite.openAt` 不再控制正文搜索。需要完整回退时，停机备份整个实例数据目录和外置存储。回退前再次停机，将升级后的数据另存，再还原同一时点的快照并切回旧程序。快照不包含升级后的新增会话和后续修改。搜索缓存无法代替会话日志。
 
 ### 3.5 `resolveDshWorkspace` 与失效规则

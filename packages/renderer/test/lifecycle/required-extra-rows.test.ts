@@ -305,7 +305,7 @@ const AUDITED_REQUIRED_SERVICES: readonly string[] = [
   'commandUi', 'inputTriggers', 'remote:session', 'shortcuts', 'sidebarRight',
   // alpha.1: the extracted Session status service + the access-control service it and every
   // conversation/workspace family inject; the probe must keep covering both.
-  'uiSession:sessionStatus', 'remoteAccess',
+  'uiSession:sessionStatus', 'remoteAccess', 'uiResponsive',
 ]
 
 /**
@@ -370,6 +370,10 @@ function deferredPlugins(): Array<[string, string]> {
 
 test('every registered first-screen namespace still exports its audited inject face', () => {
   const registered = registeredPlugins()
+  const entry = readSource('../../src/chamber-entry.ts')
+  const service = /import (\w+) from '@deepseek-ai\/dsh-client-ui-responsive\/client'/.exec(entry)?.[1]
+  assert.ok(service && entry.includes(`register('@deepseek-ai/dsh-client-ui-responsive', ${service})`),
+    'mount the default Service class; the namespace factory alone leaves consumers pending')
   assert.equal(registered.length, AUDITED_FIRST_SCREEN_FACES.length,
     'the audited face table must cover every register(...) call — a new family is a new audit')
   for (const [index, [id]] of registered.entries()) {
@@ -595,12 +599,12 @@ test('deferred rows mount with their row id as the fiber name', () => {
   // which only spreads the namespace and replaces \`apply\` — the row id still
   // names the fiber, and a decorated id never loses its hook by living here.
   // alpha.1 W4-0: the decorated object is bound once (a synced-Config provider row gets
-  // the per-field reference object as the second ctx.plugin argument).
+  // the per-field reference object as the second ctx.use argument).
   assert.match(entry, /const deferredPlugin = decorateMount\(outcome\.id, \{ \.\.\.loaded, name: outcome\.id \}\)/,
     'a deferred row must be mounted with its row id as the fiber name')
-  assert.match(entry, /ctx\.plugin\(deferredPlugin, syncedConfig\)/,
+  assert.match(entry, /ctx\.use\(deferredPlugin, syncedConfig\)/,
     'the deferred mount must pass the synced-Config activation (alpha.1 W4-0)')
-  assert.doesNotMatch(entry, /ctx\.plugin\((?:outcome\.plugin|loaded)\)/,
+  assert.doesNotMatch(entry, /ctx\.use\((?:outcome\.plugin|loaded)\)/,
     'a bare mount loses the row identity in every fiber-name diagnostic')
 })
 
@@ -617,11 +621,11 @@ test('chamber-entry derives the probed roster from the registered namespaces (no
   // spreads the namespace and replaces `apply` (design 06 §4.6「页面语言归属」 — the vendor
   // locale mount gains the page-language ownership hook), so the mount still
   // happens inside the helper and cannot bypass the roster. A bare
-  // `ctx.plugin(plugin)` would leave every mount-time decorator unapplied.
+  // `ctx.use(plugin)` would leave every mount-time decorator unapplied.
   assert.match(
     entry,
-    /const fiber = \(syncedConfig === undefined\s*\? ctx\.plugin\(decorateMount\(id, plugin\)\)\s*: ctx\.plugin\(decorateMount\(id, plugin\), syncedConfig\)\) as unknown as \{ inject\?: unknown \} \| undefined/,
-    'the mount happens inside the helper (with the synced-Config activation when on the roster), so no bare ctx.plugin can bypass the roster',
+    /const fiber = \(syncedConfig === undefined\s*\? ctx\.use\(decorateMount\(id, plugin\)\)\s*: ctx\.use\(decorateMount\(id, plugin\), syncedConfig\)\) as unknown as \{ inject\?: unknown \} \| undefined/,
+    'the mount happens inside the helper (with the synced-Config activation when on the roster), so no bare ctx.use can bypass the roster',
   )
   assert.match(entry, /const declared = registeredInjectMembers\(id, \(plugin as \{ inject\?: unknown \}\)\.inject\)/,
     'the roster source is the namespace export, normalized by the shared helper')
@@ -634,11 +638,11 @@ test('chamber-entry derives the probed roster from the registered namespaces (no
     /plugin \$\{id\} mounts an inject set \$\{JSON\.stringify\(witnessKeys\)\} that its namespace does not export/,
     'a derivation blind spot must fail the entry loud, never shrink the roster silently',
   )
-  // No bare first-screen mount can bypass the roster: the only ctx.plugin calls
+  // No bare first-screen mount can bypass the roster: the only ctx.use calls
   // left are the helper's own (the DECORATED namespace form,
   // `decorateMount(id, plugin)`, design 06 §4.6「页面语言归属」) and the deferred cluster's
   // named object form (whose chunks are not evaluated when the probe runs).
-  const args = [...entry.matchAll(/ctx\.plugin\(([^)]*)/g)].map(match => match[1]!.trim())
+  const args = [...entry.matchAll(/ctx\.use\(([^)]*)/g)].map(match => match[1]!.trim())
   assert.ok(args.length > 0, 'the composite must still register plugins')
   for (const arg of args) {
     // The first-screen helper passes the DECORATED namespace (optionally with the synced
@@ -646,7 +650,7 @@ test('chamber-entry derives the probed roster from the registered namespaces (no
     // `deferredPlugin` first. Anything else is a bare mount.
     assert.ok(arg.startsWith('decorateMount(') || arg === 'deferredPlugin'
       || arg.startsWith('deferredPlugin,') || arg.startsWith('{'),
-      `a bare ctx.plugin(${arg}…) bypasses the derived roster — mount it through register()`)
+      `a bare ctx.use(${arg}…) bypasses the derived roster — mount it through register()`)
   }
   // The probe consumes exactly that roster (no hardcoded service list).
   assert.match(entry, /missingInjectedServices\(registered, isProvided\)/,
