@@ -10,6 +10,52 @@ const left = () => (a ??= ${expression})
 const right = () => (b ??= ${expression})
 `
 
+const makeSpec = schema => `import { z } from 'zod'
+export const TYPERT_REMOTE = createTypertRemoteInfo({
+  methods: {
+    create: { parameters: [{ codec: { jsonSchema: ${schema} } }] },
+    list: { result: { jsonSchema: { type: 'array', items: ${schema} } } }
+  }
+}, z)
+`
+
+test('repeated JSON Schema subtrees retain descriptions, field order and independent mutable objects', () => {
+  const branch = { type: 'object', properties: { task: { type: 'string', description: 'task '.repeat(150) } } }
+  const schema = { oneOf: [branch, branch], additionalProperties: false }
+  const source = makeSpec(JSON.stringify(schema))
+  const factored = factorRemoteSchemas(source)
+  assert.ok(factored.length < source.length)
+  assert.equal(factored.match(/function __chamberJsonFactory/g)?.length, 2)
+  assert.equal(factorRemoteSchemas(factored), factored)
+  const run = code => new Function('z', 'createTypertRemoteInfo',
+    code.slice(code.indexOf('\n')).replace('export const', 'const') + '\nreturn TYPERT_REMOTE.methods',
+  )(z, spec => spec)
+  const methods = run(factored)
+  assert.equal(JSON.stringify(methods), JSON.stringify(run(source)))
+  const input = methods.create.parameters[0].codec.jsonSchema
+  const output = methods.list.result.jsonSchema.items
+  assert.notEqual(input.oneOf, output.oneOf)
+  input.oneOf[0].properties.task.description = 'changed'
+  assert.deepEqual(input.oneOf[1], branch)
+  assert.deepEqual(output, schema)
+})
+
+test('leave dynamic schemas, unrelated exports and non-schema metadata untouched', () => {
+  const large = JSON.stringify({ description: 'unchanged '.repeat(90) })
+  const source = makeSpec(large)
+  for (const unsupported of [
+    source.replaceAll('jsonSchema:', 'other:'),
+    source.replace('TYPERT_REMOTE', 'OTHER'),
+    source.replace('createTypertRemoteInfo', 'otherBuilder'),
+    source.replaceAll('jsonSchema:', '[key]:'),
+    makeSpec(`{ nested: ${large}, dynamic: getSchema() }`),
+    makeSpec(`{ nested: ${large}, ...other }`),
+    makeSpec(`{ nested: ${large}, ref: z }`),
+    makeSpec(`() => (${large})`),
+    source + 'const __chamberJsonFactory0 = 0',
+  ]) assert.equal(factorRemoteSchemas(unsupported), unsupported)
+})
+
 test('share repeated constructor code without eager creation, coalescing objects or dropping metadata', () => {
   const source = makeRemote(`z.object({ item: ${child}, optional: ${child}.optional() }).readonly()`)
   const factored = factorRemoteSchemas(source)

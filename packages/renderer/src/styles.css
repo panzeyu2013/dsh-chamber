@@ -156,20 +156,17 @@ html[data-windows-titlebar] body:has(.instance-view:not(.instance-hidden, .insta
   isolation: isolate;
 }
 
-/* 隐藏视图（非活动且已 settle）：即时隐藏——visibility+opacity+pointer-events
-   让整棵 dsh shell 脱离渲染与命中测试，同时 .instance-shell 用
-   content-visibility:hidden 跳过 style/layout/paint 并缓存渲染状态（空闲成本
-   ≈零、尺寸不变使 vendor 内 ResizeObserver 不触发）。reveal 时内容未变只
-   paint；隐藏期间仍在流式的 shell（活跃会话的 DOM 变更使缓存失效）揭示时仍需
-   增量重排。Swift 保留旧壳至新壳可提交，浏览器过渡使用旧视图快照。
-   不支持 content-visibility 的浏览器自动降级为保留 layout 的
-   visibility 方案。 */
-.instance-view.instance-hidden {
+/* 隐藏与后台启动的视图都不可见、不可命中，也不参加活动视图的命名过渡。 */
+.instance-view.instance-hidden,
+.instance-view.instance-pending {
   visibility: hidden;
   opacity: 0;
   pointer-events: none;
+  view-transition-name: none;
 }
 
+/* 仅已就绪的隐藏壳跳过布局和绘制。后台启动期间保留布局，供虚拟列表
+   测量和 IntersectionObserver 使用。 */
 .instance-view.instance-hidden .instance-shell {
   content-visibility: hidden;
 }
@@ -194,16 +191,6 @@ html[data-windows-titlebar] body:has(.instance-view:not(.instance-hidden, .insta
 :is(.instance-hidden, .instance-pending, .instance-veil-held) .instance-shell [data-rightbar-col] [data-dockkit-strip-tabs] {
   animation-name: none;
   mask-image: none;
-}
-
-/* 后台 boot 的视图（空闲预热 / 切换后仍在加载）：仅 visibility 隐藏——
-   保留完整 style/layout（dsh 虚拟列表等依赖测量与 IntersectionObserver 的
-   机制在 boot 期间正常工作；content-visibility 会跳过这些）。boot 是一次性
-   成本；settle 后转入 instance-hidden（渲染缓存态）。 */
-.instance-view.instance-pending {
-  visibility: hidden;
-  opacity: 0;
-  pointer-events: none;
 }
 
 /* 遮罩在**已 settle** 的壳上仍然可见时的租客隐藏（兜底不变量；判定是
@@ -276,11 +263,6 @@ html[data-windows-titlebar] body:has(.instance-view:not(.instance-hidden, .insta
   view-transition-name: active-instance;
 }
 
-.instance-view.instance-hidden,
-.instance-view.instance-pending {
-  view-transition-name: none;
-}
-
 html[data-vt-intent='cut']::view-transition-group(active-instance),
 html[data-vt-intent='cut']::view-transition-old(active-instance),
 html[data-vt-intent='cut']::view-transition-new(active-instance) {
@@ -344,9 +326,8 @@ html[data-vt-intent='cut']::view-transition-new(active-instance) {
    多来源导航（侧栏）在壳内部、App 失败覆盖层只在已 settle 的失败时出现，
    所以未 settle 的 boot 是一段没有任何导航的死区。超过反馈窗后遮罩
    升级为可操作态：继续等待是默认，但「重试 / 连接 / 切换来源」必须可达。
-   样式与 .fatal-servers 同族（同一按钮原子与同一行内排版；两者是各自文件段里的
-   独立规则，只有颜色/文本 token 共享），方向与间距跟随
-   遮罩已声明的"零几何主张"：仅在居中的 main 列内追加行，不引入占位几何。 */
+   服务器切换行和失败屏共用排版，均允许多来源按钮换行。 */
+.fatal-servers,
 .instance-loading-actions,
 .instance-loading-servers {
   display: flex;
@@ -454,22 +435,26 @@ html[data-vt-intent='cut']::view-transition-new(active-instance) {
    配色只用 token：边框走**状态色**（S3 对状态色边框要求 1px 恰好，且 S5 的
    「中性边框 + 阴影」配对规则不适用于状态色），因此这里刻意不加 elevation
    阴影——避免 S5 与"边框/阴影二选一"的取舍。 */
-.boot-gap-layer {
+.boot-gap-layer,
+.session-stall-layer {
   position: absolute;
   top: 12px;
   left: 0;
   right: 0;
-  z-index: 900;
   display: flex;
   justify-content: center;
   pointer-events: none;
 }
 
-.boot-gap {
+.boot-gap-layer {
+  z-index: 900;
+}
+
+.boot-gap,
+.session-stall {
   pointer-events: auto;
   display: flex;
   flex-direction: column;
-  gap: 6px;
   align-items: flex-start;
   max-width: min(600px, calc(100% - 24px));
   padding: 10px 12px;
@@ -480,11 +465,19 @@ html[data-vt-intent='cut']::view-transition-new(active-instance) {
   background: var(--dsw-alias-bg-base, var(--bg));
 }
 
-.boot-gap-title {
+.boot-gap {
+  gap: 6px;
+}
+
+.boot-gap-title,
+.fatal-entries-title {
   font-size: 14px;
-  line-height: 20px;
   font-weight: 600;
   color: var(--dsw-alias-label-primary, var(--text));
+}
+
+.boot-gap-title {
+  line-height: 20px;
 }
 
 .boot-gap-body,
@@ -495,7 +488,8 @@ html[data-vt-intent='cut']::view-transition-new(active-instance) {
   overflow-wrap: anywhere;
 }
 
-.boot-gap-facts {
+.boot-gap-facts,
+.fatal-entry {
   font-family: var(--ds-font-family-code, var(--chamber-font-family-code));
   font-size: 12px;
   line-height: 18px;
@@ -552,18 +546,7 @@ html[data-vt-intent='cut']::view-transition-new(active-instance) {
 }
 
 .fatal-entries-title {
-  font-size: 14px;
   line-height: 22px;
-  font-weight: 600;
-  color: var(--dsw-alias-label-primary, var(--text));
-}
-
-.fatal-entry {
-  font-family: var(--ds-font-family-code, var(--chamber-font-family-code));
-  font-size: 12px;
-  line-height: 18px;
-  color: var(--dsw-alias-label-secondary, var(--muted));
-  overflow-wrap: anywhere;
 }
 
 /* 实例失败覆盖层的服务器切换行（05 §4 失败呈现）：boot 失败时侧边栏
@@ -572,11 +555,6 @@ html[data-vt-intent='cut']::view-transition-new(active-instance) {
    均匀；它与上方重试按钮的间距是外层 .fatal 的 10px + 这行 4px 顶距 = 14px
    ——分组间隔，不是同一簇内的不均。 */
 .fatal-servers {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  align-items: center;
-  justify-content: center;
   margin-top: 4px;
 }
 
@@ -597,38 +575,13 @@ html[data-vt-intent='cut']::view-transition-new(active-instance) {
   visibility: hidden;
 }
 
-/* ---------- 会话活性停滞提示（运行位守卫） ----------
-   与上面的降级提示（.boot-gap-layer）同族：顶部非阻断横幅，层
-   pointer-events:none、只有卡片自己接收命中测试，侧栏/会话头/composer/
-   切换来源全部照常。z-index 950 高于 .boot-gap-layer(900)、低于
-   .fatal-overlay(1000)：本提示是**可动作**的（重连/重载/忽略），失败覆盖层
-   出现时压住它（失败态与它结构互斥，App 侧同样有门）。两个横幅同屏时本提示
-   覆盖降级提示的槽位——用户可用「忽略」让位（降级说明随后仍可达，见下）。
-   配色只用 token：状态色 1px 边框（S3 对状态色的要求），据此不加 elevation
-   阴影（S5 的「中性边框 + 阴影」配对规则不适用于状态色，与 .boot-gap 同）。 */
+/* 重连操作在降级提示上方，失败覆盖层下方。忽略后让出降级提示的槽位。 */
 .session-stall-layer {
-  position: absolute;
-  top: 12px;
-  left: 0;
-  right: 0;
   z-index: 950;
-  display: flex;
-  justify-content: center;
-  pointer-events: none;
 }
 
 .session-stall {
-  pointer-events: auto;
-  display: flex;
-  flex-direction: column;
   gap: 8px;
-  align-items: flex-start;
-  max-width: min(600px, calc(100% - 24px));
-  padding: 10px 12px;
-  /* 回退走本文件既有的 --muted，不写颜色字面量（S4 禁止 alias 回退里的硬编码颜色）。 */
-  border: 1px solid var(--dsw-alias-state-warn-primary, var(--muted));
-  border-radius: 8px;
-  background: var(--dsw-alias-bg-base, var(--bg));
 }
 
 .session-stall-text {

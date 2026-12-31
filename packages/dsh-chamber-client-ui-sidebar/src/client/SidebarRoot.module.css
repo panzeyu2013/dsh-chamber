@@ -185,7 +185,8 @@
   background: var(--dsw-alias-interactive-bg-hover);
 }
 
-.iconButton.toggle:focus-visible {
+.iconButton.toggle:focus-visible,
+.panelRow:focus-visible {
   outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
   outline-offset: -2px;
 }
@@ -194,6 +195,7 @@
   width: 36px;
   height: 36px;
   border-radius: var(--dsw-radius-md);
+  color: var(--dsw-alias-label-primary);
 }
 
 /* Rail logo swap: collapsed, the toggle rests as the whale mark (brand ink,
@@ -209,12 +211,6 @@
 
 .collapsed .toggle:hover .railMark {
   display: none;
-}
-
-/* Rail icons ride the primary ink (figma rail spec); expanded keeps the
-   secondary icon-button ink. */
-.collapsed .iconButton {
-  color: var(--dsw-alias-label-primary);
 }
 
 /* New Session row (upstream rc.3 shape): the shell's button and every
@@ -423,37 +419,38 @@
 /* Brand identity group: the mark hole plus the optional name occupant. The
    chamber wordmark stays the mark fallback, so the row looks unchanged when
    no plugin registers into either hole. */
-.brandIdentity {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  height: 24px;
-}
-
-.brandMark {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex: none;
-}
-
+.brandIdentity,
 .brandName {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
   min-width: 0;
   height: 24px;
+}
+
+.brandIdentity {
+  gap: 8px;
+}
+
+.brandName {
+  gap: 6px;
   font-size: 18px;
   font-weight: 600;
   line-height: 24px;
   letter-spacing: 0.04em;
 }
 
-.railMark {
+.brandMark,
+.railMark,
+.panelGlyph,
+.panelMore {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+}
+
+.brandMark,
+.panelGlyph {
+  flex: none;
 }
 
 /* Rail panel axis (the upstream global panel list, rendered only while collapsed)
@@ -504,29 +501,11 @@
   color: var(--dsw-alias-label-primary);
 }
 
-.panelRow:focus-visible {
-  outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
-  outline-offset: -2px;
-}
-
-.panelGlyph {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-
 .panelBadge {
   position: absolute;
   inset-block-start: -2px;
   inset-inline-end: -2px;
   pointer-events: none;
-}
-
-.panelMore {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
 }
 
 .panelMoreMenu {

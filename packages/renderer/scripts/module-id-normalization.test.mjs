@@ -77,7 +77,7 @@ test('moduleIdComparisonKey：win32 归一大小写/分隔符/设备前缀/UNC�
   assert.equal(key('C:\\Repo\\A.ts', false), 'C:\\Repo\\A.ts', 'POSIX 模式不做 win32 归一')
 })
 
-test('createNpmFallback：绝对路径/虚拟/工作区交给 Vite，bare 与 simple-icons 返回规范化路径', () => {
+test('createNpmFallback：绝对路径/虚拟/工作区交给 Vite，bare 与 ESM 入口返回规范化路径', () => {
   const requireCalls = []
   const requireFromRenderer = {
     resolve(specifier) {
@@ -89,6 +89,7 @@ test('createNpmFallback：绝对路径/虚拟/工作区交给 Vite，bare 与 si
   const simpleIconsCalls = []
   const plugin = createNpmFallback({
     requireFromRenderer,
+    zodEsmEntry: 'C:\\repo\\node_modules\\zod\\index.js',
     resolveSimpleIconsEsmEntry(requireArg) {
       simpleIconsCalls.push(requireArg)
       return 'C:\\repo\\node_modules\\simple-icons\\index.mjs'
@@ -115,11 +116,12 @@ test('createNpmFallback：绝对路径/虚拟/工作区交给 Vite，bare 与 si
     assert.equal(plugin.resolveId(specifier), undefined, specifier)
   }
   assert.deepEqual(requireCalls, [], '绝对路径与虚拟/工作区 id 绝不进入 require.resolve')
-  assert.deepEqual(simpleIconsCalls, [], 'simple-icons 之外的 id 不触发 ESM 路由')
+  assert.deepEqual(simpleIconsCalls, [], 'simple-icons 之外的 id 不触发图标入口解析')
 
   assert.equal(plugin.resolveId('simple-icons'), 'C:/repo/node_modules/simple-icons/index.mjs')
   assert.equal(simpleIconsCalls.length, 1)
-  assert.deepEqual(requireCalls, [], 'simple-icons 不经过通用 require 解析')
+  assert.equal(plugin.resolveId('zod'), 'C:/repo/node_modules/zod/index.js')
+  assert.deepEqual(requireCalls, [], '两个 ESM 入口都不经过通用 require 解析')
 
   assert.equal(plugin.resolveId('react'), 'C:/repo/node_modules/react/index.js')
   assert.equal(
@@ -203,6 +205,7 @@ test('vite 配置在主 build 与 worker 都挂载 npmFallback 与 module-id gua
     assert.ok(byName.has('dsh-chamber-npm-fallback'), `${label} 缺 npmFallback`)
     assert.ok(byName.has('dsh-chamber-module-id-guard'), `${label} 缺 module-id guard`)
     const fallback = byName.get('dsh-chamber-npm-fallback')
+    assert.match(fallback.resolveId('zod'), /zod[\\/]index\.js$/u)
     assert.match(fallback.resolveId('simple-icons'), /simple-icons[\\/]index\.mjs$/u)
     assert.equal(fallback.resolveId('/abs/x.ts'), undefined, 'absolute ids stay with the vendor resolver')
     assert.match(fallback.resolveId('react'), /react[\\/]index\.js$/u)

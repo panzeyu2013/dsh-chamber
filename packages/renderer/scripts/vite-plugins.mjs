@@ -46,17 +46,15 @@ const BOOT_GRAMMAR_FILES = ['dist/typescript.mjs', 'dist/shellscript.mjs', 'dist
  * the same file (audit-build S4). UNC/device paths Vite cannot resolve fail the
  * build loudly instead of silently riding `require.resolve`.
  *
- * `simple-icons` is the one specifier that must NOT ride `require` resolution:
- * its package exports pick the CJS `index.js` under the `require` condition,
- * and Rollup cannot tree-shake that 5.2 MB icon table — the chamber entry then
- * ships every artwork although vendor ui-primitives' SiteGlyph imports 34. It
- * resolves to the package's ESM entry instead (scripts/simple-icons-entry.mjs),
- * so Rollup keeps only the imported icons. The returned path is normalized at
- * this boundary so Windows receives a forward-slash module id.
+ * Two packages use their public ESM entries. Rollup can then trim the 5.2 MB
+ * simple-icons table to SiteGlyph's imports. Zod must keep its full namespace
+ * for dynamically loaded plugins, but can skip the CommonJS wrappers around
+ * its schemas and locales. The seed and generated Remotes share that entry.
  */
 export function createNpmFallback({
   requireFromRenderer,
   resolveSimpleIconsEsmEntry,
+  zodEsmEntry,
   normalizeModuleId = defaultNormalizeModuleId,
   isAbsoluteSpecifier = defaultIsAbsoluteSpecifier,
 }) {
@@ -75,6 +73,7 @@ export function createNpmFallback({
       )
         return undefined
       if (specifier === 'simple-icons') return normalizeModuleId(resolveSimpleIconsEsmEntry(requireFromRenderer))
+      if (specifier === 'zod') return normalizeModuleId(zodEsmEntry)
       try {
         return normalizeModuleId(requireFromRenderer.resolve(specifier))
       } catch {

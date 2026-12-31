@@ -48,12 +48,13 @@ function rejectStandaloneServe() {
  * Bare npm fallback resolution and module-id normalization live in
  * scripts/vite-plugins.mjs and scripts/module-id-path.mjs so the Windows path
  * contract is unit-testable; this config only injects the renderer resolution
- * tree and the simple-icons ESM entry resolver.
+ * tree and the ESM entries used by the main and worker builds.
  */
 const requireFromRenderer = createRequire(import.meta.url)
 const npmFallback = () => createNpmFallback({
   requireFromRenderer,
   resolveSimpleIconsEsmEntry,
+  zodEsmEntry: fileURLToPath(import.meta.resolve('zod')),
   normalizeModuleId,
   isAbsoluteSpecifier,
 })

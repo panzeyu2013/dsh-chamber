@@ -33,13 +33,8 @@ import {
   beginSessionNavigation,
 } from '@dsh-chamber/dsh-chamber-client-core/open-intent'
 import { startEarlyOpenArm } from './early-open.ts'
+import { registerLocalePacks } from '@dsh-chamber/dsh-chamber-client-core/locale-packs'
 import { en, zh, type SidebarKey } from './locales.ts'
-import { ja } from './locales/ja.ts'
-import { es } from './locales/es.ts'
-import { fr } from './locales/fr.ts'
-import { de } from './locales/de.ts'
-import { ru } from './locales/ru.ts'
-import { pt } from './locales/pt.ts'
 import { chamberBridge, isValidProducerSourceFingerprint } from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
 import {
   advanceRunIdentities,
@@ -150,7 +145,18 @@ export const inject = [
  */
 export function apply(ctx: ClientContext): void {
   bindWorkspaceArchive(ctx)
-  ctx.effect(() => ctx.locale.register(NS, { zh, en, ja, es, fr, de, ru, pt }), 'dsh-chamber: sidebar dictionaries')
+  ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'dsh-chamber: sidebar dictionaries')
+  ctx.effect(
+    () => registerLocalePacks(ctx.locale, NS, {
+      ja: () => import('./locales/ja.ts').then(m => m.ja),
+      es: () => import('./locales/es.ts').then(m => m.es),
+      fr: () => import('./locales/fr.ts').then(m => m.fr),
+      de: () => import('./locales/de.ts').then(m => m.de),
+      ru: () => import('./locales/ru.ts').then(m => m.ru),
+      pt: () => import('./locales/pt.ts').then(m => m.pt),
+    }),
+    'dsh-chamber: localized sidebar dictionaries',
+  )
   const contextMenus = ctx.get('contextMenus') as ContextMenus
   const rowMenuActive = () => contextMenus.active.getSnapshot()?.kind === SIDEBAR_ROW_MENU
   const toggleRowMenu: SidebarRootInjected['toggleRowMenu'] = (target, point, opener) => {
@@ -182,9 +188,8 @@ export function apply(ctx: ClientContext): void {
   const panels = createPanelSource()
   const syncPanels = (): void => { panels.sync(ctx.slots as unknown as SlotsReader) }
   ctx.effect(() => ctx.slots.subscribe('sidebar.panellist', syncPanels), 'dsh-chamber: sidebar panel entries')
-  // The loose vendor Context face declares only register/bind; the real locale face is observable.
-  const localeFace = ctx.locale as unknown as { subscribe(listener: () => void): () => void }
-  ctx.effect(() => localeFace.subscribe(syncPanels), 'dsh-chamber: sidebar panel labels')
+  // A pack arriving after a language switch publishes a new locale revision.
+  ctx.effect(() => ctx.locale.subscribe(syncPanels), 'dsh-chamber: sidebar panel labels')
   const pins = createPanelPins()
   const entryActions = {
     getSnapshot: () => ctx.slots.entriesOfSlot('sidebar.panellist.actions').length > 0,

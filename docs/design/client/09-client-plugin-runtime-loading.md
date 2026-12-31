@@ -48,6 +48,7 @@ dsh 官方 web 的客户端插件链路：宿主 Loader 的插件行 → 包声�
 
 ### 3.2a 客户端运行时换形（平台词 / seed 分离、isolation、ui-responsive）
 
+- [构建解析器](../../../packages/renderer/scripts/vite-plugins.mjs)将种子表和生成的 Remote 对 `zod` 的导入统一指向包的公开 ESM 入口，省去每个子模块的 CommonJS 包装。动态插件仍可从种子表取得完整命名空间和所有语言包。
 - **平台模块的提供方**。[平台清单](../../../packages/dsh-client-web/src/platform.ts) 按上游顺序列出 12 个模块名，分为 SEEDED（4 个名称）、PROVIDED（5 词，复合 `@dsh-chamber/app` 行按 ui-react `provides` 契约供给）与 COMPOSITE（ui-slots / ui-primitives / ui-dockkit 3 个 `immediately` 客户端包）；[种子表](../../../packages/dsh-client-web/src/seed.ts) 在模块系统创建时注册 Zod、client-store 和 Cordis 的两个名称。`@deepseek-ai/cordis` 与 `cordis` 必须返回同一命名空间，避免第三方插件拿到另一套服务身份。三个 `immediately` 包的 client 面由复合入口的 covered factory 应答（工厂 id = 包名，模块表的 `stripClientSuffix` 让 `<pkg>/client` 请求命中同一 id）；宿主图下发的同名行由 `CHAMBER_COVERED_IDS` 去重。
 - **`/client` 子路径**：上游把三个包的客户端导出整体迁入 `src/client/`，包根只剩空 `apply` 宿主壳；chamber 的值导入、类型导入、深路径（`src/client/**`）与 ambient 声明必须同批使用 `/client` 形态，否则根程序按 loose 声明类型通过而运行期拿到空壳（构建期 fail-loud，typecheck 不拦）。
 - **isolation 的装载时序**。宿主图经上游 `parseClientIsolation` 解码为脚本和样式 flags。启动及热装都先登记隔离描述符，再调用上游模块系统 `prefetch`。脚本隔离行等待 Realm provider 激活再加载，包内 chunk 也由同一 Realm 执行。页面只共享隔离模式相同的工厂。宿主更改模式时，连接诊断提示重载页面。
@@ -56,7 +57,7 @@ dsh 官方 web 的客户端插件链路：宿主 Loader 的插件行 → 包声�
 
 ### 3.3 N-ctx 与去重
 
-设置壳、连接管理、打开方式和 Git 工作树使用各自来源的八语词典。中英文随插件注册，其余六种按来源当前语言加载。加载期间和加载失败时沿用上游英文回退，切换语言或卸载后丢弃过期结果。外层加载、错误与恢复界面跟随文档的主语言标签，缺失时沿用启动文档的中文，未支持的语言回退英文。
+侧栏、设置壳、连接管理、打开方式和 Git 工作树使用各自来源的八语词典。中英文随插件注册，其余六种按来源当前语言加载。加载期间和加载失败时沿用上游英文回退，切换语言或卸载后丢弃过期结果。外层加载、错误与恢复界面跟随文档的主语言标签，缺失时沿用启动文档的中文，未支持的语言回退英文。
 
 **被否方案**。把全部插件译文放入首屏会让每个来源都加载未选用的语言。用系统语言决定外层文案会覆盖用户在当前来源中选择的语言。仅区分中英文会让其他已支持语言在加载或恢复时切换成英文。
 
@@ -123,8 +124,8 @@ dsh 官方 web 的客户端插件链路：宿主 Loader 的插件行 → 包声�
 - **按实例适配插件**。每个实例的 Cordis Loader 都把页面共享的完整模块系统交给 `loader.internal`。上游客户端从这里注册 `ctx.modules` 和配置查询服务。`adaptPlugin` 只处理该实例的 `Loader.import` 返回值，保留 Cordis 的解析和报错路径。只含 `import` 的替身会丢失模块系统标识和配置入口，修改共享模块表又会让本机的预览能力影响远端实例。
 - **Remote 命名空间生命周期（客户端 Gateway）**：`remote.<namespace>` 的注册与撤销经客户端 Gateway 串行发起，Cordis 的激活、退役和失败回滚在队列外结算；同名交接保序，只等待该 contribution 涉及的命名空间。调用方依赖正在退役（或已开始卸载）的提供方时收到错误，提供方结算后可重新挂载；其余交接只等待，等待无独立期限、以对方退役结算为界。同一 fiber 不得既消费又挂载同一命名空间的最后一组方法；依赖判定沿调用方、父链与已提供实现展开，后代持有的提供方不计入。**被否方案**：让队列等待整段卸载会阻塞依赖方撤销自己的贡献；提前注册同名服务会与旧实现争用 Cordis 的注册位置。 [Cordis 生命周期回归用例](../../../packages/dsh-api-gateway/test/behavior/client-namespace-teardown.test.ts)
 - **构建期 generated Remote seam（renderer glue）**：复合壳复用官方 `dsh-api-remotes/client`，但受管 vendor 只有源码、无上游 tsdown 生成的 `lib/typert.remote-client.js`；`gen-typert-remotes.mjs` 以该官方 client 汇编的 value import 集合为唯一选择源，逐包校验上游标准 `./remote` exports/files 契约，把 Host face 产物写入 chamber-owned `renderer/src/generated/typert/`，Vite 的通用 `/remote` resolver 只消费这些产物。contribution 清单（`EXPECTED_MOUNT_PACKAGES` 挂载序表 + import 选择集合，含 file/session/workspace reference）由独立锁步测试固定，避免手抄包表滞后到 Rollup 才报缺模块；vendor 始终只读。
-  - **重复校验代码**。在每个生成模块内，[构建脚本](../../../packages/renderer/scripts/typert-schema-factories.mjs)解析无参惰性缓存表达式，提取重复且只依赖模块级 `z` 和字面量的构造式。构造式按嵌套关系组织，重复父级只计一次子级用量。不同父级和同一父级内重复的子结构可继续共用构造函数，单次使用的子结构保留在原位。每个调用点仍按原来的时机创建独立的 Zod 对象，读写原有缓存。未知语法、闭包和跨模块表达式保留原位，类型声明和接口描述保持原样。
-  - **Rejected alternatives（Remote 校验）**。按文本复用同一个 Zod 实例会混合不同接口的身份和元数据。剥离描述或跳过校验会改变使用方观察到的协议和错误信息。
+  - [构建脚本](../../../packages/renderer/scripts/typert-schema-factories.mjs)在每个生成模块内提取重复的构造代码。Zod 惰性缓存仅提取依赖模块级 `z` 和字面量的构造式。导出的 Remote 描述中，仅提取 `jsonSchema` 字段内由字面量组成的对象和数组。重复父级只计一次子级用量，单次使用的结构保留在原位。各调用点仍按原时机创建独立对象，保留原有缓存、属性顺序、接口描述和类型声明。
+  - **Rejected alternatives（Remote 校验）**。复用同一个 Zod 实例或 JSON Schema 对象会让一个接口的元数据修改影响其他接口。剥离描述或跳过校验会改变使用方观察到的协议和错误信息。
 - **失败降级与诊断语义**：图**通道**失败（fetch 网络错 / 非 2xx / 图畸形 / 行缺 id/url/rev）→ 降级为无额外插件继续 boot + console.error，并经 renderer-local chamberBridge 上报用户可见诊断（404/方法缺失 = `not-injected`，其余 = `graph-unreachable`；复合 bundle 仍提供完整官方壳，仅丢失 profile 新装插件；畸形图响亮报错，不做猜测式合并）；503 `instance_unavailable` 是未就绪预期态，静默。**W3**：除 404 外的通道失败同样上浮 `ShellState.degraded`（kind `graph-unavailable`，判定在 `renderer/src/source-readiness.ts` 的 `graphGapKindFor`），由 App 的非阻断 boot-gap 横幅说明并沿用「每个 ready 世代自动重挂一次」；`not-injected`（HTTP 404 或通道答 method 缺失）仍是 gateway 移动入口的合法无图形态。
 
   **取消不是来源事实**：`AbortError` 与 WebKit 的 `Fetch is aborted`（被取代的挂载、我们自己的拆除、页面被系统节流）不落任何缺口判定——同一预算内重试，预算走完仍只有取消则无图 boot + 命名诊断，重挂交给既有的图回归探测（判定归 `packages/dsh-stream-state` 的 `classifyObservation` 单一所有者；真实通道失败仍照旧上浮，取消不得掩掉它）。**自愈臂是事实、不是时刻**：结算时相位未到 ready 也把臂留成 pending，由随后第一个 ready 世代偿还（`dsh-stream-state` 的 `healPending`），每个 ready 世代至多一次。**Rejected alternatives（取消分类与自愈臂）**：把取消一律读成通道失败（缺口粘在来源上，实机形态就是「只剩空壳、只有重载能救」）；把取消读成成功（404 的 `not-injected` 与「从未得到回答」不再可分）；只在结算当刻相位已 ready 才 arm（冷启动/重连竞赛里永久丢失臂）；无上限按 ready 世代重挂（把一次瞬态缺口放大成重挂循环）。

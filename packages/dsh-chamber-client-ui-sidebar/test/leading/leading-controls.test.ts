@@ -59,10 +59,19 @@ test('every label the seat renders lives in the sidebar dictionary in both langu
   }
 })
 
-test('the sidebar registers all desktop locales with complete copy and named arguments', () => {
+test('the sidebar keeps English and Chinese synchronous and loads other dictionaries on demand', () => {
+  const entry = stripComments(readFileSync(new URL('../../src/client/index.ts', import.meta.url), 'utf8'))
+  assert.ok(entry.includes('ctx.locale.register(NS, { zh, en })'))
+  assert.ok(entry.includes('registerLocalePacks(ctx.locale, NS,'))
+  assert.doesNotMatch(entry, /from ['"]\.\/locales\//u)
+  for (const id of Object.keys({ ja, es, fr, de, ru, pt })) {
+    assert.ok(entry.includes(`${id}: () => import('./locales/${id}.ts').then(m => m.${id})`), id)
+  }
+  assert.ok(entry.includes('ctx.locale.subscribe(syncPanels)'), 'refresh labels when the selected pack arrives')
+})
+
+test('all sidebar dictionaries have complete copy and matching named arguments', () => {
   const dictionaries = { zh, en, ja, es, fr, de, ru, pt }
-  const entry = readFileSync(new URL('../../src/client/index.ts', import.meta.url), 'utf8')
-  assert.ok(entry.includes('ctx.locale.register(NS, { ' + Object.keys(dictionaries).join(', ') + ' })'))
   const args = (value: string) => (value.match(/\{\w+\}/gu) ?? []).sort()
   for (const [id, dictionary] of Object.entries(dictionaries)) {
     assert.deepEqual(Object.keys(dictionary).sort(), Object.keys(en).sort(), id)
