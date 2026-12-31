@@ -1,5 +1,5 @@
 /**
- * Type declaration for the shell.test.ts fixture (test-fixtures/
+ * Type declaration for the shell.test.ts fixture (test/fixtures/
  * dsh-client-web.mjs) — the controllable `@deepseek-ai/dsh-client-web` face
  * shell.ts consumes in tests. Mirrors the ambient face of
  * vendor-modules.d.ts; test-only, never shipped.

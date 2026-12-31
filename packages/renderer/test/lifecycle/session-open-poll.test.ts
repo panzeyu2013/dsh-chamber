@@ -4,7 +4,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { AppWebEntry, __testPublishSessionList, __testSessionListSubscriberCount } from '../../test-fixtures/dsh-client-web.mjs'
+import { AppWebEntry, __testPublishSessionList, __testSessionListSubscriberCount } from '../fixtures/dsh-client-web.mjs'
 import {
   __testEventLog, __testOpenedSessions, __testPresentedSession, __testQueueRunGate,
   __testReleasedSessions, __testResetEventLog, __testRetainCalls,

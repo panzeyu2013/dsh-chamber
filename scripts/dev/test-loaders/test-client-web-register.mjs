@@ -1,4 +1,3 @@
-/** Register the real boot.ts test loader. */
-import { register } from 'node:module'
+import { registerClientWeb } from './test-client-web-loader.mjs'
 
-register('./test-client-web-loader.mjs', import.meta.url)
+registerClientWeb()

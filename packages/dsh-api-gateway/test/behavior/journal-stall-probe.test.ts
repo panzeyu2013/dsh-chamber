@@ -8,7 +8,7 @@
  * REAL `RemoteJournalStream` and drives it with a fake logical stream and a fake
  * sibling follow, so the arm's actual behaviour — advance ⇒ replace the
  * generation, no advance ⇒ leave the subscription alone, dispose ⇒ stop — is
- * executed. Vendor leaves are stubbed by test/support/vendor-stub-loader.mjs.
+ * executed. Vendor leaves are stubbed by test/support/register-vendor-stubs.mjs.
  */
 import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'

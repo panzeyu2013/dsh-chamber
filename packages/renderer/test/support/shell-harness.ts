@@ -21,7 +21,7 @@ import {
   __testSetSessionsSnapshotError, __testSetLoaderEntries,
   __testSetBootError, __testSetChamberPrefetchError, __testSetModuleSystemError,
   __testSetRunError,
-} from '../../test-fixtures/dsh-client-web.mjs'
+} from '../fixtures/dsh-client-web.mjs'
 
 export {
   FIBER_STATE,

@@ -1,4 +1,8 @@
-/** Register the seed-open-in test loader without the deprecated CLI flag. */
-import { register } from 'node:module'
+// The unbuilt native-command and subprocess packages have fail-loud doubles.
+import { registerVendor } from '../../../../scripts/dev/test-support/vendor-resolve.mjs'
 
-register('./vendor-loader.mjs', import.meta.url)
+registerVendor(import.meta.url, [
+  ['@deepseek-ai/dsh-native-command', '../fixtures/native-command-stub.mjs'],
+  ['@deepseek-ai/dsh-native-command/lib/index.js', '../fixtures/native-command-stub.mjs'],
+  ['@deepseek-ai/dsh-subprocess', '../fixtures/subprocess-stub.mjs'],
+])

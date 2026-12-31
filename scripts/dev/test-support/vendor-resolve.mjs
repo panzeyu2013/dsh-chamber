@@ -1,32 +1,17 @@
-/**
- * Shared node ESM resolve-hook factory for the test-only vendor loaders.
- *
- * Three package loaders (sidebar, settings-bridge, seed-open-in) and the
- * scripts/dev loaders share the same hook body — "table lookup, else
- * nextResolve; short-circuit with the mapped URL" — and differ only in
- * WHICH specifiers they map (a local double, vendor source, or fail-loud
- * stubs). The mapping belongs to each package; the hook contract
- * (shortCircuit semantics, fallthrough) does not, and lives here.
- *
- * Test-only: never used by the build, the bundle, or the typecheck.
- */
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { registerHooks } from 'node:module'
 
-/**
- * Build a resolve hook over one specifier table.
- * @param entries - vendor specifier → target path RELATIVE to the loader file.
- * @param baseUrl - the loader's `import.meta.url`.
- * @returns the hook to export as `resolve`.
- */
+/** Resolve test doubles and source-only packages relative to the registering module. */
 export function createVendorResolve(entries, baseUrl) {
   const targets = new Map()
-  for (const [specifier, relative] of entries) {
-    targets.set(specifier, pathToFileURL(fileURLToPath(new URL(relative, baseUrl))).href)
-  }
-  /** @type {import('node:module').ResolveHook} */
-  return async function resolve(specifier, context, nextResolve) {
+  for (const [specifier, relative] of entries) targets.set(specifier, new URL(relative, baseUrl).href)
+  /** @type {import('node:module').ResolveHookSync} */
+  return function resolve(specifier, context, nextResolve) {
     const url = targets.get(specifier)
-    if (url === undefined) return nextResolve(specifier, context)
-    return { url, shortCircuit: true }
+    return url === undefined ? nextResolve(specifier, context) : { url, shortCircuit: true }
   }
+}
+
+/** Each test file has its own process. Synchronous hooks avoid a separate loader thread. */
+export function registerVendor(baseUrl, entries) {
+  return registerHooks({ resolve: createVendorResolve(entries, baseUrl) })
 }

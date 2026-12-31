@@ -1,13 +1,11 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { register } from 'node:module'
+import { registerClientWeb } from '../../../scripts/dev/test-loaders/test-client-web-loader.mjs'
 import { bootRuntimeEvents, resetBootRuntimeEvents } from './fixtures/boot-runtime.mjs'
 
 // Keep Cordis, its Loader, and the actual upstream client-modules enrollment
 // plugin. A fake Loader that reports every entry active hides boot failures.
-register('../../../scripts/dev/test-loaders/test-client-web-loader.mjs', import.meta.url, {
-  data: { realModules: true },
-})
+registerClientWeb({ realModules: true })
 const { AppWebEntry, ensureWebModuleSystem } = await import('../src/boot.ts')
 
 function element() {

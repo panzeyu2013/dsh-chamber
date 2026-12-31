@@ -1,5 +1,9 @@
-/** Register the real-Cordis source loader for the base-path contract test. */
-import { register } from 'node:module'
-import { pathToFileURL } from 'node:url'
+// Cordis and cosmokit need --experimental-transform-types for parameter properties.
+import { registerVendor } from '../test-support/vendor-resolve.mjs'
 
-register(pathToFileURL(new URL('./test-cordis-src-loader.mjs', import.meta.url).pathname).href)
+const vendor = new URL('../../../vendor/harness-packages/@deepseek-ai/', import.meta.url)
+registerVendor(vendor, [
+  ['@deepseek-ai/dsh-util-values', 'dsh-util-values/src/index.ts'],
+  ['@deepseek-ai/cordis', 'cordis/src/index.ts'],
+  ['@deepseek-ai/cosmokit', 'cosmokit/src/index.ts'],
+])

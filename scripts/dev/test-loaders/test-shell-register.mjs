@@ -1,8 +1,7 @@
-/**
- * Registers the shell test loader (node >= 22 `module.register`; used via
- * `--import` so no `--experimental-loader` deprecation path is needed).
- * See test-shell-loader.mjs for what it maps and why.
- */
-import { register } from 'node:module'
+// Shell tests use both the web fixture and a narrow client-core shim.
+import './test-dsh-web-register.mjs'
+import { registerVendor } from '../test-support/vendor-resolve.mjs'
 
-register('./test-shell-loader.mjs', import.meta.url)
+registerVendor(import.meta.url, [
+  ['@dsh-chamber/dsh-chamber-client-core', '../../../packages/renderer/test/fixtures/client-core-shared.mjs'],
+])

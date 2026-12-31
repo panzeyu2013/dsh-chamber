@@ -1,31 +1,7 @@
-/**
- * @dsh-chamber/renderer test manifest - authoritative file list for this package test script.
- * Grouped by subject area (mirrors test/<domain>/). Every listed file runs as its
- * own node child with piped stdio (stdout/stderr are written through so the
- * transcript stays intact, and the zero-test guard below can read the node:test
- * summary); the first failure ends the run.
- * A listed file that does not exist is a failure,
- * never a silent skip.
- * Entries: a path, or { file, nodeArgs } when a loader (--import ...) is needed.
- *
- * 平台腿（与 packages/desktop/scripts/test.mjs 同款）：`test` 跑 GROUPS，
- * `test:win32`（`--win32`）只跑 WIN32_FILES——host-graph 合并 → 必需行探针 →
- * 降级呈现这条「boot-gap 机制」的平台无关判定面。没有这条腿时，
- * Windows 特有的部分安装/加载失败只能靠人工发现。
- *
- * 零测试守卫：列出的文件退出 0 但没有 node:test 汇总行、tests 0
- * 或全部 skip（pass 0 / fail 0）时判失败——静默空清单不得变绿。
- */
-
-// Runner semantics (missing listed file, zero-test verdict, platform legs,
-// macOS no-skip discipline, per-file timeout) are the shared engine settings
-// below: scripts/lib/test-manifest.mjs. This file owns only the data tables.
-
-import { resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+// Windows also checks how missing host-graph entries affect boot and presentation.
+import { dirname } from 'node:path'
 import { runTestManifest } from '../../../scripts/lib/test-manifest.mjs'
 
-const PACKAGE_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
 const slotContextArgs = [
   '--experimental-transform-types',
   '--import',
@@ -152,7 +128,7 @@ export const GROUPS = {
     // mounted 来源表单一 store（mark/withdraw/retire/prune + 三处旧副本不得复活）。
     'test/lifecycle/mounted-sources-store.test.ts',
     // The shell *.test.ts split is served from test/support/shell-harness.ts and needs the
-    // dsh-client-web fixture loader (see scripts/dev/test-loaders/test-shell-loader.mjs); the --import
+    // dsh-client-web fixture loader (see scripts/dev/test-loaders/test-shell-register.mjs); the --import
     // specifier resolves from the package root (spawn cwd).
     {
       file: 'test/lifecycle/shell.test.ts',
@@ -378,10 +354,10 @@ export const WIN32_FILES = [
   'test/lifecycle/boot-degradation.test.ts',
 ]
 
-function main() {
-  runTestManifest({
+if (import.meta.main) {
+  await runTestManifest({
     label: 'renderer',
-    packageRoot: PACKAGE_ROOT,
+    packageRoot: dirname(import.meta.dirname),
     groups: GROUPS,
     platformFiles: { win32: WIN32_FILES },
     // Belt-and-braces: a test that fails before its own stop()/finally must surface
@@ -389,6 +365,3 @@ function main() {
     timeoutMs: 120_000,
   })
 }
-
-const isMain = process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)
-if (isMain) main()
