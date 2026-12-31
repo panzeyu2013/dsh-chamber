@@ -1,14 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, mkdtempSync, existsSync, lstatSync, mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { shouldPromote, recordProbePass, noteBoot, promoteDueCandidates, removeKnownGoodCandidate, resetCandidateHealthWindow, knownGoodCandidatesPath, DEFAULT_HEALTH_POLICY } from '../../src/known-good-monitor.ts';
-import { makeVersionTree } from '../support/store-fixtures.ts';
+import { freshBase, makeVersionTree } from '../support/store-fixtures.ts';
 
 /** A base dir holding one probed 0.2.0 tree (the promotion fixture). */
 function kgFixture(t0 = 1_000_000_000_000): { base: string; t0: number } {
-  const base = mkdtempSync(join(tmpdir(), 'dsh-kg-'));
+  const base = freshBase('dsh-kg-');
   makeVersionTree(base, '0.2.0');
   recordProbePass(base, '0.2.0', t0);
   return { base, t0 };
@@ -64,7 +63,7 @@ test('offline wall clock: reopening after 24h resets the window and does not pro
 });
 
 test('failed health window resets both elapsed health and boot qualification', () => {
-  const base = mkdtempSync(join(tmpdir(), 'dsh-kg-'));
+  const base = freshBase('dsh-kg-');
   const t0 = 1_000_000_000_000;
   const policy = { minUptimeMs: 10_000, minBoots: 1 };
   makeVersionTree(base, '0.2.0');
@@ -81,7 +80,7 @@ test('failed health window resets both elapsed health and boot qualification', (
 });
 
 test('legacy candidate is retained but cannot promote from offline age', () => {
-  const base = mkdtempSync(join(tmpdir(), 'dsh-kg-'));
+  const base = freshBase('dsh-kg-');
   const t0 = 1_000_000_000_000;
   makeVersionTree(base, '0.2.0');
   const file = knownGoodCandidatesPath(base);
@@ -118,7 +117,7 @@ test('promoteDueCandidates: unsafe version never promoted', () => {
 });
 
 test('candidate requires a complete version tree and invalid tree never promotes', () => {
-  const base = mkdtempSync(join(tmpdir(), 'dsh-kg-'));
+  const base = freshBase('dsh-kg-');
   assert.throws(() => recordProbePass(base, '0.2.0', 1000), /无效运行时/);
   makeVersionTree(base, '0.2.0');
   recordProbePass(base, '0.2.0', 1000);
@@ -130,7 +129,7 @@ test('candidate requires a complete version tree and invalid tree never promotes
 });
 
 test('candidate metadata is owner-only and a failed candidate can be removed', () => {
-  const base = mkdtempSync(join(tmpdir(), 'dsh-kg-'));
+  const base = freshBase('dsh-kg-');
   makeVersionTree(base, '0.2.0');
   recordProbePass(base, '0.2.0', 1000);
   assert.equal(statSync(join(base, 'dsh-runtime')).mode & 0o777, 0o700);
@@ -141,7 +140,7 @@ test('candidate metadata is owner-only and a failed candidate can be removed', (
 });
 
 test('read/no-op paths never create the runtime root or write an empty candidate ledger', () => {
-  const base = mkdtempSync(join(tmpdir(), 'dsh-kg-'));
+  const base = freshBase('dsh-kg-');
   assert.deepEqual(promoteDueCandidates(base, 1000), []);
   resetCandidateHealthWindow(base, 1000);
   removeKnownGoodCandidate(base, '0.2.0');
@@ -155,7 +154,7 @@ test('read/no-op paths never create the runtime root or write an empty candidate
 });
 
 test('a valid version tree without a candidate ledger stays unwritten for noteBoot/removal/promotion', () => {
-  const base = mkdtempSync(join(tmpdir(), 'dsh-kg-'));
+  const base = freshBase('dsh-kg-');
   makeVersionTree(base, '0.2.0');
   assert.equal(existsSync(knownGoodCandidatesPath(base)), false);
   noteBoot(base, '0.2.0', 1000);
@@ -168,9 +167,9 @@ test('a valid version tree without a candidate ledger stays unwritten for noteBo
 test('candidate mutations fail closed on a symlinked authority leaf without touching its target', {
   skip: process.platform === 'win32' ? 'symlink fixture requires Unix permissions' : false,
 }, () => {
-  const base = mkdtempSync(join(tmpdir(), 'dsh-kg-'));
+  const base = freshBase('dsh-kg-');
   makeVersionTree(base, '0.2.0');
-  const outside = mkdtempSync(join(tmpdir(), 'dsh-kg-outside-'));
+  const outside = freshBase('dsh-kg-outside-');
   const target = join(outside, 'candidate-target.json');
   const bytes = JSON.stringify({
     versions: {

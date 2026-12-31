@@ -9,12 +9,11 @@ import {
   existsSync,
   lstatSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
   statSync,
   writeFileSync,
 } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { freshBase } from '../support/store-fixtures.ts'
 import { join } from 'node:path'
 import {
   listRuntimeFailures,
@@ -28,10 +27,6 @@ import {
   runtimeFailureSummary,
 } from '../../src/dsh-runtime-store.ts'
 import * as entry from '../../src/index.ts'
-
-function freshBase(): string {
-  return mkdtempSync(join(tmpdir(), 'dsh-runtime-store-platform-'))
-}
 
 function storePruneMarker(base: string): string {
   return join(base, 'dsh-runtime', 'store-prune-needed.json')

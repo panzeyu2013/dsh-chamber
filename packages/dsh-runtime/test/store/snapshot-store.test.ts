@@ -8,7 +8,6 @@ import {
   linkSync,
   lstatSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
   readdirSync,
   rmSync,
@@ -17,7 +16,7 @@ import {
   utimesSync,
   writeFileSync,
 } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { freshBase } from '../support/store-fixtures.ts'
 import path from 'node:path'
 import {
   cleanupSnapshotArtifacts,
@@ -39,7 +38,7 @@ import {
 } from '../../src/snapshot-store.ts'
 
 function makeDirs() {
-  const base = mkdtempSync(path.join(tmpdir(), 'dsh-snap-'))
+  const base = freshBase('dsh-snap-')
   const dshHome = path.join(base, 'state', 'dsh-home')
   mkdirSync(dshHome, { recursive: true })
   return { base, dshHome }

@@ -10,13 +10,12 @@ import {
   existsSync,
   lstatSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
   readdirSync,
   rmSync,
   writeFileSync,
 } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { freshBase } from '../support/store-fixtures.ts'
 import { join, resolve } from 'node:path'
 import { inspectInterruptedRestoreState, snapshotPaths } from '../../src/snapshot-store.ts'
 
@@ -32,7 +31,7 @@ interface Fixture {
 }
 
 function fixture(): Fixture {
-  const base = mkdtempSync(join(tmpdir(), 'dsh-snap-inspect-'))
+  const base = freshBase('dsh-snap-inspect-')
   mkdirSync(join(base, 'dsh-runtime'), { recursive: true })
   const dshHome = join(base, 'state', 'dsh-home')
   const paths = snapshotPaths(base)

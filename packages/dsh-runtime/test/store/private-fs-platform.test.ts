@@ -10,13 +10,12 @@ import {
   existsSync,
   fstatSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
   renameSync,
   statSync,
   writeFileSync,
 } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { freshBase } from '../support/store-fixtures.ts'
 import { join } from 'node:path'
 import {
   assertRuntimeRootNoFollow,
@@ -30,10 +29,6 @@ import {
   syncPrivateDirectoryNoFollow,
   tightenPrivateDirectoryNoFollow,
 } from '../../src/private-fs.ts'
-
-function freshBase(): string {
-  return mkdtempSync(join(tmpdir(), 'dsh-private-fs-platform-'))
-}
 
 function errWithCode(code: string): NodeJS.ErrnoException {
   return Object.assign(new Error(`injected ${code}`), { code })

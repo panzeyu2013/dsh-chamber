@@ -2,13 +2,19 @@
  * Shared fixtures for the packages/dsh-runtime/test/store/ store-suite split:
  * temp base, version-tree builder, activation-journal record. Test-only.
  */
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { after } from 'node:test';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import type { ActivationJournal } from '../../src/dsh-runtime-store.ts';
 
-export const freshBase = (): string => mkdtempSync(path.join(tmpdir(), 'dsh-runtime-store-'));
+/** Also clean up when a single test file runs outside the manifest's RAM volume. */
+export function freshBase(prefix = 'dsh-runtime-store-'): string {
+  const root = mkdtempSync(path.join(tmpdir(), prefix));
+  after(() => rmSync(root, { recursive: true, force: true, maxRetries: 3 }));
+  return root;
+}
 
 /** The dsh tree's critical-file digests (package.json + lib/bin.js). */
 export function criticalFilesFor(tree: string): Record<string, string> {

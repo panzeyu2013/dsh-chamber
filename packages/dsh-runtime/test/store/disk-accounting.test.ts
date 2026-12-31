@@ -224,9 +224,8 @@ test('runtimeDiskSummaryAsync on an empty base is all zeros (full 14-key project
   assert.equal(emptyFields.storePruneNeeded, false);
 });
 
-test('runtimeDiskSummaryAsync batches: yields to the event loop and reports progress via onVisited', async t => {
+test('runtimeDiskSummaryAsync batches: yields to the event loop and reports progress via onVisited', async () => {
   const base = freshBase();
-  t.after(() => rmSync(base, { recursive: true, force: true }));
   // 65 nodes cross 16 batch boundaries while still using the real async walk.
   for (let d = 0; d < 8; d += 1) {
     const dir = path.join(base, 'dsh-runtime', 'leftover', `dir-${d}`);
@@ -268,9 +267,8 @@ test('builtin activation intents accept the exact builtin-anchor sentinel (F4 sh
   }), /不安全/);
 });
 
-test('a nested entry disappearing between directory enumeration and its batch fails the walk', async t => {
+test('a nested entry disappearing between directory enumeration and its batch fails the walk', async () => {
   const base = freshBase()
-  t.after(() => rmSync(base, { recursive: true, force: true }))
   const dir = path.join(base, 'dsh-runtime', '.pnpm-store')
   mkdirSync(dir, { recursive: true })
   for (let i = 0; i < 18; i++) writeFileSync(path.join(dir, String(i)), 'content')

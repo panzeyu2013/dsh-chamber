@@ -9,7 +9,6 @@ import {
   linkSync,
   lstatSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
   readlinkSync,
   readdirSync,
@@ -19,7 +18,7 @@ import {
   unlinkSync,
   writeFileSync,
 } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { freshBase } from '../support/store-fixtures.ts'
 import path from 'node:path'
 import {
   bootstrapCorruptMetadataRecoveryMarker,
@@ -41,7 +40,7 @@ interface Fixture {
 }
 
 function fixture(): Fixture {
-  const root = mkdtempSync(path.join(tmpdir(), 'dsh-runtime-metadata-recovery-'))
+  const root = freshBase('dsh-runtime-metadata-recovery-')
   const baseDir = path.join(root, 'user-data')
   const runtimeDir = path.join(baseDir, 'dsh-runtime')
   const dshHome = path.join(baseDir, 'dsh-home')

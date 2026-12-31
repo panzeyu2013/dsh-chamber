@@ -11,8 +11,8 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { closeSync, constants, mkdirSync, mkdtempSync, symlinkSync, writeFileSync, type Stats } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { closeSync, constants, mkdirSync, symlinkSync, writeFileSync, type Stats } from 'node:fs'
+import { freshBase } from '../support/store-fixtures.ts'
 import { join } from 'node:path'
 import {
   openPrivateNoFollowSync,
@@ -44,10 +44,6 @@ const FALLBACK_CONSTANTS: NoFollowConstantsLike = {
   O_WRONLY: constants.O_WRONLY,
   O_CREAT: constants.O_CREAT,
   O_EXCL: constants.O_EXCL,
-}
-
-function makeTempDir(): string {
-  return mkdtempSync(join(tmpdir(), 'dsh-private-nofollow-'))
 }
 
 test('resolveNoFollowFlags keeps the POSIX O_NOFOLLOW/O_DIRECTORY flags exactly', () => {
@@ -85,7 +81,7 @@ test('resolveNoFollowFlags falls back without throwing when O_NOFOLLOW is absent
 })
 
 test('the fallback open refuses a symlinked final FILE or DIRECTORY component before opening it', () => {
-  const dir = makeTempDir()
+  const dir = freshBase()
   const fileTarget = join(dir, 'target.txt')
   writeFileSync(fileTarget, 'secret')
   const dirTarget = join(dir, 'real-dir')
@@ -106,7 +102,7 @@ test('the fallback open refuses a symlinked final FILE or DIRECTORY component be
 })
 
 test('the fallback write open creates a fresh exclusive leaf and keeps the raw EEXIST signal', () => {
-  const dir = makeTempDir()
+  const dir = freshBase()
   const target = join(dir, 'fresh.txt')
   const created = openPrivateNoFollowSync(target, 'write', { constantsLike: FALLBACK_CONSTANTS })
   try {
@@ -132,7 +128,7 @@ test('the fallback write open creates a fresh exclusive leaf and keeps the raw E
 test('the POSIX flags make open(2) itself refuse a symlinked final component', {
   skip: process.platform === 'win32' ? 'O_NOFOLLOW is a POSIX constant' : false,
 }, () => {
-  const dir = makeTempDir()
+  const dir = freshBase()
   const target = join(dir, 'target.txt')
   writeFileSync(target, 'x')
   const link = join(dir, 'link.txt')

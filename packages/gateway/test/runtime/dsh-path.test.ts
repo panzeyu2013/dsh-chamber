@@ -1,14 +1,20 @@
-import { test } from 'node:test'
+import { after, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdirSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
-import { mkdtemp } from 'node:fs/promises'
+import { mkdtempDisposable } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { isDshWorkspace } from '@dsh-chamber/dsh-runtime'
 import { findDshWorkspace } from '../../src/dsh-path.ts'
 
+async function workspaceDir() {
+  const dir = await mkdtempDisposable(join(tmpdir(), 'gateway-dsh-'))
+  after(() => dir.remove())
+  return dir.path
+}
+
 test('findDshWorkspace accepts a source checkout fallback', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'gateway-dsh-source-'))
+  const root = await workspaceDir()
   const entry = join(root, 'apps', 'cli', 'src', 'bin.ts')
   mkdirSync(dirname(entry), { recursive: true })
   writeFileSync(entry, '')
@@ -17,7 +23,7 @@ test('findDshWorkspace accepts a source checkout fallback', async () => {
 })
 
 test('findDshWorkspace derives a global package root from the dsh bin symlink', async () => {
-  const fixture = await mkdtemp(join(tmpdir(), 'gateway-dsh-global-'))
+  const fixture = await workspaceDir()
   const root = join(fixture, 'lib')
   const entry = join(root, 'node_modules', '@deepseek-ai', 'dsh', 'lib', 'bin.js')
   const bin = join(fixture, 'bin', 'dsh')
@@ -29,7 +35,7 @@ test('findDshWorkspace derives a global package root from the dsh bin symlink', 
 })
 
 test('findDshWorkspace finds a sibling dsh package when the global bin is a wrapper', async () => {
-  const fixture = await mkdtemp(join(tmpdir(), 'gateway-dsh-sibling-'))
+  const fixture = await workspaceDir()
   const entry = join(fixture, 'node_modules', '@deepseek-ai', 'dsh', 'lib', 'bin.js')
   const gatewayBundle = join(fixture, 'node_modules', '@dsh-chamber', 'gateway', 'dist', 'cli.js')
   const wrapper = join(fixture, 'bin', 'dsh.cmd')
@@ -46,7 +52,7 @@ test('findDshWorkspace finds a sibling dsh package when the global bin is a wrap
 })
 
 test('findDshWorkspace returns null for an unrelated dsh executable', async () => {
-  const fixture = await mkdtemp(join(tmpdir(), 'gateway-dsh-unrelated-'))
+  const fixture = await workspaceDir()
   const bin = join(fixture, 'dsh')
   writeFileSync(bin, '#!/bin/sh\n')
   assert.equal(findDshWorkspace(join(fixture, 'missing'), fixture, 'linux'), null)

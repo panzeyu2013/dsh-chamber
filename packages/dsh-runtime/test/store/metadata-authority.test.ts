@@ -1,7 +1,6 @@
 /**
  * dsh-runtime-store.ts 目录数据面测试（design 18 §3.2/§3.5）——node:test，
- * 无 electron；baseDir 用 mkdtempSync(os.tmpdir()) 隔离（仿 chamber-settings
- * 测试）。覆盖：current 指针 round-trip / 损坏 / 原子写无残留 tmp；override
+ * 独立临时目录覆盖 current 指针 round-trip / 损坏 / 原子写无残留 tmp；override
  * round-trip / 损坏 → *.corrupt 保留 + corrupt State；isProtectedVersion 四类受保护
  * （current / known-good / pending / .failed）与不受保护；listVersionTrees
  * 排除非版本树条目。
@@ -12,8 +11,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, fstatSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { chmodSync, existsSync, fstatSync, linkSync, lstatSync, mkdirSync, readFileSync, readSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import {
   activationJournalPath,
@@ -267,7 +265,7 @@ test('private filesystem detects a replaced parent and never follows it during t
   const base = freshBase();
   const runtimeDir = path.join(base, 'dsh-runtime');
   const displacedRuntimeDir = path.join(base, 'dsh-runtime-displaced');
-  const outsideDir = mkdtempSync(path.join(tmpdir(), 'dsh-runtime-cleanup-outside-'));
+  const outsideDir = freshBase('dsh-runtime-cleanup-outside-');
   mkdirSync(runtimeDir, { mode: 0o700 });
   const destination = path.join(runtimeDir, 'authority.json');
   let tmpName: string | null = null;
@@ -376,7 +374,7 @@ test('authority readers reject symlink leaves without reading, chmodding, or qua
   const base = freshBase();
   const runtimeDir = path.join(base, 'dsh-runtime');
   mkdirSync(runtimeDir, { recursive: true });
-  const outsideDir = mkdtempSync(path.join(tmpdir(), 'dsh-runtime-store-outside-'));
+  const outsideDir = freshBase('dsh-runtime-store-outside-');
   const fixtures = [
     [currentPointerPath(base), JSON.stringify({ version: '1.0.0' }), () => readCurrentPointerState(base)],
     [overridePath(base), JSON.stringify({ shellVersion: '1.0.0', chosenVersion: null, resolvedVersion: null, pending: null, swapAttempted: false }), () => readOverrideState(base)],
@@ -429,7 +427,7 @@ test('authority readers reject multiply linked leaves without mutating old evide
 test('authority readers reject a symlinked runtime directory without touching external metadata', t => {
   if (skipUnlessSymlinks(t)) return;
   const base = freshBase();
-  const outsideDir = mkdtempSync(path.join(tmpdir(), 'dsh-runtime-store-parent-outside-'));
+  const outsideDir = freshBase('dsh-runtime-store-parent-outside-');
   const outsideFiles = [
     ['current', JSON.stringify({ version: '1.0.0' })],
     ['override.json', JSON.stringify({ shellVersion: '1.0.0', chosenVersion: null, resolvedVersion: null, pending: null, swapAttempted: false })],
@@ -455,7 +453,7 @@ test('all metadata mutations reject symlinked runtime roots and critical leaves 
   if (skipUnlessSymlinks(t)) return;
 
   const rootBase = freshBase();
-  const outsideRoot = mkdtempSync(path.join(tmpdir(), 'dsh-runtime-store-write-outside-'));
+  const outsideRoot = freshBase('dsh-runtime-store-write-outside-');
   const outsideCurrent = path.join(outsideRoot, 'current');
   writeFileSync(outsideCurrent, 'outside-root-sentinel', { mode: 0o644 });
   chmodSync(outsideCurrent, 0o644);
@@ -477,7 +475,7 @@ test('all metadata mutations reject symlinked runtime roots and critical leaves 
   const leafBase = freshBase();
   const runtimeDir = path.join(leafBase, 'dsh-runtime');
   mkdirSync(path.join(runtimeDir, 'failures'), { recursive: true });
-  const outsideLeafDir = mkdtempSync(path.join(tmpdir(), 'dsh-runtime-store-leaf-outside-'));
+  const outsideLeafDir = freshBase('dsh-runtime-store-leaf-outside-');
   const pointerTarget = path.join(outsideLeafDir, 'pointer-target');
   const failureTarget = path.join(outsideLeafDir, 'failure-target');
   writeFileSync(pointerTarget, 'pointer-sentinel', { mode: 0o644 });

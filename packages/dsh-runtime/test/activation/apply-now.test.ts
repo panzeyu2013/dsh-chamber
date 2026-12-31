@@ -26,8 +26,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DEFAULT_PROBE_WINDOW_MS, HOST_IDENTITY_PROBE_ROLE, REQUIRED_ACTIVATION_PROBES, type ProbeResult } from '../../src/activation-gate.ts'
 import { HOST_IDENTITY_METHOD } from '@dsh-chamber/dsh-chamber-wire/host-identity'
@@ -46,7 +45,7 @@ import {
   RunPhaseFixture,
   type RunPhaseEvent,
 } from '../support/run-phase-fixture.ts'
-import { criticalFilesFor } from '../support/store-fixtures.ts'
+import { criticalFilesFor, freshBase } from '../support/store-fixtures.ts'
 
 /** applyPendingVersion over the canonical pending fixture fields and the
  *  fixture's own apply deps; callers override only what their case varies. */
@@ -303,7 +302,7 @@ test('an all-ok first probe beyond the probe window still observes — the windo
 
 test('known-good promotion still requires 24h + at least one boot on the adapter clock', () => {
   const fixture = new RunPhaseFixture()
-  const base = mkdtempSync(join(tmpdir(), 'dsh-kg-apply-now-'))
+  const base = freshBase('dsh-kg-apply-now-')
   makeVersionTree(base, '0.2.0')
   recordProbePass(base, '0.2.0', fixture.adapter.nowMs)
   // 24h of uptime alone is not enough — the ≥1 boot gate has not been met.

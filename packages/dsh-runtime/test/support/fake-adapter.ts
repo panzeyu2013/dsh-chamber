@@ -18,9 +18,7 @@
  * fakes to `StartupDeps`/`ApplyDeps` and models host orchestration + crash
  * re-entry.
  */
-import { mkdtempSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { freshBase } from './store-fixtures.ts'
 import type { ChildProcess } from 'node:child_process'
 import { HOST_IDENTITY_PROBE_ROLE, REQUIRED_ACTIVATION_PROBES } from '../../src/activation-gate.ts'
 import type { ProbeResult } from '../../src/activation-gate.ts'
@@ -66,8 +64,8 @@ export class FakeHostAdapter implements RuntimeHostAdapter {
   restartCalls = 0
 
   constructor(options: FakeHostAdapterOptions = {}) {
-    this.stateRootPath = options.stateRoot ?? mkdtempSync(join(tmpdir(), 'dsh-runtime-fake-state-'))
-    this.dshHomePath = options.dshHome ?? mkdtempSync(join(tmpdir(), 'dsh-runtime-fake-home-'))
+    this.stateRootPath = options.stateRoot ?? freshBase('dsh-runtime-fake-state-')
+    this.dshHomePath = options.dshHome ?? freshBase('dsh-runtime-fake-home-')
     this.shell = options.shellVersion ?? '0.2.0-beta.1'
     this.envOverride = options.envOverridePath ?? null
     this.anchors = options.builtinAnchors ?? [{ path: '/fake/builtin/dsh', version: '0.1.1-rc.2' }]
