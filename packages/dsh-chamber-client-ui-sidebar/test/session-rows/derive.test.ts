@@ -682,6 +682,13 @@ test('projectRuntimeFacts: live bits, pending kinds, the official completion bit
   assert.equal(projectRuntimeFacts({ byId: { s1: { retainedBy: { mainView: 0 } } } }).current, undefined)
 })
 
+test('main-view selection uses the first retained row before filtering navigation origins', () => {
+  const retainedBy = { mainView: 1 }
+  const report = projectRuntimeFacts({ byId: { first: { origin: 'side', retainedBy }, second: { retainedBy } } })
+  assert.equal(report.current, 'first')
+  assert.deepEqual(Object.keys(report.sessions), ['second'])
+})
+
 test('run identity: the producer mints one chamber id per observed COMPLETION', () => {
   const fp = 'a'.repeat(64)
   const generation = 7_000
@@ -761,6 +768,10 @@ test('P5: subagent activity is tri-state, and a stale report downgrades running 
 
 test('sessionDisplayTitle follows title → cwd basename → id; basenameOf keeps the trailing-segment contract', () => {
   assert.equal(sessionDisplayTitle({ title: 'Real', sessionId: 'sid' }), 'Real')
+  assert.equal(sessionDisplayTitle({ title: '', cwd: 'C:\\Work\\repo\\', sessionId: 'sid' }), 'repo')
+  assert.equal(sessionDisplayTitle({ cwd: '/', sessionId: 'sid' }), 'sid')
+  const titled = { sessionId: 'sid', title: 'Real', get cwd(): string { throw new Error('unexpected cwd fallback') } }
+  assert.equal(sessionDisplayTitle(titled), 'Real')
   assert.equal(sessionDisplayTitle({ title: '', cwdBasename: 'dsh-chamber', sessionId: 'sid' }), 'dsh-chamber')
   assert.equal(sessionDisplayTitle({ displayTitle: 'Resolved', title: 'Durable', sessionId: 'sid' }), 'Resolved')
   assert.equal(sessionDisplayTitle({ cwdBasename: '/', sessionId: 'sid' }), 'sid', 'separator-only basenames fall through')
@@ -1262,7 +1273,17 @@ test('round-3 restore: mergeRuntimeFacts overlay keeps the armed union and spars
   assert.deepEqual(mergeRuntimeFacts(undefined, undefined, { s1: {} })?.sessions.s1, {}, 'an empty overlay row invents nothing')
 })
 
-test('round-3 restore: replaced receipt variants and report signatures', () => {
+test('visible signatures read only own enumerable, projected facts in deterministic id order', () => {
+  const visible = { s10: { completed: true }, s2: { failed: true } }
+  const sessions = Object.defineProperties({ ...visible }, {
+    archived: { enumerable: true, get() { throw new Error('unexpected read of archived facts') } },
+    private: { value: { running: true } },
+  })
+  const ids = new Set(['s2', 'missing', 'toString', 'private', 's10'])
+  assert.equal(runtimeReportSignature({ sessions }, ids, false), runtimeReportSignature({ sessions: visible }, undefined, false))
+})
+
+test('runtime report signatures include receipt variants and rendered facts', () => {
   assert.equal(runtimeReportSignature(undefined), '')
   const a: InstanceRuntimeReport = { current: 's1', sessions: { s1: { running: true }, s2: { completed: true } } }
   assert.equal(runtimeReportSignature(a), runtimeReportSignature({ current: 's1', sessions: { s2: { completed: true }, s1: { running: true } } }), 'insertion order is normalized')

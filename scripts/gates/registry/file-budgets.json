@@ -61,7 +61,7 @@
     },
     {
       "path": "packages/dsh-chamber-client-core/src/derive.ts",
-      "lines": 1040,
+      "lines": 1015,
       "target": 1200,
       "note": "Snapshot, runtime, ordering and search derivations. Workspace rows and publication identities live in workspace-projection.ts and projection-signature.ts."
     },
@@ -85,7 +85,7 @@
     },
     {
       "path": "packages/dsh-chamber-client-core/src/instance-api.ts",
-      "lines": 784,
+      "lines": 780,
       "target": 900,
       "note": "per-instance unary api surface: session projection hints, mutation budgets/READ_ONLY exclusion, after-body classification, and the page unary lease sharing the caller deadline (design 26 §D7 / design 27 §3.5); snapshot-row types live in instance-snapshot-rows.ts."
     },

@@ -591,11 +591,7 @@ export async function fetchInstanceSnapshot(
     if (workingDirectory !== undefined) row.workingDirectory = workingDirectory
     // Official display label: the unary wire has no `displayTitle`, so the
     // ladder is applied here (title → directory name → session id).
-    row.displayTitle = sessionDisplayTitle({
-      title,
-      ...(row.cwd === undefined ? {} : { cwdBasename: basenameOf(row.cwd) }),
-      sessionId: row.sessionId,
-    })
+    row.displayTitle = sessionDisplayTitle(row)
     if (typeof summary.parentSessionId === 'string') row.parentSessionId = summary.parentSessionId
     // 投影块水印（上游 SessionProjectionHints）：探针保留这两个字段一起带走，
     // 消费方按 kind 决定能不能比较（cached 的 asOfSeq 属缓存记录自己的空间）。

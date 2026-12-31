@@ -67,8 +67,7 @@ export function basenameOf(cwd: string): string {
  *
  * `displayTitle` is a producer-resolved value that wins when present (the
  * mounted vendor store's `SessionSummary.displayTitle`, or the unary builder's
- * own chain); `cwdBasename` lets a caller that owns the cwd hand in the
- * basename without this module importing instance-api.
+ * own chain). Resolve the directory name only for an unlabeled session.
  *
  * @param source - candidate label facts; only `sessionId` is required.
  * @returns a non-empty display label.
@@ -76,14 +75,16 @@ export function basenameOf(cwd: string): string {
 export function sessionDisplayTitle(source: {
   displayTitle?: string | undefined
   title?: string | undefined
+  cwd?: string | undefined
   cwdBasename?: string | undefined
   sessionId: string
 }): string {
-  const { displayTitle, title, cwdBasename } = source
+  const { displayTitle, title } = source
   // `typeof === 'string'` (not `!== undefined`) because a JSON producer can
   // deliver `null`, which is not a label and must fall through the ladder.
   if (typeof displayTitle === 'string' && displayTitle !== '') return displayTitle
   if (typeof title === 'string' && title !== '') return title
+  const cwdBasename = source.cwdBasename ?? (typeof source.cwd === 'string' ? basenameOf(source.cwd) : undefined)
   // A separator-only basename is the ROOT path's spelling ('/' , '///'), where
   // the official `workspaceTitleOf` answers '' and `displayTitleOf` therefore
   // falls through to the session id — never render the raw separators.

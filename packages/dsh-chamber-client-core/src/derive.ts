@@ -4,23 +4,12 @@
  */
 import { chamberRunId } from '@dsh-chamber/dsh-stream-state'
 import type { InstanceSnapshot, SearchRow, SessionRow } from './instance-api.ts'
-import {
-  resolveSessionRunning,
-  type GoalFact,
-  type SessionRunningStatus,
-  type SubagentActivity,
-} from './session-row-state.ts'
+import { resolveSessionRunning, type GoalFact, type SessionRunningStatus } from './session-row-state.ts'
 import type { ChamberServerAggregate, InstanceRuntimeReport } from './aggregate-store.ts'
 import { assertSingletonModule } from './singleton.ts'
 import type { ArchivedSessionMetaRow } from './aggregate-types.ts'
 import type { ProjectionSessionBaseline, ProjectionWorkspaceBaseline } from './instance-projection-input.ts'
-import {
-  basenameOf,
-  compareRecency,
-  isHiddenSessionOrigin,
-  sessionDisplayTitle,
-  workingDirectoryOf,
-} from './session-display.ts'
+import { compareRecency, isHiddenSessionOrigin, sessionDisplayTitle, workingDirectoryOf } from './session-display.ts'
 import { UNGROUPED_WORKSPACE_ID } from './workspace-projection.ts'
 export { deriveServerWorkspaces, findReusableBlankSession, UNGROUPED_WORKSPACE_ID } from './workspace-projection.ts'
 export {
@@ -355,21 +344,16 @@ export function projectRuntimeFacts(
   statusFailed?: ReadonlySet<string>,
 ): InstanceRuntimeReport {
   const sessions: InstanceRuntimeReport['sessions'] = {}
-  for (const [id, facts] of Object.entries(snapshot.byId ?? {})) {
+  const byId = snapshot.byId ?? {}
+  let current: string | undefined
+  for (const id of Object.keys(byId)) {
+    const facts = byId[id]
+    // The first main-view retention owns selection, even when the row itself is hidden.
+    if (current === undefined && (facts?.retainedBy?.mainView ?? 0) > 0) current = id
     // subagent 行不进入运行时事实（与 projectInstanceSnapshot 的 origin 过滤同规）：导航不呈现
     // 子会话，通知边沿也不得对子代理完成/提问发通知（高频事件漏入会刷屏）。
     if (isHiddenSessionOrigin(facts?.origin)) continue
-    const row: {
-      completed?: boolean
-      failed?: boolean
-      running?: boolean
-      pending?: 'approval' | 'plan-review' | 'question'
-      runningSubagents?: number
-      subagentActivity?: SubagentActivity
-      runId?: string
-      updatedAt?: number
-      goal?: GoalFact | null
-    } = {
+    const row: InstanceRuntimeReport['sessions'][string] = {
       running: resolveSessionRunning(statusRunning, id, facts?.running),
     }
     // Official bits: the ctx that owns the session armed them in its own memory
@@ -398,8 +382,6 @@ export function projectRuntimeFacts(
     if (runId !== undefined) row.runId = runId
     sessions[id] = row
   }
-  // rc.2: `current` is the official main view's retained row (ui-session's own binding).
-  const current = Object.keys(snapshot.byId ?? {}).find(id => (snapshot.byId?.[id]?.retainedBy?.mainView ?? 0) > 0)
   return { sessions, ...(current === undefined ? {} : { current }) }
 }
 
@@ -566,36 +548,29 @@ export function projectInstanceSnapshot(
     createdAt: item.createdAt,
     updatedAt: item.updatedAt,
   }))
+  const projected: SessionRow[] = []
+  for (const id of sessions.ids ?? []) {
+    const row = byId[id]
+    if (row === undefined || isHiddenSessionOrigin(row.origin)) continue
+    const sessionId = String(row.id)
+    const session: SessionRow = {
+      sessionId,
+      running: resolveSessionRunning(statusRunning, sessionId, row.running),
+      blank: row.blank === true,
+      displayTitle: sessionDisplayTitle({ sessionId, displayTitle: row.displayTitle, title: row.title, cwd: row.cwd }),
+    }
+    const workingDirectory = workingDirectoryOf(row.projectionValues)
+    if (workingDirectory !== undefined) session.workingDirectory = workingDirectory
+    if (typeof row.updatedAt === 'number') session.updatedAt = row.updatedAt
+    if (row.origin === 'rewind') session.origin = row.origin
+    if (row.cwd !== undefined) session.cwd = row.cwd
+    if (row.title !== undefined) session.title = row.title
+    if (row.parentId !== undefined) session.parentSessionId = String(row.parentId)
+    projected.push(session)
+  }
   return {
     workspaces: items,
-    sessions: (sessions.ids ?? []).flatMap(id => {
-      const row = byId[id]
-      if (row === undefined || isHiddenSessionOrigin(row.origin)) return []
-      const sessionId = String(row.id)
-      // Placement fact (design 08): the projected working directory rides
-      // the snapshot row SPARSELY; derive reads `workingDirectory ?? cwd`.
-      const workingDirectory = workingDirectoryOf(row.projectionValues)
-      return [
-        {
-          sessionId,
-          ...(workingDirectory === undefined ? {} : { workingDirectory }),
-          ...(typeof row.updatedAt === 'number' ? { updatedAt: row.updatedAt } : {}),
-          running: resolveSessionRunning(statusRunning, sessionId, row.running),
-          blank: row.blank === true,
-          ...(row.origin === 'rewind' ? { origin: row.origin } : {}),
-          // Use the mounted store label with the official cwd/id fallback.
-          displayTitle: sessionDisplayTitle({
-            displayTitle: row.displayTitle,
-            title: row.title,
-            ...(row.cwd === undefined ? {} : { cwdBasename: basenameOf(row.cwd) }),
-            sessionId,
-          }),
-          ...(row.cwd !== undefined ? { cwd: row.cwd } : {}),
-          ...(row.title !== undefined ? { title: row.title } : {}),
-          ...(row.parentId !== undefined ? { parentSessionId: String(row.parentId) } : {}),
-        },
-      ]
-    }),
+    sessions: projected,
     archivedSessionIds: (workspaces.archivedSessionIds ?? []).map(String),
     // The mounted ctx store's workspace baseline IS the authoritative
     // archive-set source — even an empty set is a true "nothing archived" fact.

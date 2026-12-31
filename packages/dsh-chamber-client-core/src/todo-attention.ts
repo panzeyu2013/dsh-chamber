@@ -36,7 +36,7 @@
  */
 import type { ChamberServerAggregate } from './aggregate-store.ts'
 import type { SidebarTodoPrefs } from './todo-prefs.ts'
-import { sessionDisplayTitle } from './derive.ts'
+import { sessionDisplayTitle } from './session-display.ts'
 import { goalSuppressesPresentation, subagentActivityOf } from './session-row-state.ts'
 
 /** The attention kinds the strip renders. `completed` = completed-but-unread; the other three are the vendor pending kinds. */
@@ -48,7 +48,7 @@ export interface TodoAttentionEntry {
   sessionId: string
   kind: TodoAttentionKind
   title: string
-  /** Official display label — never empty (see derive.ts sessionDisplayTitle). */
+  /** Official display label — never empty (see sessionDisplayTitle). */
   displayTitle: string
   workspaceTitle?: string
   /** Last-activity epoch ms (row fact; absent when the wire gave none). */
@@ -103,43 +103,19 @@ function todoGroups(servers: readonly ChamberServerAggregate[], opts: TodoSelect
         if (session.archived === true) continue
         const facts = runtime.sessions[session.id]
         if (facts === undefined) continue
-        const pending = facts.pending
-        if (pending !== undefined) {
-          // 行尾徽章优先级第一位：任何 pending 覆盖其它状态。
-          const allowed = pending === 'question' ? opts.filters.ask : opts.filters.request
-          if (!allowed) continue
-          const entry: TodoAttentionEntry = {
-            sourceId: server.id,
-            sessionId: session.id,
-            kind: pending,
-            title: session.title ?? '',
-            displayTitle: sessionDisplayTitle({
-              displayTitle: session.displayTitle,
-              title: session.title,
-              sessionId: session.id,
-            }),
-          }
-          if (session.updatedAt !== undefined) entry.updatedAt = session.updatedAt
-          if (workspace.title !== undefined && workspace.title !== '') entry.workspaceTitle = workspace.title
-          if (factsStale) entry.stale = true
-          waiting.push(entry)
+        // Pending has priority even when its filter is off. Check goal and
+        // subagent activity only for unread completions that could be shown.
+        const kind = facts.pending ?? 'completed'
+        if (kind === 'completed') {
+          if (facts.completed !== true || !opts.filters.completed || session.running === true) continue
+          if (subagentActivityOf(facts, factsStale) === 'running' || goalSuppressesPresentation(facts.goal)) continue
+        } else if (!(kind === 'question' ? opts.filters.ask : opts.filters.request)) {
           continue
         }
-        // 运行中不收完成条目：与行尾同一优先级、同一位（聚合投影的 session.running；见
-        // session-row-state 头注），运行期只遮蔽呈现、不清位。
-        if (session.running === true) continue
-        // completed 与行尾蓝点同一条件：pending 无、子代理不存活、合并 completed 为真（官方位 ∪
-        // 修正臂）。只有**确证在跑**的子代理压制未读；unknown（stale/索引缺席）不压制。
-        if (subagentActivityOf(facts, factsStale) === 'running') continue
-        // goal 呈现门（v5 §4）：相位 active（含 activation unknown）压制「完成未读」
-        // 条目——与行尾点/文案/仪表/搜索同一单源派生（INV7），否则待办区会为一条
-        // 用户看不到完成点的行宣称「完成」。三个 kind 开关语义不变。
-        if (goalSuppressesPresentation(facts.goal)) continue
-        if (facts.completed !== true || !opts.filters.completed) continue
         const entry: TodoAttentionEntry = {
           sourceId: server.id,
           sessionId: session.id,
-          kind: 'completed',
+          kind,
           title: session.title ?? '',
           displayTitle: sessionDisplayTitle({
             displayTitle: session.displayTitle,
@@ -150,7 +126,8 @@ function todoGroups(servers: readonly ChamberServerAggregate[], opts: TodoSelect
         if (session.updatedAt !== undefined) entry.updatedAt = session.updatedAt
         if (workspace.title !== undefined && workspace.title !== '') entry.workspaceTitle = workspace.title
         if (factsStale) entry.stale = true
-        completed.push(entry)
+        if (kind === 'completed') completed.push(entry)
+        else waiting.push(entry)
       }
     }
   }

@@ -98,15 +98,19 @@ export function runtimeReportSignature(
 ): string {
   if (report === undefined) return ''
   const current = report.current ?? ''
-  const rows = Object.entries(report.sessions)
-    .filter(([id]) => onlyIds === undefined || onlyIds.has(id))
-    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-    .map(([id, facts]) => {
-      // Only the freshness signature is quantized. The DOM anchor retains the
-      // raw timestamp. Like running, correction provenance only affects identity.
-      const factAtBucket = factAtSignatureBucket(facts.factAt ?? 0)
-      return `${id}:${includeRunning && facts.running === true ? 'r' : ''}${includeRunning && facts.corrected === true ? 'x' : ''}${facts.completed === true ? 'c' : ''}${facts.failed === true ? 'f' : ''}${facts.pending ?? ''}:${facts.runningSubagents ?? 0}:${facts.subagentActivity ?? ''}:${factAtBucket}${goalFactSignature(facts.goal)}`
-    })
+  // Sort string keys directly. A filtered projection reads only visible own,
+  // enumerable rows, even when the source retains a long archived history.
+  const ids =
+    onlyIds === undefined
+      ? Object.keys(report.sessions)
+      : [...onlyIds].filter(id => Object.prototype.propertyIsEnumerable.call(report.sessions, id))
+  const rows = ids.sort().map(id => {
+    const facts = report.sessions[id]
+    // Only the freshness signature is quantized. The DOM anchor retains the
+    // raw timestamp. Like running, correction provenance only affects identity.
+    const factAtBucket = factAtSignatureBucket(facts.factAt ?? 0)
+    return `${id}:${includeRunning && facts.running === true ? 'r' : ''}${includeRunning && facts.corrected === true ? 'x' : ''}${facts.completed === true ? 'c' : ''}${facts.failed === true ? 'f' : ''}${facts.pending ?? ''}:${facts.runningSubagents ?? 0}:${facts.subagentActivity ?? ''}:${factAtBucket}${goalFactSignature(facts.goal)}`
+  })
   // L1 对账回执也是事实内容的一部分，必须进签名——App 的运行时事实提交按本签名
   // 去重：回执若不入签名，一次「事实没变、只有回执结算」的上报会被整个丢弃，守卫
   // 随后误判「对账通道无回执」并升级 reconnect/L3。`runningSince` 被升级阶梯当

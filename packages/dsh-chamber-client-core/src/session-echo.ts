@@ -29,7 +29,6 @@
  * would keep rendering the archived row.
  */
 import type { InstanceAggregate, SessionRow, WorkspaceRow } from './instance-api.ts'
-import { basenameOf } from './instance-api.ts'
 import { canonicalPathKey, sessionDisplayTitle } from './derive.ts'
 import { filterLedgerRows, forgetLedgerSources, mapLedgerRows, setLedgerRows, sweepLedger } from './ledger.ts'
 import { assertSingletonModule } from './singleton.ts'
@@ -120,11 +119,7 @@ export function sessionEchoRow(pending: PendingSession): SessionRow {
     updatedAt: pending.at,
     running: false,
     blank: pending.blank,
-    displayTitle: sessionDisplayTitle({
-      ...(pending.title === undefined ? {} : { title: pending.title }),
-      ...(pending.path === undefined ? {} : { cwdBasename: basenameOf(pending.path) }),
-      sessionId: pending.sessionId,
-    }),
+    displayTitle: sessionDisplayTitle({ sessionId: pending.sessionId, title: pending.title, cwd: pending.path }),
     ...(pending.title === undefined ? {} : { title: pending.title }),
     ...(pending.path === undefined ? {} : { cwd: pending.path }),
     // Placement fact (design 08 §4.2): without it the new session would

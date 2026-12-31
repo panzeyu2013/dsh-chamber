@@ -10,7 +10,6 @@ import type { RepoGitLayout } from './workspace-git-flags.ts'
 import { forkMembershipGraceActive, membershipGraceActive, retainForkMembershipCandidates } from './membership-grace.ts'
 import {
   archivedRowAdmitted,
-  basenameOf,
   byRecency,
   isHiddenSessionOrigin,
   sessionDisplayTitle,
@@ -100,12 +99,7 @@ function sessionProjectionRow(
     id: session.sessionId,
     title: session.title ?? '',
     // Official display label: project directory name when no title.
-    displayTitle: sessionDisplayTitle({
-      displayTitle: session.displayTitle,
-      title: session.title,
-      ...(session.cwd === undefined ? {} : { cwdBasename: basenameOf(session.cwd) }),
-      sessionId: session.sessionId,
-    }),
+    displayTitle: sessionDisplayTitle(session),
     running: session.running,
     updatedAt: session.updatedAt,
     // Sparse: only blank (provisional new-session) rows carry it, so the
