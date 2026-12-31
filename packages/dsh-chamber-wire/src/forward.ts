@@ -269,7 +269,8 @@ export function forwardAliasHost(octet: number): string {
 }
 
 /**
- * Current Swift aliases and the IPv4 aliases used by the archived carrier.
+ * Current Swift hostname aliases and the IPv4 aliases used by the active
+ * Windows Electron shell.
  */
 export function isForwardAliasHost(value: unknown): value is string {
   if (typeof value !== 'string') return false
@@ -284,10 +285,11 @@ export const FORWARD_LOCAL_LOOPBACK_HOSTS = Object.freeze(['127.0.0.1', 'localho
 /**
  * Allowed `frame-src` host sources for the RETIRED v2 embedded browser (iframe
  * carrier): `blob:` (document preview), the local loopback hosts, and every
- * per-source alias host. Kept for the Windows Electron entry, which is the only
- * startup point that still passes it; the Swift v3 sidecar keeps the
- * control-plane default short claim (`frame-src blob:`). It deliberately
- * contains no `'self'` and no bare `http:`/`https:` scheme source.
+ * per-source alias host. Retained only as a legacy public helper / SH-7
+ * negative fixture: no shipped startup point passes it any more, and both
+ * desktop shells keep the short default claim (`frame-src blob:` plus the fixed
+ * document-preview URL when enabled). It deliberately contains no `'self'` and
+ * no bare `http:`/`https:` scheme source.
  */
 export function forwardFrameSources(): readonly string[] {
   const sources: string[] = ['blob:']

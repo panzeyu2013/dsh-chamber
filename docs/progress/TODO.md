@@ -201,7 +201,7 @@ Windows Electron 腿现行（[design 23](../design/desktop/23-windows-support.md
 | Roster 快照 | 需要在一份响应内交付健康、来源和代际时，评估把现有顺序受保护的两次读改为一个通道。按 Swift 通道白名单规则登记，并验证 partial 和旧代响应的行为。 [Swift 通道范围](./electron-frozen.md) |
 | 本地写者闩锁与宿主 reconcile | 真机能证明进程组已空却长期持锁时，评估按 reaper 证明自动解锁，残留组负例须拒绝。出现允许自启的来源长期 idle 时，再验证周期 reconcile，检查事件恢复和 transport 自重试只有一次实际动作。 |
 | 死导出 | 下次跨包整理时处理普通包自己的 re-export 仍计为消费者的盲区。按受影响入口分批收窄，以能区分正式公共入口、外部 runtime 消费和仅测试消费为出口。 [判据与 client seam 规则](../../scripts/gates/checks/verify-no-dead-exports.mjs) |
-| Fork 依赖裁剪 | 在非发布窗口核对 connection 的 credentials 和类型映射、api-gateway 的 timeout/schemastery/ws、git/open-in 的 sidebar，以及 sidebar 对 wire 的运行时需求。确认消费者后缩小依赖面，并用 frozen 安装、notices 及相关类型/行为验证对账。 |
+| Fork 依赖裁剪 | 在非发布窗口核对 connection 的剩余类型映射依赖，并用 frozen 安装、notices 及相关类型/行为验证对账 connection/api-gateway/git/open-in/sidebar/client-web 的依赖面。 |
 | 持久通知 pending 白名单 | 改动 pending 字段时让落盘清洗和账本载入共用一套字段判据，或用载入到构造的幂等锁证明去掉重复校验。保留已落盘坏字段、旧记录和水位恢复行为。 [落盘清洗](../../packages/renderer/src/notification-store.ts) · [账本载入](../../packages/renderer/src/complete-ledger.ts) |
 | 测试超时 | 出现长时间卡住的测试工作流或调整 runner 时，给每文件和相关 CI job 定界。用挂死子进程用例验收按界退出与清理。 [执行器](../../scripts/gates/runners/run-checks.mjs) |
 
@@ -220,7 +220,7 @@ Windows Electron 腿现行（[design 23](../design/desktop/23-windows-support.md
 
 根 `pnpm-workspace.yaml` 和运行时 `ALLOW_BUILDS`/`DENY_BUILDS` 仍人工同步。新增原生依赖、实际漂移或排期到 G7 时，按两处的有意差异建立锁步断言。以漏 allow、漏 deny 的负例和 registry 登记更新为出口。 [现有守卫与豁免](../../scripts/gates/checks/artifact-freshness-registry.mjs) · [运行时白名单](../../packages/dsh-runtime/src/allow-builds.mjs)
 
-- **Windows Electron 依赖卫生（未排期）**：`pnpm-workspace.yaml` 仍为 `electron-winstaller: true`，`pnpm-lock.yaml` 保留不可达的旧 Electron 快照（`electron-builder@26.15.3`、`electron@43.4.0` 等）；当前无活动引用、不影响 Windows Electron 构建。按锁刷新流程（可达性核验 + `--lockfile-only` 幂等 + frozen 安装）清理后，把 `electron-winstaller` 对齐上游 NSIS-only 的 `false` 并恢复理由。
+- **Windows Electron 依赖卫生（未排期）**：`pnpm-workspace.yaml` 仍为 `electron-winstaller: true`；`electron-winstaller` 经 `electron-builder-squirrel-windows` 仍在根锁可达图中，而 Windows 打包目标已是 NSIS-only。按锁刷新流程（可达性核验 + `--lockfile-only` 幂等 + frozen 安装）复核后，把 `electron-winstaller` 对齐上游 NSIS-only 的 `false` 并恢复理由。
 
 
 ### 3. 页面侧性能残项（未排期）

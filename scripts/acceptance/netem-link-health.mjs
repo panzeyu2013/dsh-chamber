@@ -25,10 +25,8 @@
 import { spawn, spawnSync } from 'node:child_process'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { join } from 'node:path'
 
-const REPO_ROOT = resolve(fileURLToPath(new URL('../..', import.meta.url)))
 const NODE = process.execPath
 const LOCAL_IP = '10.99.0.1'
 const REMOTE_IP = '10.99.0.2'

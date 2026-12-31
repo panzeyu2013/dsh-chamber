@@ -45,7 +45,6 @@
   "license": "MIT",
   "dependencies": {
     "@dsh-chamber/dsh-chamber-client-core": "workspace:*",
-    "@dsh-chamber/dsh-chamber-wire": "workspace:*",
     "@dsh-chamber/dsh-stream-state": "workspace:*",
     "clsx": "^2.0.0"
   },
@@ -76,6 +75,7 @@
     "@deepseek-ai/dsh-client-ui-workspace": "workspace:*",
     "@types/react": "^19.2.18",
     "@deepseek-ai/cordis": "workspace:*",
+    "@dsh-chamber/dsh-chamber-wire": "workspace:*",
     "react": "^19.0.0"
   }
 }

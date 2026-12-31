@@ -149,7 +149,7 @@ export interface ControlPlaneOptions extends LocalStartPolicy {
   htmlDocumentPreview?: boolean
   /** Desktop only. Ephemeral, source-bound loopback callbacks for remote dsh. */
   remoteAccountLogin?: boolean
-  /** Legacy embedding override. Both native guest carriers leave this unset. */
+  /** @deprecated Legacy embedding override; both native guest carriers leave this unset. Retained for legacy public API callers. */
   frameSources?: readonly string[]
   /**
    * 安全模式（C4 启动与修复）：true = 本次启动跳过 chamber 宿主包 seeding，并向
@@ -349,8 +349,8 @@ export function createControlPlane(options: ControlPlaneOptions = {}): PlaneHand
       `control plane refuses non-loopback bind ${JSON.stringify(host)} without an external request-boundary evaluator plus HTTP/upgrade middleware; loopback-only is the anonymous v1 invariant`,
     )
   }
-  // v2 iframe policy is resolved/validated once, before any listener exists: a
-  // bad frameSources list must fail construction, not a request later.
+  // Legacy frameSources policy is resolved/validated once, before any listener
+  // exists: a bad frameSources list must fail construction, not a request later.
   const browserFrameSources = resolveBrowserFrameSources(options.frameSources)
   const stateDir = resolveStateRoot({ explicit: options.stateDir, env: process.env })
   // The state root has exactly one writer. A caller that already holds the lease
@@ -1346,7 +1346,7 @@ export type {
 } from './protected-plugins.ts'
 // The packaged Electron shell uses this same path for its child navigation gate.
 export { HTML_PREVIEW_PATH }
-// Retain the public helper for explicit legacy frameSources callers.
+// Legacy public helper retained for explicit frameSources callers; no shipped startup passes it.
 export { forwardFrameSources } from '@dsh-chamber/dsh-chamber-wire/forward'
 // The plugin-manifest read algorithm + materialize ruler (single source =
 // @dsh-chamber/dsh-chamber-wire/plugin-manifest), re-exported because the packaged

@@ -120,24 +120,15 @@ importers:
       '@deepseek-ai/dsh-deque':
         specifier: workspace:*
         version: link:../../vendor/harness-packages/@deepseek-ai/dsh-deque
-      '@deepseek-ai/dsh-timeout':
-        specifier: workspace:*
-        version: link:../../vendor/harness-packages/@deepseek-ai/dsh-timeout
       '@deepseek-ai/dsh-typert-protocol':
         specifier: workspace:*
         version: link:../../vendor/harness-packages/@deepseek-ai/dsh-typert-protocol
       '@deepseek-ai/dsh-util-values':
         specifier: workspace:*
         version: link:../../vendor/harness-packages/@deepseek-ai/dsh-util-values
-      '@deepseek-ai/schemastery':
-        specifier: workspace:*
-        version: link:../../vendor/harness-packages/@deepseek-ai/schemastery
       '@dsh-chamber/dsh-stream-state':
         specifier: workspace:*
         version: link:../dsh-stream-state
-      ws:
-        specifier: ^8.21.3
-        version: 8.21.3
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: workspace:*
@@ -154,9 +145,6 @@ importers:
       '@deepseek-ai/dsh-util-crypto':
         specifier: workspace:*
         version: link:../../vendor/harness-packages/@deepseek-ai/dsh-util-crypto
-      '@types/ws':
-        specifier: ^8.18.1
-        version: 8.18.2
       zod:
         specifier: 4.4.3
         version: 4.4.3
@@ -229,9 +217,6 @@ importers:
       '@dsh-chamber/dsh-chamber-client-core':
         specifier: workspace:^
         version: link:../dsh-chamber-client-core
-      '@dsh-chamber/dsh-chamber-client-ui-sidebar':
-        specifier: workspace:^
-        version: link:../dsh-chamber-client-ui-sidebar
     devDependencies:
       '@types/react':
         specifier: ^19.2.18
@@ -291,9 +276,6 @@ importers:
       '@dsh-chamber/dsh-chamber-client-core':
         specifier: workspace:^
         version: link:../dsh-chamber-client-core
-      '@dsh-chamber/dsh-chamber-client-ui-sidebar':
-        specifier: workspace:^
-        version: link:../dsh-chamber-client-ui-sidebar
       '@dsh-chamber/dsh-stream-state':
         specifier: workspace:^
         version: link:../dsh-stream-state
@@ -444,9 +426,6 @@ importers:
       '@dsh-chamber/dsh-chamber-client-core':
         specifier: workspace:*
         version: link:../dsh-chamber-client-core
-      '@dsh-chamber/dsh-chamber-wire':
-        specifier: workspace:*
-        version: link:../dsh-chamber-wire
       '@dsh-chamber/dsh-stream-state':
         specifier: workspace:*
         version: link:../dsh-stream-state
@@ -490,6 +469,9 @@ importers:
       '@deepseek-ai/dsh-client-ui-workspace':
         specifier: workspace:*
         version: link:../../vendor/harness-packages/@deepseek-ai/dsh-client-ui-workspace
+      '@dsh-chamber/dsh-chamber-wire':
+        specifier: workspace:*
+        version: link:../dsh-chamber-wire
       '@types/react':
         specifier: ^19.2.18
         version: 19.2.18
@@ -578,9 +560,6 @@ importers:
 
   packages/dsh-client-connection:
     dependencies:
-      '@deepseek-ai/dsh-credentials':
-        specifier: workspace:*
-        version: link:../../vendor/harness-packages/@deepseek-ai/dsh-credentials
       '@deepseek-ai/schemastery':
         specifier: workspace:*
         version: link:../../vendor/harness-packages/@deepseek-ai/schemastery
@@ -639,9 +618,6 @@ importers:
       '@deepseek-ai/dsh-client-ui-slots':
         specifier: workspace:*
         version: link:../../vendor/harness-packages/@deepseek-ai/dsh-client-ui-slots
-      '@deepseek-ai/dsh-client-ui-theme':
-        specifier: workspace:*
-        version: link:../../vendor/harness-packages/@deepseek-ai/dsh-client-ui-theme
       zod:
         specifier: 4.4.3
         version: 4.4.3

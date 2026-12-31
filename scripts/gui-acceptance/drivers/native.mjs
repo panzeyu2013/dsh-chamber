@@ -43,12 +43,9 @@
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { createRecorder, isShellIndex, parseShellAssets, renderMarkdown, safeJson } from '../checks/checks.mjs'
 import { DEFAULT_SIDECAR_DIR, resolveNodeBinary, resolveSidecarDir } from '../../lib/sidecar-assembly.mjs'
 import { launchSidecarProbe, sidecarLaunchArgs, sidecarLaunchEnv } from '../../lib/sidecar-launch.mjs'
-
-const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..')
 
 /**
  * Native-flavor aliases of the shared assembly resolver

@@ -1,6 +1,7 @@
 /**
- * Validate the legacy frame-source option. Neither desktop shell passes an
- * override. Their preview URL is derived separately from the page's origin.
+ * Validate the legacy frame-source option. Neither shipped desktop shell passes
+ * an override; it is retained for legacy public callers. Preview URLs are derived
+ * separately from the page's origin.
  */
 import { isForwardFrameSource } from '@dsh-chamber/dsh-chamber-wire/forward'
 

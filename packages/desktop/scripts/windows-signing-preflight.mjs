@@ -10,7 +10,7 @@
  * verification remains in verify-windows-pack --verify-signer (Windows-only).
  */
 import { existsSync, statSync } from 'node:fs'
-import { argv, env, exit } from 'node:process'
+import { argv, env } from 'node:process'
 import { isCliEntry } from '../../../scripts/lib/cli.mjs'
 
 export function normalizeThumbprint(value) {

@@ -36,12 +36,9 @@
  */
 import { createHash } from 'node:crypto'
 import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import { join, resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-
-const HERE = dirname(fileURLToPath(import.meta.url))
-const PACKAGE_ROOT = resolve(HERE, '..')
 
 export const USAGE = [
   'Usage: node packages/renderer/scripts/verify-profile-plugin-adapter.mjs',

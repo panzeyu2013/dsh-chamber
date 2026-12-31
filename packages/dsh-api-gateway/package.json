@@ -41,11 +41,8 @@
   "dependencies": {
     "@dsh-chamber/dsh-stream-state": "workspace:*",
     "@deepseek-ai/dsh-deque": "workspace:*",
-    "@deepseek-ai/dsh-timeout": "workspace:*",
     "@deepseek-ai/dsh-typert-protocol": "workspace:*",
-    "@deepseek-ai/dsh-util-values": "workspace:*",
-    "@deepseek-ai/schemastery": "workspace:*",
-    "ws": "^8.21.3"
+    "@deepseek-ai/dsh-util-values": "workspace:*"
   },
   "peerDependencies": {
     "@deepseek-ai/dsh-brand": "workspace:*",
@@ -58,7 +55,6 @@
     "@deepseek-ai/dsh-client-connection": "workspace:*",
     "@deepseek-ai/dsh-typert-registry": "workspace:*",
     "@deepseek-ai/dsh-util-crypto": "workspace:*",
-    "@types/ws": "^8.18.1",
     "@deepseek-ai/cordis": "workspace:*",
     "zod": "4.4.3"
   }

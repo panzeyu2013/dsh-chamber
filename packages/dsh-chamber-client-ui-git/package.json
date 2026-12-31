@@ -31,8 +31,7 @@
   },
   "license": "MIT",
   "dependencies": {
-    "@dsh-chamber/dsh-chamber-client-core": "workspace:^",
-    "@dsh-chamber/dsh-chamber-client-ui-sidebar": "workspace:^"
+    "@dsh-chamber/dsh-chamber-client-core": "workspace:^"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "workspace:^",
