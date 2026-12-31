@@ -23,6 +23,12 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# Classify in parallel on each runner against the same event range.
+env:
+  CI_BEFORE: ${{ github.event.before }}
+  CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+  CI_AFTER: ${{ github.sha }}
+
 jobs:
   # Preserve the existing required Linux status while its work runs in parallel.
   test:
@@ -37,13 +43,6 @@ jobs:
           PACKAGES: ${{ needs.test-packages.result }}
         run: test "$CHECKS" = success && test "$BUILD" = success && test "$PACKAGES" = success
 
-  # Validation chain only — no desktop packaging (fast). Packaging is built and
-  # published exclusively by release.yml (tag v* / workflow_dispatch), where the
-  # bundler runs with the DSH_CHAMBER_DSH_VERSION matching the committed runtime
-  # lockfile. Keeping packaging out of the push path keeps ordinary pushes fast:
-  # if packaging jobs ever return to CI, their DSH_CHAMBER_DSH_VERSION env must
-  # be synced with the committed runtime lockfile or they fail every run with
-  # ERR_PNPM_OUTDATED_LOCKFILE.
   test-linux-checks:
     # Branch pushes and PRs only — no tag trigger exists (see `on:` above).
     # Shared gates and type checks run in parallel with tests and builds.
@@ -65,10 +64,6 @@ jobs:
       # cannot prove to be prose counts as code.
       - name: Classify the change (prose-only pushes skip the expensive chain)
         id: classify
-        env:
-          CI_BEFORE: ${{ github.event.before }}
-          CI_AFTER: ${{ github.sha }}
-          CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: node scripts/gates/registry/classify-ci-changes.mjs --fetch-base
       - uses: pnpm/action-setup@fe02b34f77f8bc703788d5817da081398fad5dd2 # v4.1.0
         with:
@@ -76,7 +71,7 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24.22.3
-          cache: pnpm
+          cache: ${{ steps.classify.outputs.code == 'true' && 'pnpm' || '' }}
       # Bootstrap the vendor symlink tree BEFORE pnpm install: pnpm captures the
       # workspace snapshot before preinstall runs, so the links must already
       # exist for the install to resolve the full @deepseek-ai/* workspace.
@@ -179,13 +174,9 @@ jobs:
           fetch-depth: 1
       - name: Classify the change
         id: classify
-        env:
-          CI_BEFORE: ${{ github.event.before }}
-          CI_AFTER: ${{ github.sha }}
-          CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: node scripts/gates/registry/classify-ci-changes.mjs --fetch-base
       - if: steps.classify.outputs.code == 'true'
-        uses: ./.github/actions/ci-linux-workspace
+        uses: ./.github/actions/ci-workspace
       - name: Assert lockfile not rewritten
         if: steps.classify.outputs.code == 'true'
         run: git diff --exit-code -- pnpm-lock.yaml
@@ -193,30 +184,9 @@ jobs:
       # Gateway tarball below consume these same artifacts.
       - name: Host package builds
         if: steps.classify.outputs.code == 'true'
-        run: |
-          pnpm run build:dsh-runtime
-          pnpm run build:host-packages
-      # Runs `pnpm run smoke`; it SKIPs when the checkout carries no bundled
-      # dsh runtime — normal here, since only
-      # packages/desktop/vendor/dsh/pnpm-lock.yaml is committed and
-      # node_modules is never committed; the gate requires a real dsh CLI
-      # entry. The release path currently has NO smoke either:
-      # release.yml's build jobs only package and structurally verify the
-      # bundle (vendor/dsh presence + platform) — a smoke pass against the
-      # freshly bundled runtime is not wired up anywhere.
-      #
-      # The SKIP is a documented contract of the smoke
-      # entry (packages/control-plane/test/smoke.test.ts: "dsh unavailable …
-      # exits 0"), so it must NOT be turned into a red gate here; that would
-      # make every ordinary push red and the release path could not run it at
-      # all. Instead the step accepts exactly TWO outcomes and refuses every
-      # other one: an explicit `SMOKE PASS`, or an explicit `SKIP: …` whose
-      # reason is echoed as a workflow notice (visible in the run summary
-      # instead of a green step that proves nothing). A silent exit 0 fails
-      # the job.
-      # `set -euo pipefail` is explicit (not inherited from the runner's shell
-      # wrapper) so a real smoke failure can neither be swallowed by `tee` nor
-      # fall through to a later command.
+        run: pnpm run build:artifacts
+      # The real dsh CLI is absent in a clean checkout. Keep its explicit SKIP
+      # visible and fail on either a nonzero exit or a missing result marker.
       - name: Smoke test (explicit SKIP, never an implicit pass)
         if: steps.classify.outputs.code == 'true'
         run: |
@@ -279,20 +249,13 @@ jobs:
           fetch-depth: 1
       - name: Classify the change
         id: classify
-        env:
-          CI_BEFORE: ${{ github.event.before }}
-          CI_AFTER: ${{ github.sha }}
-          CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: node scripts/gates/registry/classify-ci-changes.mjs --fetch-base
       - if: steps.classify.outputs.code == 'true'
-        uses: ./.github/actions/ci-linux-workspace
+        uses: ./.github/actions/ci-workspace
       - name: Assert lockfile not rewritten
         if: steps.classify.outputs.code == 'true'
         run: git diff --exit-code -- pnpm-lock.yaml
-      # The tests-mode artifact pre-step ensures the groups its suites consume
-      # (TEST_ARTIFACT_GROUPS: dsh-runtime + the seed-git-worktree dist the seed's
-      # dist/peerDeps contract test reads), so every shard EXECUTES that contract test
-      # instead of taking its explicit artifact-absent skip.
+      # Each shard prepares TEST_ARTIFACT_GROUPS before running its own files.
       # test-linux-build covers the renderer build once for all package shards.
       - name: Package unit tests and remote-state acceptance
         if: steps.classify.outputs.code == 'true'
@@ -313,10 +276,6 @@ jobs:
       # Release validation proves that these steps ran on the release SHA on main.
       - name: Classify the change (prose-only pushes skip the macOS/Swift leg)
         id: classify
-        env:
-          CI_BEFORE: ${{ github.event.before }}
-          CI_AFTER: ${{ github.sha }}
-          CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: node scripts/gates/registry/classify-ci-changes.mjs --fetch-base
       - if: steps.classify.outputs.code == 'true'
         uses: pnpm/action-setup@fe02b34f77f8bc703788d5817da081398fad5dd2 # v4.1.0
@@ -394,10 +353,6 @@ jobs:
           fetch-depth: 1
       - name: Classify the change (prose-only pushes skip the Windows leg)
         id: classify
-        env:
-          CI_BEFORE: ${{ github.event.before }}
-          CI_AFTER: ${{ github.sha }}
-          CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: node scripts/gates/registry/classify-ci-changes.mjs --fetch-base
       - if: steps.classify.outputs.code == 'true'
         uses: pnpm/action-setup@fe02b34f77f8bc703788d5817da081398fad5dd2 # v4.1.0
@@ -432,28 +387,12 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
-          submodules: true
           fetch-depth: 1
       - name: Classify the change (prose-only pushes skip the Windows packaging leg)
         id: classify
-        env:
-          CI_BEFORE: ${{ github.event.before }}
-          CI_AFTER: ${{ github.sha }}
-          CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: node scripts/gates/registry/classify-ci-changes.mjs --fetch-base
       - if: steps.classify.outputs.code == 'true'
-        uses: pnpm/action-setup@fe02b34f77f8bc703788d5817da081398fad5dd2 # v4.1.0
-        with:
-          version: 11.28.5
-      - if: steps.classify.outputs.code == 'true'
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version: 24.22.3
-          cache: pnpm
-      - name: Bootstrap vendor tree (verify pin + ensure links)
-        run: node scripts/dev/bootstrap/ensure-harness-vendor.mjs
-      - if: steps.classify.outputs.code == 'true'
-        run: pnpm install --frozen-lockfile
+        uses: ./.github/actions/ci-workspace
       - name: Assert lockfile not rewritten
         if: steps.classify.outputs.code == 'true'
         run: git diff --exit-code -- pnpm-lock.yaml
@@ -466,6 +405,12 @@ jobs:
           key: electron-toolchain-windows-${{ hashFiles('packages/desktop/package.json') }}
           restore-keys: |
             electron-toolchain-windows-
+      # Cache only downloads. The preparer rechecks every hash before extraction.
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        if: steps.classify.outputs.code == 'true'
+        with:
+          path: packages/desktop/release/primary-runtime-cache
+          key: python-win-x64-${{ hashFiles('packages/desktop/primary-runtime-lock.json') }}
       - name: Prepare python payload (win-x64 — sha256 from the lock)
         if: steps.classify.outputs.code == 'true'
         run: node packages/desktop/scripts/prepare-python-payload.mjs --target win-x64

@@ -933,8 +933,7 @@ test('release workflow policy: commit-bound, published-immutable, beta-isolated,
   const EXEMPT = new Map([
     ['pnpm run smoke', 'the release path has never wired smoke (ci.yml says so at its own step): a checkout carries no bundled dsh runtime, so it would only print SKIP. Real gap — a post-bundle smoke inside the build legs — is a separate change, not a silent exemption.'],
     ['node scripts/gates/registry/classify-ci-changes.mjs', 'The classifier selects push coverage. Release uses the completed CI proof for the tagged SHA.'],
-    ['pnpm run build:dsh-runtime', `validation's ensure:artifacts step builds the same dsh-runtime bundle the build:artifacts manifest names (the same leaf build script), which the C8 gate above rebuild-compares byte-for-byte; the gateway leg builds it again for its own tarball, so a third identical build in validation adds no evidence.`],
-    ['pnpm run build:host-packages', `same five-group build: ensure:artifacts runs the four seed packages' own build scripts (the groups the build:artifacts manifest names) for the C8 gate above to rebuild-compare; the explicit rebuild was a third copy of that same build.`],
+    ['pnpm run build:artifacts', 'Release validation runs the same runtime and seed builders via ensure:artifacts and C8 rebuilds and byte-compares their outputs.'],
     ['node scripts/release/preflight/verify-pin-alignment.mjs', `release.yml runs the same source/runtime pairing arm in validation-metadata (Bootstrap vendor tree → Pin alignment (payload / pnpm / runtime)), which create-release and every build leg depend on; the push-path twin is the file-only pre-install gate.`],
     ['pnpm --filter @dsh-chamber/desktop run build:preload', 'Windows Electron is active (design 23): the push path builds the preload to feed the compiled-artifact smoke gate; release validation runs only the shared desktop sub-steps, while release build-windows rebuilds the full build:desktop chain (which includes build:preload) and the CI proof requires the test-linux-build preload step to have succeeded.'],
     ['node scripts/gates/checks/verify-electron-artifacts.mjs', 'packaging.electron-artifacts is a local/push-path gate (surfaces.release=false): release validation does not compile Electron artifacts, and the release build-windows leg instead verifies the packaged payload with verify-windows-pack; the exact-SHA CI proof requires the test-linux-build smoke step to have succeeded.'],
@@ -985,10 +984,17 @@ test('release workflow policy: commit-bound, published-immutable, beta-isolated,
     'CI push runs target main, the branch required for release proof')
   const ciWindowsContract = jobBlock(ciWorkflow, 'test-windows')
   const ciWindowsPack = jobBlock(ciWorkflow, 'test-windows-pack')
+  for (const job of [ciBuildJob, ciPackageJob, ciWindowsPack]) {
+    assert.doesNotMatch(job, /^\s+submodules:/mu, 'delay the pinned checkout until after classification')
+    assert.match(job, /classify-ci-changes\.mjs --fetch-base\n\s+- if: steps\.classify\.outputs\.code == 'true'\n\s+uses: \.\/\.github\/actions\/ci-workspace\n/u)
+  }
+  const workspace = readFileSync(new URL('../../../.github/actions/ci-workspace/action.yml', import.meta.url), 'utf8')
+  assert.match(workspace, /git submodule update --init --depth 1 -- vendor\/harness-checkout\n\s+node scripts\/dev\/bootstrap\/ensure-harness-vendor\.mjs\n\s+pnpm install --frozen-lockfile/u)
   assert.match(ciWindowsContract, /^    runs-on: windows-2022$/m)
   assert.match(ciWindowsContract, /run: pnpm run test:win32/)
   assert.match(ciWindowsContract, /Assert lockfile not rewritten/)
   assert.match(ciWindowsPack, /^    runs-on: windows-2022$/m)
+  assert.match(ciWindowsPack, /path: packages\/desktop\/release\/primary-runtime-cache\n\s+key: python-win-x64-\$\{\{ hashFiles\('packages\/desktop\/primary-runtime-lock\.json'\) \}\}/u)
   assert.match(ciWindowsPack, /prepare-python-payload\.mjs --target win-x64/)
   assert.match(ciWindowsPack, /electron-builder --win --x64 --publish=never/)
   assert.doesNotMatch(ciWindowsPack, /electron-builder --win --x64 --dir/,

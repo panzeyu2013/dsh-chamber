@@ -10,12 +10,12 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { pnpmPinFindings, readPnpmPinSites } from './pnpm-pin.mjs'
+import { workflowFiles } from './verify-workflow-yaml-scalars.mjs'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
-const ROOT_SCRIPTS = JSON.parse(readFileSync(join(REPO_ROOT, 'package.json'), 'utf8')).scripts
 
 test('pnpmPinFindings: agreement is silent, every drift is a finding', () => {
   const clean = { packageManager: 'pnpm@1.2.3', workflowPins: [{ file: 'a.yml', version: '1.2.3' }], mirrors: [{ file: 'b.json', label: 'dependencies.pnpm', version: '1.2.3' }] }
@@ -28,7 +28,11 @@ test('pnpmPinFindings: agreement is silent, every drift is a finding', () => {
 
 test('the real repository pins one pnpm version everywhere (P2-14)', () => {
   const sites = readPnpmPinSites(REPO_ROOT)
-  assert.ok(sites.workflowPins.length >= 9, 'every pnpm/action-setup step must be seen（得到 ' + String(sites.workflowPins.length) + '）')
+  const steps = workflowFiles().flatMap(file => readFileSync(file, 'utf8').split('\n')
+    .filter(line => /^\s*(?:-\s+)?uses:\s*pnpm\/action-setup@/u.test(line))
+    .map(() => relative(REPO_ROOT, file).replaceAll('\\', '/')))
+  assert.ok(steps.length > 0)
+  assert.deepEqual(sites.workflowPins.map(pin => pin.file).sort(), steps.sort(), 'every workflow pnpm setup must have a checked version')
   assert.equal(sites.mirrors.length, 3)
   assert.deepEqual(pnpmPinFindings(sites), [])
 })

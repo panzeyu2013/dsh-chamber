@@ -1,4 +1,4 @@
-name: Prepare Linux CI workspace
+name: Prepare CI workspace
 description: Install the pinned toolchain, harness links and frozen dependencies.
 runs:
   using: composite
