@@ -15,11 +15,10 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   collectTestFiles,
-  findDuplicateGroupKeys,
   findSwiftTestScript,
   findUnwiredSwiftTests,
   findUnwiredTests,
-  manifestEntriesFromSource,
+  parseManifestLists,
   parseSwiftTestTargets,
   rootEntryPoints,
   scriptReferences,
@@ -48,16 +47,46 @@ test('a repeated manifest group key is reported as a shadow', () => {
     '  ],',
     '}',
   ].join('\n')
-  assert.deepEqual(findDuplicateGroupKeys(source), ['visual-lock'])
-  assert.deepEqual(findDuplicateGroupKeys("const GROUPS = {\n  'alpha': [\n  ],\n}"), [])
-  assert.deepEqual(findDuplicateGroupKeys(''), [])
-  assert.deepEqual(findDuplicateGroupKeys(undefined), [])
+  assert.deepEqual(parseManifestLists(source).duplicateGroups, ['visual-lock'])
+  const mixed = `export const GROUPS = { alpha: [{ nodeArgs: [] }, { nodeArgs: [] }], 'alpha': [], beta: [] }
+    // beta: []
+    const unrelated = { beta: [] }`
+  assert.deepEqual(parseManifestLists(mixed).duplicateGroups, ['alpha'])
+  assert.deepEqual(parseManifestLists(undefined), { entries: [], duplicateGroups: [] })
 })
 test('pattern accepts the two test extensions and nothing else', () => {
   assert.equal(TEST_FILE_PATTERN.test('a.test.ts'), true)
   assert.equal(TEST_FILE_PATTERN.test('a.test.mjs'), true)
   assert.equal(TEST_FILE_PATTERN.test('a.spec.ts'), false)
   assert.equal(TEST_FILE_PATTERN.test('a.test.js'), false)
+})
+test('test discovery reports unsupported suffixes and misplaced files, even with a manifest entry', () => {
+  const root = mkdtempSync(join(tmpdir(), 'test-layout-'))
+  try {
+    const good = ['packages/alpha/test/ui/first-run.test.ts', 'packages/alpha/scripts/build.test.mjs']
+    const bad = [
+      'packages/alpha/flat.test.ts',
+      'packages/alpha/test/also.spec.ts',
+      'packages/alpha/test/off.test.js',
+      'packages/alpha/test/two.parts.test.ts',
+      'scripts/dev/BadName.test.mjs',
+    ]
+    for (const file of [...good, ...bad, 'packages/alpha/test/support/fixture.ts']) {
+      mkdirSync(dirname(join(root, file)), { recursive: true })
+      writeFileSync(join(root, file), '')
+    }
+    const testFiles = collectTestFiles(root)
+    const verdict = findUnwiredTests({ testFiles, evidence: evidenceOf({ root: testFiles }) })
+    assert.deepEqual(testFiles, [...good, ...bad].sort())
+    assert.deepEqual(verdict.misplaced, bad)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+test('an entry resolving outside its declaring package cannot wire another package', () => {
+  const testFiles = ['packages/alpha/test/a.test.ts', 'packages/beta/test/b.test.ts']
+  const evidence = evidenceOf({ packages: { alpha: ['./test/a.test.ts', '../beta/test/b.test.ts'] } })
+  assert.deepEqual(findUnwiredTests({ testFiles, evidence }).unwired, [testFiles[1]])
 })
 test('collectTestFiles scans scripts/release but keeps the release ignore under packages', () => {
   // The shared repo walk ignores the name `release` (electron-builder output);
@@ -105,7 +134,7 @@ test('manifest lists are extracted from GROUPS and *_FILES, never from prose or 
     "// 'test/ghost-comment.test.ts'",
     '/* test/ghost-block.test.ts */',
   ].join('\n')
-  assert.deepEqual(manifestEntriesFromSource(source), [
+  assert.deepEqual(parseManifestLists(source).entries, [
     'test/one.test.ts',
     'test/two.test.ts',
     'test/win.test.ts',
@@ -128,14 +157,14 @@ test('a basename-only entry, echo, comment or console sentinel does not wire a f
     "const NOTE = 'test/smoke.test.ts'",
     "console.log('test/smoke.test.ts')",
   ].join('\n')
-  assert.deepEqual(manifestEntriesFromSource(sentinel), [])
-  const real = manifestEntriesFromSource("const GROUPS = { alpha: ['test/smoke.test.ts'] }")
+  assert.deepEqual(parseManifestLists(sentinel).entries, [])
+  const real = parseManifestLists("const GROUPS = { alpha: ['test/smoke.test.ts'] }").entries
   assert.deepEqual(
     findUnwiredTests({ testFiles: file, evidence: evidenceOf({ packages: { alpha: real } }) }).unwired,
     [],
   )
   assert.deepEqual(
-    findUnwiredTests({ testFiles: file, evidence: evidenceOf({ packages: { alpha: manifestEntriesFromSource(sentinel) } }) }).unwired,
+    findUnwiredTests({ testFiles: file, evidence: evidenceOf({ packages: { alpha: parseManifestLists(sentinel).entries } }) }).unwired,
     file,
   )
   // A substring of another path (my-smoke.test.ts) is not the file either.
@@ -204,6 +233,8 @@ test('wiringEvidence reads manifest lists only; helper sources and comments cont
     writeFileSync(join(root, 'packages', 'alpha', 'scripts', 'test.mjs'), "const GROUPS = { one: [] }\n")
     const second = wiringEvidence(root, files)
     assert.deepEqual(findUnwiredTests({ testFiles: files, evidence: second }).unwired, files)
+    writeFileSync(join(root, 'packages', 'alpha', 'scripts', 'test.mjs'), "const GROUPS = { one: ['test/one.test.ts'], one: [] }")
+    assert.deepEqual(wiringEvidence(root, files).manifestShadows, ["packages/alpha/scripts/test.mjs — group 'one' is declared twice"])
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
@@ -215,7 +246,9 @@ test('the shipped repository wiring evidence covers the known root and package e
   assert.ok(evidence.root.includes('packages/control-plane/test/smoke.test.ts'), 'root smoke argv token')
   assert.ok(evidence.root.includes('scripts/gates/checks/verify-md-links.test.mjs'), 'run-script-tests GROUPS')
   assert.ok(evidence.byPackage.get('desktop')?.includes('test/desktop-shell/windows-main-shell.test.ts'))
-  assert.deepEqual(findUnwiredTests({ testFiles: files, evidence }).unwired, [])
+  const verdict = findUnwiredTests({ testFiles: files, evidence })
+  assert.deepEqual(verdict.unwired, [])
+  assert.deepEqual(verdict.misplaced, [])
 })
 test('root entry points are followed, deduped, and never a test file itself', () => {
   // The scripts suites delegate their file list to one runner: without following
@@ -301,6 +334,15 @@ test('findUnwiredSwiftTests: a declared testTarget with no files is reported (em
     readFile: () => 'func testA() {}',
   })
   assert.deepEqual(verdict.missingTargets, ['macos/Tests/Gone'])
+})
+test('XCTest sources with discoverable cases use the Tests.swift suffix', () => {
+  const file = 'macos/Tests/T/Stray.swift'
+  const verdict = findUnwiredSwiftTests({
+    testFiles: [file],
+    targets: [{ name: 'T', path: 'macos/Tests/T' }],
+    readFile: () => 'func testA() {}',
+  })
+  assert.deepEqual(verdict.unwired, [{ path: file, reason: 'XCTest files use the *Tests.swift suffix' }])
 })
 test('findUnwiredSwiftTests: an allowlisted helper without func test* stays accepted', () => {
   const verdict = findUnwiredSwiftTests({

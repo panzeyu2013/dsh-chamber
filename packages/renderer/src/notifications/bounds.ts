@@ -11,7 +11,7 @@
  * max 个会话（reload 今天已是同一窗口，故不新增重复通知类别）。
  */
 
-import { isWatermark } from './watermark.ts'
+import { isWatermark } from '../watermark.ts'
 
 /** 每来源 durable 表上界；落盘与内存的唯一出处。 */
 export const NOTIFICATION_MAX_SESSIONS_PER_SOURCE = 500

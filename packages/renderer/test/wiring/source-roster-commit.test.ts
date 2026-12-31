@@ -19,11 +19,11 @@ import { planRosterCommit } from '../../src/host/roster-commit.ts'
 import { createRosterGate } from '../../src/host/roster-gate.ts'
 import { createRemotesStore } from '../../src/host/remotes-store.ts'
 import { LOCAL_INSTANCE_ID } from '../../src/local-instance.ts'
-import { createNotificationOutbox } from '../../src/notification-outbox.ts'
+import { createNotificationOutbox } from '../../src/notifications/outbox.ts'
 import {
   NOTIFICATIONS_V1_KEY, loadNotifications, saveNotifications,
   type NotificationPayload, type NotificationStorageLike,
-} from '../../src/notification-store.ts'
+} from '../../src/notifications/store.ts'
 import { sourceIdForInstance } from '../../src/transport-source.ts'
 import { commitRosterPlan, type RosterCommitSinks } from '../../src/app-hooks/use-roster-commit.ts'
 import type { SshInstanceSpec } from '../../src/global.d.ts'

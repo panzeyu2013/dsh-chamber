@@ -377,7 +377,7 @@ systemd 单元完整示例（User/Group/PATH/Environment、gateway 单元形态�
 
 ### 5.1 Windows 路径退化（契约见 design 23）
 
-`detached` 语义、进程组信号、`lsof` 均不可用——Windows 实现见`packages/control-plane/src/win-probes.ts`(design 23):身份 = PowerShell CIM(命令行/PPID)、端口归属= netstat、树终止 = `taskkill /T /F` + CIM 残余后代清扫;reaper/spawn-dsh 平台自适应接线,全部fail-closed(不可证即保留/拒绝)。残余让步(妥协 F1/C6-C8):无 SIGTERM 握手 → 硬终止 + 事务恢复;身份证明依赖 PowerShell 与同行权限可读 CommandLine。**（Windows 腿已随 Electron 恢复，design 23）**Windows 读路径不做 `chmod`/`fchmod`、目录不 `fsync`；状态读取按平台能力降级但不写入；启动门不因只读而放宽写者静止证明。win32-only 集成测试见 `win32-lifecycle.integration.test.ts`（平台门，Windows CI 跑）。
+`detached` 语义、进程组信号、`lsof` 均不可用——Windows 实现见`packages/control-plane/src/win-probes.ts`(design 23):身份 = PowerShell CIM(命令行/PPID)、端口归属= netstat、树终止 = `taskkill /T /F` + CIM 残余后代清扫;reaper/spawn-dsh 平台自适应接线,全部fail-closed(不可证即保留/拒绝)。残余让步(妥协 F1/C6-C8):无 SIGTERM 握手 → 硬终止 + 事务恢复;身份证明依赖 PowerShell 与同行权限可读 CommandLine。**（Windows 腿已随 Electron 恢复，design 23）**Windows 读路径不做 `chmod`/`fchmod`、目录不 `fsync`；状态读取按平台能力降级但不写入；启动门不因只读而放宽写者静止证明。win32-only 集成测试见 `win32-lifecycle-integration.test.ts`（平台门，Windows CI 跑）。
 
 ### 5.2 起始端口选择
 

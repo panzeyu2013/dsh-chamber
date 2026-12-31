@@ -46,7 +46,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
 
-const DESKTOP = import.meta.dirname
+const DESKTOP = join(import.meta.dirname, '../..')
 const REPO_ROOT = join(DESKTOP, '..', '..')
 const GENERATOR = join(DESKTOP, 'scripts', 'emit-bridge-manifest.mjs')
 const COMMITTED_JSON_PATH = join(DESKTOP, 'bridge-manifest.json')

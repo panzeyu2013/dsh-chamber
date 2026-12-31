@@ -4,9 +4,9 @@
  * The record contains only identities and watermarks, never notification copy.
  */
 import type { SessionRunId } from '@dsh-chamber/dsh-stream-state'
-import { isSessionRunId, notificationRunId } from './notification-identity.ts'
-import type { NotificationStorageLike } from './notification-store.ts'
-import { isWatermark } from './watermark.ts'
+import { isSessionRunId, notificationRunId } from './identity.ts'
+import type { NotificationStorageLike } from './store.ts'
+import { isWatermark } from '../watermark.ts'
 
 export const NOTIFICATION_OUTBOX_KEY = 'dsh-chamber.notification-outbox.v2'
 /** The pre-spine journal: drained once into v2, never written again (D1 migration). */

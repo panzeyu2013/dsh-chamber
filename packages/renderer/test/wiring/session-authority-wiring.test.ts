@@ -40,7 +40,7 @@ const factsLifecycle = stripComments(factsLifecycleRaw)
 // locks below vacuously true.
 const { text: frame } = appWiringFrame()
 const projection = stripComments(readFileSync(
-  fileURLToPath(new URL('../../src/notification-projection.ts', import.meta.url)), 'utf8'))
+  fileURLToPath(new URL('../../src/notifications/projection.ts', import.meta.url)), 'utf8'))
 const logStore = stripComments(readFileSync(
   fileURLToPath(new URL('../../../dsh-chamber-client-core/src/authority-log-store.ts', import.meta.url)), 'utf8'))
 const completeLedger = stripComments(readFileSync(
@@ -341,7 +341,7 @@ test('every RENDERED runtime row field rides the report signature (factAt, quant
     assert.equal(signature(1000), signature(1999))
     assert.notEqual(signature(1999), signature(2000))
   }
-  const mux = stripComments(readFileSync(new URL('../../src/source-mux-projection.ts', import.meta.url), 'utf8'))
+  const mux = stripComments(readFileSync(new URL('../../src/source-mux/projection.ts', import.meta.url), 'utf8'))
   assert.ok(mux.includes('factAtSignatureBucket(row.factAt)'), '两条事实路径必须共用发布桶')
 })
 

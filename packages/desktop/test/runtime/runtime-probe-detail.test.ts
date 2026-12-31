@@ -14,7 +14,7 @@ import {
   metadataProbeFailureMessage,
   probeFailureDetail,
   probeFailureMessage,
-} from './runtime-probe-detail.ts'
+} from '../../runtime-probe-detail.ts'
 
 test('① probeFailureDetail：失败项清单与 600 字符上限', () => {
   assert.equal(

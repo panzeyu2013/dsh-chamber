@@ -21,7 +21,7 @@
  *   reference is resolved against the scope that declares it — the package dir
  *   for package evidence, the repo root for root evidence — and compared with
  *   the file's own path. The criterion is the shared one in
- *   `scripts/lib/test-manifest.mjs` (`referenceResolvesToFile`), so the
+ *   `scripts/lib/test-manifest.mjs` (`resolveWiringPath`), so the
  *   standalone exemption in the package lockstep and this gate can never
  *   drift. A bare basename substring, an `echo` mention or another package's
  *   same-named file does not wire.
@@ -39,7 +39,7 @@ import { isCliEntry } from '../../lib/cli.mjs'
 // ONE wiring criterion for the repo-wide gate and the per-package lockstep
 // (scripts/lib/test-manifest.mjs): a reference wires a file only when it
 // RESOLVES to that file's own path.
-import { referenceResolvesToFile, wiringPathReferences } from '../../lib/test-manifest.mjs'
+import { resolveWiringPath, TEST_FILE_PATTERN, wiringPathReferences } from '../../lib/test-manifest.mjs'
 // Comment-proof source scanning: the manifest extractor strips comments before
 // reading the authoritative list initializers (the same pure helper the source
 // locks use; node >= 24 strips its types natively).
@@ -54,7 +54,7 @@ export const TEST_SCAN_ROOTS = ['packages', 'scripts']
 // (scripts/lib/walk.mjs; P2-17 of the 13-scripts audit).
 import { IGNORED_DIRECTORIES, walkFiles } from '../../lib/walk.mjs'
 
-export { IGNORED_DIRECTORIES, walkFiles }
+export { IGNORED_DIRECTORIES, TEST_FILE_PATTERN, walkFiles }
 
 /**
  * Directory names this gate never descends into FOR THE `scripts/` SCAN ROOT.
@@ -70,8 +70,15 @@ export { IGNORED_DIRECTORIES, walkFiles }
  */
 export const TEST_WIRING_IGNORED_DIRECTORIES = new Set([...IGNORED_DIRECTORIES].filter(name => name !== 'release'))
 
-/** Wiring forms accepted for one test file. */
-export const TEST_FILE_PATTERN = /\.test\.(?:ts|mjs)$/u
+// Scan common misspellings too. A file named x.spec.ts or x.test.js would
+// otherwise vanish from both the package runner and the repository check.
+const TEST_CANDIDATE = /\.(?:tests?|spec)\.[cm]?[jt]sx?$/iu
+
+function validTestPath(file) {
+  if (!/(?:^|\/)[a-z0-9]+(?:-[a-z0-9]+)*\.test\.(?:ts|mjs)$/u.test(file)) return false
+  if (/^packages\/[^/]+\/test\//u.test(file)) return true
+  return /^(?:packages\/[^/]+\/)?scripts\//u.test(file) && file.endsWith('.test.mjs')
+}
 
 /**
  * macOS/Swift test surface (G24): `swift test` discovers XCTest cases by
@@ -94,9 +101,6 @@ export const SWIFT_TEST_FUNC_PATTERN = /\bfunc\s+test[A-Za-z0-9_]*\s*\(/u
  * @type {readonly { path: string, reason: string }[]}
  */
 export const UNWIRED_ALLOWLIST = []
-
-/** String literal suffix of a test file reference. */
-const TEST_PATH_LITERAL = /\.test\.(?:ts|mjs)$/u
 
 /** Top-level const names whose initializers are authoritative test manifests. */
 const MANIFEST_LIST_NAME = /^(?:GROUPS|[A-Z][A-Z0-9_]*_FILES)$/u
@@ -288,10 +292,12 @@ function stringLiteralValues(text) {
  * literals inside a top-level const initializer of one of those names are
  * read, so prose, echo strings and console.log sentinels cannot wire a file.
  * @param {string} source - manifest module source.
- * @returns {string[]} listed test references (deduped, declaration order).
+ * @returns {{ entries: string[], duplicateGroups: string[] }} test paths and shadowed groups.
  */
-export function manifestEntriesFromSource(source) {
-  const code = stripComments(String(source ?? ''))
+export function parseManifestLists(source) {
+  const text = String(source ?? '')
+  if (!text.includes('GROUPS') && !text.includes('_FILES')) return { entries: [], duplicateGroups: [] }
+  const code = stripComments(text)
   const masked = maskLiterals(code)
   const depth = new Array(masked.length + 1).fill(0)
   let level = 0
@@ -302,7 +308,8 @@ export function manifestEntriesFromSource(source) {
     else if (ch === '}' || ch === ']' || ch === ')') level = Math.max(0, level - 1)
   }
   depth[masked.length] = level
-  const entries = []
+  const entries = new Set()
+  const groups = new Map()
   const declaration = /\bconst\s+([A-Za-z_$][\w$]*)\s*=/gu
   for (const match of masked.matchAll(declaration)) {
     if (depth[match.index] !== 0 || !MANIFEST_LIST_NAME.test(match[1])) continue
@@ -311,11 +318,22 @@ export function manifestEntriesFromSource(source) {
     if (code[start] !== '{' && code[start] !== '[') continue
     const end = balancedInitializerEnd(code, start)
     if (end === -1) continue
-    for (const value of stringLiteralValues(code.slice(start, end))) {
-      if (TEST_PATH_LITERAL.test(value) && !value.includes('$')) entries.push(value)
+    const initializer = code.slice(start, end)
+    if (match[1] === 'GROUPS') {
+      // A later property hides an earlier list. Match both quoted and bare
+      // keys, excluding nested arrays such as an individual test's nodeArgs.
+      for (const key of initializer.matchAll(/(?:["']([^"'\n]+)["']|([\w$]+))\s*:\s*\[/gu)) {
+        const bracket = start + key.index + key[0].length - 1
+        if (depth[bracket] !== 1 || masked[bracket] !== '[') continue
+        const name = key[1] ?? key[2]
+        groups.set(name, (groups.get(name) ?? 0) + 1)
+      }
+    }
+    for (const value of stringLiteralValues(initializer)) {
+      if (TEST_FILE_PATTERN.test(value) && !value.includes('$')) entries.add(value)
     }
   }
-  return [...new Set(entries)]
+  return { entries: [...entries], duplicateGroups: [...groups].filter(([, count]) => count > 1).map(([key]) => key) }
 }
 
 /**
@@ -427,7 +445,7 @@ export function collectTestFiles(repoRoot) {
     // union so electron-builder output under packages/desktop/release/ is not read
     // as source test files.
     const ignoredDirs = scanRoot === 'scripts' ? TEST_WIRING_IGNORED_DIRECTORIES : IGNORED_DIRECTORIES
-    for (const path of walkFiles(absolute, candidate => TEST_FILE_PATTERN.test(candidate), {
+    for (const path of walkFiles(absolute, candidate => TEST_CANDIDATE.test(candidate), {
       ignoredDirs,
     })) {
       files.push(relative(repoRoot, path).split(sep).join('/'))
@@ -543,6 +561,8 @@ export function findUnwiredSwiftTests({ testFiles, targets, readFile, allowlist 
     }
     if (!SWIFT_TEST_FUNC_PATTERN.test(text)) {
       unwired.push({ path: file, reason: 'no func test* declaration (XCTest would not discover it)' })
+    } else if (!file.endsWith('Tests.swift')) {
+      unwired.push({ path: file, reason: 'XCTest files use the *Tests.swift suffix' })
     }
   }
   const missingTargets = targets
@@ -591,24 +611,6 @@ export function rootEntryPoints(scripts) {
 }
 
 /**
- * Read the test files one root entry point declares in its authoritative
- * manifest lists (GROUPS / *_FILES). Entry-point lists are repo-root-relative
- * (the scripts runner contract); the module is never executed and its prose is
- * never read: only the list initializers count.
- * @param {string} repoRoot - repository root.
- * @param {string} entryPoint - repository-relative scripts/...mjs path.
- * @returns {string[]} test references declared by the entry point.
- */
-function rootEntryPointManifestEntries(repoRoot, entryPoint) {
-  try {
-    return manifestEntriesFromSource(readFileSync(join(repoRoot, entryPoint), 'utf8'))
-  } catch {
-    /* an unreadable entry point contributes no evidence */
-    return []
-  }
-}
-
-/**
  * Build the structured wiring evidence keyed by the scope that declares each
  * reference.
  *
@@ -621,16 +623,22 @@ function rootEntryPointManifestEntries(repoRoot, entryPoint) {
  * sentinels are never read as evidence.
  * @param {string} repoRoot - repository root.
  * @param {string[]} testFiles - repository-relative test file paths.
- * @returns {{ root: string[], byPackage: Map<string, string[]> }} wiring references.
+ * @returns {{ root: string[], byPackage: Map<string, string[]>, manifestShadows: string[] }} wiring references.
  */
 export function wiringEvidence(repoRoot, testFiles) {
+  const manifestShadows = []
+  function listedFiles(path) {
+    const { entries, duplicateGroups } = parseManifestLists(readTextOrNull(join(repoRoot, path)))
+    for (const key of duplicateGroups) manifestShadows.push(`${path} — group '${key}' is declared twice`)
+    return entries
+  }
   const rootScripts = manifestScripts(join(repoRoot, 'package.json'))
   const root = []
   for (const command of Object.values(rootScripts)) {
     if (typeof command === 'string') root.push(...scriptReferences(command))
   }
   for (const entryPoint of rootEntryPoints(rootScripts)) {
-    root.push(...rootEntryPointManifestEntries(repoRoot, entryPoint))
+    root.push(...listedFiles(entryPoint))
   }
   const byPackage = new Map()
   const packages = new Set()
@@ -640,21 +648,13 @@ export function wiringEvidence(repoRoot, testFiles) {
   }
   for (const name of packages) {
     const directory = join(repoRoot, 'packages', name)
-    const refs = []
-    const testManifest = join(directory, 'scripts', 'test.mjs')
-    if (existsSync(testManifest)) {
-      try {
-        refs.push(...manifestEntriesFromSource(readFileSync(testManifest, 'utf8')))
-      } catch {
-        /* an unreadable test manifest contributes no evidence */
-      }
-    }
+    const refs = listedFiles(`packages/${name}/scripts/test.mjs`)
     for (const command of Object.values(manifestScripts(join(directory, 'package.json')))) {
       if (typeof command === 'string') refs.push(...scriptReferences(command))
     }
     byPackage.set(name, [...new Set(refs)])
   }
-  return { root: [...new Set(root)], byPackage }
+  return { root: [...new Set(root)], byPackage, manifestShadows }
 }
 
 /**
@@ -671,48 +671,33 @@ export function wiringEvidence(repoRoot, testFiles) {
  * @param {string[]} input.testFiles - repository-relative test file paths.
  * @param {{ root: string[], byPackage: Map<string, string[]> }} input.evidence - structured references.
  * @param {readonly { path: string, reason: string }[]} [input.allowlist] - accepted exceptions.
- * @returns {{ unwired: string[], allowlisted: string[], corpusSize: number }} verdict.
+ * @returns {{ unwired: string[], misplaced: string[], allowlisted: string[], corpusSize: number }} verdict.
  */
 export function findUnwiredTests({ testFiles, evidence, allowlist = UNWIRED_ALLOWLIST }) {
   const allowlistedPaths = new Set(allowlist.map(entry => entry.path))
-  const rootRefs = Array.isArray(evidence.root) ? evidence.root : []
+  // Resolve each reference once. Keep package scopes separate so an entry
+  // containing ../other-package cannot accidentally wire that package's tests.
+  const root = new Set(evidence.root.map(ref => resolveWiringPath('', ref)))
+  const byPackage = new Map()
+  for (const [name, refs] of evidence.byPackage) {
+    byPackage.set(name, new Set(refs.map(ref => resolveWiringPath('packages/' + name, ref))))
+  }
   const unwired = []
+  const misplaced = []
   const allowlisted = []
   for (const file of testFiles) {
     if (allowlistedPaths.has(file)) {
       allowlisted.push(file)
       continue
     }
-    const segments = file.split('/')
-    const scopes = [{ refs: rootRefs, scopeDir: '' }]
-    if (segments[0] === 'packages' && segments.length > 2) {
-      scopes.push({ refs: evidence.byPackage.get(segments[1]) ?? [], scopeDir: 'packages/' + segments[1] })
+    if (!validTestPath(file)) {
+      misplaced.push(file)
+      if (!TEST_FILE_PATTERN.test(file)) continue
     }
-    const wired = scopes.some(({ refs, scopeDir }) =>
-      refs.some(reference => referenceResolvesToFile(reference, scopeDir, file)),
-    )
-    if (!wired) unwired.push(file)
+    const [scope, name] = file.split('/', 2)
+    if (!root.has(file) && !(scope === 'packages' && byPackage.get(name)?.has(file))) unwired.push(file)
   }
-  return { unwired, allowlisted, corpusSize: testFiles.length }
-}
-
-/**
- * Detect repeated group keys in a test manifest.
- *
- * A manifest groups its files under a top-level `'name': [` key, and a JavaScript
- * object literal keeps the LAST value of a repeated key: a path listed under an
- * earlier duplicate never runs while the structured `wiringEvidence` still lists the path, so
- * the gate would report it as wired. Unique keys are what make the text-match
- * verdict trustworthy.
- * @param {string} source - manifest source text.
- * @returns {string[]} keys declared more than once, in first-seen order.
- */
-export function findDuplicateGroupKeys(source) {
-  const counts = new Map()
-  for (const match of String(source ?? '').matchAll(/^ {2}["']([^"']+)["']: \[/gmu)) {
-    counts.set(match[1], (counts.get(match[1]) ?? 0) + 1)
-  }
-  return [...counts].filter(([, count]) => count > 1).map(([key]) => key)
+  return { unwired, misplaced, allowlisted, corpusSize: testFiles.length }
 }
 
 /** Render the allowlist as a reviewer-visible report line. */
@@ -734,7 +719,7 @@ function main() {
   const listOnly = process.argv.includes('--list')
   const testFiles = collectTestFiles(REPO_ROOT)
   const evidence = wiringEvidence(REPO_ROOT, testFiles)
-  const { unwired, allowlisted, corpusSize } = findUnwiredTests({ testFiles, evidence })
+  const { unwired, misplaced, allowlisted, corpusSize } = findUnwiredTests({ testFiles, evidence })
 
   // macOS/Swift corpus (G24): files ↔ Package.swift testTargets, plus the
   // manifest ↔ run-checks lockstep around the Swift-suite script.
@@ -767,23 +752,7 @@ function main() {
   if (swiftVerdict.corpusSize === 0)
     swiftProblems.push('macos/Tests holds no Swift test files — a gate that scans nothing has not passed')
 
-  // Manifest shadows: a repeated group key never runs its earlier list.
-  const manifestShadows = []
-  const scannedPackages = new Set()
-  for (const file of testFiles) {
-    const segments = file.split('/')
-    if (segments[0] !== 'packages' || segments.length < 3 || scannedPackages.has(segments[1])) continue
-    scannedPackages.add(segments[1])
-    const manifest = join(REPO_ROOT, 'packages', segments[1], 'scripts', 'test.mjs')
-    const text = readTextOrNull(manifest)
-    if (text === null) continue
-    for (const key of findDuplicateGroupKeys(text)) {
-      manifestShadows.push(
-        `packages/${segments[1]}/scripts/test.mjs — group '${key}' is declared twice (JS keeps the last value, so the earlier list never runs)`,
-      )
-    }
-  }
-
+  const { manifestShadows } = evidence
   if (corpusSize === 0) {
     console.error('test wiring: no test files found — a gate that scans nothing has not passed')
     process.exit(1)
@@ -792,16 +761,22 @@ function main() {
     console.log(`test wiring: ${allowlisted.length} allowlisted file(s):`)
     console.log(describeAllowlist(UNWIRED_ALLOWLIST))
   }
+  if (misplaced.length > 0) {
+    const log = listOnly ? console.log : console.error
+    log('Use kebab-case under packages/<package>/test/ (*.test.ts or *.test.mjs) or scripts/ (*.test.mjs):')
+    for (const file of misplaced) log('  - ' + file)
+  }
   if (listOnly) {
     console.log(`test wiring: ${corpusSize} test file(s), ${unwired.length} unwired`)
     for (const file of unwired) console.log(`  - ${file}`)
     console.log(
       `swift wiring: ${swiftVerdict.corpusSize} Swift test file(s) in ${swiftTargets.length} testTarget(s), ${swiftProblems.length} problem(s)`,
     )
+    for (const shadow of manifestShadows) console.log('  - ' + shadow)
     for (const problem of swiftProblems) console.log(`  - ${problem}`)
     return
   }
-  if (unwired.length > 0 || swiftProblems.length > 0 || manifestShadows.length > 0) {
+  if (misplaced.length > 0 || unwired.length > 0 || swiftProblems.length > 0 || manifestShadows.length > 0) {
     if (unwired.length > 0) {
       console.error(`test wiring: ${unwired.length} test file(s) are on disk but no script runs them:`)
       for (const file of unwired) console.error(`  - ${file}`)

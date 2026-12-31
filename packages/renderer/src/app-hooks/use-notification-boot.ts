@@ -9,19 +9,19 @@
 import { useRef, useState } from 'react'
 import { browserBootTokenStorage, loadBootToken } from '../boot-token.ts'
 import { createCompleteLedger } from '../complete-ledger.ts'
-import { createNotificationOutbox } from '../notification-outbox.ts'
+import { createNotificationOutbox } from '../notifications/outbox.ts'
 import {
   browserNotificationStorage,
   loadNotifications,
   notificationOutcomeTable,
   notificationPendingTable,
   type NotificationStorageLike,
-} from '../notification-store.ts'
+} from '../notifications/store.ts'
 
 export function useNotificationBoot() {
   const [notificationsBoot] = useState(() => {
     const storage = browserNotificationStorage()
-    // 通知三表首帧载入（旧 unread.v4/v2 一次性迁移并清理旧键，见 notification-store.ts）。
+    // 通知三表首帧载入（旧 unread.v4/v2 一次性迁移并清理旧键，见 notifications/store.ts）。
     const payload = loadNotifications(storage)
     // 页代 token（v5 §3.5）：同 tab reload = same（保留 pending/outcomes），新进程/新窗口 =
     // fresh（丢弃 pending 并 loud；notifiedRuns/outcomes 仍 durable）。

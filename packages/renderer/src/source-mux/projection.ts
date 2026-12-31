@@ -1,8 +1,8 @@
 import { factAtSignatureBucket } from '@dsh-chamber/dsh-chamber-client-core'
-import { createMuxLineage } from './source-mux-lineage.ts'
-import type { SessionFactsRow, SessionFactsSnapshot } from './session-facts-source.ts'
-import { sessionFactsRowSignature, storeSessionFactsRow } from './session-facts-source.ts'
-import { type SourceMuxRow } from './source-mux-protocol.ts'
+import { createMuxLineage } from './lineage.ts'
+import type { SessionFactsRow, SessionFactsSnapshot } from '../session-facts-source.ts'
+import { sessionFactsRowSignature, storeSessionFactsRow } from '../session-facts-source.ts'
+import { type SourceMuxRow } from './protocol.ts'
 
 export function createMuxProjection(
   rows: ReadonlyMap<string, SourceMuxRow>,

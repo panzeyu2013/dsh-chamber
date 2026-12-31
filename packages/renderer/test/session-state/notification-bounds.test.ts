@@ -13,9 +13,9 @@ import {
   NOTIFICATION_MAX_SESSIONS_PER_SOURCE,
   tailOutcomeTable,
   tailSessionTable,
-} from '../../src/notification-bounds.ts'
+} from '../../src/notifications/bounds.ts'
 import { createCompleteLedger } from '../../src/complete-ledger.ts'
-import { reconcile, type CompletionObservation } from '../../src/notification-projection.ts'
+import { reconcile, type CompletionObservation } from '../../src/notifications/projection.ts'
 import {
   applyObservationBatch,
   type CompletionSink,
@@ -27,7 +27,7 @@ import {
   pruneNotificationPayload,
   saveNotifications,
   type NotificationStorageLike,
-} from '../../src/notification-store.ts'
+} from '../../src/notifications/store.ts'
 
 function fakeStorage(initial: Record<string, string> = {}) {
   const data = new Map<string, string>(Object.entries(initial))

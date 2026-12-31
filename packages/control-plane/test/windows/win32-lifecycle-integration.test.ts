@@ -12,7 +12,7 @@
  * corrupt the marker path (the tree then never writes its marker and the
  * test times out).
  *
- * Run directly: node packages/control-plane/test/windows/win32-lifecycle.integration.test.ts
+ * Run directly: node packages/control-plane/test/windows/win32-lifecycle-integration.test.ts
  */
 
 import { test } from 'node:test'

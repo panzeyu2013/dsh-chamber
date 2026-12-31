@@ -27,10 +27,10 @@ import {
   EXIT_LOCK_CONFLICT,
   EXIT_RUNTIME_CRASH,
   EXIT_STARTUP_FAILURE,
-} from './sidecar-exit-codes.ts'
-import { MAX_INBOUND_FRAME_BYTES } from './node-edges.ts'
+} from '../../sidecar-exit-codes.ts'
+import { MAX_INBOUND_FRAME_BYTES } from '../../node-edges.ts'
 
-const dir = path.dirname(fileURLToPath(import.meta.url))
+const dir = path.resolve(import.meta.dirname, '../..')
 const sidecarPath = path.join(dir, 'sidecar-entry.ts')
 // 显式 NODE_BIN（非空）是调用方的配置承诺——不可用必须硬失败；只有隐式缺省
 // （process.execPath）不可用才是环境缺失，允许一行 loud skip。
@@ -719,7 +719,7 @@ test('S2·F8 stdout 纪律：重定向模块是 sidecar-entry 第一条 import�
 })
 
 test('S3·D2 唤醒重探叶：只连 error/degraded 非终态；idle/ready/终态/quit 在途不动', async () => {
-  const { reconnectStaleTransports } = await import('./transport-reconnect.ts')
+  const { reconnectStaleTransports } = await import('../../transport-reconnect.ts')
   type ReconnectSm = Parameters<typeof reconnectStaleTransports>[0]
   const statuses: Record<string, { phase: string; requiresUserAction: boolean }> = {
     idle: { phase: 'idle', requiresUserAction: false },
@@ -807,7 +807,7 @@ test('退出码分级常量（0/3/70/1）', () => {
 // 退出清理并行
 // ---------------------------------------------------------------------------
 test('S2·F13 settleShutdownLegs：两条腿同时启动（并行非串行）、单腿失败只 loud 不阻断', async () => {
-  const { settleShutdownLegs } = await import('./shutdown.ts')
+  const { settleShutdownLegs } = await import('../../shutdown.ts')
   const events: string[] = []
   const legErrors: Array<{ label: string; message: string }> = []
   let releaseDispose!: () => void

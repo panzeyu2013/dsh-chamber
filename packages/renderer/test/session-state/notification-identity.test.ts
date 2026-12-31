@@ -10,7 +10,7 @@ import {
   isSessionRunId,
   notificationIdentityOf,
   notificationRunId,
-} from '../../src/notification-identity.ts'
+} from '../../src/notifications/identity.ts'
 import { parseChamberRunId } from '@dsh-chamber/dsh-stream-state'
 
 const base = { sourceFingerprint: 'fp1', sessionId: 's1' }
@@ -55,7 +55,7 @@ test('event-nonce generation: CSPRNG page generation stays a positive safe integ
 test('page generation: a fresh page instance draws a different generation (cross-page uniqueness)', async () => {
   const here = notificationIdentityOf({ ...base, kind: 'ask' })
   // 换 URL（query 变体）让 ESM 重新求值一次模块 = 模拟下一页；页代必须与上一页不同。
-  const specifier = '../../src/notification-identity.ts?page=b'
+  const specifier = '../../src/notifications/identity.ts?page=b'
   const other = await import(specifier) as { notificationIdentityOf: typeof notificationIdentityOf }
   const there = other.notificationIdentityOf({ ...base, kind: 'ask' })
   assert.notEqual(parseChamberRunId(there.runId)!.generation, parseChamberRunId(here.runId)!.generation,

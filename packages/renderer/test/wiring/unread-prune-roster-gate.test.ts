@@ -52,8 +52,8 @@ import { LOCAL_INSTANCE_ID } from '../../src/local-instance.ts'
 import {
   NOTIFICATIONS_V1_KEY, loadNotifications, saveNotifications,
   type NotificationPayload, type NotificationStorageLike,
-} from '../../src/notification-store.ts'
-import { NOTIFICATION_OUTBOX_KEY, createNotificationOutbox } from '../../src/notification-outbox.ts'
+} from '../../src/notifications/store.ts'
+import { NOTIFICATION_OUTBOX_KEY, createNotificationOutbox } from '../../src/notifications/outbox.ts'
 
 const APP = readFileSync(fileURLToPath(new URL('../../src/App.tsx', import.meta.url)), 'utf8')
 // A6：桥探测 effect 已抽到 app-hook（App.tsx 行数棘轮），其源码锁读 hook 文件。

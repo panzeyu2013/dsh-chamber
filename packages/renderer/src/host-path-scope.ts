@@ -19,7 +19,7 @@
  */
 
 /** 文档根上的门控属性；三处字面量（renderer 发布 + preload.cts / bridge-shim.js 读取）
- *  与 'local' 值契约的锁步由 packages/desktop/upstream-seats.test.ts 钉住。 */
+ *  与 'local' 值契约的锁步由 packages/desktop/test/ipc/upstream-seats.test.ts 钉住。 */
 export const HOST_PATH_SCOPE_ATTRIBUTE = 'data-chamber-painted-source'
 
 /** 发布屏上来源（屏上视图是唯一写者，在同一提交里随 active/instanceId 变化调用）。 */

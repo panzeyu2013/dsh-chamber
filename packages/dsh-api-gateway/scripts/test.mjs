@@ -1,28 +1,9 @@
-/**
- * @deepseek-ai/dsh-api-gateway test manifest - authoritative file list for this package test script.
- * Grouped by subject area (mirrors test/<domain>/). Every listed file runs as its own
- * node child with piped stdio (buffered by the shared runner); the first failure ends the run - the same semantics
- * as the inline && chain this replaces. A listed file that does not exist is a failure,
- * never a silent skip.
- *
- * The retry-policy suites are dependency-free truth tables over the pure pacing
- * modules, and the patch-lock suites read source text, so the fork patch stays
- * covered even where the vendor install is absent. The behaviour suites import the
- * REAL fork modules against fakes (vendor leaves stubbed by
- * test/support/vendor-stub-loader.mjs) because a source lock cannot catch a runtime
- * blocker; that file is the reason they run with
- * --experimental-transform-types (the mirrored upstream file keeps upstream's
- * constructor parameter properties, which strip-only mode rejects).
- */
-// Runner semantics (missing listed file, zero-test guard, first-failure stop,
-// platform legs) are the shared engine's: scripts/lib/test-manifest.mjs.
-import { resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+// Behavior tests load the actual fork with stubbed vendor dependencies.
+// Upstream constructor parameter properties require --experimental-transform-types.
+import { dirname } from 'node:path'
 import { runTestManifest } from '../../../scripts/lib/test-manifest.mjs'
 
-const PACKAGE_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
-
-const GROUPS = {
+export const GROUPS = {
   // behavior: the REAL fork modules driven by fakes (vendor leaves stubbed) — the
   // arm a source lock cannot see.
   behavior: [
@@ -110,8 +91,6 @@ const GROUPS = {
   ],
 }
 
-runTestManifest({
-  label: 'dsh-api-gateway',
-  packageRoot: PACKAGE_ROOT,
-  groups: GROUPS,
-})
+if (import.meta.main) {
+  await runTestManifest({ label: 'dsh-api-gateway', packageRoot: dirname(import.meta.dirname), groups: GROUPS })
+}

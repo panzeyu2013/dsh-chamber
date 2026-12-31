@@ -14,7 +14,7 @@
  * blocks an owner's unlink), so a POSIX run cannot decide the Windows
  * question.
  *
- * Run directly: node packages/dsh-runtime/test/windows/win32-readonly-rm.integration.test.ts
+ * Run directly: node packages/dsh-runtime/test/windows/win32-readonly-rm-integration.test.ts
  */
 
 import { test } from 'node:test'

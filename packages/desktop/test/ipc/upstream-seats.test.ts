@@ -10,14 +10,12 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
-import { stripComments } from '../../scripts/dev/test-support/source-text.ts'
+import { join } from 'node:path'
+import { readSource as read } from '../support/source-text.ts'
 
-const DESKTOP = dirname(fileURLToPath(import.meta.url))
+const DESKTOP = join(import.meta.dirname, '../..')
 const REPO_ROOT = join(DESKTOP, '..', '..')
 /** Source locks must see code, not comments: a commented-out line must not satisfy them. */
-const read = (file: string): string => stripComments(readFileSync(file, 'utf8'))
 const preload = read(join(DESKTOP, 'electron', 'preload.cts'))
 const shim = read(join(REPO_ROOT, 'macos', 'Sources', 'DSHChamber', 'Resources', 'bridge-shim.js'))
 const upstreamPreload = (name: string): string => read(join(REPO_ROOT, 'vendor', 'harness-checkout', 'apps', 'desktop', 'src', name))

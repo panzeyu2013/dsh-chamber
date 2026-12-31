@@ -7,7 +7,7 @@
  * 「什么样的数是合法水位」「什么算更高」只有一处答案（直测见
  * test/aggregate/watermark.test.ts）。
  *
- * 去重：outbox 走**运行身份**（notification-identity.ts），水位只作为身份的一部分
+ * 去重：outbox 走**运行身份**（notifications/identity.ts），水位只作为身份的一部分
  * （chamber 回退族的 episode）；goal 收敛器（complete-ledger 的 notified 表）
  * 仍用 nextNotifiedWatermark 做单调记忆。主进程 claim 键仍含 fingerprint/kind/watermark
  * + 5s TTL（packages/desktop/notifications.ts，本侧不复制其实现）。watermark 语义：

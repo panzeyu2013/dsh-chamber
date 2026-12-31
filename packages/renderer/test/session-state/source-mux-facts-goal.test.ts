@@ -20,10 +20,10 @@ import {
   parseProjectedGoalFact,
   rowFromListItem,
   type MuxSocket,
-} from '../../src/source-mux-facts.ts'
+} from '../../src/source-mux/facts.ts'
 
 const SOURCE = ['facts', 'protocol', 'ledger', 'projection', 'requests']
-  .map(name => readFileSync(fileURLToPath(new URL(`../../src/source-mux-${name}.ts`, import.meta.url)), 'utf8')).join('\n')
+  .map(name => readFileSync(fileURLToPath(new URL(`../../src/source-mux/${name}.ts`, import.meta.url)), 'utf8')).join('\n')
 
 class FakeSocket implements MuxSocket {
   sent: string[] = []

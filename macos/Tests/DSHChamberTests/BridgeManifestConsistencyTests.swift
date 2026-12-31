@@ -3,7 +3,7 @@
 //  （design 25 §4.4.3）。
 //
 //  职责边界：JS 侧一致性（重生成 JSON/Swift == 提交物、通道数守恒、无死键）
-//  由 packages/desktop/bridge-manifest.test.ts 保证；本测试钉 Swift 生成物
+//  由 packages/desktop/test/ipc/bridge-manifest.test.ts 保证；本测试钉 Swift 生成物
 //  （编译接线后的白名单真值）——防提交的 BridgeManifest.swift 被手工改坏/
 //  漂移后 swift test 仍静默全绿：
 //    1. 通道数守恒：manifest 与 Swift 白名单的两侧数量一致；

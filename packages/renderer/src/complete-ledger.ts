@@ -44,8 +44,8 @@ import {
   putSession,
   tailOutcomeTable,
   tailSessionTable,
-} from './notification-bounds.ts'
-import { replaceRows, withoutMembers, withoutSessions, withoutSource } from './notification-tables.ts'
+} from './notifications/bounds.ts'
+import { replaceRows, withoutMembers, withoutSessions, withoutSource } from './notifications/tables.ts'
 import { isWatermark, maxWatermarkValue } from './watermark.ts'
 import type { UnreadKind } from './watermark.ts'
 import type { SessionRunId } from '@dsh-chamber/dsh-stream-state'

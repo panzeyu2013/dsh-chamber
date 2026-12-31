@@ -11,8 +11,7 @@ import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
-import { packageDirName } from './host-package-dirs.ts'
+import { packageDirName } from '../../host-package-dirs.ts'
 
 test('① scoped 包名去 scope（注册表 → 仓库目录名）', () => {
   assert.equal(packageDirName('@dsh-chamber/dsh-chamber-seed-client-graph'), 'dsh-chamber-seed-client-graph')
@@ -35,7 +34,7 @@ test('③ P-13 打包布局锚点 = Swift PackagedLayout / build-sidecar.sidecar
     packagedPnpmEntry,
     legacyPackagedPnpmEntry,
     devPnpmEntry,
-  } = await import('./sidecar-ctx.ts')
+  } = await import('../../sidecar-ctx.ts')
   assert.equal(packagedHostPackageDir('/R/sidecar', 'pkg-a'), '/R/sidecar/dist/pkg-a')
   assert.equal(packagedPnpmEntry('/R/sidecar'), '/R/sidecar/pnpm/bin/pnpm.cjs')
   // path.join 会规范化 '..'：旧装配位 = <sidecarDir 的父目录>/pnpm/bin/pnpm.cjs。
@@ -45,7 +44,7 @@ test('③ P-13 打包布局锚点 = Swift PackagedLayout / build-sidecar.sidecar
 })
 
 test('④ P-05 检索根限定含 pnpm-workspace.yaml 的目录；祖先链同名包不再成为 seed 源', async () => {
-  const { findWorkspaceRoot, resolveHostPackageSourceDir, packagedHostPackageDir } = await import('./sidecar-ctx.ts')
+  const { findWorkspaceRoot, resolveHostPackageSourceDir, packagedHostPackageDir } = await import('../../sidecar-ctx.ts')
   const fixture = mkdtempSync(path.join(tmpdir(), 'dsh-host-dirs-'))
   try {
     // 祖先链上有 packages/pkg-a/package.json，但**没有** pnpm-workspace.yaml
@@ -74,7 +73,7 @@ test('④ P-05 检索根限定含 pnpm-workspace.yaml 的目录；祖先链同�
     assert.equal(resolveHostPackageSourceDir('pkg-a', '/explicit/dir', nested), '/explicit/dir')
 
     // 真实仓库：pnpm-workspace.yaml 在 repo 根；packages/desktop 的 dev 解析命中源树。
-    const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
+    const repoRoot = path.resolve(import.meta.dirname, '../../../..')
     assert.equal(findWorkspaceRoot(path.join(repoRoot, 'packages', 'desktop')), repoRoot)
     assert.equal(
       resolveHostPackageSourceDir('dsh-chamber-seed-client-graph', null, path.join(repoRoot, 'packages', 'desktop')),
@@ -92,7 +91,7 @@ test('⑥ P-04 sidecar dev fallback: explicit > ref-dsh > vendor; packaged never
     devBuiltinDshWorkspaceCandidates,
     resolveDevBuiltinDshWorkspace,
     resolveSidecarBuiltinDshWorkspace,
-  } = await import('./shell-core.ts')
+  } = await import('../../shell-core.ts')
   const fixture = mkdtempSync(path.join(tmpdir(), 'dsh-dev-workspace-'))
   try {
     const packageDir = path.join(fixture, 'repo', 'packages', 'desktop')
@@ -130,7 +129,7 @@ test('⑥ P-04 sidecar dev fallback: explicit > ref-dsh > vendor; packaged never
 
 /** 只认最近的 pnpm-workspace.yaml 根，不向更高祖先探测。 */
 test('⑦ P-05 最近 workspace 根优先：更上层的同名 packages/<pkg> 绝不被采信', async () => {
-  const { findWorkspaceRoot, resolveHostPackageSourceDir, packagedHostPackageDir } = await import('./sidecar-ctx.ts')
+  const { findWorkspaceRoot, resolveHostPackageSourceDir, packagedHostPackageDir } = await import('../../sidecar-ctx.ts')
   const fixture = mkdtempSync(path.join(tmpdir(), 'dsh-workspace-nearest-'))
   try {
     const grand = path.join(fixture, 'grand')
@@ -159,7 +158,7 @@ test('⑤ P-13 pnpm 入口解析：装配位 > 旧装配位 > dev；全缺失保
     packagedPnpmEntry,
     legacyPackagedPnpmEntry,
     devPnpmEntry,
-  } = await import('./sidecar-ctx.ts')
+  } = await import('../../sidecar-ctx.ts')
   const fixture = mkdtempSync(path.join(tmpdir(), 'dsh-pnpm-entry-'))
   try {
     // moduleDir = <fixture>/a/b：旧装配位 = <fixture>/a/pnpm/bin/pnpm.cjs。

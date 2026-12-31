@@ -13,13 +13,12 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, readFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
 import vm from 'node:vm'
 
-const dir = path.dirname(fileURLToPath(import.meta.url))
+const dir = path.resolve(import.meta.dirname, '../..')
 const repoRoot = path.resolve(dir, '..', '..')
 const nodeBin = process.env.NODE_BIN ?? process.execPath
 const generator = path.join(dir, 'scripts', 'emit-bridge-manifest.mjs')
@@ -31,12 +30,16 @@ const committedStub = readFileSync(
 
 function regenerateToTemp(): { json: string; stub: string } {
   const tmp = mkdtempSync(path.join(tmpdir(), 'dsh-shim-test-'))
-  const jsonOut = path.join(tmp, 'manifest.json')
-  const swiftOut = path.join(tmp, 'BridgeManifest.swift')
-  const stubOut = path.join(tmp, 'chamber-bridge.stub.js')
-  const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1' }
-  execFileSync(nodeBin, [generator, jsonOut, swiftOut, stubOut], { env, stdio: 'pipe' })
-  return { json: readFileSync(jsonOut, 'utf8'), stub: readFileSync(stubOut, 'utf8') }
+  try {
+    const jsonOut = path.join(tmp, 'manifest.json')
+    const swiftOut = path.join(tmp, 'BridgeManifest.swift')
+    const stubOut = path.join(tmp, 'chamber-bridge.stub.js')
+    const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1' }
+    execFileSync(nodeBin, [generator, jsonOut, swiftOut, stubOut], { env, stdio: 'pipe' })
+    return { json: readFileSync(jsonOut, 'utf8'), stub: readFileSync(stubOut, 'utf8') }
+  } finally {
+    rmSync(tmp, { recursive: true, force: true })
+  }
 }
 
 function extractArray(text: string, key: string): string[] {

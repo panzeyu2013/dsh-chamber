@@ -29,9 +29,8 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
 
-const dir = path.dirname(fileURLToPath(import.meta.url))
+const dir = path.resolve(import.meta.dirname, '../..')
 const repoRoot = path.resolve(dir, '..', '..')
 const preloadSource = readFileSync(path.join(dir, 'electron', 'preload.cts'), 'utf8')
 const shimSource = readFileSync(

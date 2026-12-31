@@ -1,5 +1,5 @@
 /**
- * 通知落盘存储契约（notification-store.ts，唯一持续写入的键
+ * 通知落盘存储契约（notifications/store.ts，唯一持续写入的键
  * dsh-chamber.notifications.v1 = { v:1, notifiedRuns, pending, outcomes }）。
  *
  * 覆盖：键常量、v1 load/save 往返、v4 → v1 一次性迁移（只取通知三表，read/edge 丢弃，
@@ -31,8 +31,8 @@ import {
   saveNotifications,
   type NotificationPayload,
   type NotificationStorageLike,
-} from '../../src/notification-store.ts'
-import { LEGACY_NOTIFIED_RUN_ID } from '../../src/notification-identity.ts'
+} from '../../src/notifications/store.ts'
+import { LEGACY_NOTIFIED_RUN_ID } from '../../src/notifications/identity.ts'
 
 function fakeStorage(initial: Record<string, string> = {}) {
   const data = new Map<string, string>(Object.entries(initial))

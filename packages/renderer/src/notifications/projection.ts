@@ -4,7 +4,7 @@
  *
  * WHY THIS EXISTS. Complete 通知此前有两条独立入口（壳 running 边沿 + facts observed
  * 完成），加上 `usableFacts` 抑制分支与两套去重（武装位与水位），规则散在
- * notification-edges.ts / App.tsx / use-bridge-subscriptions.ts 三处。本模块把
+ * notifications/edges.ts / App.tsx / use-bridge-subscriptions.ts 三处。本模块把
  * **证据归一**为一个策略：
  *
  *  - 有可用 facts 的来源：完成事实由 facts 证据拥有（host 域水位，可跨端收敛）；
@@ -42,11 +42,11 @@
  * observeSource/applyObservationBatch 进入 reconcile（wiring 锁见
  * session-authority-wiring.test.ts）；App/桥内没有第二 planner。
  */
-import { type NotificationEdge, type NotificationKind } from './notification-edges.ts'
-import { isWatermark, maxWatermarkValue, nextNotifiedWatermark } from './watermark.ts'
-import type { CompletionDecisionState, PendingCompletion, SettleFenceEntry } from './complete-ledger.ts'
-import { advanceOutcome, putSession } from './notification-bounds.ts'
-import { withoutMembers, withoutSessions } from './notification-tables.ts'
+import { type NotificationEdge, type NotificationKind } from './edges.ts'
+import { isWatermark, maxWatermarkValue, nextNotifiedWatermark } from '../watermark.ts'
+import type { CompletionDecisionState, PendingCompletion, SettleFenceEntry } from '../complete-ledger.ts'
+import { advanceOutcome, putSession } from './bounds.ts'
+import { withoutMembers, withoutSessions } from './tables.ts'
 import type { SessionRunId } from '@dsh-chamber/dsh-stream-state'
 
 /** 一条待发通知；facts 入口带 host 域水位/事件序与运行身份（壳边沿可缺席）。 */

@@ -13,8 +13,8 @@
  * 边界：有界环（默认 200）、只存 id/种类/水位/决定与错误串，不存正文；发布为**函数**的
  * 只读全局（活视图，无周期性对象），供仪器/CDP 直接读。
  */
-import { createBoundedList } from './bounded-ledger.ts'
-import { recordIncident } from './incident.ts'
+import { createBoundedList } from '../bounded-ledger.ts'
+import { recordIncident } from '../incident.ts'
 
 export type NotificationDecision = 'sent' | 'suppressed' | 'skipped'
 

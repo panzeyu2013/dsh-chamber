@@ -35,7 +35,7 @@
 2. 由 Swift 壳所用的 Node 写入端向投递模块返回「已入队、可重试拒收、永久拒收」三种内部结果。既有 `HostEdges.rendererPush` 布尔调用方只取是否入队。窗口不可用时等下次就绪，缓冲满时等恢复可写并合并重试。Node 的 `stdout.write()` 返回 `false` 表示本帧已入队，后续写入需等待缓冲腾空。单帧超限或序列化失败则结算该项并继续处理后续合法帧。 [宿主边沿契约](../../packages/desktop/host-edges.ts)
 3. 按消息已有的语义恢复。唤醒合并为最新的一次。通知点击和深链在页面回执到达前保留，重试沿用 `deliveryId` 并递增 `attempt`。运行时和设置快照由页面重新查询，保留先订阅再读取及旧快照过滤。名册中的来源退役交由第 3 项按来源身份处理。 [页面运行时状态](../../packages/dsh-chamber-client-core/src/runtime-management.ts)
 
-**行为验收。** 让存活窗口的第一帧被临时拒收，写入恢复后，同一页面即可收到事件。对已经入队的帧施加背压，确认只写一份。窗口关闭或页面重载后仍可重发有效项，旧页面迟到的 ACK 无法消费新尝试。持续拒收时队列和重试有界，永久无效帧不会卡住队首。 [标准输入输出测试](../../packages/desktop/sidecar-stdio.test.ts) · [深链投递用例](../../packages/desktop/test/desktop-shell/deep-link-open-intent.test.ts)
+**行为验收。** 让存活窗口的第一帧被临时拒收，写入恢复后，同一页面即可收到事件。对已经入队的帧施加背压，确认只写一份。窗口关闭或页面重载后仍可重发有效项，旧页面迟到的 ACK 无法消费新尝试。持续拒收时队列和重试有界，永久无效帧不会卡住队首。 [标准输入输出测试](../../packages/desktop/test/ipc/sidecar-stdio.test.ts) · [深链投递用例](../../packages/desktop/test/desktop-shell/deep-link-open-intent.test.ts)
 
 ## 3 连接提交
 

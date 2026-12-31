@@ -13,9 +13,9 @@ import {
   reconcile,
   type CompletionObservation,
   type GoalFact,
-} from '../../src/notification-projection.ts'
+} from '../../src/notifications/projection.ts'
 import { chamberRunId } from '@dsh-chamber/dsh-stream-state'
-import { LEGACY_NOTIFIED_RUN_ID, isSessionRunId } from '../../src/notification-identity.ts'
+import { LEGACY_NOTIFIED_RUN_ID, isSessionRunId } from '../../src/notifications/identity.ts'
 import { createCompleteLedger } from '../../src/complete-ledger.ts'
 
 test('isSessionRunId: the restore boundary accepts real identities only', () => {

@@ -2,7 +2,7 @@
  * I2 回归（Wave6 收口）：#11 goal 未知的**直发**完成也必须 arm——否则该会话的
  * 延迟壳边沿（stale running 记忆恢复）会对同一次完成产生第二条 notification。
  *
- * 契约（design 19 §3.2.3 #11，notification-projection.ts 的 goal-unknown 分支）：
+ * 契约（design 19 §3.2.3 #11，notifications/projection.ts 的 goal-unknown 分支）：
  * 直发在 consumeCompleteCandidate 之后显式 armSession。facts 水位证据不像壳证据
  * 那样由 consumeCompleteCandidate 自带武装，漏掉这一步时本用例先在 armed 断言、
  * 随后在「延迟壳边沿」断言处变红（临时副本红验证见 Wave7 收口记录）。
@@ -12,7 +12,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
-import { reconcile, type CompletionObservation } from '../../src/notification-projection.ts'
+import { reconcile, type CompletionObservation } from '../../src/notifications/projection.ts'
 import { createCompleteLedger } from '../../src/complete-ledger.ts'
 
 const observation = (over: Partial<CompletionObservation> = {}): CompletionObservation => ({

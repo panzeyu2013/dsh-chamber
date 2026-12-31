@@ -371,7 +371,7 @@ export function createSessionStateStore(deps: SessionStateStoreDeps): SessionSta
    * ——父的 `subagentCount` 仍由它统计。进入子代理身份时丢掉此前（顶层身份期间）武装的
    * 结论；身份翻回顶层时再清一次：子代理身份期间仍可能有 status/基线边沿武装出 observed
    * 完成（读尾照常分类），不清就会以「全新行」形态带出一条真横幅。P2b 在揭示子代理时
-   * `retireSession`、重上架即全新行（source-mux-facts.ts）；本处保留行、只清结论，同语义。
+   * `retireSession`、重上架即全新行（source-mux/facts.ts）；本处保留行、只清结论，同语义。
    */
   function clearConclusionAtSubagentBoundary(row: StoredRow): void {
     clearConclusion(row)

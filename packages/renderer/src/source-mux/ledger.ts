@@ -1,10 +1,10 @@
 import { factAtSignatureBucket } from '@dsh-chamber/dsh-chamber-client-core'
 import { createPendingRequestIndex } from '@dsh-chamber/dsh-chamber-wire/session-index'
-import { createMuxLineage, isSubagentListItem } from './source-mux-lineage.ts'
-import type { SessionFactsCompletedAtSource } from './session-facts-source.ts'
-import { sameRowFacts } from './session-facts-source.ts'
+import { createMuxLineage, isSubagentListItem } from './lineage.ts'
+import type { SessionFactsCompletedAtSource } from '../session-facts-source.ts'
+import { sameRowFacts } from '../session-facts-source.ts'
 import { waterfallPendingKind } from '@dsh-chamber/dsh-chamber-client-core/mux-frame'
-import { isWatermark } from './watermark.ts'
+import { isWatermark } from '../watermark.ts'
 import {
   type SourceMuxRow,
   classifyTurnEndWire,
@@ -18,7 +18,7 @@ import {
   type GoalActivationEdge,
   withoutGoalActivation,
   matchGoalActivation,
-} from './source-mux-protocol.ts'
+} from './protocol.ts'
 
 /** Row identities, run versions and in-flight classifications belong to this
  * source observer. A new socket keeps unclassified edges, never a prior reader. */

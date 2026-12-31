@@ -11,7 +11,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { CRITERIA_IDS } from './touchpoint-criteria.mjs'
 import {
-  criteriaPartition, loadRegistry, validateRegistry, verifierForks,
+  criteriaPartition, loadRegistry, renderRegistryText, validateRegistry, verifierForks,
 } from './registry.mjs'
 import { desktopSeatAuditFindings, parseDesktopSeatAudit } from './desktop-seat-audit.mjs'
 import { INDEX_BLOCK, applyBlocks, checkBlocks, renderBlocks } from './registry-views.mjs'
@@ -106,7 +106,7 @@ test('registry 值锁：分类桶形状 + 符号锚字符串（防"同计数下�
       'src/client/SidebarRoot.tsx#SidebarRoot',
       'packages/dsh-chamber-wire/src/session-state.ts#SessionStateGoalActivationEvent',
       'packages/dsh-chamber-wire/src/session-state.ts#SessionStateGoalFact',
-      'packages/renderer/src/source-mux-facts.ts#parseProjectedGoalFact',
+      'packages/renderer/src/source-mux/facts.ts#parseProjectedGoalFact',
       'packages/dsh-chamber-client-core/src/instance-api.ts#readSessionWorkingDirectory',
       'packages/dsh-chamber-client-ui-sidebar/src/client/status-write-face.ts#CONTRACT_STATUS_WRITE_METHODS',
       'packages/dsh-chamber-client-ui-sidebar/src/client/status-write-face.ts#detectStatusWriteFace',
@@ -247,6 +247,13 @@ test('生成块：声明与渲染面一一对应、往返、缺标记/未声明�
   const applied = applyBlocks(doc, fixture)
   assert.equal(applied.error, null)
   assert.deepEqual(checkBlocks(applied.text, fixture), [])
+
+  const moved = structuredClone(fixture)
+  moved.entries[0].relatedGates = ['test/z.test.ts', 'test/a.test.ts']
+  const written = JSON.parse(renderRegistryText(moved))
+  const once = applyBlocks(doc, moved)
+  assert.deepEqual(checkBlocks(once.text, written), [], '移动路径影响排序时，写入一次后视图就应与磁盘登记一致')
+  assert.deepEqual(applyBlocks(once.text, written), once)
 
   const missing = 'head\n' + marker(INDEX_BLOCK, 'stale') + '\n'
   assert.ok(checkBlocks(missing, fixture).some((item) => item.includes('恰好一对')))

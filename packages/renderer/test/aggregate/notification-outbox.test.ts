@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { advanceRunIdentities } from '@dsh-chamber/dsh-chamber-client-core/derive'
-import { createNotificationOutbox, NOTIFICATION_OUTBOX_KEY, NOTIFICATION_OUTBOX_LIMIT } from '../../src/notification-outbox.ts'
+import { createNotificationOutbox, NOTIFICATION_OUTBOX_KEY, NOTIFICATION_OUTBOX_LIMIT } from '../../src/notifications/outbox.ts'
 
 function storage() {
   const values = new Map<string, string>()

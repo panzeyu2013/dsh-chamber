@@ -1,29 +1,6 @@
-/**
- * @dsh-chamber/dsh-stream-state test manifest - authoritative file list for this
- * package test script.
- *
- * Runner semantics (a missing listed file, the zero-test verdict, first-failure
- * stop, the bounded parallel pool, the dump mode the global tests gate reads)
- * are the shared engine's: scripts/lib/test-manifest.mjs. This file owns only
- * the data tables and the per-file --experimental-strip-types argument.
- *
- * Why strip-types only: this package's sources are erasable-syntax pure TypeScript
- * (no parameter properties, no enums, no decorators), so production and tests run
- * the same way - node --experimental-strip-types - and any accidental
- * non-erasable syntax fails here instead of at bundle time.
- *
- * Why no dependencies: the reducers are clockless and effect-free. Everything
- * that waits (deadlines, bounded waits) belongs to the executor
- * (dsh-stream-state/async-op); anything that needs
- * a real socket, DOM or React belongs to the consumer. If a change makes a file
- * here import a runtime module, that change is a design error, not a build error.
- */
-import { resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
-
+// Run the pure reducers in strip-only mode so non-erasable syntax fails here.
+import { dirname } from 'node:path'
 import { runTestManifest } from '../../../scripts/lib/test-manifest.mjs'
-
-const PACKAGE_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
 
 export const GROUPS = {
   // wiring: the declared lifecycle faces (event/effect literals) must each have a
@@ -128,13 +105,10 @@ const withStripTypes = entry => (typeof entry === 'string'
   ? { file: entry, nodeArgs: ['--experimental-strip-types'] }
   : { ...entry, nodeArgs: ['--experimental-strip-types', ...(entry.nodeArgs ?? [])] })
 
-function main() {
-  runTestManifest({
+if (import.meta.main) {
+  await runTestManifest({
     label: 'dsh-stream-state',
-    packageRoot: PACKAGE_ROOT,
+    packageRoot: dirname(import.meta.dirname),
     groups: Object.fromEntries(Object.entries(GROUPS).map(([group, files]) => [group, files.map(withStripTypes)])),
   })
 }
-
-const isMain = process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)
-if (isMain) main()

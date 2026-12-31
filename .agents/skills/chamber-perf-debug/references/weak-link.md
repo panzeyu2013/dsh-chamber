@@ -40,7 +40,7 @@ curl -fsS -o /dev/null \
 | 正文与输入 | 点击 → 正文 DOM 首帧、点击 → 单次真实输入被目标草稿接受。分别记录首键归属、恢复后草稿和历史游标 |
 | 恢复 | 从重启代理到 carrier 就绪、首个成功请求、目标会话可读各记一项。记录重试次数、过期请求是否取消、失败期间健康来源的同类操作延迟 |
 
-用正常链路和整形链路对比同一会话，分别跑普通历史与单条大记录。若首字节按 RTT 变化，追 carrier 或服务端等待。若大小和带宽可以解释大部分时间，优先追宿主首包和大记录。若收包后仍迟迟无正文，转查 WebContent 解析、装配、布局。若 A 也变慢，先确认 A 仍走直通，再试只暂停 B 的后台负载。若 A 的 `queuedMs` 随之下降，检查每来源并发预算及旧连接代际释放。 [HTTP 预算读数](../../../../packages/dsh-chamber-client-core/src/http-budget.ts) · [远程事实来源](../../../../packages/renderer/src/source-mux-facts.ts) · [journal 进度链路](../../../../packages/dsh-api-gateway/src/client/journal-stream.ts)
+用正常链路和整形链路对比同一会话，分别跑普通历史与单条大记录。若首字节按 RTT 变化，追 carrier 或服务端等待。若大小和带宽可以解释大部分时间，优先追宿主首包和大记录。若收包后仍迟迟无正文，转查 WebContent 解析、装配、布局。若 A 也变慢，先确认 A 仍走直通，再试只暂停 B 的后台负载。若 A 的 `queuedMs` 随之下降，检查每来源并发预算及旧连接代际释放。 [HTTP 预算读数](../../../../packages/dsh-chamber-client-core/src/http-budget.ts) · [远程事实来源](../../../../packages/renderer/src/source-mux/facts.ts) · [journal 进度链路](../../../../packages/dsh-api-gateway/src/client/journal-stream.ts)
 
 ## 验证与交付
 

@@ -7,11 +7,10 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
-import { SHELL_STRINGS, resolveShellLocale, shellStrings } from './shell-locale.ts'
+import { join } from 'node:path'
+import { SHELL_STRINGS, resolveShellLocale, shellStrings } from '../../shell-locale.ts'
 
-const DESKTOP = dirname(fileURLToPath(import.meta.url))
+const DESKTOP = join(import.meta.dirname, '../..')
 const main = readFileSync(join(DESKTOP, 'electron', 'main.ts'), 'utf8')
 
 test('shell locale: upstream resolve rule (match the primary language)', () => {

@@ -1,7 +1,7 @@
 /**
  * 观测组装（design 19 §3.2.3，Wave3-B2 单点接线）。
  *
- * WHY：reconcile（notification-projection.ts）只吃**一份** (source, session) 的
+ * WHY：reconcile（notifications/projection.ts）只吃**一份** (source, session) 的
  * CompletionObservation——可序列化、每会话至多一个候选。桥侧的壳运行时
  * report 与 facts 快照是两个**独立到达**的事实通道，两者的 running / goal /
  * pending / completed 证据必须先用 v5 §3.2 的权威合并规则归一，再喂同一个收敛器。
@@ -50,8 +50,8 @@ import type {
   PlannedNotification,
   RunningObservation,
   SubagentObservation,
-} from './notification-projection.ts'
-import { reconcile } from './notification-projection.ts'
+} from './notifications/projection.ts'
+import { reconcile } from './notifications/projection.ts'
 import type { CompleteLedger, FenceSeed } from './complete-ledger.ts'
 import { subagentActivityFromLineage } from '@dsh-chamber/dsh-chamber-client-core'
 import {

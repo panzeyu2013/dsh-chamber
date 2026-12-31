@@ -13,8 +13,8 @@ import {
   createUpdateJournal,
   resolveUpdateJournalDir,
   updateJournalState,
-} from './update-journal.ts'
-import type { UpdateState } from './updater.ts'
+} from '../../update-journal.ts'
+import type { UpdateState } from '../../updater.ts'
 
 function state(patch: Partial<UpdateState>): UpdateState {
   return {

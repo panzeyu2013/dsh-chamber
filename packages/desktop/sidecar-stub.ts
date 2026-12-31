@@ -215,7 +215,7 @@ function instancesHealthHandler(): Json {
   // healthy shape. The degraded / roster-incomplete shapes are produced by the
   // real transport-manager and pinned at the manager + IPC registrar level
   // (packages/desktop/test/transport/transport-registry-health.test.ts); the
-  // flat sidecar-stdio.test.ts drives the real sidecar-entry stdio surface but
+  // test/ipc/sidecar-stdio.test.ts drives the real sidecar-entry stdio surface but
   // does NOT exercise this health branch.
   return { degraded: false, rosterIncomplete: false }
 }

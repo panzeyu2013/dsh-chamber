@@ -1,44 +1,7 @@
-/**
- * @dsh-chamber/desktop test manifest — authoritative file list for this
- * package test script.
- * Grouped by subject area (mirrors test/<domain>/). Every listed file runs as
- * its own node child; stdout/stderr are piped through so the transcript stays
- * intact, and the first failure ends the run — the same semantics as an inline
- * && chain. Two failures are never silent skips:
- *   - a listed file that does not exist;
- *   - a listed file that exits 0 without running any test (no node:test summary
- *     or "tests 0"), or that cannot be spawned. Such a file must be recorded in
- *     ZERO_TEST_ALLOWLIST with a justification.
- * Entries: a path, { file, nodeArgs } when a loader (--import ...) is needed, or
- * { file, guard: 'registered' } for an environment-gated file that must still
- * enter node:test and report a summary on every leg.
- *
- * Platform split (same precedent as packages/control-plane/scripts/test.mjs):
- * `test` runs GROUPS below (Windows Electron tests included since the Windows
- * leg is active); `test:macos` runs the macOS release packaging suites via
- * --macos. WIN32_FILES / --win32
- * runs the Windows platform leg (win32 CI). win-acl.test.ts exercises the icacls
- * argument builders / output verifiers on every leg (the win32 exec helper is
- * platform-gated inside the module). The macOS-only files need macOS tools
- * (plutil/codesign/ditto), so --macos is their only entry point and
- * they never ride the ubuntu leg.
- * Release packaging skip discipline: the macOS suites
- * carry five environment-conditional `t.skip` sites (codesign/hdiutil, the
- * SwiftPM .build/release product, the resolved Sparkle artifact). A skipped case
- * there is exactly the silent-coverage-loss this runner exists to stop, so the
- * macOS leg additionally requires `skipped === 0` in every child summary —
- * a missing prerequisite is a loud failure, not a green run.
- */
-
-// Runner semantics (missing listed file, zero-test verdict, platform legs,
-// macOS no-skip discipline, per-file timeout) are the shared engine settings
-// below: scripts/lib/test-manifest.mjs. This file owns only the data tables.
-
-import { resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+// macOS packaging requires native tools and a built Swift app. Run those
+// fixtures only with --macos and reject skips, including missing signing tools.
+import { dirname } from 'node:path'
 import { runTestManifest } from '../../../scripts/lib/test-manifest.mjs'
-
-const PACKAGE_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
 
 export const GROUPS = {
   // transport: instance transport specs, connection save/credential binding and the ssh transport provider
@@ -175,11 +138,8 @@ export const GROUPS = {
     'test/runtime/runtime-health.test.ts',
     // B1 §2.6 restore blocked+cause 路径：真实 throw 必须走错误分支（不静默吞掉）
     'test/runtime/restore-pre-rollback-cause.test.ts',
-    // swift-side runtime probe diagnostics pure module (flat path, same reason
-    // as the ipc group's flat swift-side files)
-    'runtime-probe-detail.test.ts',
-    // swift-flavor host-package source-dir helper (same flat-path reason)
-    'host-package-dirs.test.ts',
+    'test/runtime/runtime-probe-detail.test.ts',
+    'test/runtime/host-package-dirs.test.ts',
   ],
   // ipc: preload/renderer IPC surface mirror, cross-package protocol lockstep and IPC sender trust
   ipc: [
@@ -192,20 +152,18 @@ export const GROUPS = {
     'test/ipc/host-key-ipc.test.ts',
     // design 11 §4：更新确认的**执行级** fail-closed/revision 护栏（伪 ctx 驱动真实注册体）。
     'test/ipc/shell-ipc-update.test.ts',
-    // swift-side electron-free core seam gate + the Swift-flavor sidecar/B-bridge
-    // surface (flat paths on purpose; kept out of the test/<domain>/ regrouping).
-    'electron-free-gate.test.ts',
-    'node-edges.test.ts',
+    'test/ipc/electron-free-gate.test.ts',
+    'test/ipc/node-edges.test.ts',
     'test/runtime/local-task-protection.test.ts',
     'test/runtime/local-profile-recovery.test.ts',
-    { file: 'sidecar-stdio.test.ts', startEarly: true },
-    'bridge-manifest.test.ts',
-    'bridge-shim.test.ts',
-    'bridge-shim-surface.test.ts',
+    { file: 'test/ipc/sidecar-stdio.test.ts', startEarly: true },
+    'test/ipc/bridge-manifest.test.ts',
+    'test/ipc/bridge-shim.test.ts',
+    'test/ipc/bridge-shim-surface.test.ts',
     // Swift-only A 桥白名单解析/合并（.mjs 直测生成器纯函数；空表 = 三产物逐字节不变）
     'test/ipc/bridge-swift-only-additions.test.mjs',
     // 上游席位锁：platform 标记 / dshDesktop 载体 / 失败分类 / Windows caption
-    'upstream-seats.test.ts',
+    'test/ipc/upstream-seats.test.ts',
     // dshDesktop 官方 desktop carrier 面：preload↔shim 键集相等（③）、
     // 共享 shell-ipc-settings.ts 的 deviceInfo 描述格式（⑦，Swift sidecar 现行面）、
     // dshDesktop 通道域 ∥ IPC_CHANNELS 零交集（⑥，A 桥白名单不得落入该域）。
@@ -262,10 +220,10 @@ export const GROUPS = {
     // design 11 §4 采纳点②：确认回答的 revision 护栏（控制器语义 + IPC 源码锁）
     'test/desktop-shell/updater-revision.test.ts',
     // swift-side headless update controller (design 25 §7)
-    'update-headless.test.ts',
+    'test/desktop-shell/update-headless.test.ts',
     // 上游节奏单源 + 可选取证 JSONL
-    'update-schedule.test.ts',
-    'update-journal.test.ts',
+    'test/desktop-shell/update-schedule.test.ts',
+    'test/desktop-shell/update-journal.test.ts',
     // Windows Electron 更新链（上游对齐/稳定-beta/NSIS 缓存路径）。
     'test/desktop-shell/updater-windows-electron.test.ts',
     // Electron 壳 / 更新工具链（Windows Electron 激活后回到默认组）。
@@ -278,7 +236,7 @@ export const GROUPS = {
     'test/desktop-shell/windows-lifecycle.test.ts',
     'test/desktop-shell/fatal-report.test.ts',
     'test/desktop-shell/renderer-frame-watchdog.test.ts',
-    'shell-locale.test.ts',
+    'test/desktop-shell/shell-locale.test.ts',
     'test/desktop-shell/startup-recovery.test.ts',
     // P-01 A10: shell-log rotation through the bounded Windows rename retry helper.
     'test/desktop-shell/shell-log-rename.test.ts',
@@ -397,15 +355,7 @@ export const MACOS_FILES = [
   'scripts/packaged-startup.test.mjs',
 ]
 
-/**
- * Listed files that legitimately run zero node:test tests, each with its reason.
- * A file that exits 0 without reporting a runner summary
- * is a silent skip — the failure mode this guard exists to stop — so it is a
- * failure unless recorded here. The current corpus runs at least one test in
- * every listed file, so the list is empty; do not add an entry to paper over a
- * file that stopped exercising its tests.
- * @type {readonly { file: string, reason: string }[]}
- */
+/** Any file allowed to run zero tests needs a reason. */
 export const ZERO_TEST_ALLOWLIST = []
 
 async function main() {
@@ -441,7 +391,7 @@ async function main() {
   }
   return runTestManifest({
     label: 'desktop',
-    packageRoot: PACKAGE_ROOT,
+    packageRoot: dirname(import.meta.dirname),
     groups: GROUPS,
     platformFiles: { win32: WIN32_FILES, macos: MACOS_FILES },
     zeroTestAllowlist: ZERO_TEST_ALLOWLIST,
@@ -459,9 +409,8 @@ async function main() {
   })
 }
 
-const isMain = process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)
-if (isMain) {
-  main().catch(error => {
+if (import.meta.main) {
+  await main().catch(error => {
     console.error('[test] ' + error.message)
     process.exitCode = 1
   })

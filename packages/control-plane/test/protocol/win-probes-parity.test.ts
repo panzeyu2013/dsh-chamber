@@ -12,7 +12,7 @@
  * The exec helpers are win32-gated; the off-platform refusal message is
  * asserted here and the real Windows tooling behavior stays with the
  * win32-only integration test (packages/control-plane/test/windows/
- * win32-lifecycle.integration.test.ts) on the Windows CI leg.
+ * win32-lifecycle-integration.test.ts) on the Windows CI leg.
  *
  * Run directly: node packages/control-plane/test/protocol/win-probes-parity.test.ts
  */
@@ -210,7 +210,7 @@ test('cimRowStillIdentifies agrees and never authorizes a kill on doubt', () => 
   }
 })
 
-test('win32-gated exec probes refuse off-platform with the same message', { skip: process.platform === 'win32' ? 'win32 host: real exec helpers run in win32-lifecycle.integration.test.ts' : false }, () => {
+test('win32-gated exec probes refuse off-platform with the same message', { skip: process.platform === 'win32' ? 'win32 host: real exec helpers run in win32-lifecycle-integration.test.ts' : false }, () => {
   assert.throws(() => cp.queryWindowsProcessTable(), /windows process probes are only available on win32/)
   assert.throws(() => rt.queryWindowsProcessTable(), /windows process probes are only available on win32/)
 })

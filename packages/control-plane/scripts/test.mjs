@@ -1,41 +1,9 @@
-/**
- * `pnpm run test:control-plane` (root) → `pnpm --filter @dsh-chamber/control-plane
- * run test` — the control-plane unit-test set (release-checklist §3 names this
- * script as the authoritative list). Each file runs as its own `node <file>.ts`
- * child with piped stdio (buffered by the shared runner) (a failure in one file stops the run non-zero).
- *
- * Every listed file is required: silently skipping a deleted/renamed test
- * would make the aggregate command pass with less coverage than the checklist
- * and CI claim. The manifest is grouped by subject area and mirrors the
- * test/<domain>/ layout. test/smoke.test.ts is deliberately NOT listed here:
- * the root `smoke` script runs that exact path directly (root package.json),
- * so it stays at the test/ top level.
- *
- * Zero-test guard: each child's node:test summary
- * is parsed; a listed file that exits 0 without a summary line or with
- * `tests 0` fails the run, so a manifest entry that is silently skipped
- * cannot be green. A file whose registered tests are all platform-skipped
- * still prints a summary (tests > 0) and stays green.
- *
- * Platform split (structural — no file lists in workflow YAML): the
- * POSIX-semantics suites (private-fs O_NOFOLLOW/0700 etc., fail-closed on
- * win32 by design) run on the POSIX legs via `test`. The Windows CI leg runs
- * `pnpm --filter @dsh-chamber/control-plane run test:win32` (= this script
- * with `--win32`), which runs WIN32_FILES below — win32-real or
- * platform-neutral units only. Extend WIN32_FILES as Windows semantics land,
- * never by hand-copying lists into ci.yml.
- */
-
-// Runner semantics (missing listed file, zero-test guard, first-failure stop,
-// platform legs, per-file timeout) are the shared engine settings below:
-// scripts/lib/test-manifest.mjs. This file owns only the manifest tables.
-import { resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+// The root smoke command owns test/smoke.test.ts. Windows runs the explicit
+// subset below. Windows-only probes register and skip on POSIX.
+import { dirname } from 'node:path'
 import { runTestManifest } from '../../../scripts/lib/test-manifest.mjs'
 
-const PACKAGE_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
-
-const GROUPS = {
+export const GROUPS = {
   // api: 管理 REST API（连接/生命周期/实例状态）、写者静默 latch 与持久化存储
   'api': [
     'test/api/manager-api.test.ts',
@@ -215,16 +183,16 @@ const GROUPS = {
     // lifecycle integration test self-skips on POSIX and runs on the Windows
     // CI leg (design 02 §5.1 parity work).
     'test/windows/win-probes.test.ts',
-    'test/windows/win32-lifecycle.integration.test.ts',
+    'test/windows/win32-lifecycle-integration.test.ts',
   ],
 }
 
-const WIN32_FILES = [
+export const WIN32_FILES = [
   'test/proxy/remote-login.test.ts',
   // Windows probe parsers/classifiers; win32-lifecycle self-skips on POSIX and
   // runs the real CIM/netstat/taskkill gates on windows-2022.
   'test/windows/win-probes.test.ts',
-  'test/windows/win32-lifecycle.integration.test.ts',
+  'test/windows/win32-lifecycle-integration.test.ts',
   // The §6.11 judgement face is platform-neutral (join/mkdtemp/tmpdir only) and
   // runs in ~25 ms, so the Windows leg gets the same pins as the POSIX legs —
   // including symlink/junction semantics of readInstalledVersion.
@@ -255,19 +223,13 @@ const WIN32_FILES = [
   'test/api/writer-latch.test.ts',
 ]
 
-function main() {
-  runTestManifest({
+if (import.meta.main) {
+  await runTestManifest({
     label: 'control-plane',
-    packageRoot: PACKAGE_ROOT,
+    packageRoot: dirname(import.meta.dirname),
     groups: GROUPS,
     platformFiles: { win32: WIN32_FILES },
     guard: 'registered',
     timeoutMs: 120_000,
   })
 }
-
-// Import guard: this manifest is also imported by its zero-test guard test as
-// a pure module (table lockstep assertions), so the CLI only runs as the
-// entry point.
-const isMain = process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)
-if (isMain) main()

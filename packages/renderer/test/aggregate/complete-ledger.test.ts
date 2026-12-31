@@ -15,7 +15,7 @@ import {
   createCompleteLedger,
   type PendingCompletionTable,
 } from '../../src/complete-ledger.ts'
-import { reconcile, type CompletionObservation } from '../../src/notification-projection.ts'
+import { reconcile, type CompletionObservation } from '../../src/notifications/projection.ts'
 
 test('the armed track drops a repeated complete until the session runs again', () => {
   // 规则本体在现役唯一入口 reconcile：壳候选首见放行并武装、重放被挡、

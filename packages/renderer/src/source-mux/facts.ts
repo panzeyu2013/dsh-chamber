@@ -34,10 +34,10 @@
  */
 import { observePageScheduling, recordEvidence } from '@dsh-chamber/dsh-chamber-client-core'
 import type { CarrierPermit } from '@dsh-chamber/dsh-chamber-client-core/page-recovery'
-import { isSubagentListItem } from './source-mux-lineage.ts'
-import { shouldRunBackgroundPhase } from './background-phase.ts'
+import { isSubagentListItem } from './lineage.ts'
+import { shouldRunBackgroundPhase } from '../background-phase.ts'
 import { HttpBudgetUnscheduledError } from '@dsh-chamber/dsh-chamber-client-core/http-budget'
-import type { SessionFactsSnapshot } from './session-facts-source.ts'
+import type { SessionFactsSnapshot } from '../session-facts-source.ts'
 import { TABLE_SNAPSHOT, classifyObservation, isAdmissible } from '@dsh-chamber/dsh-stream-state'
 import {
   type MuxSocket,
@@ -56,10 +56,10 @@ import {
   parseMuxFrame,
   rowFromListItem,
   DEFAULT_HIDDEN_RECONCILE_MS,
-} from './source-mux-protocol.ts'
-import { createMuxRequests } from './source-mux-requests.ts'
-import { createMuxLedger } from './source-mux-ledger.ts'
-import { createMuxProjection } from './source-mux-projection.ts'
+} from './protocol.ts'
+import { createMuxRequests } from './requests.ts'
+import { createMuxLedger } from './ledger.ts'
+import { createMuxProjection } from './projection.ts'
 
 export {
   indexMuxLineage,
@@ -68,7 +68,7 @@ export {
   type MuxLineageState,
   type MuxLineageIndex,
   type MuxLineageFacts,
-} from './source-mux-lineage.ts'
+} from './lineage.ts'
 export {
   type MuxSocket,
   type SourceMuxDeps,
@@ -107,7 +107,7 @@ export {
   mergeBaselineRow,
   FOLLOW_MAX_MESSAGES,
   parseProjectedGoalFact,
-} from './source-mux-protocol.ts'
+} from './protocol.ts'
 /** 观测仪器：把来源的观察者状态发布成**函数视图**的页面全局，使「观察者其实一直失败」在运行中可见。 */
 export function publishSourceMuxInstrument(
   sourceId: string,

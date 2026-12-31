@@ -37,8 +37,8 @@
 | `packages/desktop/updater.ts` 的纯函数 | 更新控制器共享叶 | Swift `update-headless.ts` 直接复用；改动需保持 Swift 与 Windows Electron 契约 |
 | `packages/desktop/bridge-manifest.json` + `macos/Sources/DSHChamber/Generated/BridgeManifest.swift` + `macos/Sources/DSHChamber/Resources/chamber-bridge.stub.js` | A 桥 manifest 三生成物（`packages/desktop/scripts/emit-bridge-manifest.mjs` 产出） | Swift shim / Windows Electron preload 的通道单源；生成器读 `ipc-events.ts` 与 `MAIN_SIDE_FILES`（含 `electron/main.ts` / `electron-edges.ts`） |
 | `scripts/gates/checks/verify-electron-artifacts.mjs`、`packages/desktop/scripts/electron-shared.mjs` | Windows Electron 工具链 | 被共享测试 / Windows CI / 打包引用；macOS 与 Linux Electron 分支已移除，仅保留 Windows 行为 |
-| `packages/desktop/bridge-manifest.test.ts`、`bridge-shim.test.ts`、`bridge-shim-surface.test.ts`、`ipc-surface-mirror.test.ts`、`desktop-carrier-surface.test.ts`、`electron-free-gate.test.ts`、`upstream-seats.test.ts` 等 | 契约锁步 | **生成物 == 提交物、Swift-only 白名单 == manifest、core 家族零 electron import** 必须继续绿；Electron 的 macOS / Linux 断言已移除，Swift darwin 与 Windows Electron 的断言保留 |
-| `packages/desktop/electron-free-gate.test.ts` | core 零 electron import 与 Electron 入口登记 | 入口 / 模块清单以测试内 `WHITELIST` 与 Electron 文件集合为准；不得把 macOS / Linux Electron 文件重新登记回来 |
+| `packages/desktop/test/ipc/bridge-manifest.test.ts`、`bridge-shim.test.ts`、`bridge-shim-surface.test.ts`、`ipc-surface-mirror.test.ts`、`desktop-carrier-surface.test.ts`、`electron-free-gate.test.ts`、`upstream-seats.test.ts` 等 | 契约锁步 | **生成物 == 提交物、Swift-only 白名单 == manifest、core 家族零 electron import** 必须继续绿；Electron 的 macOS / Linux 断言已移除，Swift darwin 与 Windows Electron 的断言保留 |
+| `packages/desktop/test/ipc/electron-free-gate.test.ts` | core 零 electron import 与 Electron 入口登记 | 入口 / 模块清单以测试内 `WHITELIST` 与 Electron 文件集合为准；不得把 macOS / Linux Electron 文件重新登记回来 |
 | 上游 `apps/desktop-host` 的 native 鉴权 / 发布脚本漂移 | 只登记，不并入本仓 | 上游 desktop-host 产品面不采用（Windows Electron 也不采用）；Swift 按自身 A 桥面维护 |
 | `packages/control-plane` / `packages/renderer` / `packages/dsh-chamber-*` / `packages/dsh-runtime` / `packages/gateway` / `packages/cli` / `macos/` | 现行包 | 与 Electron 平台范围无关的出货面；Linux 通用服务器 / CI 支持保留 |
 

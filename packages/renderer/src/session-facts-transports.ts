@@ -3,7 +3,7 @@ import { pageRecovery } from '@dsh-chamber/dsh-chamber-client-core/page-recovery
 import { LOCAL_INSTANCE_ID } from './local-instance.ts'
 import { subscribePageChannel } from '@dsh-chamber/dsh-chamber-client-core/page-channel'
 import { createSessionFactsSource, type SessionFactsSnapshot } from './session-facts-source.ts'
-import { createSourceMuxFacts } from './source-mux-facts.ts'
+import { createSourceMuxFacts } from './source-mux/facts.ts'
 import { type FactsHealthRecorder, type FactsStepGuard } from './facts-health.ts'
 
 import type { FactsObserver, FactsTarget } from './session-facts-observers.ts'

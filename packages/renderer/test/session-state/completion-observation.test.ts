@@ -26,7 +26,7 @@ import {
   type CompletionObservation,
   type GoalFact,
   type PlannedNotification,
-} from '../../src/notification-projection.ts'
+} from '../../src/notifications/projection.ts'
 import { createCompleteLedger } from '../../src/complete-ledger.ts'
 import {
   NOTIFICATIONS_V1_KEY,
@@ -36,7 +36,7 @@ import {
   saveNotifications,
   type NotificationPayload,
   type NotificationStorageLike,
-} from '../../src/notification-store.ts'
+} from '../../src/notifications/store.ts'
 import type { SessionFactsRow, SessionFactsSnapshot } from '../../src/session-facts-source.ts'
 
 function factsRow(extra: Partial<FactsObservationRow> = {}): FactsObservationRow {

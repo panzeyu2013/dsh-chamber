@@ -1,26 +1,8 @@
-/**
- * @dsh-chamber/gateway test manifest - authoritative file list for this package test script.
- * Grouped by subject area (mirrors test/<domain>/). The shared runner
- * (scripts/lib/test-manifest.mjs) owns the semantics: a listed file that does
- * not exist fails, every file runs as its own node child, the first failure
- * ends the run, and a child that exits 0 without executing a node:test body
- * fails (a zero-case manifest is never a pass).
- * Entries: a path, or { file, nodeArgs } when a loader (--import ...) is needed.
- *
- * Platform split: `--win32` (package script `test:win32`) selects WIN32_FILES —
- * the gateway files whose whole file is platform-safe on Windows (the
- * owner-private read/write semantics, session-state persistence and the plugin
- * cache). Files carrying POSIX-only mode assertions stay out; the Windows leg
- * keeps the loader entry shape for the session-state suite. The root
- * `test:win32` and the Windows CI job run this leg.
- */
-import { resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+// The Windows subset keeps the session-state loader and excludes POSIX mode checks.
+import { dirname } from 'node:path'
 import { runTestManifest } from '../../../scripts/lib/test-manifest.mjs'
 
-const PACKAGE_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
-
-const GROUPS = {
+export const GROUPS = {
   // auth: the identity faces (providers, CLI, login page) and the credential/state store.
   auth: [
     'test/auth/auth.test.ts',
@@ -136,16 +118,11 @@ export const WIN32_FILES = [
   'test/plugins/plugin-cache-win32.test.ts',
 ]
 
-function main() {
-  runTestManifest({
+if (import.meta.main) {
+  await runTestManifest({
     label: '@dsh-chamber/gateway',
-    packageRoot: PACKAGE_ROOT,
+    packageRoot: dirname(import.meta.dirname),
     groups: GROUPS,
     platformFiles: { win32: WIN32_FILES },
   })
 }
-
-// Import guard: the manifest tables are pure data for lockstep/zero-test guard
-// tests, so the CLI only runs as the entry point.
-const isMain = process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)
-if (isMain) main()

@@ -1,41 +1,8 @@
-/**
- * @dsh-chamber/dsh-runtime test manifest — authoritative file list for this
- * package test script.
- * Grouped by subject area (mirrors test/<domain>/). Every listed file runs as
- * its own node child with piped stdio (written through, so the transcript
- * stays intact); the first failure ends the run — the same semantics as an
- * inline && chain. A listed file that does not exist is a
- * failure, never a silent skip.
- * Entries: a path, or { file, nodeArgs } when a loader (--import ...) is needed.
- *
- * Zero-test guard: each child's node:test summary
- * is parsed; a listed file that exits 0 without a summary line or with
- * `tests 0` fails the run, so a manifest entry that is silently skipped can
- * never be green. A file whose registered tests are all platform-skipped
- * still prints a summary (tests > 0) and stays green — the listed set and its
- * selection semantics are unchanged.
- *
- * test/support/fake-adapter.ts and test/support/run-phase-fixture.ts are shared
- * fixtures, not tests: they live under test/support/ and are imported by the
- * suites below (never manifest entries).
- *
- * Platform split: `--win32` (package script `test:win32`) selects
- * WIN32_FILES — the Windows-semantics set (win32-real units plus the
- * platform-neutral units the Windows legs pin), the same explicit-list split
- * packages/control-plane/scripts/test.mjs uses. The win32-only integration test
- * self-skips off Windows; the rest of the set still runs there.
- */
-
-// Runner semantics (missing listed file, zero-test guard, first-failure stop,
-// platform legs, per-file timeout) are the shared engine settings below:
-// scripts/lib/test-manifest.mjs. This file owns only the manifest tables.
-import { resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+// The Windows integration suite registers on every platform and skips off Windows.
+import { dirname } from 'node:path'
 import { runTestManifest } from '../../../scripts/lib/test-manifest.mjs'
 
-const PACKAGE_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
-
-const GROUPS = {
+export const GROUPS = {
   // registry: registry 访问链 —— URL 白名单、SRI 强度校验、packument 读取
   registry: [
     'test/registry/registry-url.test.ts',
@@ -94,15 +61,15 @@ const GROUPS = {
   windows: [
     'test/windows/windows-process.test.ts',
     'test/windows/rename-retry.test.ts',
-    'test/windows/win32-readonly-rm.integration.test.ts',
+    'test/windows/win32-readonly-rm-integration.test.ts',
   ],
 }
 
-const WIN32_FILES = [
+export const WIN32_FILES = [
   'test/windows/windows-process.test.ts',
   'test/windows/rename-retry.test.ts',
   'test/updater/coalesced-refresh.test.ts',
-  'test/windows/win32-readonly-rm.integration.test.ts',
+  'test/windows/win32-readonly-rm-integration.test.ts',
   'test/install/dist-sync.test.ts',
   'test/store/sanitize-error.test.ts',
   // no-O_NOFOLLOW fallback is precisely the win32 semantics the leg must pin
@@ -113,18 +80,12 @@ const WIN32_FILES = [
   'test/store/store-prune-runner.test.ts',
 ]
 
-function main() {
-  runTestManifest({
+if (import.meta.main) {
+  await runTestManifest({
     label: 'dsh-runtime',
-    packageRoot: PACKAGE_ROOT,
+    packageRoot: dirname(import.meta.dirname),
     groups: GROUPS,
     platformFiles: { win32: WIN32_FILES },
     guard: 'registered',
   })
 }
-
-// Import guard: this manifest is also imported by its zero-test guard test as
-// a pure module (table lockstep assertions), so the CLI only runs as the
-// entry point.
-const isMain = process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)
-if (isMain) main()

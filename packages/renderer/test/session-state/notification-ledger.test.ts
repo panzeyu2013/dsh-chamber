@@ -15,7 +15,7 @@ import {
   notificationLedger,
   publishBadgeCount,
   publishNotificationInstrument,
-} from '../../src/notification-ledger.ts'
+} from '../../src/notifications/ledger.ts'
 
 const APP = readFileSync(fileURLToPath(new URL('../../src/App.tsx', import.meta.url)), 'utf8')
 const APP_LINES = APP.split('\n')

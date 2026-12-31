@@ -28,8 +28,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
-import { isAllowedReleaseUrl, STALE_CONFIRMATION_ERROR, type UpdateState } from './updater.ts'
+import { isAllowedReleaseUrl, STALE_CONFIRMATION_ERROR, type UpdateState } from '../../updater.ts'
 import {
   HEADLESS_CHECK_DELAY_MS,
   HEADLESS_CHECK_INTERVAL_MS,
@@ -40,7 +39,7 @@ import {
   resolveEffectiveUpdateChannel,
   resolveHeadlessChannel,
   selectLatestReleaseVersion,
-} from './update-headless.ts'
+} from '../../update-headless.ts'
 
 const logger = { log: () => {}, warn: () => {}, error: () => {} }
 
@@ -245,7 +244,7 @@ test('⑦ subscribe 推送与退订；start() 立即不改状态（首检在 15s
 })
 
 test('⑧ 渲染器侧 known reason 映射与本地化键锁步（跨包文本断言）', () => {
-  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
+  const repoRoot = path.resolve(import.meta.dirname, '../../../..')
   // 字面量在纯模块 blocked-reason.ts（.tsx 无法被 node:test 直接 import），
   // 此处按该落位断言。
   const reasonModule = readFileSync(
@@ -298,7 +297,7 @@ test('⑨ 订阅者抛错不反噬控制器：check 不卡死、二次检查仍�
 test('⑩ start()：15s 静默首检 + 上游节奏（update-schedule 单一来源），unref/幂等/stop 可停；失败轮退避且不抛穿', async () => {
   // 节奏收敛到 update-schedule.ts（600s 基准 ±20% 抖动 + 失败退避
   // 封顶 1h + DSH_DESKTOP_UPDATE_CHECK_* env）。两侧都必须从那里取，写死周期即红。
-  const here = path.resolve(path.dirname(fileURLToPath(import.meta.url)))
+  const here = path.resolve(import.meta.dirname, '../..')
   const updaterSource = readFileSync(path.join(here, 'updater.ts'), 'utf8')
   const headlessSource = readFileSync(path.join(here, 'update-headless.ts'), 'utf8')
   for (const source of [updaterSource, headlessSource]) {

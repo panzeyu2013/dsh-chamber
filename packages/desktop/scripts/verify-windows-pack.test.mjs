@@ -71,7 +71,7 @@ function managedPe32Bytes(flags = 0x1, { clr = true } = {}) {
   return bytes
 }
 
-const CUA_FIXTURE_DIR = join(dirname(fileURLToPath(import.meta.url)), 'test-fixtures', 'dsh-cua-windows-win-x64')
+const CUA_FIXTURE_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', 'test', 'fixtures', 'dsh-cua-windows-win-x64')
 const PNPM_VENDOR_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', 'node_modules', 'pnpm', 'dist', 'vendor')
 
 async function fixture(t, { signed = false, beta = false, omitAsar = [], omit = [], omitSourceDescriptor = false, includeCuaWindows = false, pnpmVendorFiles = [] } = {}) {

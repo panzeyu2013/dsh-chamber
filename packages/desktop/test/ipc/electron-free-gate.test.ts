@@ -40,9 +40,8 @@ import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
 
-const dir = path.dirname(fileURLToPath(import.meta.url))
+const dir = path.resolve(import.meta.dirname, '../..')
 
 /** 闭包遍历的相对说明符四形态：from '…' / import '…' / import('…') /
  *  require('…')。 */

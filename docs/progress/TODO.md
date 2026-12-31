@@ -202,7 +202,7 @@ Windows Electron 腿现行（[design 23](../design/desktop/23-windows-support.md
 | 本地写者闩锁与宿主 reconcile | 真机能证明进程组已空却长期持锁时，评估按 reaper 证明自动解锁，残留组负例须拒绝。出现允许自启的来源长期 idle 时，再验证周期 reconcile，检查事件恢复和 transport 自重试只有一次实际动作。 |
 | 死导出 | 下次跨包整理时处理普通包自己的 re-export 仍计为消费者的盲区。按受影响入口分批收窄，以能区分正式公共入口、外部 runtime 消费和仅测试消费为出口。 [判据与 client seam 规则](../../scripts/gates/checks/verify-no-dead-exports.mjs) |
 | Fork 依赖裁剪 | 在非发布窗口核对 connection 的剩余类型映射依赖，并用 frozen 安装、notices 及相关类型/行为验证对账 connection/api-gateway/git/open-in/sidebar/client-web 的依赖面。 |
-| 持久通知 pending 白名单 | 改动 pending 字段时让落盘清洗和账本载入共用一套字段判据，或用载入到构造的幂等锁证明去掉重复校验。保留已落盘坏字段、旧记录和水位恢复行为。 [落盘清洗](../../packages/renderer/src/notification-store.ts) · [账本载入](../../packages/renderer/src/complete-ledger.ts) |
+| 持久通知 pending 白名单 | 改动 pending 字段时让落盘清洗和账本载入共用一套字段判据，或用载入到构造的幂等锁证明去掉重复校验。保留已落盘坏字段、旧记录和水位恢复行为。 [落盘清洗](../../packages/renderer/src/notifications/store.ts) · [账本载入](../../packages/renderer/src/complete-ledger.ts) |
 | 测试超时 | 出现长时间卡住的测试工作流或调整 runner 时，给每文件和相关 CI job 定界。用挂死子进程用例验收按界退出与清理。 [执行器](../../scripts/gates/runners/run-checks.mjs) |
 
 #### 1.5 审计开放项（未排期）
@@ -245,7 +245,7 @@ Windows Electron 腿现行（[design 23](../design/desktop/23-windows-support.md
 
 #### 3.6 facts 快照分配与投影 memo
 
-相同内容的增量已有发布去重，仍可能构造新的中间快照和行表。若堆采样仍归因到空帧分配或重复派生，再验证把 cursor/lastEventAt 移到观察者账本，或按行身份复用签名、合并与投影。先证明快照和行身份可安全复用。验收前后堆分配、发布/派生数，以及游标单调、重订阅首帧、同内容换会话 ID 和 `factAt` 新鲜度；签名边界的行为用例随受影响路径补齐。 [gateway facts](../../packages/renderer/src/session-facts-source.ts) · [mux 摘要](../../packages/renderer/src/source-mux-facts.ts) · [侧栏投影](../../packages/dsh-chamber-client-core/src/derive.ts)
+相同内容的增量已有发布去重，仍可能构造新的中间快照和行表。若堆采样仍归因到空帧分配或重复派生，再验证把 cursor/lastEventAt 移到观察者账本，或按行身份复用签名、合并与投影。先证明快照和行身份可安全复用。验收前后堆分配、发布/派生数，以及游标单调、重订阅首帧、同内容换会话 ID 和 `factAt` 新鲜度；签名边界的行为用例随受影响路径补齐。 [gateway facts](../../packages/renderer/src/session-facts-source.ts) · [mux 摘要](../../packages/renderer/src/source-mux/facts.ts) · [侧栏投影](../../packages/dsh-chamber-client-core/src/derive.ts)
 
 #### 3.7 交互卡顿：会话切换的 chamber 侧放大器
 

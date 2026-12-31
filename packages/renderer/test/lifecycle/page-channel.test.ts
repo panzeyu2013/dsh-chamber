@@ -1160,7 +1160,7 @@ const PAGE_FETCH_ALLOWLIST: Record<string, number> = {
   // and only for profile rows / registered patch packages.
   'packages/renderer/src/patched-bundle-load.ts': 1,
   'packages/renderer/src/session-facts-source.ts': 1,
-  'packages/renderer/src/source-mux-requests.ts': 1,
+  'packages/renderer/src/source-mux/requests.ts': 1,
 }
 
 test('同源 fetch 的唯一所有权：页面代码的每个调用点都经预算或已被声明（design 26 §D7）', async () => {

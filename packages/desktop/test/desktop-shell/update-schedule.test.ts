@@ -10,7 +10,7 @@ import {
   nextCheckDelay,
   resolveUpdateIdleTimeout,
   resolveUpdateScheduleConfig,
-} from './update-schedule.ts'
+} from '../../update-schedule.ts'
 
 test('默认值 = 上游（600s / 1h 封顶 / 0.2 抖动；首检 15s）', () => {
   const { config, problems } = resolveUpdateScheduleConfig({})

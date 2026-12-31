@@ -28,9 +28,9 @@ import {
 } from '../completion-observation.ts'
 import type { SourceOwnershipRegistry } from '../deep-link-activation.ts'
 import { LOCAL_INSTANCE_ID } from '../local-instance.ts'
-import { notificationRunId } from '../notification-identity.ts'
-import { notificationLedger } from '../notification-ledger.ts'
-import type { NotificationOutbox } from '../notification-outbox.ts'
+import { notificationRunId } from '../notifications/identity.ts'
+import { notificationLedger } from '../notifications/ledger.ts'
+import type { NotificationOutbox } from '../notifications/outbox.ts'
 import { completionWatermark } from '../watermark.ts'
 import { isFactsDecisionUsable, type SessionFactsSnapshot } from '../session-facts-source.ts'
 import { currentPageForeground, subscribePageForeground } from '../page-attention.ts'
@@ -41,7 +41,7 @@ import {
   type NotificationPayload,
   type NotificationSaveCoalescer,
   type NotificationStorageLike,
-} from '../notification-store.ts'
+} from '../notifications/store.ts'
 import { createStepGate, type StepGate } from '../step-gate.ts'
 import { createLatestSlot, createStepPool, type StepPool } from './facts-apply-pool.ts'
 import {

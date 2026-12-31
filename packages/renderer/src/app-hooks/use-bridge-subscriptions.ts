@@ -30,10 +30,10 @@ import {
   observeSource,
   type SourceObservationState,
 } from '../completion-observation.ts'
-import { notificationRunId } from '../notification-identity.ts'
-import { notificationLedger } from '../notification-ledger.ts'
+import { notificationRunId } from '../notifications/identity.ts'
+import { notificationLedger } from '../notifications/ledger.ts'
 import { attachSessionTodoMenu } from '../session-todo-menu.ts'
-import type { NotificationTitleId } from '../notification-projection.ts'
+import type { NotificationTitleId } from '../notifications/projection.ts'
 import { completionAlreadySettled, type CompleteLedger } from '../complete-ledger.ts'
 import type { FactsStepGuard } from '../facts-health.ts'
 import type { WithdrawScope } from './use-notifications.ts'

@@ -10,7 +10,7 @@ import type { FactsStore } from '../host/facts-store.ts'
 import type { RosterGate, RosterGateSnapshot } from '../host/roster-gate.ts'
 import type { MountedSourcesStore } from '../host/mounted-sources-store.ts'
 import { type SessionFactsSnapshot } from '../session-facts-source.ts'
-import { isMuxObservableSourceKind } from '../source-mux-facts.ts'
+import { isMuxObservableSourceKind } from '../source-mux/facts.ts'
 import {
   createFactsHealthRecorder,
   createFactsStepGuard,
@@ -18,7 +18,7 @@ import {
   type FactsStepGuard,
 } from '../facts-health.ts'
 import { shouldDispatchRefreshHint } from '../source-refresh-hint.ts'
-import type { NotificationSaveCoalescer } from '../notification-store.ts'
+import type { NotificationSaveCoalescer } from '../notifications/store.ts'
 import { bindFactsReconciliation } from '../source-facts-reconcile.ts'
 import type { FactsObservers, FactsTarget } from '../session-facts-observers.ts'
 import { createFactsTransport } from '../session-facts-transports.ts'

@@ -13,7 +13,7 @@ const builderRequire = createRequire(require.resolve('electron-builder'));
 
 const MODULE_URL = pathToFileURL(fileURLToPath(new URL('./before-pack.mjs', import.meta.url))).href;
 const MODULE_PATH = fileURLToPath(new URL('./before-pack.mjs', import.meta.url));
-const CUA_FIXTURE_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'test-fixtures', 'dsh-cua-windows-win-x64');
+const CUA_FIXTURE_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'test', 'fixtures', 'dsh-cua-windows-win-x64');
 
 /** A workspace-shaped fixture: <root>/dsh-runtime + <root>/desktop/node_modules/@dsh-chamber/dsh-runtime link. */
 function fixture() {

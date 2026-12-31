@@ -19,7 +19,14 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { isCliEntry } from '../../lib/cli.mjs'
-import { CLASSIFIED_TYPES, REGISTRY_PATH, loadRegistry, renderRegistryText, validateRegistry } from './registry.mjs'
+import {
+  CLASSIFIED_TYPES,
+  REGISTRY_PATH,
+  canonicalizeRegistry,
+  loadRegistry,
+  renderRegistryText,
+  validateRegistry,
+} from './registry.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const ROOT = join(HERE, '../../..')
@@ -135,7 +142,8 @@ export function extractBlock(text, id) {
 
 /** 用渲染结果替换文档里的块（未声明/缺标记 = 报错，不静默新建）。 */
 export function applyBlocks(text, registry) {
-  const blocks = renderBlocks(registry)
+  // Render the same sorted paths and gate IDs that --write persists in registry.json.
+  const blocks = renderBlocks(canonicalizeRegistry(registry))
   const declared = new Set(registry.generatedBlocks)
   const undeclaredViews = [...blocks.keys()].filter(id => !declared.has(id))
   if (undeclaredViews.length > 0)
@@ -225,13 +233,13 @@ function main(argv) {
   const canonical = renderRegistryText(registry)
   const checklist = readFileSync(CHECKLIST_PATH, 'utf8')
   if (write) {
-    if (source !== canonical) writeFileSync(REGISTRY_PATH, canonical)
     const applied = applyBlocks(checklist, registry)
     if (applied.error !== null) {
       console.error(`registry-views: ${applied.error}`)
       process.exitCode = 1
       return
     }
+    if (source !== canonical) writeFileSync(REGISTRY_PATH, canonical)
     if (applied.text !== checklist) writeFileSync(CHECKLIST_PATH, applied.text)
     console.log('registry-views: registry.json canonical + ' + registry.generatedBlocks.length + ' 个生成块已写入')
     return

@@ -75,7 +75,7 @@ const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url))
 const SCRIPT_SOURCE = readFileSync(path.join(SCRIPT_DIR, 'prepare-python-payload.mjs'), 'utf8')
 const LOCK_TEXT = readFileSync(LOCK_PATH, 'utf8')
 const LOCK = parseLock(LOCK_TEXT, LOCK_PATH)
-const PIP_DISTLIB_FIXTURE_DIR = fileURLToPath(new URL('./test-fixtures/pip-distlib', import.meta.url))
+const PIP_DISTLIB_FIXTURE_DIR = fileURLToPath(new URL('../test/fixtures/pip-distlib', import.meta.url))
 const PIP_DISTLIB_LAUNCHERS = ['t32.exe', 'w32.exe', 't64.exe', 'w64.exe', 't64-arm.exe', 'w64-arm.exe']
 
 /** 临时工作目录（每个用例自建，结束即删；异步回调要等 promise 落定再删）。 */

@@ -22,11 +22,11 @@
  * load / save / prune 三个可组合步骤。
  */
 
-import { isWatermark } from './watermark.ts'
-import { LEGACY_NOTIFIED_RUN_ID, isSessionRunId } from './notification-identity.ts'
-import { isPlainRecord } from './plain-record.ts'
-import { NOTIFICATION_MAX_SESSIONS_PER_SOURCE, tailOutcomeTable, tailSessionTable } from './notification-bounds.ts'
-import type { GoalOutcomeTable, PendingCompletion, PendingCompletionTable } from './complete-ledger.ts'
+import { isWatermark } from '../watermark.ts'
+import { LEGACY_NOTIFIED_RUN_ID, isSessionRunId } from './identity.ts'
+import { isPlainRecord } from '../plain-record.ts'
+import { NOTIFICATION_MAX_SESSIONS_PER_SOURCE, tailOutcomeTable, tailSessionTable } from './bounds.ts'
+import type { GoalOutcomeTable, PendingCompletion, PendingCompletionTable } from '../complete-ledger.ts'
 
 /** 通知载荷键（唯一被持续写入的键）。 */
 export const NOTIFICATIONS_V1_KEY = 'dsh-chamber.notifications.v1'

@@ -2,7 +2,7 @@
 import { useEffect, useRef } from 'react'
 import { createBadgeCountProjection, type BadgeCountProjectionInputs } from '../badge-projection.ts'
 import { recordIncident } from '../incident.ts'
-import { publishBadgeCount } from '../notification-ledger.ts'
+import { publishBadgeCount } from '../notifications/ledger.ts'
 
 export interface BadgeCountDeps extends BadgeCountProjectionInputs {
   /** LISTENER_READY 重试间隔（与通知就绪 handshake 同源常量）。 */

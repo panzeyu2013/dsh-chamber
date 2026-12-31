@@ -1,21 +1,7 @@
-/**
- * @dsh-chamber/dsh-chamber-client-ui-settings-bridge test manifest - authoritative
- * file list for this package test script.
- * Grouped by subject area (mirrors test/<domain>/). Every listed file runs as its
- * own node child with piped stdio (buffered by the shared runner); the first failure ends the run. A listed
- * file that does not
- * exist is a failure, never a silent skip.
- * Entries: a path, or { file, nodeArgs } when a loader (--import ...) is needed.
- */
-// Runner semantics (missing listed file, zero-test guard, first-failure stop,
-// platform legs) are the shared engine's: scripts/lib/test-manifest.mjs.
-import { resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { dirname } from 'node:path'
 import { runTestManifest } from '../../../scripts/lib/test-manifest.mjs'
 
-const PACKAGE_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
-
-const GROUPS = {
+export const GROUPS = {
   // runtime: 设计 18 runtime 投影/策略 + armed-confirmation 机与 live-fact 守卫
   runtime: [
     'test/runtime/gateway-runtime-api.test.ts',
@@ -81,8 +67,10 @@ const GROUPS = {
   ],
 }
 
-runTestManifest({
-  label: 'dsh-chamber-client-ui-settings-bridge',
-  packageRoot: PACKAGE_ROOT,
-  groups: GROUPS,
-})
+if (import.meta.main) {
+  await runTestManifest({
+    label: 'dsh-chamber-client-ui-settings-bridge',
+    packageRoot: dirname(import.meta.dirname),
+    groups: GROUPS,
+  })
+}

@@ -2,7 +2,7 @@
  * Windows process-tree probe unit tests (design 21): the exec helpers are
  * win32-gated and their off-platform refusal is asserted here.
  * Real Windows tooling behavior is covered by the control-plane win32-only
- * integration test (win32-lifecycle.integration.test.ts).
+ * integration test (win32-lifecycle-integration.test.ts).
  *
  * Run directly: node packages/dsh-runtime/test/windows/windows-process.test.ts
  *

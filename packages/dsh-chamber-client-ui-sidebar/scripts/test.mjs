@@ -1,29 +1,6 @@
-/**
- * @dsh-chamber/dsh-chamber-client-ui-sidebar test manifest - authoritative file list for this package test script.
- * Grouped by subject area (mirrors test/<domain>/). Every listed file runs as its
- * own node child with piped stdio (stdout/stderr are written through so the
- * transcript stays intact, and the zero-test guard below can read the node:test
- * summary); the first failure ends the run - the same semantics as the inline
- * && chain. A listed file that does not exist is a failure,
- * never a silent skip.
- * Entries: a path, or { file, nodeArgs } when a loader (--import ...) is needed.
- *
- * 平台腿（与 packages/desktop/scripts/test.mjs 同款）：`test` 跑 GROUPS，
- * `test:win32`（`--win32`）只跑 WIN32_FILES——sidebar 对 settled-boot gap 的
- * 文案/词表契约（sidebarRight 等行缺失时的降级呈现）。
- *
- * 零测试守卫：列出的文件退出 0 但没有 node:test 汇总行、tests 0
- * 或全部 skip（pass 0 / fail 0）时判失败——静默空清单不得变绿。
- */
-
-// Runner semantics (missing listed file, zero-test guard, first-failure stop,
-// platform legs, per-file timeout) are the shared engine settings below:
-// scripts/lib/test-manifest.mjs. This file owns only the manifest tables.
-import { resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+// Windows also checks how the sidebar reports missing boot entries.
+import { dirname } from 'node:path'
 import { runTestManifest } from '../../../scripts/lib/test-manifest.mjs'
-
-const PACKAGE_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
 
 export const GROUPS = {
   // session-rows: session/workspace projection, row windowing, row hover and the shell's row wiring
@@ -262,18 +239,12 @@ export const WIN32_FILES = [
   'test/source-runtime/source-boot-gap.test.ts',
 ]
 
-function main() {
-  runTestManifest({
+if (import.meta.main) {
+  await runTestManifest({
     label: 'dsh-chamber-client-ui-sidebar',
-    packageRoot: PACKAGE_ROOT,
+    packageRoot: dirname(import.meta.dirname),
     groups: GROUPS,
     platformFiles: { win32: WIN32_FILES },
     guard: 'executed',
   })
 }
-
-// Import guard: this manifest is also imported by its zero-test guard test as
-// a pure module (table lockstep assertions), so the CLI only runs as the
-// entry point.
-const isMain = process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)
-if (isMain) main()

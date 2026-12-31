@@ -34,9 +34,9 @@ import {
   NATIVE_UPDATE_PHASES,
   QUIT_INBOUND_ERROR,
   type NodeEdgesDeps,
-} from './node-edges.ts'
-import { rendererPushDelivered } from './shell-core.ts'
-import { createTrustedIpc } from './renderer-trust.ts'
+} from '../../node-edges.ts'
+import { rendererPushDelivered } from '../../shell-core.ts'
+import { createTrustedIpc } from '../../renderer-trust.ts'
 
 function makeEdges(overrides: Partial<NodeEdgesDeps> = {}) {
   return createNodeEdges({
@@ -598,9 +598,9 @@ test('G14: the delivered gate is one shared predicate in both flavor implementat
   assert.equal(rendererPushDelivered(true, false), false, 'crashed renderer -> not delivered')
   assert.equal(rendererPushDelivered(false, false), false)
 
-  const node = readFileSync(new URL('./node-edges.ts', import.meta.url), 'utf8')
+  const node = readFileSync(new URL('../../node-edges.ts', import.meta.url), 'utf8')
   assert.match(node, /rendererPushDelivered\(facts\.mainWindowAlive, facts\.webViewContentAlive\)/)
-  const electron = readFileSync(new URL('./electron/electron-edges.ts', import.meta.url), 'utf8')
+  const electron = readFileSync(new URL('../../electron/electron-edges.ts', import.meta.url), 'utf8')
   assert.match(electron, /rendererPushDelivered\(windowAlive, webContentsAlive\(win\)\)/)
   assert.match(electron, /!win\.webContents\.isCrashed\(\)/)
 })
@@ -793,7 +793,7 @@ test('⑲b W4 读回：宿主写后读不一致 ⇒ 如实回未应用；旧宿�
 })
 
 test('⑳ W4 源码锁：宿主读回必须被转达', () => {
-  const node = readFileSync(new URL('./node-edges.ts', import.meta.url), 'utf8')
+  const node = readFileSync(new URL('../../node-edges.ts', import.meta.url), 'utf8')
   // 读回转达：吞掉宿主读回再乐观回 true = 回到「谎报已应用」。
   assert.match(node, /badgeReadbackReceipt\(answer\) \?\? \{ applied: true \}/)
   assert.match(node, /swift-setBadge-readback-mismatch/)

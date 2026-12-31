@@ -8,7 +8,7 @@
  * The two families never compare or merge (see dsh-stream-state/run-id).
  */
 import { chamberRunId, hostRunId, parseChamberRunId, type SessionRunId } from '@dsh-chamber/dsh-stream-state'
-import { isWatermark } from './watermark.ts'
+import { isWatermark } from '../watermark.ts'
 
 /** The decoded host key of a `host:<key>` id, or null when it is malformed. */
 function hostKey(runId: SessionRunId): string | null {

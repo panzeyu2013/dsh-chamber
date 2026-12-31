@@ -15,7 +15,7 @@ import {
   parseFollowTail,
   EMPTY_FOLLOW_TAIL,
   type ParsedFrame,
-} from './source-mux-protocol.ts'
+} from './protocol.ts'
 
 export function createMuxRequests(deps: SourceMuxDeps, currentSocket: () => MuxSocket | null) {
   const fetchImpl = deps.fetchImpl ?? ((...args: Parameters<typeof fetch>) => fetch(...args))

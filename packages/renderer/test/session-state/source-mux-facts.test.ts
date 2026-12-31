@@ -11,7 +11,7 @@
 import { mock, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { createMuxLineage } from '../../src/source-mux-lineage.ts'
+import { createMuxLineage } from '../../src/source-mux/lineage.ts'
 import { waterfallPendingKind } from '@dsh-chamber/dsh-chamber-client-core/mux-frame'
 import { TABLE_SNAPSHOT } from '@dsh-chamber/dsh-stream-state'
 import { fileURLToPath } from 'node:url'
@@ -30,7 +30,7 @@ import {
   publishSourceMuxInstrument,
   rowFromListItem,
   type MuxSocket,
-} from '../../src/source-mux-facts.ts'
+} from '../../src/source-mux/facts.ts'
 // 可判性唯一家：退役快照必须以它判定（不得在测试里自造第二套规则）。
 import { isFactsDecisionUsable } from '../../src/session-facts-source.ts'
 // 证据账本的唯一家（design 14 §D4）：恢复证据的落账时机与原因清空在这里被钉死。
@@ -43,7 +43,7 @@ import {
 } from '../../../dsh-chamber-client-core/src/http-budget.ts'
 
 const SOURCE = ['facts', 'protocol', 'ledger', 'projection', 'requests']
-  .map(name => readFileSync(fileURLToPath(new URL(`../../src/source-mux-${name}.ts`, import.meta.url)), 'utf8')).join('\n')
+  .map(name => readFileSync(fileURLToPath(new URL(`../../src/source-mux/${name}.ts`, import.meta.url)), 'utf8')).join('\n')
 
 test('lockstep: the mux route/$events literals are pinned against the api-gateway fork', () => {
   // The values are declared once in the wire leaf and imported by both chamber hosts;

@@ -4,7 +4,7 @@
  * platform; the exec helpers are win32-gated and their off-platform refusal
  * is asserted here too. Real Windows exec behavior (taskkill/netstat/CIM
  * exit codes and output shapes) is covered by the win32-only integration
- * tests (packages/control-plane/test/windows/win32-lifecycle.integration.test.ts) on the
+ * tests (packages/control-plane/test/windows/win32-lifecycle-integration.test.ts) on the
  * Windows CI leg.
  *
  * Run directly: node packages/control-plane/test/windows/win-probes.test.ts

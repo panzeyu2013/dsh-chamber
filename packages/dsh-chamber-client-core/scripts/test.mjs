@@ -1,21 +1,8 @@
-/**
- * @dsh-chamber/dsh-chamber-client-core test manifest - authoritative file list
- * for this source-only package's own leaf suites.
- *
- * The package ships no runtime and has no build; its consumers (sidebar,
- * renderer) host their integration suites. The files here pin the PR2 client
- * contracts that belong to the kernel itself: checkout placement/identity,
- * derive placement + signatures, view-prefs checkoutOrder and the unary
- * workingDirectory extraction. Shared runner semantics (missing listed file,
- * first-failure stop, zero-test guard) live in scripts/lib/test-manifest.mjs.
- */
-import { resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+// The renderer and sidebar own the integration suites for this source-only kernel.
+import { dirname } from 'node:path'
 import { runTestManifest } from '../../../scripts/lib/test-manifest.mjs'
 
-const PACKAGE_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
-
-const GROUPS = {
+export const GROUPS = {
   'locale-packs': [
     'test/locale-packs.test.ts',
   ],
@@ -72,8 +59,10 @@ const GROUPS = {
   ],
 }
 
-runTestManifest({
-  label: '@dsh-chamber/dsh-chamber-client-core',
-  packageRoot: PACKAGE_ROOT,
-  groups: GROUPS,
-})
+if (import.meta.main) {
+  await runTestManifest({
+    label: '@dsh-chamber/dsh-chamber-client-core',
+    packageRoot: dirname(import.meta.dirname),
+    groups: GROUPS,
+  })
+}

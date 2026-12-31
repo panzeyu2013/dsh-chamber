@@ -2,7 +2,7 @@
 import { isRecord } from '@dsh-chamber/dsh-chamber-client-core'
 import type { CarrierPermit } from '@dsh-chamber/dsh-chamber-client-core/page-recovery'
 import { sourceBoundBasePath } from '@dsh-chamber/dsh-chamber-wire'
-import type { SessionFactsRow, SessionFactsSnapshot, SessionFactsTurnEnd } from './session-facts-source.ts'
+import type { SessionFactsRow, SessionFactsSnapshot, SessionFactsTurnEnd } from '../session-facts-source.ts'
 import {
   FOLLOW_MAX_MESSAGES,
   REMOTE_EVENT_STREAM_ENDPOINT,
@@ -11,7 +11,7 @@ import {
   parseGoalActivationFact,
   parseProjectedGoalFact,
 } from '@dsh-chamber/dsh-chamber-client-core/mux-frame'
-import { isWatermark } from './watermark.ts'
+import { isWatermark } from '../watermark.ts'
 import {
   classifyTurnEnd,
   type SessionTurnEndCause,
