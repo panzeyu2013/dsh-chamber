@@ -1,7 +1,6 @@
 /**
- * Shared engine for the chamber-owned filtered typecheck gates
- * (`typecheck-client-web`, `typecheck-connection`, `typecheck-api-gateway`, and the root
- * `typecheck` wrapper in typecheck-root.mjs).
+ * Filtered typechecks for programs that compile pinned upstream sources.
+ * Run with one target: root, client-web, connection or api-gateway.
  *
  * Why the gate is shaped this way: the pinned dsh workspace is source-only, so
  * resolving a copied package's real imports necessarily pulls vendor source into
@@ -18,7 +17,7 @@ import { realpathSync } from 'node:fs'
 import { isAbsolute, join, normalize, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-export const ROOT = resolve(fileURLToPath(new URL('../../../', import.meta.url)))
+const ROOT = resolve(fileURLToPath(new URL('../../../', import.meta.url)))
 const TSC = join(ROOT, 'node_modules', 'typescript', 'bin', 'tsc')
 const VENDOR_ROOT_PATHS = [join(ROOT, 'vendor', 'harness-checkout'), join(ROOT, 'vendor', 'harness-packages')]
 // A git worktree may symlink the vendor submodule to another checkout; tsc
@@ -162,13 +161,7 @@ export function defuseDiagnosticLine(line) {
  *   (the root gate does: their number and content stay visible instead of silent).
  * @returns true when the program is clean apart from vendor-source diagnostics.
  */
-export function runTypecheckProgram({
-  config,
-  ownedRoot,
-  label,
-  showFiltered = false,
-  requireResolvedImports = false,
-}) {
+function runTypecheckProgram({ config, ownedRoot, label, showFiltered = false, requireResolvedImports = false }) {
   const result = spawnSync(process.execPath, [TSC, '-p', config, '--noEmit', '--pretty', 'false'], {
     cwd: ROOT,
     encoding: 'utf8',
@@ -214,20 +207,34 @@ export function runTypecheckProgram({
   return true
 }
 
-/**
- * Run one copy's projects and report every failure to stderr.
- * @param options.packageDir - package directory name under packages/.
- * @param options.label - the gate's log label (e.g. 'typecheck:connection').
- * @param options.projects - the per-package project roles to typecheck.
- * @returns true when every project is clean (vendor-source diagnostics filtered).
- */
-export function runTypecheckCopy({ packageDir, label, projects = ['client', 'host'] }) {
-  const ownedRoot = join(ROOT, 'packages', packageDir)
-  let failed = false
-  for (const role of projects) {
-    const config = join(ownedRoot, 'tsconfig.check-' + role + '.json')
-    if (!runTypecheckProgram({ config, ownedRoot, label: label + ' ' + role, requireResolvedImports: true }))
-      failed = true
+const packages = join(ROOT, 'packages')
+
+function copyProjects(target, packageDir, roles = [null]) {
+  const ownedRoot = join(packages, packageDir)
+  return roles.map(role => ({
+    config: join(ownedRoot, role ? `tsconfig.check-${role}.json` : 'tsconfig.json'),
+    ownedRoot,
+    label: role ? `typecheck:${target} ${role}` : `typecheck:${target}`,
+    requireResolvedImports: true,
+  }))
+}
+
+// The root program imports the upstream boot graph. Keep the filtered diagnostics visible there.
+export const programs = {
+  root: [{ config: join(ROOT, 'tsconfig.json'), ownedRoot: packages, label: 'typecheck', showFiltered: true }],
+  'client-web': copyProjects('client-web', 'dsh-client-web'),
+  connection: copyProjects('connection', 'dsh-client-connection', ['client', 'host']),
+  'api-gateway': copyProjects('api-gateway', 'dsh-api-gateway', ['client']),
+}
+
+if (import.meta.main) {
+  const target = process.argv[2]
+  if (process.argv.length !== 3 || !Object.hasOwn(programs, target)) {
+    console.error(`Usage: node scripts/dev/typecheck/typecheck-sdk-copy.mjs <${Object.keys(programs).join('|')}>`)
+    process.exitCode = 2
+  } else {
+    for (const program of programs[target]) {
+      if (!runTypecheckProgram(program)) process.exitCode = 1
+    }
   }
-  return !failed
 }

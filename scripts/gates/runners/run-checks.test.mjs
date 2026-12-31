@@ -21,7 +21,7 @@ import {
   pnpmInvocation, requestedJobs, requestedMode, resolvePackageTestPlan, rootScripts, roundRobinSchedule,
   runMode, stepInvocation, totalJobs,
 } from './run-checks.mjs'
-import { DEFAULT_TEST_JOBS } from '../../lib/test-manifest.mjs'
+import { CI_PACKAGE_SHARD_COUNT, DEFAULT_TEST_JOBS, MANIFEST_DUMP_PREFIX } from '../../lib/test-manifest.mjs'
 import { ARTIFACTS, ensureArtifacts, formatMissingArtifacts, missingArtifacts } from '../../dev/bootstrap/ensure-artifacts.mjs'
 import { deriveModes, loadGateRegistry } from '../registry/gate-registry.mjs'
 import { judgeSwiftTestReport, parseSwiftTestReport, swiftTestArgs, swiftTestEnvironment } from './run-swift-tests.mjs'
@@ -129,7 +129,7 @@ test('static/typecheck steps are command entries on the gate pool with a bounded
   assert.ok(clientWebEntry.env.PATH.includes('node_modules'), 'the direct route keeps node_modules/.bin on PATH')
   const typecheckEntry = seen.find(entry => entry.file === 'typecheck')
   assert.equal(typecheckEntry.command, process.execPath, 'the root gate runs without a pnpm startup')
-  assert.deepEqual(typecheckEntry.args, ['scripts/dev/typecheck/typecheck-root.mjs'],
+  assert.deepEqual(typecheckEntry.args, ['scripts/dev/typecheck/typecheck-sdk-copy.mjs', 'root'],
     'the root program goes through its vendor-filtering wrapper (a raw tsc step would reintroduce the vendor diagnostics)')
   assert.equal(typecheckEntry.cwd, REPO_ROOT, 'root-relative projects need the repository root as cwd')
 })
@@ -358,6 +358,24 @@ test('sharded tests omit the ordered renderer build while unsharded tests and fu
   assert.equal(listed.ran, 0)
   assert.ok(listLines.some(line => line.includes('sharded run omits') && line.includes('build:renderer')),
     'sharded --list marks the omitted renderer build')
+})
+test('every shard reports a failed package plan even when its own files passed', async () => {
+  const broken = 'test:renderer-shell'
+  for (let index = 1; index <= CI_PACKAGE_SHARD_COUNT; index++) {
+    const { failed } = await runMode('tests', {
+      jobs: 1, shard: { index, total: CI_PACKAGE_SHARD_COUNT },
+      log() {}, writeStdout() {}, writeStderr() {},
+      ensureArtifacts: () => ({ ok: true }),
+      launchStep: async step => step === broken ? { status: 1, stdout: '', stderr: 'invalid manifest' } : {
+        status: 0,
+        stdout: MANIFEST_DUMP_PREFIX + JSON.stringify({ packageRoot: REPO_ROOT, entries: [{ file: step + '.test.ts' }] }),
+      },
+      runner: () => ({
+        promise: Promise.resolve({ status: 0, stdout: 'ℹ tests 1\nℹ pass 1\n', stderr: '' }), kill() {},
+      }),
+    })
+    assert.deepEqual(failed, [broken], 'shard ' + index)
+  }
 })
 test('lockfile invariant: tests/full fail when the run rewrites pnpm-lock.yaml', () => {
   assert.equal(lockfileGateFailure(null, 'x'), null, 'an unwatched mode never fails')

@@ -11,11 +11,29 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { defuseDiagnosticLine, evaluateProject, inside, parseTypecheckOutput } from './typecheck-sdk-copy.mjs'
+import { defuseDiagnosticLine, evaluateProject, inside, parseTypecheckOutput, programs } from './typecheck-sdk-copy.mjs'
 
 const ROOT = resolve(fileURLToPath(new URL('../../../', import.meta.url)))
 const OWNED = join(ROOT, 'packages', 'dsh-client-connection')
 const VENDOR = join(ROOT, 'vendor', 'harness-checkout', 'packages', 'dsh-session', 'src', 'index.ts')
+
+test('filtered typechecks keep the root, web and separate SDK programs and their diagnostic policies', () => {
+  assert.deepEqual(programs.root, [{
+    config: join(ROOT, 'tsconfig.json'), ownedRoot: join(ROOT, 'packages'), label: 'typecheck', showFiltered: true,
+  }])
+  for (const [target, name, configs] of [
+    ['client-web', 'dsh-client-web', ['tsconfig.json']],
+    ['connection', 'dsh-client-connection', ['tsconfig.check-client.json', 'tsconfig.check-host.json']],
+    ['api-gateway', 'dsh-api-gateway', ['tsconfig.check-client.json']],
+  ]) {
+    const root = join(ROOT, 'packages', name)
+    assert.deepEqual(programs[target].map(item => item.config), configs.map(file => join(root, file)))
+    for (const item of programs[target]) {
+      assert.equal(item.ownedRoot, root)
+      assert.equal(item.requireResolvedImports, true)
+    }
+  }
+})
 
 test('inside(): a path is inside its own root, never inside a sibling with the same prefix', () => {
   assert.equal(inside(join(OWNED, 'src', 'a.ts'), OWNED), true)

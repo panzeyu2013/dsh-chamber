@@ -422,6 +422,63 @@ test('runEntries: schedule reorders launches but not transcript flushes', async 
   assert.equal(out.join(''), 'OUT-aOUT-bOUT-c', 'the transcript still flushes in declaration order')
 })
 
+test('parallel packages prioritize marked files while serial runs and transcripts keep declaration order', async () => {
+  const entries = ['a', 'b', 'c', 'd'].map(file => ({ file, rawStatus: true, startEarly: file === 'b' || file === 'd' }))
+  for (const [jobs, expected] of [[2, 'bdac'], [1, 'abcd']]) {
+    const launches = []
+    const output = []
+    const run = await runEntries(entries, {
+      jobs,
+      runner({ file }) {
+        launches.push(file)
+        return { promise: Promise.resolve({ status: 0, stdout: file, stderr: '' }), kill() {} }
+      },
+      log() {},
+      writeStdout: text => output.push(text),
+    })
+    assert.equal(run.failed, null)
+    assert.equal(launches.join(''), expected)
+    assert.equal(output.join(''), 'abcd')
+  }
+})
+
+test('a prioritized failure cancels a running sibling across a gap of unstarted files', async () => {
+  const slow = Promise.withResolvers()
+  const launches = []
+  const output = []
+  const run = runEntries(collectEntries({ g: ['queued', { file: 'bad', startEarly: true }, { file: 'slow', startEarly: true }] }), {
+    jobs: 2,
+    runner({ file }) {
+      launches.push(file)
+      return file === 'bad'
+        ? { promise: Promise.resolve({ status: 1, stdout: 'broken', stderr: '' }), kill() {} }
+        : { promise: slow.promise, kill: () => slow.resolve({ status: null, signal: 'SIGTERM', stdout: '', stderr: '' }) }
+    },
+    log: line => output.push(line),
+    writeStdout: text => output.push(text),
+  })
+  await Promise.resolve()
+  assert.deepEqual(launches, ['bad', 'slow'])
+  assert.deepEqual(output, ['\n=== g ===', 'broken'])
+  const { failed, failures } = await run
+  assert.equal(failed.entry.file, 'bad')
+  assert.deepEqual(failures, [failed])
+})
+
+test('out-of-order failures report the file whose diagnostics were printed', async () => {
+  const entries = ['first', 'early'].map(file => ({ file, rawStatus: true, startEarly: file === 'early' }))
+  const printed = []
+  const { failed, failures } = await runEntries(entries, {
+    jobs: 2,
+    runner: ({ file }) => ({ promise: Promise.resolve({ status: 1, stdout: file, stderr: '' }), kill() {} }),
+    log() {},
+    writeStdout: line => printed.push(line),
+  })
+  assert.deepEqual(printed, ['first'])
+  assert.equal(failed.entry.file, printed[0])
+  assert.deepEqual(failures, [failed])
+})
+
 test('parseManifestDump: the last marker line wins; invalid or empty payloads are null', () => {
   const good = { entries: [{ file: 'x.test.ts' }], packageRoot: '/p', label: 'x' }
   const line = MANIFEST_DUMP_PREFIX + JSON.stringify(good)
@@ -774,10 +831,9 @@ test('every package manifest is a wired data table for the shared runner', () =>
     assert.match(source, /runTestManifest\(\{/u, name + ': the manifest must delegate its run to the shared runner')
     assert.doesNotMatch(source, /spawnSync|evaluateChildRun\(/u,
       name + ': the manifest must not own a spawn loop or a local verdict')
-    if (source.includes('export const GROUPS')) {
-      assert.match(source, /const isMain = process\.argv\[1\] !== undefined && resolve\(process\.argv\[1\]\) === fileURLToPath\(import\.meta\.url\)/u,
-        name + ': an importable manifest must keep its CLI behind the import guard')
-    }
+    assert.match(source, /export const GROUPS = \{/u, name + ': groups must be importable')
+    assert.match(source, /if \(import\.meta\.main\) \{\s*await (?:main|runTestManifest)\(/u,
+      name + ': an importable manifest must keep its CLI behind the import guard')
     if (source.includes('export const WIN32_FILES')) {
       assert.match(source, /platformFiles: \{ win32: WIN32_FILES/u, name + ': its exported WIN32_FILES must reach platformFiles')
     }

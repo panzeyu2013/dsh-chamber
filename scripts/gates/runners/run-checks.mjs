@@ -61,6 +61,7 @@ import {
   MANIFEST_DUMP_PREFIX,
   TIMING_ENV,
   parseManifestDump,
+  prioritizeEarlyTests,
   resolveJobs,
   runEntries,
   spawnCaptured,
@@ -468,8 +469,7 @@ export function roundRobinSchedule(entries) {
 
 /** Start marked integration files and the long vendor type proof early. */
 export function checkSchedule(gateCount, files, earlyGate = -1) {
-  const fileOrder = roundRobinSchedule(files)
-  fileOrder.sort((a, b) => Number(files[b].startEarly === true) - Number(files[a].startEarly === true))
+  const fileOrder = prioritizeEarlyTests(files, roundRobinSchedule(files))
   const gateOrder = Array.from({ length: gateCount }, (_, index) => index)
   if (earlyGate > 0) gateOrder.unshift(...gateOrder.splice(earlyGate, 1))
   const schedule = []
@@ -768,14 +768,13 @@ export async function runMode(mode, options = {}) {
       )
     }
     ran += plan.resolved
-    files = plan.entries.filter(entry =>
-      testShardIncludes(
-        relative(REPO_ROOT, resolve(entry.packageRoot ?? REPO_ROOT, entry.file))
-          .split(sep)
-          .join('/'),
-        shard,
-      ),
-    )
+    files = plan.entries.filter(entry => {
+      // A failed manifest leaves the whole plan incomplete. Hashing its step
+      // name as a path could turn another shard's partial run into a pass.
+      if (entry.preResult && (entry.preResult.status !== 0 || entry.preResult.error != null)) return true
+      const path = relative(REPO_ROOT, resolve(entry.packageRoot ?? REPO_ROOT, entry.file))
+      return testShardIncludes(path.split(sep).join('/'), shard)
+    })
     if (shard !== undefined) {
       log(`[plan] shard ${shard.index}/${shard.total}: ${files.length}/${plan.entries.length} files`)
       if (files.length === 0) failed.push('package test shard is empty')

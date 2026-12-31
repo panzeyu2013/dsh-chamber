@@ -125,17 +125,6 @@ export function testRamAllowedForLeg(leg, env = process.env, hostPlatform = proc
 export const TIMING_ENV = 'DSH_TEST_TIMING'
 
 /**
- * Resolve the file-level concurrency for one manifest run.
- *
- * Precedence: `--jobs <n>` / `--jobs=<n>` > `DSH_TEST_JOBS` > the default
- * (min(DEFAULT_TEST_JOBS, availableParallelism())). An explicit value is not clamped — a small
- * CI box asks for 1 by setting the environment variable, not by degrading the
- * default silently.
- * @param {string[]} argv - process arguments (the manifest also reads --win32/--macos here).
- * @param {Record<string, string | undefined>} env - environment to read DSH_TEST_JOBS from.
- * @returns {{ jobs: number } | { error: string }}
- */
-/**
  * Manifest lockstep gate — ONE implementation for every package guard.
  *
  * One implementation for every package: a per-package guard would each carry its
@@ -149,6 +138,8 @@ export const TIMING_ENV = 'DSH_TEST_TIMING'
  * used by the gates deliberately does NOT ignore it — the two sets differ on
  * purpose and neither is a copy of the other.
  */
+export const TEST_FILE_PATTERN = /\.test\.(?:ts|mjs)$/u
+
 export const MANIFEST_IGNORED_DIRECTORIES = new Set([
   'node_modules',
   'vendor',
@@ -176,7 +167,7 @@ export function discoverManifestTestFiles(root, ignoredDirectories = MANIFEST_IG
         visit(join(directory, entry.name))
         continue
       }
-      if (entry.isFile() && /\.test\.(ts|mjs)$/.test(entry.name)) {
+      if (entry.isFile() && TEST_FILE_PATTERN.test(entry.name)) {
         found.push(relative(root, join(directory, entry.name)).split(sep).join('/'))
       }
     }
@@ -198,6 +189,7 @@ export function manifestLockstepProblems({
   allowlist = [],
   platformSubsetsOfGroups = [],
   ignoredDirectories = MANIFEST_IGNORED_DIRECTORIES,
+  discovered = discoverManifestTestFiles(packageRoot, ignoredDirectories),
   // 有意不列进本清单、但由**另一个声明脚本**直接跑的文件（例如 control-plane 的
   // test/smoke.test.ts 是根 `smoke` script）。仓级 verify-test-wiring 接受同样的
   // 接线形态；这里只是不把它误判成 manifest 缺口。
@@ -210,20 +202,18 @@ export function manifestLockstepProblems({
     const duplicates = [...new Set(names.filter((name, index) => names.indexOf(name) !== index))]
     if (duplicates.length > 0) problems.push(label + ' lists a file twice: ' + duplicates.join(', '))
   }
-  const listed = [...Object.values(groups).flat().map(fileOf), ...Object.values(platformFiles).flat().map(fileOf)]
-  const discovered = discoverManifestTestFiles(packageRoot, ignoredDirectories)
-  if (discovered.length === 0)
+  const all = new Set(Object.values(groups).flat().map(fileOf))
+  const listed = new Set([...all, ...Object.values(platformFiles).flat().map(fileOf)])
+  const onDisk = new Set(discovered)
+  if (onDisk.size === 0)
     problems.push('no test file was discovered — the lockstep assertion would be fooled by an empty set')
-  for (const file of discovered) {
-    if (!listed.includes(file) && !standaloneFiles.includes(file))
-      problems.push('on-disk test file is not listed: ' + file)
+  for (const file of onDisk) {
+    if (!listed.has(file) && !standaloneFiles.includes(file)) problems.push('on-disk test file is not listed: ' + file)
   }
-  for (const file of new Set(listed))
-    if (!discovered.includes(file)) problems.push('listed test file is missing on disk: ' + file)
+  for (const file of listed) if (!onDisk.has(file)) problems.push('listed test file is missing on disk: ' + file)
   for (const leg of platformSubsetsOfGroups) {
-    const full = new Set(Object.values(groups).flat().map(fileOf))
     for (const file of (platformFiles[leg] ?? []).map(fileOf)) {
-      if (!full.has(file)) problems.push(leg + ' file is not in GROUPS: ' + file)
+      if (!all.has(file)) problems.push(leg + ' file is not in GROUPS: ' + file)
     }
   }
   for (const entry of allowlist) {
@@ -268,7 +258,7 @@ export function wiringPathReferences(text) {
 }
 
 /** Lexical join + `.`/`..` collapse over '/'- or '\\'-joined segments. */
-function normalizeJoinedPath(base, reference) {
+export function resolveWiringPath(base, reference) {
   const segments = []
   for (const segment of (String(base) + '/' + String(reference)).split(/[\\/]+/u)) {
     if (segment === '' || segment === '.') continue
@@ -297,7 +287,7 @@ function normalizeJoinedPath(base, reference) {
  * @returns {boolean}
  */
 export function referenceResolvesToFile(reference, scopeDir, file) {
-  return normalizeJoinedPath(scopeDir, reference) === normalizeJoinedPath('', file)
+  return resolveWiringPath(scopeDir, reference) === resolveWiringPath('', file)
 }
 
 /**
@@ -313,9 +303,10 @@ export function referenceResolvesToFile(reference, scopeDir, file) {
  * substring (`my-smoke.test.ts`) or the root manifest naming another package's
  * same-named file must not exempt a file the script never runs.
  * @param {string} packageRoot - absolute package root.
+ * @param {string[]} [discovered] - files from the package lockstep scan.
  * @returns {string[]} package-relative standalone test files.
  */
-export function standaloneTestFiles(packageRoot) {
+export function standaloneTestFiles(packageRoot, discovered) {
   const references = []
   for (const manifestPath of [join(packageRoot, 'package.json'), join(packageRoot, '..', '..', 'package.json')]) {
     let commands
@@ -331,12 +322,23 @@ export function standaloneTestFiles(packageRoot) {
     }
   }
   if (references.length === 0) return []
-  return discoverManifestTestFiles(packageRoot).filter(relativePath => {
+  return (discovered ?? discoverManifestTestFiles(packageRoot)).filter(relativePath => {
     const file = join(packageRoot, relativePath)
     return references.some(({ reference, scopeDir }) => referenceResolvesToFile(reference, scopeDir, file))
   })
 }
 
+/**
+ * Resolve the file-level concurrency for one manifest run.
+ *
+ * Precedence: `--jobs <n>` / `--jobs=<n>` > `DSH_TEST_JOBS` > the default
+ * (min(DEFAULT_TEST_JOBS, availableParallelism())). An explicit value is not clamped — a small
+ * CI box asks for 1 by setting the environment variable, not by degrading the
+ * default silently.
+ * @param {string[]} argv - process arguments (the manifest also reads --win32/--macos here).
+ * @param {Record<string, string | undefined>} env - environment to read DSH_TEST_JOBS from.
+ * @returns {{ jobs: number } | { error: string }}
+ */
 export function resolveJobs(argv = [], env = process.env) {
   let raw
   for (let index = 0; index < argv.length; index += 1) {
@@ -686,6 +688,11 @@ export function collectEntries(groups) {
   )
 }
 
+/** Keep peers in order within each priority, including a global round-robin order. */
+export function prioritizeEarlyTests(entries, order = Array.from(entries.keys())) {
+  return order.toSorted((a, b) => Number(entries[b].startEarly === true) - Number(entries[a].startEarly === true))
+}
+
 /**
  * Zero-test guard for the manifest itself: a manifest that lists nothing — or
  * whose group declares an empty list — must fail loudly instead of running
@@ -723,8 +730,9 @@ export function emptyManifestProblems(groups) {
  * @param args.keepGoing - collect every failure instead of stopping at the first.
  * @param args.env - child environment override (command entries may carry their own).
  * @param args.runner - spawn implementation override for one entry (tests).
- * @param args.schedule - optional launch-order permutation of entry indices; the
- *   transcript still flushes in declaration (entry-array) order.
+ * @param args.schedule - optional launch-order permutation of entry indices.
+ *   Parallel pools default to starting marked long tests early. Serial runs and
+ *   transcript order always follow the manifest unless a schedule overrides launches.
  * @param args.log - group-header sink.
  * @param args.writeStdout - transcript sink.
  * @param args.writeStderr - transcript sink.
@@ -753,7 +761,7 @@ export async function runEntries(
     keepGoing = false,
     env,
     runner,
-    schedule,
+    schedule = jobs > 1 ? prioritizeEarlyTests(entries) : undefined,
     collectResults = false,
     reportTiming,
     log = line => console.log(line),
@@ -772,9 +780,7 @@ export async function runEntries(
   let active = 0
   let stopped = false
   let flushPointer = 0
-  let failed = null
-  let failedIndex = -1
-  let failedPrinted = false
+  let lastSection
   let resolveDone
   const done = new Promise(resolvePromise => {
     resolveDone = resolvePromise
@@ -794,26 +800,32 @@ export async function runEntries(
   const killRest = () => {
     for (const handle of handles.values()) handle.kill()
   }
-  // The transcript is ordered by declaration, never by completion: the walk is
-  // contiguous and stops at the first failure (or at an entry a stop left
-  // unlaunched, which leaves a permanent hole). Failure ACCOUNTING does not ride
-  // on this walk — see the completion handler.
+  // Preserve transcript order across early starts. Once launches stop, skip
+  // only entries that never started so we can still print the failure and
+  // cancel its remaining siblings. An in-flight earlier entry must drain.
   const flush = () => {
-    if (!keepGoing && failedPrinted) return
+    if (!keepGoing && failures.length > 0) return
     while (flushPointer < entries.length) {
       const outcome = results[flushPointer]
-      if (outcome === undefined) return
-      const entry = entries[flushPointer]
-      const previous = flushPointer === 0 ? undefined : entries[flushPointer - 1]
-      if (previous === undefined || sectionOf(previous) !== sectionOf(entry)) log('\n=== ' + sectionOf(entry) + ' ===')
+      if (outcome === undefined) {
+        if (!stopped || handles.has(flushPointer)) return
+        flushPointer += 1
+        continue
+      }
+      const section = sectionOf(outcome.entry)
+      if (lastSection !== section) log('\n=== ' + section + ' ===')
+      lastSection = section
       if (outcome.result.stdout !== '') writeStdout(outcome.result.stdout)
       if (outcome.result.stderr !== '') writeStderr(outcome.result.stderr)
       flushPointer += 1
-      if (!outcome.verdict.ok && !keepGoing) {
-        failedPrinted = true
-        stopped = true
-        killRest()
-        return
+      if (!outcome.verdict.ok) {
+        // Record the same failure whose diagnostics we printed, even when
+        // several children failed out of order before this flush.
+        failures.push({ entry: outcome.entry, reason: outcome.verdict.reason })
+        if (!keepGoing) {
+          killRest()
+          return
+        }
       }
     }
   }
@@ -868,22 +880,7 @@ export async function runEntries(
                 guard: entry.guard ?? guard,
               })
         results[index] = { entry, result, verdict }
-        if (!verdict.ok) {
-          if (!keepGoing) stopped = true
-          // Record at COMPLETION, not inside the ordered walk: a round-robin
-          // schedule launches later-declared steps' files first, so the stop can
-          // leave holes before this entry and the walk may never reach it — the
-          // failure would vanish from `failures` and the run would report success.
-          // Every failure under --continue; exactly the first one without it.
-          if (keepGoing || failed === null) {
-            const record = { entry, reason: verdict.reason }
-            failures.push(record)
-            if (failed === null) {
-              failed = record
-              failedIndex = index
-            }
-          }
-        }
+        if (!verdict.ok && !keepGoing) stopped = true
         flush()
         pump()
       })
@@ -904,18 +901,6 @@ export async function runEntries(
     },
   )
   await done
-  if (!keepGoing && failed !== null && !failedPrinted && failedIndex >= 0) {
-    // The ordered walk could not reach the failure: the stop-on-failure kill
-    // leaves holes at lower declaration indices (round-robin), and a hole never
-    // resolves. Print the failing entry's own transcript once, so the reason is
-    // never only the exit code.
-    const outcome = results[failedIndex]
-    if (outcome !== undefined) {
-      log('\n=== ' + sectionOf(outcome.entry) + ' ===')
-      if (outcome.result.stdout !== '') writeStdout(outcome.result.stdout)
-      if (outcome.result.stderr !== '') writeStderr(outcome.result.stderr)
-    }
-  }
   // Only include node:test children. A gate command can itself print summaries,
   // and a fail-fast hole or a killed child is not a zero-case pass.
   const totalsByIndex = results.map(outcome => {
@@ -972,7 +957,7 @@ export async function runEntries(
     if (printTiming) process.stderr.write('[timing] ' + JSON.stringify(timing) + '\n')
     reportTiming?.(timing)
   }
-  return { failed, failures, ...(collectResults ? { results: results.filter(Boolean) } : {}) }
+  return { failed: failures[0] ?? null, failures, ...(collectResults ? { results: results.filter(Boolean) } : {}) }
 }
 
 /**
@@ -1030,13 +1015,15 @@ export async function runTestManifest({
   // outside GROUPS is refused before anything spawns. Same verdict the per-package
   // guards would otherwise duplicate; running it here makes runTestManifest — hence
   // every package and the tests-mode dump — fail closed on a drifted manifest.
+  const discovered = discoverManifestTestFiles(packageRoot)
   const lockstep = manifestLockstepProblems({
     packageRoot,
+    discovered,
     groups,
     platformFiles,
     allowlist: zeroTestAllowlist,
     platformSubsetsOfGroups: allowPlatformFilesOutsideGroups ? [] : Object.keys(platformFiles),
-    standaloneFiles: standaloneTestFiles(packageRoot),
+    standaloneFiles: standaloneTestFiles(packageRoot, discovered),
   })
   if (lockstep.length > 0) {
     console.error(`[test] ${label}: manifest lockstep against ${packageRoot} failed:`)
