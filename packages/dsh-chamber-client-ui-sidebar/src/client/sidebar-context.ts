@@ -197,7 +197,7 @@ export interface SidebarSectionContextValue extends SidebarDrags {
   /** Commit the active inline rename (wire call via the shell's runAction). */
   commitRename: () => void
   /** Server-row archive-manager entry: opens the dialog that views/restores the
-   *  source's archived sessions and purges per row / multi-select (no delete-all). */
+   *  source's archived sessions and deletes per row / multi-select (no delete-all). */
   onOpenArchiveManager: (server: ChamberServerAggregate) => void
   /** Source-header add-workspace entry (opens the directory browser). This is
    *  the shell's GUARDED opener, not the raw setter — it refuses while another
@@ -207,6 +207,7 @@ export interface SidebarSectionContextValue extends SidebarDrags {
 
   openSession: (serverId: string, sessionId: string) => void
   onNewSession: (sourceId: string, workspaceId: string) => Promise<void> | undefined
+  onDeleteSession: (request: import('./session-delete.ts').SessionDeleteRequest) => void
   onArchiveSession: (server: ChamberServerAggregate, sessionId: string, displayTitle: string) => void
   /** `currentlyPinned` 是点击那一刻行的置顶事实（true = 该退出 unpin），不是目标方向。 */
   onPinSession: (server: ChamberServerAggregate, sessionId: string, currentlyPinned: boolean) => void
@@ -243,6 +244,7 @@ const rowContextKeys = [
   'dropSidebarDrag',
   'openSession',
   'onForkSession',
+  'onDeleteSession',
   'onArchiveSession',
   'onUnarchiveSession',
   'onPinSession',

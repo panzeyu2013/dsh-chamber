@@ -134,11 +134,10 @@ export const UPSTREAM_TIMEOUT_MS = NET_BUDGET.upstreamHeaderWindowMs
  * These endpoints may stay silent far beyond the ordinary window: host business
  * has no upstream duration cap and progress arrives out-of-band (session-log
  * events over the WS mux), so the HTTP response is only a completion echo and
- * cutting it would cancel legitimate work. Members: /api/commands/execute and
- * /api/archiveCleanup/purge (unbounded fs deletions); the git worktree domain is
+ * cutting it would cancel legitimate work. Members: /api/commands/execute; the git worktree domain is
  * deliberately NOT here (hard 30s host cap).
  */
-export const LONG_RPC_PATHS: readonly string[] = ['/api/commands/execute', '/api/archiveCleanup/purge']
+export const LONG_RPC_PATHS: readonly string[] = ['/api/commands/execute']
 
 /**
  * Long-RPC insurance fuse — deliberately generous, NOT an SLA or business

@@ -15,6 +15,7 @@ export interface ProjectionWorkspaceBaseline {
     createdAt: string
     updatedAt: string
   }[]
+  deletingSessionIds?: readonly string[]
   archivedSessionIds?: readonly string[]
   /** 宿主 `WorkspaceBaseline.pinnedSessionIds`（最新置顶在前）；缺字段（老宿主 / 手搓快照）
    *  = 宿主没给该面，投影层不得把它当成"真无置顶"（见 `InstanceSnapshot.pinSetKnown`）。 */

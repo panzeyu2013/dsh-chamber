@@ -218,7 +218,7 @@ export function createPurgedConvergence(deps: PurgedConvergenceDeps): PurgedConv
           deps.release?.(releasable)
           deps.warn(
             `released the purged-row suppression for ${releasable.length} session(s) the instance still lists ` +
-              '— the archive-set shrink was not a content purge',
+              '— the host list confirms the rows still exist',
           )
         }
         const remaining = lingering.filter(id => !releasable.includes(id))

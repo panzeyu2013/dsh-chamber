@@ -65,7 +65,7 @@ function documentPreviewFixture() {
     'function markdownImageUrl(base,documentPath,destination){return new URL(`api/file?path=${encodeURIComponent(destination)}`,base).href}',
     'function MarkdownBody({content,resourceAddress,useResource,t}){',
     'const absolutePath=useResource(resourceAddress).value?.absolutePath;',
-    'const pathImages={resolve:value=>markdownImageUrl(document.baseURI,absolutePath,value)};',
+    'const pathImages={resolve:value=>markdownImageUrl(document.baseURI,absolutePath,value,target)};',
     'return pathImages}',
     'exports.apply=()=>{};return module.exports}});',
   ].join('\n')

@@ -214,7 +214,7 @@ export function applyDocumentPreviewPathImagesBasePatch(text: string): string | 
     )
     .replace(
       DOCUMENT_PREVIEW_RESOLVE_ANCHOR,
-      'markdownImageUrl(' + PATCHED_PATH_IMAGES_BASE_EXPRESSION + ',absolutePath,value)',
+      'markdownImageUrl(' + PATCHED_PATH_IMAGES_BASE_EXPRESSION + ',absolutePath,value,target)',
     )
   // Structural re-check: both anchors are gone and the guarded base appears exactly once.
   for (const anchor of anchors) {

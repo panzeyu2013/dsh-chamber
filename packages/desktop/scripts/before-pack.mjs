@@ -27,7 +27,7 @@
  * The hook also enforces the Electron packaging closure before the
  * electron-builder dependency scan: every built input the packaged app carries
  * (dist/web G3 manifest, compiled dist/preload.cjs mtime, control-plane G3
- * manifest, the four host-package copies' G3 manifests, the win32-x64
+ * manifest, the three host-package copies' G3 manifests, the win32-x64
  * shared-texture addons, and dist/local-host-launcher.js) is checked at the
  * consumer. Missing or stale inputs fail the pack instead of shipping a white
  * screen, a stale host package, or a missing native preview carrier. Electron

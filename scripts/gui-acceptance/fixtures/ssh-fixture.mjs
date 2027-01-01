@@ -168,7 +168,6 @@ export async function startSshFixture({ outDir = '.tmp/gui-acceptance', sourceId
   const seedPackages = [
     ['host-graph-package', '@dsh-chamber/dsh-chamber-seed-client-graph', 'client-graph'],
     ['host-git-worktree-package', '@dsh-chamber/dsh-chamber-seed-git-worktree', 'git-worktree'],
-    ['host-archive-cleanup-package', '@dsh-chamber/dsh-chamber-seed-archive-cleanup', 'archive-cleanup'],
   ]
   // Install-level fallback (design 13): the same level the product's ssh seed writer
   // and its probe use, outside the profile's pnpm-owned node_modules.

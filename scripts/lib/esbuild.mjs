@@ -4,7 +4,7 @@
  * transitive dependency, so it
  * is resolved via `packages/renderer` rather than declared anywhere.
  *
- * The four `dsh-chamber-seed-*` build.mjs keep their own copy on purpose: seed
+ * The three `dsh-chamber-seed-*` build.mjs keep their own copy on purpose: seed
  * build scripts are a separate scope.
  */
 import { createRequire } from 'node:module'

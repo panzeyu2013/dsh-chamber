@@ -60,7 +60,7 @@ declare module '@deepseek-ai/cordis' {
     /** Registry for workspace sections contributed to the Installed Plugins sidebar. */
     pluginSections: PluginSectionRegistry
     /**
-     * 本实例设置壳的座席（per-ctx）：settings-bridge 通过 `ctx.reflect.provide` 提供。
+     * 本实例设置壳的座席（per-ctx）：settings-bridge 通过 `ctx.provide` 提供。
      * 结构声明放在这里，消费方就不必写显式类型实参——cordis 的 `get` 只接受 key
      * （`K extends string & keyof this`），声明合并后返回值自动带 `| undefined`。
      */
@@ -164,7 +164,7 @@ export function apply(ctx: ClientContext): void {
   )
   const sectionLedger = createSectionLedger()
   ctx.effect(
-    () => ctx.reflect.provide('pluginSections', sectionLedger.registry),
+    () => ctx.provide('pluginSections', sectionLedger.registry),
     'settings-plugin-manager: plugin sections service',
   )
   installPluginReference(ctx, ctx.locale.bind(MANAGER_NS))
@@ -178,7 +178,7 @@ export function apply(ctx: ClientContext): void {
   )
   ctx.effect(
     () =>
-      ctx.reflect.provide('pluginChanges', {
+      ctx.provide('pluginChanges', {
         bundle: (packageName: string) => controller.observeChanges(packageName),
       }),
     'settings-plugin-manager: plugin changes service',
@@ -317,10 +317,7 @@ export function apply(ctx: ClientContext): void {
   ctx.inject(['chamberSettingsNavigation'], () => {
     navigation.retryOpen()
   })
-  ctx.effect(
-    () => ctx.reflect.provide('pluginNavigation', navigation.provider),
-    'settings-plugin-manager: navigation service',
-  )
+  ctx.effect(() => ctx.provide('pluginNavigation', navigation.provider), 'settings-plugin-manager: navigation service')
   ctx.slots.inject('settings.section', function* () {
     const { store, instance, dispose } = createPluginPageStore()
     yield dispose

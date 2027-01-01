@@ -229,7 +229,6 @@ export const EXPORTS_ALLOWLIST = Object.freeze({
   'packages/dsh-chamber-client-ui-settings-plugin-manager': ['./client'],
   'packages/dsh-chamber-client-ui-browser': ['.', './client'],
   'packages/dsh-chamber-client-ui-sidebar': ['.', './client', './navigation-host'],
-  'packages/dsh-chamber-seed-archive-cleanup': ['.'],
   'packages/dsh-chamber-seed-client-graph': ['.', './local-host-lifecycle'],
   'packages/dsh-chamber-seed-git-worktree': ['.'],
   'packages/dsh-chamber-seed-open-in': ['.'],

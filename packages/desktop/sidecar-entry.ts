@@ -69,7 +69,6 @@ function parseArgs(argv: readonly string[]): {
   webDistDir: string | null
   hostGraphDir: string | null
   hostGitDir: string | null
-  hostArchiveDir: string | null
   hostOpenInDir: string | null
   port: number | null
   /** 原生更新器形态：sparkle = 壳声明了 Sparkle 安装腿；null = 无原生安装腿（dev/dry-run/未配置 feed）。 */
@@ -94,7 +93,6 @@ function parseArgs(argv: readonly string[]): {
     webDistDir: get('--web-dist-dir'),
     hostGraphDir: get('--host-graph-dir'),
     hostGitDir: get('--host-git-dir'),
-    hostArchiveDir: get('--host-archive-dir'),
     hostOpenInDir: get('--host-open-in-dir'),
     port: portRaw === null ? null : Number(portRaw),
     nativeUpdater: get('--native-updater'),
@@ -477,7 +475,6 @@ async function boot(): Promise<void> {
     hostPackageDirs: {
       graph: args.hostGraphDir,
       git: args.hostGitDir,
-      archive: args.hostArchiveDir,
       openIn: args.hostOpenInDir,
     },
     nativeUpdater,
@@ -573,7 +570,6 @@ async function boot(): Promise<void> {
 
     ...(args.hostGraphDir !== null ? { hostGraphPackageSourceDir: args.hostGraphDir } : {}),
     ...(args.hostGitDir !== null ? { hostGitWorktreePackageSourceDir: args.hostGitDir } : {}),
-    ...(args.hostArchiveDir !== null ? { hostArchiveCleanupPackageSourceDir: args.hostArchiveDir } : {}),
     // open-in 是 localOnly 行：只喂本地播种（远端 seed 表永不携带它）。
     ...(args.hostOpenInDir !== null ? { hostOpenInPackageSourceDir: args.hostOpenInDir } : {}),
     // Swift 本地启动装配：payload 与 office-skills 是 sidecar 目录的 sibling（打包态），

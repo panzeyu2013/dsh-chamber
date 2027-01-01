@@ -312,6 +312,27 @@ const hoverCardDwellPatch = Object.freeze({
 })
 
 export const navigationPatches = Object.freeze([
+  Object.freeze({
+    idSuffixes: Object.freeze([
+      'dsh-api-workspace-controller/src/client/model.ts',
+      'packages/api/workspace-controller/src/client/model.ts',
+    ]),
+    vendorFile: 'dsh-api-workspace-controller/src/client/model.ts',
+    reason: 'Older attached hosts omit capabilities on workspace/follow. Keep their baseline usable and deny deletion.',
+    noRetireForm:
+      'Retire when every supported host supplies WorkspaceCapabilities or the upstream client defaults missing capabilities.',
+    edits: Object.freeze([
+      Object.freeze({
+        expect:
+          '    if (baseline.capabilities.sessionDelete !== this.capabilities.sessionDelete) {\n' +
+          '      this.capabilities = { ...baseline.capabilities }',
+        replace:
+          '    const sessionDelete = baseline.capabilities?.sessionDelete === true\n' +
+          '    if (sessionDelete !== this.capabilities.sessionDelete) {\n' +
+          '      this.capabilities = { sessionDelete }',
+      }),
+    ]),
+  }),
   navigationScopePatch,
   menuTriggerPatch,
   tooltipAnchorPatch,

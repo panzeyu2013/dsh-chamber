@@ -72,7 +72,7 @@ export const VENDOR_PATCH_MARKERS = [
   {
     vendorFile: 'dsh-client-ui-settings-general/src/client/index.ts',
     what: 'settings.open routes to the active Chamber settings shell',
-    present: /\.get\(["']chamberSettingsNavigation["'],\s*(?:!1|false)\)/u,
+    present: /\.get\(["']chamberSettingsNavigation["']\)/u,
   },
   {
     what: 'document theme compares the current inline color scheme',
@@ -277,6 +277,12 @@ export const VENDOR_PATCH_MARKERS = [
       /new\s+[A-Za-z_$][\w$]*\s*\(\s*\(?\s*([A-Za-z_$][\w$]*)\.get\("chamberSourceBoundBasePath"\)\s*\?\?\s*\1\.get\("chamberBasePath"\)\s*\?\?\s*""\s*\)\s*\.replace\(\/\\\/\+\$\/,\s*(?:"{2}|'{2})\)\s*\)/u,
   },
   {
+    vendorFile: 'dsh-api-workspace-controller/src/client/model.ts',
+    what: 'Workspace baseline denies deletion when the host omits capabilities',
+    present:
+      /\.capabilities(?:\?\.|\)==null\?void 0:[\w$]+\.)sessionDelete\)?\s*===\s*(?:true|!0)[\s\S]{0,90}?this\.capabilities=\{sessionDelete:/u,
+  },
+  {
     vendorFile: 'dsh-client-ui-workspace/src/client/navigation.ts',
     what: 'ui-workspace selection persist key carries the per-entry instance scope',
     // Patched: the store name concatenates chamberSelectionScope(this.ctx).
@@ -382,7 +388,7 @@ export const VENDOR_PATCH_MARKERS = [
     // ui-chat resolver reads. Presence-only: the prop has no unpatched token of
     // its own.
     present:
-      /\.get\("chamberSourceBoundBasePath",!1\)[\s\S]{0,900}?props:\s*\{\s*\.\.\.\(?[\w$]+\s*===\s*void 0\s*\?\s*\{\}\s*:\s*\{\s*chamberFileApiBase:\s*[\w$]+\s*\}\)?\s*,\s*\.\.\.\(?[\w$]+\s*===\s*void 0\s*\?\s*\{\}\s*:\s*\{\s*chamberStageWarmHistory:\s*[\w$]+\s*\}/u,
+      /\.get\("chamberSourceBoundBasePath"\)[\s\S]{0,900}?props:\s*\{\s*\.\.\.\(?[\w$]+\s*===\s*void 0\s*\?\s*\{\}\s*:\s*\{\s*chamberFileApiBase:\s*[\w$]+\s*\}\)?\s*,\s*\.\.\.\(?[\w$]+\s*===\s*void 0\s*\?\s*\{\}\s*:\s*\{\s*chamberStageWarmHistory:\s*[\w$]+\s*\}/u,
   },
   {
     vendorFile: 'dsh-client-ui-file-actions/src/client/context-menus.tsx',

@@ -16,7 +16,6 @@ import { packageDirName } from '../../host-package-dirs.ts'
 test('① scoped 包名去 scope（注册表 → 仓库目录名）', () => {
   assert.equal(packageDirName('@dsh-chamber/dsh-chamber-seed-client-graph'), 'dsh-chamber-seed-client-graph')
   assert.equal(packageDirName('@dsh-chamber/dsh-chamber-seed-git-worktree'), 'dsh-chamber-seed-git-worktree')
-  assert.equal(packageDirName('@dsh-chamber/dsh-chamber-seed-archive-cleanup'), 'dsh-chamber-seed-archive-cleanup')
   // 只剥第一段 scope：@a/b/c 的目录名是 b/c（与 npm 语义一致）。
   assert.equal(packageDirName('@a/b/c'), 'b/c')
 })

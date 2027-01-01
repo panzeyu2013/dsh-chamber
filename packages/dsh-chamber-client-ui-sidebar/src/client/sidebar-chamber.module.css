@@ -740,7 +740,7 @@
 }
 
 /* Source-header right cluster (panel-axis entries + sort menu + search +
-   add-workspace `+` + archive-manager entry — design 24 §6): NOT
+   add-workspace `+` + archive-manager entry — design 24 §1): NOT
    rendered at rest (display:none — zero layout space, so the connection
    status really sits at the header's right end). Hovering the header swaps
    the cluster IN and the status OUT — a true replacement. While a search
@@ -1254,7 +1254,7 @@
    height (content-sized: 20px button + 5px + 5px padding = 30px). A 24px VISUAL
    box would make the row 34px and re-open the layout-shift discipline
    rows protect; the invisible rim that would square the target with WCAG
-   2.2 2.5.8 is not used — see the block above (design 24 §13 item 17). */
+   2.2 2.5.8 is not used — see the block above (design 24 §1 item 17). */
 
 /* 头部图标簇的两种选中态共用一套声明——品牌色 + 浅底，视觉可辨（hover 保持文字色
    变化，故 hover 时只剩浅底；与 .actionIcon:hover 的既有语义一致）：
@@ -1712,7 +1712,7 @@
 }
 
 /* ---------------------------------------------------------------------------
- * chamber archive manager dialog (design 24 §6): the dialog chrome is the
+ * chamber archive manager dialog (design 24 §1): the dialog chrome is the
  * OFFICIAL
  * primitives Modal — this file only sizes the card and styles the bespoke
  * row list (native checkboxes + title/project rows + the per-row trash,
@@ -1748,14 +1748,14 @@
    the action pair is the official Button sm atoms — 取消 renders first so
    arming focus lands on the safe default. Wash strength is 9% (vs the 14%
    brand precedent) because error-primary's higher visual weight reads at
-   lower alpha — both themes verified at 目检 (design 24 §13); the bar
+   lower alpha — both themes verified at 目检 (design 24 §1); the bar
    message font rides the shared dialog small-text rule list below.
    ARMED-freeze note: while armed every row dims
    (.archiveManagerRow:has(.archiveManagerCheck:disabled) 0.6) and the
    trash additionally dims (.actionIcon:disabled 0.42) — the ~0.25 composite
    is intentional freeze feedback (rows are inert until 取消/确认删除);
    token contrast at the dimmed state still clears AA
-   (design 24 §13). */
+   (design 24 §1). */
 .archiveManagerConfirmBar {
   display: flex;
   align-items: center;

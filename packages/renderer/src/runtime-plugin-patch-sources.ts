@@ -63,7 +63,7 @@ export const RUNTIME_PLUGIN_PATCH_SOURCES: readonly RuntimePluginPatchSource[] =
         'const html=createHtmlDocument(bundle);url=URL.createObjectURL(new Blob([html],{type:`text/html`}));setFrame({data,readRelated,url})',
         'if(frame.url===void 0)return(0,react_jsx_runtime.jsx)(`p`,{className:HtmlBody_module_css_default.status,role:`alert`,children:t(`failed`)});',
         'function MarkdownBody({content,resourceAddress,useResource,t}){',
-        'markdownImageUrl(document.baseURI,absolutePath,value)',
+        'markdownImageUrl(document.baseURI,absolutePath,value,target)',
       ]) as readonly string[],
       anchorMiss: 'degrade-unpatched',
     }),

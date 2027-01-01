@@ -118,7 +118,7 @@ test('release workflow policy: commit-bound, published-immutable, beta-isolated,
     'the Windows electron-toolchain cache key must hash desktop package.json')
   // ensure:artifacts already builds every artifact group on a clean runner; the
   // explicit rebuild is only for a reused workspace and must stay conditional.
-  // It covers all five groups (build:artifacts) because the sidecar skips its own
+  // It covers all four groups (build:artifacts) because the sidecar skips its own
   // rebuild (--no-artifact-rebuild): a stale dsh-runtime would be inlined.
   assert.match(swiftBuild, /NEED_HOST_BUILD=0/,
     'the release leg must not rebuild artifacts after ensure:artifacts already built them')
@@ -395,7 +395,7 @@ test('release workflow policy: commit-bound, published-immutable, beta-isolated,
     'the payload node architecture must be asserted inside the uploaded zip .app too')
   assert.doesNotMatch(swiftBuild, /dsh-chamber-helper/,
     'the single-Node ruling removed dsh-chamber-helper from the native release leg')
-  // Closure: the .app must carry the sidecar entrypoint, assembly package.json, the control-plane relative entry and all four host packages.
+  // Closure: the .app must carry the sidecar entrypoint, assembly package.json, the control-plane relative entry and all three host packages.
   assert.ok(swiftBuild.includes('test -f "$APP/Contents/Resources/sidecar/package.json"'))
   assert.ok(swiftBuild.includes('test -f "$APP/Contents/Resources/sidecar/dist/control-plane/index.js"'))
   // The loop's package list is pinned as an EXACT token set: a substring assertion would
@@ -405,8 +405,8 @@ test('release workflow policy: commit-bound, published-immutable, beta-isolated,
   assert.ok(hostLoop !== null, 'the closure check must iterate the host packages through $HOST')
   assert.deepEqual(
     (hostLoop?.[1] ?? '').replace(/\\\n\s*/g, ' ').trim().split(/\s+/).sort(),
-    ['dsh-chamber-seed-archive-cleanup', 'dsh-chamber-seed-client-graph', 'dsh-chamber-seed-git-worktree', 'dsh-chamber-seed-open-in'],
-    'the host-package loop list must be exactly the four shipped host packages')
+    ['dsh-chamber-seed-client-graph', 'dsh-chamber-seed-git-worktree', 'dsh-chamber-seed-open-in'],
+    'the host-package loop list must be exactly the three shipped host packages')
   assert.ok(swiftBuild.includes('test -f "$APP/Contents/Resources/sidecar/dist/$HOST/dist/index.js"'),
     'the closure loop must test the per-host dist entry inside the .app')
 

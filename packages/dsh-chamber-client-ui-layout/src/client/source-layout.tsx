@@ -24,9 +24,9 @@ export function chamberLayoutFrame<Props extends object>(
   ctx: Context,
   AppFrame: (props: Props) => ReactElement,
 ): (props: Props) => ReactElement {
-  const presentation = ctx.get('chamberSourcePresentation', false) as SourcePresentation | undefined
+  const presentation = ctx.get('chamberSourcePresentation') as SourcePresentation | undefined
   if (presentation === undefined) return AppFrame
-  const slots = ctx.get('slots', false) as MainSlotLedger | undefined
+  const slots = ctx.get('slots') as MainSlotLedger | undefined
   const subscribeMain = (listener: () => void) => slots?.subscribe('main', listener) ?? noMainSubscription()
   const ordinaryConversation = (): boolean => {
     const entry = slots?.entriesOfSlot('main').find(candidate => candidate.options.key === 'conversation')

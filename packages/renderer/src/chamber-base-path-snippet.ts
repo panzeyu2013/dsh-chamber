@@ -19,22 +19,17 @@
 export interface ChamberBasePathSnippetOptions {
   /** Context identifier in the generated expression (default `ctx`). */
   readonly ctx?: string
-  /**
-   * Pass `false` as the strict argument of `ctx.get` (the layout reads its
-   * facts through disposal rather than only while the provider fiber is active).
-   */
-  readonly strict?: boolean
 }
 
 /** One `ctx.get(<service>)` call expression. */
 function chamberBasePathGet(service: string, options: ChamberBasePathSnippetOptions): string {
   const ctx = options.ctx ?? 'ctx'
-  return `${ctx}.get('${service}'${options.strict === false ? ', false' : ''})`
+  return `${ctx}.get('${service}')`
 }
 
 /**
  * Source expression for the raw per-entry base-path lookup (`undefined` when absent).
- * @param options - context identifier and `ctx.get` strict argument variant.
+ * @param options - context identifier.
  * @returns a source expression evaluating to the effective base path or `undefined`.
  */
 export function chamberBasePathLookup(options: ChamberBasePathSnippetOptions = {}): string {
@@ -45,7 +40,7 @@ export function chamberBasePathLookup(options: ChamberBasePathSnippetOptions = {
 
 /**
  * Source expression for the normalized per-entry base path (no trailing slash).
- * @param options - context/strict options, or `value` naming an existing string expression.
+ * @param options - context options, or `value` naming an existing string expression.
  * @returns a source expression evaluating to the effective base path ('' when absent).
  */
 export function normalizeChamberBasePath(

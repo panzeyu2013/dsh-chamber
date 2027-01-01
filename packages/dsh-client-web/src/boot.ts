@@ -313,8 +313,7 @@ export class AppWebEntry {
    * rejects the boot; every other inactive entry is a per-instance extra row and
    * degrades: it is marked 'failed' on the boot page and the boot reports ONE
    * warning, leaving active siblings running. A failed fiber's recorded activation
-   * error is read through `activationFailure` (cordis exposes it only through
-   * `await()`). The decision rules live in boot-tolerance.ts.
+   * error is read from its settled snapshot in boot-tolerance.ts.
    * @param toleratedIds - the per-instance extra-row ids (version skew by construction).
    */
   private async auditEntries(toleratedIds: ReadonlySet<string>): Promise<void> {
@@ -373,7 +372,8 @@ export class AppWebEntry {
       }, MOUNT_TIMEOUT_MS)
     })
     try {
-      await Promise.race([mounted, timeout])
+      const settled = await Promise.race([mounted.settle(), timeout])
+      if ('reason' in settled) throw settled.reason
     } finally {
       if (timer !== undefined) clearTimeout(timer)
     }

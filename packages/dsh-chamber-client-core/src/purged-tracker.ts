@@ -1,14 +1,6 @@
-/**
- * Per-source purged-row suppression tracker — the STATEFUL half of the
- * producer's suppression, kept node-testable (the producer imports React/CSS).
- * Owns three facts per source ctx: the last AUTHORITATIVE archive set
- * (`archivedSeen`), that observation's raw store array identity (`rawSeen` — the
- * per-push cost short-circuit: the official workspace model installs a new array
- * only when the set content changes), and the tombstone set of ids that left the
- * archive set whose rows may still linger in the official summaries (`purged`).
- * Verification is delegated to `purged-convergence.ts`.
- */
-import { filterPurgedRows, lingeringPurgedIds, reconcilePurgedRows, trackArchiveSetShrink } from './purged-rows.ts'
+/** Reconcile stale cached summaries against a host session scan. Archive
+ * membership protects rows. Leaving the archive can be an external restore. */
+import { filterPurgedRows, lingeringPurgedIds, reconcilePurgedRows } from './purged-rows.ts'
 import { createPurgedConvergence, type PurgedConvergenceChain } from './purged-convergence.ts'
 
 /** Injectable seams. */
@@ -43,13 +35,9 @@ export interface PurgeTrackerState {
 }
 
 interface PurgeTracker {
-  /** Observe the raw workspace `archivedSessionIds` field; returns the ids NEWLY
-   *  tombstoned (empty for a first observation, an unchanged array identity, growth or
-   *  no-change). A non-array shape is treated as unknown and arms nothing. */
-  observeArchive(archivedField: unknown): readonly string[]
-  /** I-1 官方恢复（unarchive）：恢复的 id 必须立刻离开墓碑，且**不得**被它自己的归档集收缩
-   *  重新立碑——该收缩正是恢复的足迹，而内容并没有被删。id 记到那次收缩被观察到为止，
-   *  恢复事实先到（收缩后到）或后到（墓碑已立）都安全。 */
+  /** Remember archived ids so a host scan cannot hide them as stale summaries. */
+  observeArchive(ids: readonly string[]): void
+  /** Release previously suppressed sessions after a successful restore. */
   release(ids: readonly string[]): void
   /** Drop tombstones no longer needing suppression (id dropped by the official refresh, or re-entered the archive set). */
   reconcile(listedIds: ReadonlySet<string>): void
@@ -70,8 +58,6 @@ interface PurgeTracker {
   active(): boolean
 }
 
-const NO_IDS: readonly string[] = []
-
 export function createPurgeTracker(deps: PurgeTrackerDeps): PurgeTracker {
   let restored: PurgeTrackerState | undefined
   try {
@@ -82,11 +68,9 @@ export function createPurgeTracker(deps: PurgeTrackerDeps): PurgeTracker {
   const cleanIds = (values: readonly string[] | undefined): string[] =>
     (values ?? []).filter(id => typeof id === 'string' && id.length > 0 && id.length <= 512)
   const purged = new Set(cleanIds(restored?.purgedIds))
-  // I-1：刚被官方恢复的 id（还没观察到它那次收缩）。见 PurgeTracker.release。
-  const restoredIds = new Set<string>()
   let knownSessionIds = new Set(cleanIds(restored?.knownSessionIds))
-  let archivedSeen: string[] | undefined
-  let rawSeen: readonly unknown[] | undefined
+  let archived = new Set<string>()
+  let rawSeen: readonly string[] | undefined
 
   const persist = (): void => {
     if (deps.persist === undefined) return
@@ -116,37 +100,22 @@ export function createPurgeTracker(deps: PurgeTrackerDeps): PurgeTracker {
   })
 
   return {
-    observeArchive(archivedField: unknown): readonly string[] {
-      if (!Array.isArray(archivedField) || archivedField === rawSeen) return NO_IDS
-      rawSeen = archivedField
-      const step = trackArchiveSetShrink(archivedSeen, archivedField.map(String))
-      archivedSeen = step.archived
-      if (step.removed.length === 0) return NO_IDS
-      // 恢复造成的收缩不是 purge：消费掉 restored 记录，且不为这些 id 立碑。
-      const armed = step.removed.filter(id => !restoredIds.has(id))
-      for (const id of step.removed) restoredIds.delete(id)
-      if (armed.length === 0) return NO_IDS
-      for (const id of armed) purged.add(id)
-      persist()
-      chain.converge()
-      return armed
+    observeArchive(ids) {
+      if (ids === rawSeen) return
+      rawSeen = ids
+      archived = new Set(ids)
     },
     release(ids: readonly string[]): void {
-      // 足迹只在「这次恢复的收缩还没被观察到」时记（见 restoredIds 声明处）：收缩已经过去的
-      // id 没有可豁免的快照，记下来只会静默吞掉它下一次真 purge 的收缩（逆序帧：host 先写
-      // global 推流、后回 unary，恢复事实落在收缩之后）。
-      const observed = new Set(archivedSeen ?? [])
       let changed = false
       for (const id of cleanIds(ids)) {
         if (purged.delete(id)) changed = true
-        if (observed.has(id)) restoredIds.add(id)
       }
       if (changed) persist()
       deps.onRelease?.()
     },
     reconcile(listedIds: ReadonlySet<string>): void {
       if (purged.size === 0) return
-      const keep = new Set(reconcilePurgedRows([...purged], listedIds, new Set(archivedSeen ?? [])))
+      const keep = new Set(reconcilePurgedRows([...purged], listedIds, archived))
       let changed = false
       for (const id of [...purged]) {
         if (!keep.has(id)) changed = purged.delete(id) || changed
@@ -155,7 +124,6 @@ export function createPurgeTracker(deps: PurgeTrackerDeps): PurgeTracker {
     },
     observeAuthoritativeList(summaryIds, authoritativeIds, legacyCandidates = new Set<string>()): readonly string[] {
       const removed: string[] = []
-      const archived = new Set(archivedSeen ?? [])
       const previouslyKnown = new Set(knownSessionIds)
       for (const id of summaryIds) {
         const wasKnown = previouslyKnown.has(id)

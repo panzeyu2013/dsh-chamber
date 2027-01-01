@@ -11,7 +11,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import {
-  noticeLocaleKey, retainConnectedNoticeSources, SOURCE_NOTICE_LOCALE_KEYS, SOURCE_NOTICE_TTL_MS,
+  noticeLifetime, noticeLocaleKey, retainConnectedNoticeSources, SOURCE_NOTICE_LOCALE_KEYS, SOURCE_NOTICE_TTL_MS,
 } from '../../src/client/sidebar-notices-model.ts'
 
 const read = (rel: string): string => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8')
@@ -21,10 +21,18 @@ const LOCALES = read('../../src/client/locales.ts')
 
 test('the plain warning holds for the upstream Toast default 3s', () => {
   assert.equal(SOURCE_NOTICE_TTL_MS, 3_000)
+  assert.equal(noticeLifetime('deletionDeleted'), 3_000)
+  assert.equal(noticeLifetime('deletionBusy'), 6_000)
+  assert.equal(noticeLifetime('deletionFailed'), 6_000)
 })
 
 test('every notice kind maps to its expected key present in the sidebar dictionaries', () => {
   const expected = {
+    deletionBusy: 'toast.deletionBusy',
+    deletionChanged: 'toast.deletionChanged',
+    deletionDeleted: 'toast.deletionDeleted',
+    deletionFailed: 'toast.deletionFailed',
+    deletionUnknown: 'toast.deletionUnknown',
     archivedNotOpenable: 'toast.archivedNotOpenable',
     sessionIdCopied: 'toast.sessionIdCopied',
     sessionIdCopyFailed: 'toast.sessionIdCopyFailed',
@@ -50,7 +58,7 @@ test('a disconnected source drops its notice (identity-preserving when nothing d
 })
 
 test('the hook consumes the model and the shell feeds it the live sources (source lock)', () => {
-  assert.ok(HOOK.includes('SOURCE_NOTICE_TTL_MS'), 'the upstream hold drives the timer')
+  assert.ok(HOOK.includes('noticeLifetime(kind)'), 'the upstream hold drives the timer')
   assert.ok(HOOK.includes('retainConnectedNoticeSources(prev, connected)'), 'the disconnect prune is wired')
   assert.ok(ROOT.includes('useSidebarNotices(servers)'), 'the shell passes the live sources')
 })

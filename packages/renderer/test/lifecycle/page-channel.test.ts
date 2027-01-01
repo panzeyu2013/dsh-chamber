@@ -1150,7 +1150,6 @@ const PAGE_FETCH_ALLOWLIST: Record<string, number> = {
   'packages/dsh-chamber-client-core/src/instance-api.ts': 1,
   // The scanner counts both occurrences in the no-response message regex
   // (fetch failed / failed to fetch). This decoder issues no requests.
-  'packages/dsh-chamber-client-core/src/instance-archive-cleanup.ts': 2,
   'packages/dsh-chamber-client-core/src/wire-common.ts': 1,
   'packages/dsh-chamber-client-ui-settings-connections/src/client/restart-action.ts': 1,
   'packages/renderer/src/host-graph.ts': 2,

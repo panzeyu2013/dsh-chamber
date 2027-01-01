@@ -1,4 +1,0 @@
-{
-  "extends": "../dsh-chamber-seed-client-graph/tsconfig.seed-base.json",
-  "include": ["src/**/*.ts", "test/**/*.ts"]
-}

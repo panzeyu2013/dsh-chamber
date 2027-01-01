@@ -24,8 +24,8 @@
  *       非 shadow 的 fork（如 seed-open-in）必须留在 vendor 树作 C1 锚）
  *   C7  种子域锁步：gateway HOST_PACKAGE_PROBE_DOMAINS 值集 ==
  *       dsh-runtime HOST_DOMAIN_PROBE_NAMES 列表（文本双门；运行时已有 fail-loud）
- *   C8  构建期生成物 == src（确定性重建-比对，硬失败）：host dist ×4 +
- *       dsh-runtime dist（5 组）；重建后字节不同 = 产物陈旧。
+ *   C8  构建期生成物 == src（确定性重建-比对，硬失败）：host dist ×3 +
+ *       dsh-runtime dist（4 组）；重建后字节不同 = 产物陈旧。
  *       写后原样还原，`--no-artifact-rebuild` 退回 mtime advisory（fresh checkout
  *       会误报）
  *   C9  vendor 源码补丁锚（硬失败）：`packages/renderer/scripts/vendor-patches.mjs`

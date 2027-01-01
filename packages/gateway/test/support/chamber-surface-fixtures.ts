@@ -8,7 +8,6 @@
 export const SEED_CACHE_PACKAGES = [
   '@dsh-chamber/dsh-chamber-seed-client-graph',
   '@dsh-chamber/dsh-chamber-seed-git-worktree',
-  '@dsh-chamber/dsh-chamber-seed-archive-cleanup',
   '@dsh-chamber/dsh-chamber-seed-open-in',
 ] as const
 

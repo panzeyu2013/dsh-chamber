@@ -30,20 +30,11 @@ export const pt: Record<SidebarKey, string> = {
   'archive.manager.rowRestoreAria': 'Restaurar «{title}»',
   'archive.manager.rowUntitled': 'Sessão sem título',
   'list.unnamed': 'Sessão sem título',
-  'archive.manager.residentPurged': 'Conteúdo eliminado. Desaparece ao reiniciar a instância',
-  'archive.manager.rowAriaResidentPurged': '«{title}» (eliminada, desaparece ao reiniciar)',
   'archive.manager.deleteSelected.one': 'Eliminar seleção ({count})',
   'archive.manager.deleteSelected.other': 'Eliminar seleção ({count})',
   'archive.manager.restoreSelected.one': 'Restaurar seleção ({count})',
   'archive.manager.restoreSelected.other': 'Restaurar seleção ({count})',
-  'archive.manager.confirmSingle':
-    'A sessão arquivada «{title}» e o conteúdo dos subagentes serão eliminados definitivamente. Esta ação é irreversível.',
-  'archive.manager.confirmSelected.one':
-    'A sessão arquivada selecionada ({count}) e o conteúdo dos subagentes serão eliminados definitivamente. Esta ação é irreversível.',
-  'archive.manager.confirmSelected.other':
-    'As {count} sessões arquivadas selecionadas e o conteúdo dos subagentes serão eliminados definitivamente. Esta ação é irreversível.',
   'archive.manager.confirmDelete': 'Confirmar eliminação',
-  'archive.manager.busyOther': 'Já está em curso outra limpeza. Tente mais tarde.',
   'action.notDispatched': 'Página ocupada. Pedido não enviado. Tente novamente',
   'action.outcomeUnknown': 'Resultado incerto. A alteração pode ter sido aplicada. Atualize antes de repetir',
   'action.responseLost': 'Resposta perdida. Mesmo que o pedido tenha chegado, pode repeti-lo',
@@ -56,26 +47,21 @@ export const pt: Record<SidebarKey, string> = {
   'archive.manager.restoring': 'Restaurando…',
   'archive.manager.restored': 'Sessões restauradas: {count}.',
   'archive.manager.restoreFailed': 'Falha ao restaurar sessões ({count}): ',
+  'menu.deleteSession': 'Excluir',
+  'deleteSession.confirm.title': 'Excluir esta sessão?',
+  'toast.deletionDeleted': 'Sessão excluída',
+  'toast.deletionBusy': 'Sessão ocupada. Tente mais tarde.',
+  'toast.deletionFailed': 'Exclusão incompleta. Alguns dados ou tarefas podem ter sido removidos.',
+  'toast.deletionUnknown': 'Resultado desconhecido. Atualize para verificar.',
+  'toast.deletionChanged': 'Estado ou permissão alterados. Nenhuma exclusão solicitada.',
+  'archive.manager.deleted': 'Excluídas ou já ausentes: {count}',
+  'archive.manager.confirmSingle':
+    'Excluir permanentemente “{title}” de “{source}”? O trabalho será interrompido e as sessões de subagentes, conversas paralelas e tarefas agendadas serão excluídas. A ação é irreversível.',
+  'archive.manager.confirmSelected.one':
+    'Excluir permanentemente a seleção ({count}) de “{source}”? O trabalho será interrompido e as sessões de subagentes, conversas paralelas e tarefas agendadas serão excluídas. A ação é irreversível.',
+  'archive.manager.confirmSelected.other':
+    'Excluir permanentemente a seleção ({count}) de “{source}”? O trabalho será interrompido e as sessões de subagentes, conversas paralelas e tarefas agendadas serão excluídas. A ação é irreversível.',
   'archive.manager.title': 'Sessões arquivadas',
-  'archive.manager.unprotected':
-    'Sessão atual desconhecida. Não haverá exclusões por esse motivo. As sessões em curso nunca são eliminadas.',
-  'archive.purge.note.empty': 'Nada a eliminar. As sessões selecionadas já não existem ou estão vazias.',
-  'archive.purge.note.stopped': 'Sessões paradas antes de continuar: {count}.',
-  'archive.purge.note.protected':
-    'Árvores preservadas por conterem a sessão atual: {count}. Mude de sessão ou aguarde e tente novamente.',
-  'archive.purge.note.deleted':
-    'Limpeza concluída. Sessões eliminadas: {sessions}. Conteúdos de subagentes: {subagents}.',
-  'archive.purge.note.orphanMembers': 'Outros elementos sem registo nem conteúdo eliminados: {count}.',
-  'archive.purge.note.residentRetained':
-    'Sessões eliminadas ainda em memória: {count}. Ficam ocultas até desaparecerem ao reiniciar.',
-  'archive.purge.note.forcedLoaded': 'Destas, {count} estavam carregadas e foram eliminadas à força.',
-  'archive.purge.note.skippedRunning': 'Sessões ainda ativas ignoradas: {count}. Tente mais tarde.',
-  'archive.purge.note.skippedLoaded': 'Sessões carregadas no processo e preservadas: {count}.',
-  'archive.purge.note.stillRunning': 'Sessões que não pararam: {count}.',
-  'archive.purge.note.stopFailure': '· Falha ao parar {sessionId}: {message}',
-  'archive.purge.note.truncated': 'Só são apresentados os primeiros 1000 erros.',
-  'archive.purge.note.errors': 'Falhas: {count}. Pode repetir em segurança.',
-  'archive.purge.note.errorSample': '· {message}',
   'action.menu.workspace': 'Ações do espaço de trabalho para {name}',
   'action.menu.session': 'Ações de sessão para {name}',
   'action.copy': 'Copiar',

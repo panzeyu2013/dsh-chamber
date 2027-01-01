@@ -35,7 +35,6 @@ import type { PluginManifestParseResult, PluginRow, ProtectedSet } from './contr
 // via the facade — the constants below are never re-typed here.
 import {
   CHAMBER_HOST_PACKAGES,
-  HOST_ARCHIVE_CLEANUP_INSERT,
   HOST_GIT_WORKTREE_INSERT,
   HOST_GRAPH_INSERT,
   HOST_GRAPH_PATCH_FILENAME,
@@ -239,7 +238,6 @@ export const WEB_PROFILE = 'web'
 // via the facade); the desktop keeps the established names because main.ts/tests import them.
 export const CLIENT_GRAPH_PACKAGE_NAME = HOST_GRAPH_INSERT.name
 export const GIT_WORKTREE_PACKAGE_NAME = HOST_GIT_WORKTREE_INSERT.name
-export const ARCHIVE_CLEANUP_PACKAGE_NAME = HOST_ARCHIVE_CLEANUP_INSERT.name
 /**
  * The module-A seed files: the install-level flat fallback carries the SAME set the local
  * seed (HOST_PACKAGE_SEED_FILES) and both probes agree on — DERIVED via the facade, never

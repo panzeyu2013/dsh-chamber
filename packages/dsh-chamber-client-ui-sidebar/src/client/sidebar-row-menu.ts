@@ -6,9 +6,11 @@ import { readingReadyOf, subscribeReadingSeats } from './reading-seat.ts'
 
 export const SIDEBAR_ROW_MENU = 'chamber.sidebar.row'
 
+type RowInput = { subscribe(listener: () => void): () => void }
+
 declare module '@deepseek-ai/dsh-client-ui-context-menu/client' {
   interface ContextMenuTargetMap {
-    [SIDEBAR_ROW_MENU]: { rowId: string; sourceId: string; actions: () => readonly MenuAction[] }
+    [SIDEBAR_ROW_MENU]: { rowId: string; sourceId: string; input?: RowInput; actions: () => readonly MenuAction[] }
   }
 }
 
@@ -22,9 +24,10 @@ export function findConnectedSidebarSource(sourceId: string, fingerprint: string
 const projectedSources = { getSnapshot: chamberBridge.getServers, subscribe: chamberBridge.subscribe }
 
 /** The upstream registry detaches these observers when the popup closes. */
-export function observeSidebarRowMenu({ sourceId }: { sourceId: string }) {
+export function observeSidebarRowMenu({ sourceId, input }: { sourceId: string; input?: RowInput }) {
   return [
     projectedSources,
+    ...(input ? [input] : []),
     observeSessionOpenIn(sourceId),
     { getSnapshot: () => readingReadyOf(sourceId), subscribe: subscribeReadingSeats },
   ]
@@ -35,10 +38,11 @@ export function sidebarRowMenu(
   rowId: string,
   { id: sourceId, sourceFingerprint }: Pick<ChamberServerAggregate, 'id' | 'sourceFingerprint'>,
   actions: (source: ChamberServerAggregate) => readonly MenuAction[],
+  input?: RowInput,
 ): ContextMenuTarget {
   const resolve = () => {
     const source = findConnectedSidebarSource(sourceId, sourceFingerprint)
     return source === undefined ? [] : actions(source)
   }
-  return { kind: SIDEBAR_ROW_MENU, value: { rowId, sourceId, actions: resolve } }
+  return { kind: SIDEBAR_ROW_MENU, value: { rowId, sourceId, actions: resolve, input } }
 }

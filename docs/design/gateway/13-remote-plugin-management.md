@@ -22,7 +22,7 @@
 
 > 官方 opt-in bundle 的形态：可列举集由**该宿主自己的安装**决定（`OPTIONAL_BUNDLES` 常量 + `installation.dependencies` + connector/on-demand catalog）；远端实例读远端安装，chamber 只分发 4 个宿主包、只 append insert 行，**没有 id-targeted disable 通道**；本地/网关的 row-disable 只对本地托管的 profile 生效。台账与判据见 `scripts/upstream/registry/opt-in-bundles.json` 与 `verify-opt-in-bundles`。
 
-`seedRemoteChamberHostPackages(exec, spec, seeds)` 经受限 `cat`/`write-file` 原语，把本次**实际有 `dist/index.js` 构建产物**的 chamber 宿主包（loader id 与包名一一对应：`client-graph` / `git-worktree` / `archive-cleanup`；`HOST_*_PACKAGE_NAME` ↔ `HOST_*_INSERT` ↔ `CHAMBER_HOST_PACKAGES` 三面一致由 C13 锁，open-in 为 `localOnly` 不进远端 seed；清单唯一来源 = `packages/control-plane/src/host-graph-seed.ts`）落到远端 install-level fallback `profiles/node_modules`（与本地 seed 同层：pnpm 不管这一层，`dsh plugin add/remove` 重链不裁剪），再合并 web profile 的 `cordis.patch.yml`；单包/多包走同一条路径，手动 IPC `desktop_ssh_seed_host_graph` 复用同一实现。序列与失败语义固定：
+`seedRemoteChamberHostPackages(exec, spec, seeds)` 经受限 `cat`/`write-file` 原语，把本次**实际有 `dist/index.js` 构建产物**的 chamber 宿主包（loader id 与包名一一对应：`client-graph` / `git-worktree`；`HOST_*_PACKAGE_NAME` ↔ `HOST_*_INSERT` ↔ `CHAMBER_HOST_PACKAGES` 三面一致由 C13 锁，open-in 为 `localOnly` 不进远端 seed；清单唯一来源 = `packages/control-plane/src/host-graph-seed.ts`）落到远端 install-level fallback `profiles/node_modules`（与本地 seed 同层：pnpm 不管这一层，`dsh plugin add/remove` 重链不裁剪），再合并 web profile 的 `cordis.patch.yml`；单包/多包走同一条路径，手动 IPC `desktop_ssh_seed_host_graph` 复用同一实现。序列与失败语义固定：
 
 1. 先在本机预检所有可用包的 `package.json + dist/index.js`；任一包损坏时远端零调用。未构建的包被排除，绝不产生悬空 loader row。
 2. 第一条远端调用只读 `<remoteDshHome>/profiles/web/cordis.patch.yml`；文件缺失（profile 未初始化）或不是可安全追加的顶层 YAML list 时，在任何远端写入前 fail-loud。
@@ -51,7 +51,7 @@
 - 编辑 `remoteDshHome` 是 transport + exec identity 的 generation 边界：旧隧道、重连/探针与 exec child 先被撤销，迟到的多步 exec spawn、日志、投影与结果均被 generation fence 丢弃，非 idle 的连接按新路径重启。
 - ENOENT 在原始 stderr 上分类：`.ssh*` 命名的 remoteDshHome 不因整行脱敏而把「文件不存在」误判为 ssh 故障。
 
-- **来源 id 与旧 IPC 口径**：规范 id `local` / `dsh-<id>` / `gateway-<id>`，legacy `ssh-<id>` 仅迁移兼容；ssh 清单/分发走受限 `cat` 与 `write-file` 原语（`cat/write-file` 组合）。远端 seed 的宿主包全名 = `@dsh-chamber/dsh-chamber-seed-client-graph` / `@dsh-chamber/dsh-chamber-seed-git-worktree` / `@dsh-chamber/dsh-chamber-seed-archive-cleanup`（open-in 为 `localOnly`）。本仓只有上述只读清单面；插件写面（add/remove/materialize/apply/npm search 及其主进程确认与子进程腿）不在任何 shipped surface。
+- **来源 id 与旧 IPC 口径**：规范 id `local` / `dsh-<id>` / `gateway-<id>`，legacy `ssh-<id>` 仅迁移兼容；ssh 清单/分发走受限 `cat` 与 `write-file` 原语（`cat/write-file` 组合）。远端 seed 的宿主包全名 = `@dsh-chamber/dsh-chamber-seed-client-graph` / `@dsh-chamber/dsh-chamber-seed-git-worktree`（open-in 为 `localOnly`）。本仓只有上述只读清单面；插件写面（add/remove/materialize/apply/npm search 及其主进程确认与子进程腿）不在任何 shipped surface。
 
 ## 5. IPC 面
 

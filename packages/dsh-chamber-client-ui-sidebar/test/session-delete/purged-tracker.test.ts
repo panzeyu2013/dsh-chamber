@@ -10,7 +10,6 @@ import {
   PURGED_REFRESH_MAX_ATTEMPTS,
   PURGED_REFRESH_RETRY_MS,
   reconcilePurgedRows,
-  trackArchiveSetShrink,
 } from '../../../dsh-chamber-client-core/src/purged-rows.ts'
 
 const flush = (): Promise<void> => new Promise(resolve => setImmediate(resolve))
@@ -72,54 +71,27 @@ function tracker(options: {
   return { handle, calls, warns, clock }
 }
 
-test('tracker: the first observation never arms tombstones', () => {
+test('a restore in another window never arms a deletion, and a host scan protects archived rows', () => {
   const t = tracker()
-  assert.deepEqual(t.handle.observeArchive(['a', 'b']), [])
-  assert.equal(t.handle.suppressed().size, 0)
-  assert.deepEqual(t.calls, [])
-})
-
-test('tracker: a strict shrink arms exactly the removed ids and converges once', () => {
-  const t = tracker()
-  t.handle.observeArchive(['a', 'g1', 'g2'])
-  assert.deepEqual(t.handle.observeArchive(['a']), ['g1', 'g2'])
-  assert.deepEqual([...t.handle.suppressed()].sort(), ['g1', 'g2'])
-  assert.equal(t.calls.length, 1)
-})
-
-test('tracker: an unchanged array identity is a no-op (per-push cost short-circuit)', () => {
-  const t = tracker()
-  const first = ['a', 'g']
-  t.handle.observeArchive(first)
-  assert.deepEqual(t.handle.observeArchive(first), [])
-  assert.deepEqual(t.handle.observeArchive(first), [])
-  assert.equal(t.calls.length, 0)
-})
-
-test('tracker: growth, non-array shapes and reordering never arm', () => {
-  const t = tracker()
+  t.handle.observeArchive(['a', 'restored'])
   t.handle.observeArchive(['a'])
-  assert.deepEqual(t.handle.observeArchive(['a', 'b']), [])
-  assert.deepEqual(t.handle.observeArchive(undefined), [])
-  assert.deepEqual(t.handle.observeArchive('nope'), [])
-  assert.deepEqual(t.handle.observeArchive(null), [])
-  assert.deepEqual(t.handle.observeArchive(['b', 'a']), [])
   assert.equal(t.handle.suppressed().size, 0)
+  assert.equal(t.calls.length, 0)
+  const listed = new Set(['a', 'restored', 'gone'])
+  assert.deepEqual(t.handle.observeAuthoritativeList(listed, new Set(['restored']), listed), ['gone'])
 })
 
 test('tracker: filter drops suppressed rows and preserves identity otherwise', () => {
   const t = tracker()
   const rows = [{ sessionId: 'live' }, { sessionId: 'g' }]
   assert.equal(t.handle.filter(rows), rows)
-  t.handle.observeArchive(['g'])
-  assert.deepEqual(t.handle.observeArchive([]), ['g'])
+  t.handle.observeAuthoritativeList(new Set(['g']), new Set(), new Set(['g']))
   assert.deepEqual(t.handle.filter(rows), [{ sessionId: 'live' }])
 })
 
 test('tracker: reconcile drops ids the official refresh no longer lists', () => {
   const t = tracker()
-  t.handle.observeArchive(['g'])
-  t.handle.observeArchive([])
+  t.handle.observeAuthoritativeList(new Set(['g']), new Set(), new Set(['g']))
   assert.deepEqual([...t.handle.suppressed()], ['g'])
   t.handle.reconcile(new Set(['g', 'live']))
   assert.deepEqual([...t.handle.suppressed()], ['g'])
@@ -129,8 +101,7 @@ test('tracker: reconcile drops ids the official refresh no longer lists', () => 
 
 test('tracker: reconcile releases an id that re-entered the archive set', () => {
   const t = tracker()
-  t.handle.observeArchive(['g'])
-  t.handle.observeArchive([])
+  t.handle.observeAuthoritativeList(new Set(['g']), new Set(), new Set(['g']))
   assert.deepEqual([...t.handle.suppressed()], ['g'])
   // Re-archived: the set grows back through a fresh array identity.
   t.handle.observeArchive(['g'])
@@ -140,11 +111,9 @@ test('tracker: reconcile releases an id that re-entered the archive set', () => 
 
 test('tracker: a second purge arms its ids without restarting the chain budget', () => {
   const t = tracker({ maxAttempts: 2 })
-  t.handle.observeArchive(['g1'])
-  t.handle.observeArchive([])
+  t.handle.observeAuthoritativeList(new Set(['g1']), new Set(), new Set(['g1']))
   assert.equal(t.calls.length, 1)
-  t.handle.observeArchive(['g1', 'g2'])
-  assert.deepEqual(t.handle.observeArchive(['g1']), ['g2'])
+  assert.deepEqual(t.handle.observeAuthoritativeList(new Set(['g2']), new Set(), new Set(['g2'])), ['g2'])
   assert.deepEqual([...t.handle.suppressed()].sort(), ['g1', 'g2'])
   // The chain is single-flight: the second arm joined it.
   assert.equal(t.calls.length, 1)
@@ -153,8 +122,7 @@ test('tracker: a second purge arms its ids without restarting the chain budget',
 test('tracker: converge() drives the chain; dispose() stops it', async () => {
   let resolveRefresh: (() => void) | undefined
   const t = tracker({ refresh: () => new Promise<void>((resolve) => { resolveRefresh = resolve }) })
-  t.handle.observeArchive(['g'])
-  t.handle.observeArchive([])
+  t.handle.observeAuthoritativeList(new Set(['g']), new Set(), new Set(['g']))
   assert.equal(t.handle.active(), true)
   assert.equal(t.clock.pending, 1, 'an in-flight attempt always has its per-attempt watchdog armed')
   t.handle.dispose()
@@ -171,8 +139,7 @@ test('tracker: the chain sees the live suppression set through lingering()', asy
   // "exactly one call so far" is a fact, not a race.
   let listed = new Set(['g'])
   const t = tracker({ listedSummaryIds: () => listed, maxAttempts: 3, retryMs: 1 })
-  t.handle.observeArchive(['g'])
-  t.handle.observeArchive([])
+  t.handle.observeAuthoritativeList(new Set(['g']), new Set(), new Set(['g']))
   await flush()
   assert.equal(t.calls.length, 1, 'the arm publishes exactly one refresh with no timer fired')
   assert.equal(t.clock.pending, 1, 'the retry is parked on the injected clock, never on the wall clock')
@@ -188,8 +155,7 @@ test('tracker: the suppression SURVIVES chain exhaustion (no release valve)', as
   // filtered — a resolved-but-untouched refresh proves nothing (failed pulls and joined
   // stale single-flight callers both resolve).
   const t = tracker({ maxAttempts: 2, retryMs: 1, listedSummaryIds: () => new Set(['g', 'live']) })
-  t.handle.observeArchive(['g'])
-  t.handle.observeArchive([])
+  t.handle.observeAuthoritativeList(new Set(['g']), new Set(), new Set(['g']))
   await flush()
   assert.equal(t.calls.length, 1)
   t.clock.runPending()
@@ -206,8 +172,7 @@ test('tracker: a probe-confirmed live id is released and re-published', async ()
     listedSummaryIds: () => new Set(['g']), probe: () => Promise.resolve(new Set(['g'])),
     onRelease: () => { released += 1 }, maxAttempts: 1, retryMs: 1,
   })
-  t.handle.observeArchive(['g'])
-  t.handle.observeArchive([])
+  t.handle.observeAuthoritativeList(new Set(['g']), new Set(), new Set(['g']))
   assert.deepEqual([...t.handle.suppressed()], ['g'])
   t.clock.runPending()
   await flush()
@@ -272,8 +237,7 @@ test('tracker: a probe that does not confirm the id keeps it suppressed', async 
     listedSummaryIds: () => new Set(['g']), probe: () => Promise.resolve(new Set(['other'])),
     maxAttempts: 1, retryMs: 1,
   })
-  t.handle.observeArchive(['g'])
-  t.handle.observeArchive([])
+  t.handle.observeAuthoritativeList(new Set(['g']), new Set(), new Set(['g']))
   t.clock.runPending()
   await flush()
   assert.deepEqual([...t.handle.suppressed()], ['g'])
@@ -281,8 +245,7 @@ test('tracker: a probe that does not confirm the id keeps it suppressed', async 
 
 test('tracker: suppressed() returns a copy the caller cannot mutate', () => {
   const t = tracker()
-  t.handle.observeArchive(['g'])
-  t.handle.observeArchive([])
+  t.handle.observeAuthoritativeList(new Set(['g']), new Set(), new Set(['g']))
   const view = t.handle.suppressed() as Set<string>
   view.clear()
   assert.deepEqual([...t.handle.suppressed()], ['g'])
@@ -445,9 +408,6 @@ test('round-3 restore: convergence step bounds and probe release order', () => {
 })
 
 test('round-3 restore: purged-rows pure helpers keep their direct contracts', () => {
-  const branded = { toString: () => 'branded-1' }
-  assert.deepEqual(trackArchiveSetShrink([String('keep'), 'branded-1'], [String('keep'), String(branded)]).archived, ['keep', 'branded-1'])
-  assert.deepEqual(trackArchiveSetShrink(['branded-1'], []).removed, ['branded-1'], 'wire ids compare by string projection')
   assert.deepEqual(reconcilePurgedRows(['listed-ghost', 'dropped-row', 'rearchived'], new Set(['listed-ghost', 'rearchived']), new Set(['rearchived'])), ['listed-ghost'])
   assert.deepEqual(reconcilePurgedRows(['g1', 'g2'], new Set(['g1', 'g2', 'live']), new Set()), ['g1', 'g2'])
   assert.deepEqual(reconcilePurgedRows(['g1', 'g2'], new Set(['live']), new Set()), [], 'the official refresh drops them')
@@ -497,44 +457,11 @@ test('round-3 restore: default watchdog, rejected-refresh retry and single-fligh
 })
 
 test('tracker: release lifts a purge tombstone for a restored id (I-1)', () => {
-  // The official unarchive shrinks the archive set exactly like a purge does, but the
-  // content and the listed row stay — the shrink is NOT a purge. The restore fact is the
-  // only provenance that can tell them apart, so release must drop the tombstone and ask
-  // the producer to re-publish (the filtered row/snapshot otherwise stays hidden).
   let releases = 0
   const t = tracker({ onRelease: () => { releases += 1 } })
-  t.handle.observeArchive(['g', 'live'])
-  assert.deepEqual(t.handle.observeArchive(['live']), ['g'])
+  t.handle.observeAuthoritativeList(new Set(['g']), new Set(), new Set(['g']))
   assert.deepEqual([...t.handle.suppressed()], ['g'])
   t.handle.release(['g'])
   assert.equal(t.handle.suppressed().size, 0)
   assert.equal(releases, 1)
-})
-
-test('tracker: a shrink landing before the restore fact does not swallow the NEXT genuine purge', () => {
-  // The dialog's unary resolve can reach this producer AFTER the ctx push already carried the
-  // shrunk archive set (host writes the global, then answers). The late fact must clear that
-  // tombstone without leaving a footprint that silently exempts the id's next real purge.
-  const t = tracker()
-  t.handle.observeArchive(['g', 'live'])
-  assert.deepEqual(t.handle.observeArchive(['live']), ['g'], 'the un-explained shrink still arms')
-  t.handle.release(['g'])
-  assert.equal(t.handle.suppressed().size, 0)
-  t.handle.observeArchive(['g', 'live'])
-  assert.deepEqual(t.handle.observeArchive(['live']), ['g'], 'a later genuine purge must arm again')
-  assert.deepEqual([...t.handle.suppressed()], ['g'])
-})
-
-test('tracker: a restore fact landing before the shrink suppresses that shrink (I-1 ordering)', () => {
-  // The dialog's unary restore resolves before the ctx push carrying the shrunk archive set
-  // reaches this producer. The remembered id must survive the intervening observation, and
-  // a LATER genuine purge of the same id must still arm (the record is consumed, not sticky).
-  const t = tracker()
-  t.handle.observeArchive(['g', 'live'])
-  t.handle.release(['g'])
-  assert.deepEqual(t.handle.observeArchive(['live']), [], 'the restore shrink must not tombstone the id')
-  assert.equal(t.handle.suppressed().size, 0)
-  t.handle.observeArchive(['g', 'live'])
-  assert.deepEqual(t.handle.observeArchive(['live']), ['g'])
-  assert.deepEqual([...t.handle.suppressed()], ['g'])
 })

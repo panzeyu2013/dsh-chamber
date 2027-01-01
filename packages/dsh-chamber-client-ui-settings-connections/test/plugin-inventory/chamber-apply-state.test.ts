@@ -10,9 +10,9 @@
  */
 
 import { test } from 'node:test'
+const EXAMPLE_PACKAGE = "@dsh-chamber/example-seed"
 import assert from 'node:assert/strict'
 import {
-  ARCHIVE_CLEANUP_PACKAGE,
   GIT_WORKTREE_PACKAGE,
   HOST_GRAPH_PACKAGE,
   OPEN_IN_PACKAGE,
@@ -27,7 +27,7 @@ import {
 } from '../../src/client/plugin-inventory-text.ts'
 import { en, zh } from '../../src/locales.ts'
 
-const APPLICABLE = [HOST_GRAPH_PACKAGE, GIT_WORKTREE_PACKAGE, ARCHIVE_CLEANUP_PACKAGE] as const
+const APPLICABLE = [HOST_GRAPH_PACKAGE, GIT_WORKTREE_PACKAGE, EXAMPLE_PACKAGE] as const
 
 function pkg(name: string, over: Partial<ChamberPackageState> = {}): ChamberPackageState {
   return { insertId: `insert:${name}`, name, installed: true, patched: true, version: '1.2.3', live: true, ...over }
@@ -222,7 +222,7 @@ test('drift dominates at the row level while the other rows keep their own claim
   const local = [
     pkg(HOST_GRAPH_PACKAGE, { version: '1.0.0' }),
     pkg(GIT_WORKTREE_PACKAGE),
-    pkg(ARCHIVE_CLEANUP_PACKAGE),
+    pkg(EXAMPLE_PACKAGE),
   ]
   const rows = deriveChamberRows({
     target: 'gateway',
@@ -235,7 +235,7 @@ test('drift dominates at the row level while the other rows keep their own claim
       items: [
         { name: HOST_GRAPH_PACKAGE, version: '1.2.3', restartPending: true },
         { name: GIT_WORKTREE_PACKAGE, version: '1.2.3', restartPending: false },
-        { name: ARCHIVE_CLEANUP_PACKAGE, version: '1.2.3', restartPending: true },
+        { name: EXAMPLE_PACKAGE, version: '1.2.3', restartPending: true },
       ],
     },
     localSideFailed: false,

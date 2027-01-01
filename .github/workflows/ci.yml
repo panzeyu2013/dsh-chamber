@@ -108,7 +108,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
         if: steps.classify.outputs.code == 'true'
       # 构建期产物不入 git：C8 默认模式先快照再就地重建-比对，clean checkout
-      # 必须在它之前自举这 5 组构建期产物（缺席会被判成 stale）。
+      # 必须在它之前自举这 4 组构建期产物（缺席会被判成 stale）。
       - name: Bootstrap untracked build-time artifacts (C8 input)
         if: steps.classify.outputs.code == 'true'
         run: pnpm run ensure:artifacts
@@ -180,7 +180,7 @@ jobs:
       - name: Assert lockfile not rewritten
         if: steps.classify.outputs.code == 'true'
         run: git diff --exit-code -- pnpm-lock.yaml
-      # Build each of the runtime and four seed bundles once. Smoke and the
+      # Build each of the runtime and three seed bundles once. Smoke and the
       # Gateway tarball below consume these same artifacts.
       - name: Host package builds
         if: steps.classify.outputs.code == 'true'

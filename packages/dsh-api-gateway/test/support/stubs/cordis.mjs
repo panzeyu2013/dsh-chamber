@@ -16,3 +16,7 @@ export class Service {
     ctx.reflect.provide(name, this)
   }
 }
+
+export class Context {
+  static services = Symbol.for('test.cordis.services')
+}

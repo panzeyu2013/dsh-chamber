@@ -30,20 +30,11 @@ export const de: Record<SidebarKey, string> = {
   'archive.manager.rowRestoreAria': '„{title}“ wiederherstellen',
   'archive.manager.rowUntitled': 'Unbenannte Sitzung',
   'list.unnamed': 'Unbenannte Sitzung',
-  'archive.manager.residentPurged': 'Inhalt gelöscht. Verschwindet beim Neustart der Instanz',
-  'archive.manager.rowAriaResidentPurged': '„{title}“ (gelöscht, verschwindet nach Neustart)',
   'archive.manager.deleteSelected.one': 'Auswahl löschen ({count})',
   'archive.manager.deleteSelected.other': 'Auswahl löschen ({count})',
   'archive.manager.restoreSelected.one': 'Auswahl wiederherstellen ({count})',
   'archive.manager.restoreSelected.other': 'Auswahl wiederherstellen ({count})',
-  'archive.manager.confirmSingle':
-    'Archivierte Sitzung „{title}“ und Inhalte ihrer Unteragenten endgültig löschen. Dies lässt sich nicht rückgängig machen.',
-  'archive.manager.confirmSelected.one':
-    'Ausgewählte archivierte Sitzung ({count}) und Inhalte ihrer Unteragenten unwiderruflich löschen.',
-  'archive.manager.confirmSelected.other':
-    'Ausgewählte archivierte Sitzungen ({count}) und Inhalte ihrer Unteragenten unwiderruflich löschen.',
   'archive.manager.confirmDelete': 'Löschen bestätigen',
-  'archive.manager.busyOther': 'Bereinigung läuft bereits. Später erneut versuchen.',
   'action.notDispatched': 'Seite beschäftigt. Anfrage nicht gesendet. Erneut versuchen',
   'action.outcomeUnknown': 'Ergebnis unklar. Änderung eventuell erfolgt. Vor neuem Versuch aktualisieren',
   'action.responseLost': 'Antwort verloren. Erneutes Senden ist auch bei erfolgter Zustellung sicher',
@@ -56,26 +47,21 @@ export const de: Record<SidebarKey, string> = {
   'archive.manager.restoring': 'Wird wiederhergestellt…',
   'archive.manager.restored': 'Wiederhergestellte Sitzungen: {count}.',
   'archive.manager.restoreFailed': 'Wiederherstellung fehlgeschlagen ({count}): ',
+  'menu.deleteSession': 'Löschen',
+  'deleteSession.confirm.title': 'Diese Sitzung löschen?',
+  'toast.deletionDeleted': 'Sitzung gelöscht',
+  'toast.deletionBusy': 'Sitzung belegt. Später erneut versuchen.',
+  'toast.deletionFailed': 'Löschung unvollständig. Inhalte oder Aufgaben können fehlen.',
+  'toast.deletionUnknown': 'Ergebnis unbekannt. Bitte aktualisieren.',
+  'toast.deletionChanged': 'Status oder Berechtigung geändert. Keine Löschung angefordert.',
+  'archive.manager.deleted': 'Gelöscht oder bereits entfernt: {count}',
+  'archive.manager.confirmSingle':
+    '“{title}” aus „{source}“ endgültig löschen? Laufende Arbeit wird gestoppt. Unteragenten, Seitengespräche und geplante Aufgaben werden ebenfalls gelöscht. Dies ist unwiderruflich.',
+  'archive.manager.confirmSelected.one':
+    'Auswahl ({count}) aus „{source}“ endgültig löschen? Laufende Arbeit wird gestoppt. Unteragenten, Seitengespräche und geplante Aufgaben werden ebenfalls gelöscht. Dies ist unwiderruflich.',
+  'archive.manager.confirmSelected.other':
+    'Auswahl ({count}) aus „{source}“ endgültig löschen? Laufende Arbeit wird gestoppt. Unteragenten, Seitengespräche und geplante Aufgaben werden ebenfalls gelöscht. Dies ist unwiderruflich.',
   'archive.manager.title': 'Archivierte Sitzungen',
-  'archive.manager.unprotected':
-    'Angezeigte Sitzung unbekannt. Keine Ausnahme dafür. Laufende Sitzungen werden nie gelöscht.',
-  'archive.purge.note.empty': 'Nichts zu löschen. Ausgewählte Sitzungen fehlen oder sind leer.',
-  'archive.purge.note.stopped': 'Zuvor gestoppte Sitzungen: {count}.',
-  'archive.purge.note.protected':
-    'Archivbäume mit der angezeigten Sitzung übersprungen: {count}. Sitzung wechseln oder kurz warten und erneut versuchen.',
-  'archive.purge.note.deleted':
-    'Bereinigung abgeschlossen. Gelöschte Sitzungen: {sessions}, Unteragenteninhalte: {subagents}.',
-  'archive.purge.note.orphanMembers': 'Weitere Archiveinträge ohne Datensatz oder Inhalt entfernt: {count}.',
-  'archive.purge.note.residentRetained':
-    'Gelöschte Sitzungen im Speicher: {count}. Sie bleiben bis zum Neustart ausgeblendet.',
-  'archive.purge.note.forcedLoaded': 'Davon geladen und zwangsweise gelöscht: {count}.',
-  'archive.purge.note.skippedRunning': 'Noch laufende Sitzungen übersprungen: {count}. Später erneut versuchen.',
-  'archive.purge.note.skippedLoaded': 'Im Prozess geladene Sitzungen beibehalten: {count}.',
-  'archive.purge.note.stillRunning': 'Trotz Stopp noch laufende Sitzungen: {count}.',
-  'archive.purge.note.stopFailure': '· Stopp von {sessionId} fehlgeschlagen: {message}',
-  'archive.purge.note.truncated': 'Nur die ersten 1000 Fehler werden angezeigt.',
-  'archive.purge.note.errors': 'Fehler: {count}. Wiederholen ist sicher.',
-  'archive.purge.note.errorSample': '· {message}',
   'action.menu.workspace': 'Arbeitsbereichsaktionen für {name}',
   'action.menu.session': 'Sitzungsaktionen für {name}',
   'action.copy': 'Kopieren',

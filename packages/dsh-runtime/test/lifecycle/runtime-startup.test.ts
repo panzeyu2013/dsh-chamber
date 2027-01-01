@@ -122,7 +122,7 @@ test('P0: cold-start pending derives the expected set after the spawn refreshes 
   // empty table and roll back a healthy activation.
   const fixture = new RunPhaseFixture({ override: record('0.2.0'), pointer: '0.1.0' })
   const deps = fixture.makeStartupDeps()
-  const partialSeed = ['clientGraph/graph', 'archiveCleanup/probe'] as const
+  const partialSeed = ['clientGraph/graph'] as const
   let seededDomains: readonly string[] = []
   const order: string[] = []
   deps.spawnAndProbe = async () => {

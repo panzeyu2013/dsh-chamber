@@ -1,7 +1,6 @@
 #!/usr/bin/env node
 /**
- * build-host-graph-package.mjs — 把 chamber 自带的 host 包（四个：
- * client-graph / git-worktree / archive-cleanup（design 24）
+ * build-host-graph-package.mjs — 把 chamber 自带的 host 包（三个：client-graph / git-worktree
  * / open-in（design 20 §6，仅本地形态））的可分发形态（package.json +
  * 已构建 dist/）拷贝进 desktop/dist/，供打包态本地控制面 seed 使用。脚本名保留，
  * 避免破坏现有 build 调用方。
@@ -32,7 +31,6 @@ const repoRoot = join(desktopDir, '..', '..')
  *  desktop/dist/ (packaged source dirs the local control-plane seed reads
  *  from; the remote SSH seed consumes the same paths through main.ts's
  *  `chamberHostSourceDirs`, which deliberately omits the local-only open-in
- *  row). Stable-ordered client-graph, git-worktree, archive-cleanup,
  *  open-in;
  *  each `label` mirrors the desktop seed-row label used by
  *  main.ts (note: row 1's label 'host-graph' differs from its loader insert
@@ -49,11 +47,6 @@ export const HOST_PACKAGE_BUILD_ROWS = [
     label: 'git-worktree',
     sourceDir: join(repoRoot, 'packages', 'dsh-chamber-seed-git-worktree'),
     outDir: join(desktopDir, 'dist', 'host-git-worktree-package'),
-  },
-  {
-    label: 'archive-cleanup',
-    sourceDir: join(repoRoot, 'packages', 'dsh-chamber-seed-archive-cleanup'),
-    outDir: join(desktopDir, 'dist', 'host-archive-cleanup-package'),
   },
   {
     // design 20 §6: the open-in host domain (fork of upstream's open-in host

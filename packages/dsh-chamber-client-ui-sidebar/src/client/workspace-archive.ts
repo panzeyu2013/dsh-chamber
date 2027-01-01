@@ -14,7 +14,12 @@ import { findConnectedSidebarSource } from './sidebar-row-menu.ts'
 /** The owner always passes remoteAccess, even on releases predating this method. */
 const ARCHIVE_ALL_SINCE = '0.2.3-alpha.4'
 
+type Subscribe = (listener: () => void) => () => void
+
 interface ArchiveOwner {
+  watchDeletion(ids: readonly string[], listener: () => void): () => void
+  canDelete(sessionId: string, archivedOnly: boolean): boolean
+  deleteSession?(sessionId: string): Promise<readonly string[]>
   fingerprint: string
   generation: number
   allowed(workspaceId: string): boolean
@@ -24,24 +29,81 @@ interface ArchiveOwner {
 }
 
 const owners = new Map<string, ArchiveOwner>()
+const ownerChanges = new Set<(id: string) => void>()
+
+/** Popup and manager subscriptions exist only while visible. Rebind on boot
+ * replacement even if the source has the same id, fingerprint and rows. */
+export function observeDeletion(id: string, fingerprint: string, ids: readonly string[]): { subscribe: Subscribe } {
+  return {
+    subscribe(listener) {
+      let detach: (() => void) | undefined
+      const bind = () => {
+        detach?.()
+        const owner = owners.get(id)
+        detach = owner?.fingerprint === fingerprint ? owner.watchDeletion(ids, listener) : undefined
+      }
+      const changed = (sourceId: string) => {
+        if (sourceId !== id) return
+        bind()
+        listener()
+      }
+      bind()
+      ownerChanges.add(changed)
+      return () => {
+        ownerChanges.delete(changed)
+        detach?.()
+      }
+    },
+  }
+}
 
 export function bindWorkspaceArchive(ctx: Context): void {
-  const id = ctx.get<string | undefined>('chamberInstanceId', false)
-  const fingerprint = ctx.get<string | undefined>('chamberSourceFingerprint', false)
-  const generation = ctx.get<number | undefined>('chamberBootGeneration', false) ?? 0
+  const id = ctx.get<string | undefined>('chamberInstanceId')
+  const fingerprint = ctx.get<string | undefined>('chamberSourceFingerprint')
+  const generation = ctx.get<number | undefined>('chamberBootGeneration') ?? 0
   if (id === undefined || !isValidProducerSourceFingerprint(id, fingerprint)) return
   ctx.inject(['uiWorkspace', 'workspaces', 'remoteAccess'], (scope: Context) => {
-    const navigation = scope.get<{ archiveAllSessions?(workspaceId: string): Promise<readonly string[]> }>(
-      'uiWorkspace',
-    )
+    const navigation = scope.get<{
+      deleteSession?(id: string): Promise<readonly string[]>
+      archiveAllSessions?(workspaceId: string): Promise<readonly string[]>
+    }>('uiWorkspace')
     const archive = navigation.archiveAllSessions?.bind(navigation)
+    const remove = navigation.deleteSession?.bind(navigation)
     if (!archive) return
     scope.effect(() => {
       // A delayed older boot cannot replace the currently mounted source.
       if ((owners.get(id)?.generation ?? 0) > generation) return
+      let archived: readonly string[] | undefined
+      let archivedSet = new Set<string>()
+      const permission = (sessionId: string) =>
+        scope.remoteAccess.source('session', sessionId, 'workspace/deleteSession')
       const owner: ArchiveOwner = {
+        watchDeletion(ids, listener) {
+          const off = [scope.workspaces.list.subscribe(listener)]
+          for (const sessionId of ids) off.push(permission(sessionId).subscribe(listener))
+          return () => {
+            for (const dispose of off) dispose()
+          }
+        },
         fingerprint,
         generation,
+        canDelete(sessionId, archivedOnly) {
+          const snapshot = scope.workspaces.list.getSnapshot()
+          if (archivedOnly && archived !== snapshot.archivedSessionIds) {
+            archived = snapshot.archivedSessionIds
+            archivedSet = new Set(archived)
+          }
+          return (
+            remove !== undefined &&
+            snapshot.state === 'idle' &&
+            snapshot.phase === 'ready' &&
+            snapshot.capabilities?.sessionDelete === true &&
+            !snapshot.deletingSessionIds?.includes(sessionId) &&
+            (!archivedOnly || archivedSet.has(sessionId)) &&
+            permission(sessionId).getSnapshot()
+          )
+        },
+        deleteSession: remove,
         allowed: workspaceId =>
           scope.remoteAccess.source('workspace', workspaceId, 'workspace/archiveAllSessions').getSnapshot(),
         snapshot: () => scope.workspaces.list.getSnapshot(),
@@ -49,14 +111,18 @@ export function bindWorkspaceArchive(ctx: Context): void {
         announce: ids => scope.emit('workspace/sessions-archived', ids),
       }
       owners.set(id, owner)
+      for (const changed of [...ownerChanges]) changed(id)
       return () => {
-        if (owners.get(id) === owner) owners.delete(id)
+        if (owners.get(id) !== owner) return
+        owners.delete(id)
+        for (const changed of [...ownerChanges]) changed(id)
       }
     }, 'dsh-chamber: workspace archive owner')
   })
 }
 
 export interface WorkspaceArchiveRequest {
+  kind: 'archiveWorkspace'
   sourceId: string
   sourceLabel: string
   sourceFingerprint: string
@@ -98,6 +164,7 @@ export function workspaceArchiveRequest(
   if (initial === undefined) return
   const expected = new Set(initial)
   return {
+    kind: 'archiveWorkspace',
     sourceId,
     sourceLabel,
     sourceFingerprint,
@@ -130,6 +197,26 @@ export function workspaceArchiveRequest(
       chamberBridge.requestRefresh(sourceId)
       if (archived.length) owner.announce(archived)
       return 'archived'
+    },
+  }
+}
+
+/** Capture one boot at confirmation time. A replacement must never receive its writes. */
+export function deletionOwner({ id, sourceFingerprint }: ChamberServerAggregate) {
+  const owner = owners.get(id)
+  if (!owner?.deleteSession || owner.fingerprint !== sourceFingerprint) return
+  const current = () => {
+    const source = findConnectedSidebarSource(id, sourceFingerprint)
+    return owners.get(id) === owner && source !== undefined && source.linkUp !== false
+  }
+  return {
+    allowed: (sessionId: string, archivedOnly: boolean) => current() && owner.canDelete(sessionId, archivedOnly),
+    remove: owner.deleteSession,
+    publish(ids: readonly string[], reconcile: boolean) {
+      if (!current()) return
+      for (const sessionId of ids) chamberBridge.reportSessionRemoved({ sourceId: id, sessionId })
+      if (reconcile) chamberBridge.requestSessionListRefresh(id, 'delete')
+      chamberBridge.requestRefresh(id)
     },
   }
 }

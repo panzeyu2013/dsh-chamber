@@ -63,15 +63,15 @@ IPC（trustedIpc ×2）：local 通道 = 页级机器目录（实例内 host 包
 | `open(app: string, path: string)` | `{args:{app, path}}` | `{ok:true, value:{}}` 或 `{ok:false, error}` |
 
 - 图标是上游 `OpenInAppIcon`（`icons.ts`：`{bytes: Buffer, contentType: 'image/png' | 'image/svg+xml'}`）的直通 + base64 编码，加一条 mime 字段（客户端拼 `data:` URL）。
-- 形状同既有 chamber host 包：`TypertRemoteService` + `@Remote(...)`，**每方法返回显式 `{ok, value}|{ok:false, error}` 域载体**（泛型 dsh 网关不保留抛出的业务错误字段；先例 `packages/dsh-chamber-seed-git-worktree/src/index.ts`、`packages/dsh-chamber-seed-archive-cleanup`）。
-- **不注册 `webServer` 路由**：上游用三条 HTTP 路由 + 自己的连接栅栏；本包改走实例自身的通用 RPC 通道（`/api/<endpoint>`），由实例自己的网关/连接栅栏守卫——少一套自建信任面，同 `gitWorktree/*`、`archiveCleanup/*`。
+- 形状同既有 chamber host 包：`TypertRemoteService` + `@Remote(...)`，**每方法返回显式 `{ok, value}|{ok:false, error}` 域载体**（泛型 dsh 网关不保留抛出的业务错误字段；先例 `packages/dsh-chamber-seed-git-worktree/src/index.ts`）。
+- **不注册 `webServer` 路由**：上游用三条 HTTP 路由 + 自己的连接栅栏；本包改走实例自身的通用 RPC 通道（`/api/<endpoint>`），由实例自己的网关/连接栅栏守卫——少一套自建信任面，同 `gitWorktree/*`。
 - 服务依赖（`static inject`）：`subprocess`（PATH 解析 + 拉起）与上游同样需要的宿主能力；官方宿主半用到的 `launchEnvironment`/`schemastery`/`webServer` 在 fork 中不再需要（§6.1）。
 
 ### 4.2 客户端消费
 
 - **机器目录是页级事实，读一次**：目录/图标/拉起描述**这台机器**而非屏幕来源。上游一页只有一个 host，故其 client 从 `location.origin` 读 `apps`/`icon/<id>`；本页挂 N 个实例：渲染壳（`packages/renderer/src/shell.ts` 的 `machineCatalogForPage()`）用页级实例客户端 `getInstanceClient('local').callUnary(...)`（`packages/dsh-chamber-client-core/src/instance-api.ts`）对本地实例建唯一一份 `createMachineCatalog(...)`，作为 per-entry 事实 `ctx.provide('chamberMachineCatalog', …)` 注入每一个 entry（本地与远程一视同仁）。
 - 传输面**零新增**：`callUnary(endpoint, args, signal)` 与各 entry 自己的连接载波共用同一条 URL（`/api/i/local/api/<endpoint>`）、同一 `client-request` 信封、同一 `browser-auth` cookie 与宿主栅栏（`instance-api.ts` 与 `client/rpc.ts` 信封逐字相同），只是 base path 钉在 `local`——故插件侧不再持有 connection 载波（只消费自己 ctx 上的事实）。
-- 载荷/响应形状校验在 `src/client/local-catalog.ts` 逐项执行，**两层信封都在该模块内解开**：`callUnary` 回答传输层结果（先读 `{ok:true,value}` / `{ok:false,error}`），宿主域载体嵌在其 `value` 里（同 `archiveCleanup` 的 `decodeDomainResult`、git 客户端约定），再读 `{ok:true,value}|{ok:false,error:{code,message}}`——只解一层在生产恒得空目录；页级读取锁步由 `packages/renderer/test/lifecycle/page-read-path-lockstep.test.ts` 用真实实例客户端兜住。域载体 `apps` 必须是字符串数组（坏条目/重复只丢自己，不抹合法 sibling），形状不明一律 fail-closed；本地实例未就绪 ⇒ 目录为空、按钮诚实隐藏（fail-closed），不阻塞 main 池与 boot。
+- 载荷/响应形状校验在 `src/client/local-catalog.ts` 逐项执行，**两层信封都在该模块内解开**：`callUnary` 回答传输层结果（先读 `{ok:true,value}` / `{ok:false,error}`），宿主域载体嵌在其 `value` 里（同 git 客户端约定），再读 `{ok:true,value}|{ok:false,error:{code,message}}`——只解一层在生产恒得空目录；页级读取锁步由 `packages/renderer/test/lifecycle/page-read-path-lockstep.test.ts` 用真实实例客户端兜住。域载体 `apps` 必须是字符串数组（坏条目/重复只丢自己，不抹合法 sibling），形状不明一律 fail-closed；本地实例未就绪 ⇒ 目录为空、按钮诚实隐藏（fail-closed），不阻塞 main 池与 boot。
 - 图标缓存与预取归**页级** `src/client/machine-catalog.ts`（成败都缓存，缺失图标不重复请求；跨来源只取一份）；`icon()` 的 `{mime, dataBase64}` 仅在 `OPEN_IN_APP_ICON_MIME_ALLOWLIST`（= 上游 `icons.ts` 的 `contentType` 并集 `image/png` / `image/svg+xml`）内拼 `data:` URL，未命中/失败返回 null ⇒ §5 兜底 mark（CSP 见 §10）。**预取急切、每 id 恰好一次**：目录只含真解析到的应用（本机常见 3–8 个），换「不闪兜底 mark / 菜单秒开 / 刷新不重取」，代价是 boot 时 N 个 id 的 base64 过 RPC、宿主 N×(`plutil`+`sips`) 每实例周期一次；改为「只预取视图模型会渲染的 id」经核算是空操作——来源的渲染集合要么是机器目录条目、要么是被可用的 main 覆盖后同一个 id，都要图标——故保持急切。批次**串行排队**（非 `??=` 单飞）：在途批次撞上 refresh 时新发现的 id 不丢，批次运行时再查缓存；单飞只包 id 读取（`apps()`）不包图标尾巴——否则图标阶段到达的 refresh 会并入一次已定好应用列表的探测。「恰好一次」只对图标成立：并发 boot 的 entry 共享在途 id 探测，但串行 boot 的每个 entry、每次菜单打开都会再探一次 id——`apps()` 宿主侧走缓存的可见性解析、图标命中页级缓存，代价是几次廉价 RPC 而非重复搬 base64（官方每次开菜单也重取 `GET /open-in-app/apps`）。
 
 ### 4.3 桌面主进程面

@@ -91,10 +91,6 @@ function successfulValue(method: string): unknown {
   if (method === 'gitWorktree/previewCreate') {
     return { ok: false, error: { code: 'invalid-input', message: 'input.sourceWorkspaceId is required' } }
   }
-  if (method === 'archiveCleanup/probe') {
-    // Design 24 §7 C accept: a well-formed domain carrier with an object value.
-    return { ok: true, value: { archived: 0, deletableSessions: 0, deletableSubagents: 0, skippedRunning: 0 } }
-  }
   if (method === 'openInApp/probe') {
     // Design 20 §4.1 accept: the carrier's platform value.
     return { ok: true, value: { platform: 'linux' } }
@@ -561,7 +557,6 @@ test('an empty hostDomainNames list returns the reduced set and never invokes th
     // The chamber host domains must never be invoked in this shape.
     assert.equal(fx.calls.some(entry => entry.method === 'clientGraph/graph'), false)
     assert.equal(fx.calls.some(entry => entry.method === 'gitWorktree/previewCreate'), false)
-    assert.equal(fx.calls.some(entry => entry.method === 'archiveCleanup/probe'), false)
     // The rest of the closed set still runs.
     assert.ok(fx.calls.some(entry => entry.method === identityMethodFor('current')))
     assert.ok(fx.calls.some(entry => entry.method === 'settings/describe'))
@@ -661,47 +656,6 @@ test('commands and git probes accept only their statically side-effect-free miss
   }
 })
 
-test('archiveCleanup/probe accepts only a well-formed domain carrier (design 24 §7 C)', async () => {
-  const fx = fixture()
-  try {
-    // A well-formed business failure means the domain IS mounted but abnormal
-    // (binding-pending / registry-unreadable / busy) → fail-closed with the
-    // domain answer surfaced, never a protocol success.
-    const businessCall: RuntimeProbeCall = async (_base, method) => {
-      if (method === 'commands/execute') {
-        throw missingSessionError('missing')
-      }
-      if (method === 'archiveCleanup/probe') {
-        return { result: { value: { ok: false, error: { code: 'binding-pending', message: 'not wired' } } } }
-      }
-      return { result: { value: successfulValue(method) } }
-    }
-    const businessResults = await runRuntimeActivationProbes({ baseUrl: 'http://127.0.0.1:1', dshHome: fx.dshHome, call: businessCall, warn: NO_WARN })
-    assert.equal(businessResults.find(result => result.name === 'archiveCleanup/probe')?.ok, false)
-    assert.match(
-      businessResults.find(result => result.name === 'archiveCleanup/probe')?.error ?? '',
-      /business failure/)
-
-    // A malformed shape (success without an object value) is malformed.
-    const malformedCall: RuntimeProbeCall = async (_base, method) => {
-      if (method === 'commands/execute') {
-        throw missingSessionError('missing')
-      }
-      if (method === 'archiveCleanup/probe') {
-        return { result: { value: { ok: true, value: 42 } } }
-      }
-      return { result: { value: successfulValue(method) } }
-    }
-    const malformedResults = await runRuntimeActivationProbes({ baseUrl: 'http://127.0.0.1:1', dshHome: fx.dshHome, call: malformedCall, warn: NO_WARN })
-    assert.equal(malformedResults.find(result => result.name === 'archiveCleanup/probe')?.ok, false)
-    assert.match(
-      malformedResults.find(result => result.name === 'archiveCleanup/probe')?.error ?? '',
-      /malformed probe response/)
-  } finally {
-    rmSync(fx.root, { recursive: true, force: true })
-  }
-})
-
 test('settings.yaml size is rejected from fstat before any unbounded read', async () => {
   const fx = fixture()
   try {
@@ -796,7 +750,7 @@ test('probe layer enforces per-RPC and whole-window timeouts when call ignores i
     for (const name of [
       'commands/execute', HOST_IDENTITY_PROBE_ROLE,
       'clientGraph/graph', 'settings/describe', 'gitWorktree/previewCreate',
-      'archiveCleanup/probe', 'openInApp/probe',
+      'openInApp/probe',
     ]) {
       assert.equal(results.find(result => activationProbeKey(result) === name)?.ok, false, name)
     }
@@ -908,7 +862,6 @@ test('hostDomainNames derives the exact probe set for partial syncs (design 24 �
       [...activationProbeNamesForDomains(['gitWorktree/previewCreate'])])
     assert.ok(results.every(result => result.ok))
     assert.equal(fx.calls.some(entry => entry.method === 'clientGraph/graph'), false)
-    assert.equal(fx.calls.some(entry => entry.method === 'archiveCleanup/probe'), false)
     assert.equal(fx.calls.some(entry => entry.method === 'gitWorktree/previewCreate'), true)
   } finally {
     rmSync(fx.root, { recursive: true, force: true })
@@ -923,9 +876,9 @@ test('activationProbeNamesForDomains: full list equals REQUIRED; unknown names t
   assert.deepEqual(
     [...activationProbeNamesForDomains([])],
     [...PROBE_NAMES_WITHOUT_HOST_DOMAINS])
-  // A drift name (e.g. 'archiveCleanup/preview') must FAIL
+  // A drift name (e.g. 'unknown/preview') must FAIL
   // LOUD — silently dropping it would remove the domain from the expected
   // set AND its run legs, letting a dead domain pass activation (fail-open).
   assert.throws(() => activationProbeNamesForDomains(['not-a-domain']), /unknown chamber host probe domain/)
-  assert.throws(() => activationProbeNamesForDomains(['archiveCleanup/preview']), /unknown chamber host probe domain/)
+  assert.throws(() => activationProbeNamesForDomains(['unknown/preview']), /unknown chamber host probe domain/)
 })

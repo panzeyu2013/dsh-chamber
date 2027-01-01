@@ -14,7 +14,7 @@
 import { Service } from '@deepseek-ai/cordis'
 import { RemoteError, isRemoteUplinkItem, remoteErrorOf } from '@deepseek-ai/dsh-typert-protocol'
 export type { TypertGatewayFaultDetails } from '../remote-error-codes.ts'
-import type { Context, Fiber } from '@deepseek-ai/cordis'
+import { Context, type Fiber } from '@deepseek-ai/cordis'
 import { recoveryOverridesForTransport } from '@deepseek-ai/dsh-client-connection/client'
 import type {
   ConnectionHandle,
@@ -168,7 +168,7 @@ export function apply(ctx: Context): void {
 
 /** chamber patch: read the per-entry base path bound by the shell before plugin materialization (05 §4) — the same seam the connection fork reads. */
 function chamberBasePathOf(ctx: Context): string | undefined {
-  return (ctx.get('chamberSourceBoundBasePath', false) ?? ctx.get('chamberBasePath', false)) as string | undefined
+  return (ctx.get('chamberSourceBoundBasePath') ?? ctx.get('chamberBasePath')) as string | undefined
 }
 
 class ClientRemoteService extends Service implements ClientRemote {
@@ -190,7 +190,7 @@ class ClientRemoteService extends Service implements ClientRemote {
   constructor(ctx: Context, basePath = '') {
     super(ctx, 'remote')
     this.ownerCtx = ctx
-    this.sessionOpenGate = ctx.get('chamberSessionOpenGate', false) as ClientRemoteService['sessionOpenGate']
+    this.sessionOpenGate = ctx.get('chamberSessionOpenGate') as ClientRemoteService['sessionOpenGate']
     this.reportCarrierFailure = createCarrierFailureReporter({
       // Same seam the sidebar/layout forks read (published by the shell per boot).
       instanceId: (ctx as { readonly chamberInstanceId?: string }).chamberInstanceId,
@@ -201,11 +201,11 @@ class ClientRemoteService extends Service implements ClientRemote {
     const forensics = createStreamForensicsReporter({ instanceId: chamberInstanceId })
     // A page probe can flush the retained tail; the bridge is a no-op outside a DOM.
     installStreamForensicsSnapshotBridge(forensics, chamberInstanceId)
-    const connection = ctx.get('connection') as ConnectionHandle
+    const connection = ctx.connection
     this.connection = connection
     // The page injects the same source port into Connection and Gateway. A
     // loader may need its eager socket before the event generation starts.
-    const admission = ctx.get('chamberRecovery', false) as {
+    const admission = ctx.get('chamberRecovery') as {
       acquireCarrier(attempt: AbortController): Promise<import('./stream-auth.ts').CarrierPermit>
       onDispose(listener: () => void): () => void
     } | undefined
@@ -348,7 +348,7 @@ class ClientRemoteService extends Service implements ClientRemote {
     uplink?: AsyncIterable<unknown>,
     noConnection = `client api: ${endpoint} has no active Connection`,
   ): AsyncIterable<unknown> {
-    const connection = this.ownerCtx.get('connection')
+    const connection = (this.ownerCtx as Partial<Context>).connection
     if (connection === undefined) throw new Error(noConnection)
     const open = (): AsyncIterable<unknown> => {
       const local = connection.rpc.open?.('/api', endpoint, payload, signal, uplink)
@@ -481,7 +481,7 @@ class ClientRemoteService extends Service implements ClientRemote {
           throw new Error(`client api: namespace ${JSON.stringify(namespace)} conflicts with the Remote service`)
         }
         const serviceKey = remoteServiceKey(namespace)
-        const property = this.ownerCtx.reflect.props[serviceKey]
+        const property = this.ownerCtx[Context.services].props[serviceKey]
         if (property?.type === 'accessor' || this.ownerCtx.get(serviceKey) !== undefined) {
           throw new Error(`client api: namespace ${JSON.stringify(namespace)} conflicts with an existing Remote namespace`)
         }
@@ -630,7 +630,7 @@ class ClientRemoteService extends Service implements ClientRemote {
     const endpoint = endpointOf(descriptor)
     if (!token.active) return withdrawn(endpoint)
     const prepared = this.prepareInvocation(descriptor, projection, token, callerCtx, values, boundIdentity)
-    const connection = this.ownerCtx.get('connection')
+    const connection = (this.ownerCtx as Partial<Context>).connection
     if (connection === undefined) throw new Error(`client api: ${endpoint} has no active Connection`)
     try {
       const result = await connection.rpc.call('/api', endpoint, { args: prepared.args }, prepared.signal)

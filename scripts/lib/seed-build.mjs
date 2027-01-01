@@ -1,8 +1,7 @@
 /**
  * seed-build.mjs — the single esbuild bundler for the chamber seed host packages.
  *
- * The four seed packages (client-graph / git-worktree / archive-cleanup /
- * open-in) each ship a build-time `dist/index.js` that the control plane seeds
+ * The seed packages (client-graph, git-worktree and open-in) each ship a build-time `dist/index.js` that the control plane seeds
  * into managed profiles with zero build steps at runtime (design 09 §3.5,
  * design 20 §6.2). This module owns the whole bundle policy — esbuild resolution
  * through the renderer's vite tree, the fixed node/esm/target shape, the
@@ -13,7 +12,7 @@
  * Determinism: `absWorkingDir` is the package root (esbuild renders source
  * comments relative to it), so the built artifact is byte-identical from
  * any caller CWD. C8 in scripts/upstream/verify/verify-upstream-touchpoints.mjs
- * rebuilds and byte-compares the four artifacts.
+ * rebuilds and byte-compares the three artifacts.
  *
  * esbuild is resolved through the renderer's vite tree (the
  * gen-typert-remotes.mjs pattern): the seed packages ship no runtime build

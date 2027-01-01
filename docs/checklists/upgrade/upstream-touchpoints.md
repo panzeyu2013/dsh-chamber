@@ -8,7 +8,7 @@
 
 ## 0. 结构速查（只登记结构与判据，不记录版本值）
 
-- vendor 链接数由 `ensure-harness-vendor` 断言 == 锁文件 importer 集合——源码线，不是 F；运行时线族集合（F）= `packages/desktop/vendor/dsh/pnpm-lock.yaml` 闭包里的 `@deepseek-ai/*` 名字集合（C11 硬门）：含核心 `dsh`/`dsh-base`/`dsh-web-app`，不含 dev/test 与源码线 harness 段；官方 opt-in（`dsh-experimental-*` 与 vendor `packages/experimental/**` 的去前缀名）只放行**登记白名单**内的名字；C11 另从 vendor `packages/experimental/**` 派生 experimental 名字集合，F 中出现未登记的新名字即红（运行时根包自己声明的 opt-in 依赖属于 F；已登记名字不再出现也红）。本行与上一行是两条线，数量相近但集合不同，不可互推；其余计数（typert remote 装配契约 35（+2 自挂载 = 生成物 37）的挂载表定序、covered/factory 两集合、种子域 `clientGraph/graph`、`gitWorkTree/previewCreate`、`archiveCleanup/probe`、`openInApp/probe`）以 §3 与 §6 的门/源码为准（C4、C7 双门）。
+- vendor 链接数由 `ensure-harness-vendor` 断言 == 锁文件 importer 集合——源码线，不是 F；运行时线族集合（F）= `packages/desktop/vendor/dsh/pnpm-lock.yaml` 闭包里的 `@deepseek-ai/*` 名字集合（C11 硬门）：含核心 `dsh`/`dsh-base`/`dsh-web-app`，不含 dev/test 与源码线 harness 段；官方 opt-in（`dsh-experimental-*` 与 vendor `packages/experimental/**` 的去前缀名）只放行**登记白名单**内的名字；C11 另从 vendor `packages/experimental/**` 派生 experimental 名字集合，F 中出现未登记的新名字即红（运行时根包自己声明的 opt-in 依赖属于 F；已登记名字不再出现也红）。本行与上一行是两条线，数量相近但集合不同，不可互推；其余计数（typert remote 装配契约 35（+2 自挂载 = 生成物 37）的挂载表定序、covered/factory 两集合、种子域 `clientGraph/graph`、`gitWorkTree/previewCreate`、`openInApp/probe`）以 §3 与 §6 的门/源码为准（C4、C7 双门）。
 
 ### 0.1 改动层索引（owner map；只做链接，不复述判据）
 
@@ -256,14 +256,14 @@ host 插件入口/半、上游 `tests/`、`tsdown.config.ts`、上游 README 的
 | `README.i18n.yaml` | [dropped] | chamber seed 不携带上游 README 对的哈希记录（own README 以 [own-divergent] 登记） |
 | `README.zh.md` | [dropped] | 上游中文 README 不镜像；chamber seed 只有一份 README.md |
 | `locale/` | [dropped] | seed 不发布界面文案，上游 locale 数据目录整体不镜像（该目录只承载发布面文案数据） |
-| `src/archive.ts` | [dropped] | 归档清理域由 chamber seed-archive-cleanup 自有实现承担，不在本 seed 复制上游 archive 服务 |
+| `src/archive.ts` | [dropped] | 官方宿主负责归档与删除时的 worktree 回收，本 seed 不复制上游 archive 服务 |
 | `src/checkout.ts` | [dropped] | 上游 session 级 checkout 拆分由 worktree 服务自有实现；chamber seed 的 Git checkout 域由 core.ts/core-ops-* 自有承担，不镜像 |
 | `src/directory.ts` | [dropped] | 目录/路径工具由 chamber seed 自有 core-* 模块承担；上游 host 服务的目录策略不镜像 |
 | `src/error.ts` | [dropped] | 错误码/域载体由 chamber core-errors.ts 自有实现（wire 契约见 design 24） |
 | `src/name.ts` | [dropped] | 分支/名称解析由 chamber core-parse.ts 自有实现 |
 | `src/process.ts` | [dropped] | 进程执行由 chamber core-git-runner.ts 自有实现（node 直测 seam） |
 | `src/projection.ts` | [dropped] | entered-record 投影由 chamber enter-record.ts + host-api seam 承担；上游 worktree 服务其它投影不镜像 |
-| `src/removal.ts` | [dropped] | 移除/清理由 chamber 自有 core-ops-* 与 seed-archive-cleanup 承担 |
+| `src/removal.ts` | [dropped] | 移除/清理由 chamber 自有 core-ops-* 承担 |
 | `src/session-worktree.ts` | [dropped] | 上游 session 级 worktree 状态/投影消费（CREATED_RECORD/createdWorktreeSchema）；chamber seed 只保留 entered-record 与自有 Git 域，不镜像 |
 | `src/types.ts` | [dropped] | wire/域类型由 chamber core-types.ts + dsh-chamber-wire 自有实现 |
 | `tests/` | [dropped] | 上游 worktree 测试不镜像；chamber seed 的 test/ 覆盖自有域契约与宿主 API seam |
@@ -411,7 +411,7 @@ host 插件入口/半、上游 `tests/`、`tsdown.config.ts`、上游 README 的
 |再生物|源|提交纪律|
 |---|---|---|
 |renderer typert工件（gen-typert-remotes输出）|vendor typert/remote源码|**构建期生成、`.gitignore` 忽略，不提交**（`renderer/src/generated/`；升级后由 `build:renderer` 重生成）|
-|host dist ×4（`dist/index.js`，含seed-open-in）+ `dsh-runtime/dist/index.js`|chamber host包src / dsh-runtime src|**构建期生成、`.gitignore` 忽略，不提交**（clean checkout 由 `pnpm run build:artifacts` 自举；C8 逐组重建-比对硬失败盯陈旧）；两个build脚本都带 `absWorkingDir`，产物与调用者CWD无关|
+|host dist ×3（`dist/index.js`，含seed-open-in）+ `dsh-runtime/dist/index.js`|chamber host包src / dsh-runtime src|**构建期生成、`.gitignore` 忽略，不提交**（clean checkout 由 `pnpm run build:artifacts` 自举；C8 逐组重建-比对硬失败盯陈旧）；两个build脚本都带 `absWorkingDir`，产物与调用者CWD无关|
 |boot manifest / perf-sizes|build:renderer|构建产物diff随批审查|
 |schemastery桩loader（connection/web测试）|vendor source-only现实|新增vendor运行时导入面时同步补桩|
 

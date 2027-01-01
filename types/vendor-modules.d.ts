@@ -19,7 +19,7 @@ declare module '@deepseek-ai/cordis' {
   export interface Context {
     plugin(...args: any[]): this
     inject(...args: any[]): this
-    provide<T = unknown>(name: string, value: T): void
+    provide<T = unknown>(name: string, value: T): () => void
     get<T = any>(name: string, strict?: boolean): T
     on(event: string, listener: (...args: any[]) => void): () => void
     emit(name: string, ...args: unknown[]): void
@@ -203,6 +203,8 @@ declare module '@deepseek-ai/dsh-api-workspace-controller/client' {
   /** Client Workspace list snapshot (ctx.workspaces.list). */
   export interface WorkspaceSnapshot {
     items: readonly WorkspaceView[]; archivedSessionIds: readonly string[]
+    readonly capabilities: { readonly sessionDelete: boolean }
+    readonly deletingSessionIds: readonly string[]
     /** 宿主 registry 级置顶集（最新置顶在前）；本仓投影读它派生行级 `pinned`。 */
     pinnedSessionIds: readonly string[]
     state: 'idle' | 'loading' | 'error'; phase: 'pending' | 'ready'; error: unknown

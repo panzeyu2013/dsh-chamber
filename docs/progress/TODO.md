@@ -121,10 +121,6 @@
 
 ### 14. 升级期的上游对照
 
-#### 14.3 WorkspaceRegistry 锁步
-
-在已物化的升级 pin 上以真实上游 `WorkspaceRegistry` 和 binding 替换归档清理域的 ad-hoc 行为替身。先对照现有失败和并发语义，退出条件是真实对象跑通相同归档读写与退役判据。 [归档 host 边界](../design/plugins/24-archived-session-cleanup.md)
-
 #### 14.4 首屏依赖与侧栏座席检查
 
 在已物化的 pin 上扩展升级检查，验证首屏 covered 行的 inject 成员有实际 provider，并比对上游 `sidebar.*` 与 SlotMap 座席声明和 Chamber 的声明/渲染点；新增或改名的座席与占用者按既有设计登记并逐项裁决。有意保留或省略的座席附设计依据。退出条件是升级探针能检出真实缺席、漏渲染，同时用负例锁住改名或有意省略的误报。 [升级触点与 C4](../checklists/upgrade/upstream-touchpoints.md)

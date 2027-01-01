@@ -218,8 +218,8 @@
     },
     {
       "origin": "upstream-mirror",
-      "spec": "lexical@0.49.0",
-      "file": "patches/lexical@0.49.0.patch",
+      "spec": "lexical@0.54.0",
+      "file": "patches/lexical@0.54.0.patch",
       "runtimeClosure": false,
       "note": "ui-conversation 编辑器（Lexical）依赖，上游 devDependencies；随上游 pin 补丁集进入本仓，不在运行期闭包（运行期安装省略）"
     },
@@ -608,14 +608,14 @@
           "README.i18n.yaml": "chamber seed 不携带上游 README 对的哈希记录（own README 以 [own-divergent] 登记）",
           "README.zh.md": "上游中文 README 不镜像；chamber seed 只有一份 README.md",
           "locale/": "seed 不发布界面文案，上游 locale 数据目录整体不镜像（该目录只承载发布面文案数据）",
-          "src/archive.ts": "归档清理域由 chamber seed-archive-cleanup 自有实现承担，不在本 seed 复制上游 archive 服务",
+          "src/archive.ts": "官方宿主负责归档与删除时的 worktree 回收，本 seed 不复制上游 archive 服务",
           "src/checkout.ts": "上游 session 级 checkout 拆分由 worktree 服务自有实现；chamber seed 的 Git checkout 域由 core.ts/core-ops-* 自有承担，不镜像",
           "src/directory.ts": "目录/路径工具由 chamber seed 自有 core-* 模块承担；上游 host 服务的目录策略不镜像",
           "src/error.ts": "错误码/域载体由 chamber core-errors.ts 自有实现（wire 契约见 design 24）",
           "src/name.ts": "分支/名称解析由 chamber core-parse.ts 自有实现",
           "src/process.ts": "进程执行由 chamber core-git-runner.ts 自有实现（node 直测 seam）",
           "src/projection.ts": "entered-record 投影由 chamber enter-record.ts + host-api seam 承担；上游 worktree 服务其它投影不镜像",
-          "src/removal.ts": "移除/清理由 chamber 自有 core-ops-* 与 seed-archive-cleanup 承担",
+          "src/removal.ts": "移除/清理由 chamber 自有 core-ops-* 承担",
           "src/session-worktree.ts": "上游 session 级 worktree 状态/投影消费（CREATED_RECORD/createdWorktreeSchema）；chamber seed 只保留 entered-record 与自有 Git 域，不镜像",
           "src/types.ts": "wire/域类型由 chamber core-types.ts + dsh-chamber-wire 自有实现",
           "tests/": "上游 worktree 测试不镜像；chamber seed 的 test/ 覆盖自有域契约与宿主 API seam"

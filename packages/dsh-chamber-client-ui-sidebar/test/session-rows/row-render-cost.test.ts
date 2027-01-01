@@ -51,7 +51,8 @@ test('a row reads one runtime cell and derives its resting presentation once', (
 
 test('row menu actions are built when the upstream overlay resolves the captured row', () => {
   const plugin = read('../../src/client/index.ts')
-  assert.match(ROWS, /sidebarRowMenu\(menuOpener, \{ id: sourceId, sourceFingerprint \}, menuServer => \{[\s\S]*?const actions: MenuAction\[\] = \[\]/)
+  assert.match(ROWS, /sidebarRowMenu\(\s*menuOpener,\s+\{ id: sourceId, sourceFingerprint \},\s+menuServer => \{[\s\S]*?const actions: MenuAction\[\] = \[\]/)
+  assert.match(ROWS, /return actions\s*\},\s*observeDeletion\(sourceId, sourceFingerprint, \[session\.id\]\)/)
   assert.match(plugin, /resolve: \(\{ actions \}\) => actions\(\)/)
   assert.match(ROWS, /getTriggerProps\(\s*rowMenu,\s+\{[\s\S]*?\},\s+menuOpener,?\s*\)/)
   assert.match(ROWS, /<SidebarRowMenuButton\s+target=\{rowMenu\}[\s\S]*?opener=\{menuOpener\}\s+expanded=\{menuOpenRow\}\s+\/>/)

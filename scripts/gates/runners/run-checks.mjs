@@ -30,7 +30,7 @@
  *   # sharded tests omit the ordered renderer build: CI's unsharded
  *   # test-linux-build owns that build; unsharded tests/full/local runs keep it.
  *
- * Artifact pre-step: the untracked build artifacts (dsh-runtime / the four seed
+ * Artifact pre-step: the untracked build artifacts (dsh-runtime / the three seed
  * packages) are ensured before a mode runs. tests builds the groups its suites
  * consume (`TEST_ARTIFACT_GROUPS`: the dsh-runtime bundle plus the seed-git-worktree
  * dist that the seed's dist↔peerDeps contract test reads); typecheck/full build
@@ -250,7 +250,7 @@ export function rootScripts(repoRoot = REPO_ROOT) {
 /**
  * Resolve a root test step to a direct manifest invocation when its declared
  * command is exactly the manifest invocation. Tests mode only depends on
- * `dsh-runtime` (the four seed bundles never enter a test), so the preamble's
+ * `dsh-runtime` (the three seed bundles never enter a test), so the preamble's
  * full-manifest build is redundant here — including for the seed groups;
  * anything else falls back to its pnpm step.
  * @param {string} step - one package-test step (registry tier 'test').

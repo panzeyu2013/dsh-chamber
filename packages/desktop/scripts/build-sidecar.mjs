@@ -85,14 +85,13 @@ const here = path.dirname(fileURLToPath(import.meta.url))
 const desktopDir = path.resolve(here, '..')
 const repoRoot = path.resolve(desktopDir, '..', '..')
 
-/** chamber host 包（design 09/08/24）——打包态必须随 sidecar 装配，否则
+/** chamber host 包（design 09/08/20）——打包态必须随 sidecar 装配，否则
  *  sidecar-ctx 的 hostPackageSourceDir 在 .app 内向上找不到 `packages/<pkg>`
- *  → seed 走「构建产物缺失」loud 路径，Git worktree / client graph / 归档清理
+ *  → seed 走「构建产物缺失」loud 路径，Git worktree / client graph / open-in
  *  三个宿主域整体缺席。Swift 侧按显式参数注入（AppDelegate 装配态分支）。 */
 export const HOST_PACKAGES = [
   { name: 'dsh-chamber-seed-client-graph', arg: 'host-graph-dir' },
   { name: 'dsh-chamber-seed-git-worktree', arg: 'host-git-dir' },
-  { name: 'dsh-chamber-seed-archive-cleanup', arg: 'host-archive-dir' },
   // open-in（design 20 §6）是注册表里的 localOnly 行：它必须随 .app 分发，
   // 但**只**供本地实例播种——远端（SSH/gateway）种子表由 registry 驱动，
   // 永不携带它（见 sidecar-ctx 的远程 seed 数组与 main.ts 的同类注记）。

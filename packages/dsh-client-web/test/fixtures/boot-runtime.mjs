@@ -52,7 +52,11 @@ export class Context {
             fiber: {
               state: planned?.state ?? 2,
               inject: {},
-              async await() { if (planned?.activationError !== undefined) throw new Error(planned.activationError) },
+              async settle() {
+                return planned?.activationError === undefined
+                  ? { state: this.state }
+                  : { state: this.state, reason: new Error(planned.activationError) }
+              },
             },
           }
         entries.set(name, entry)
@@ -93,7 +97,7 @@ export class Context {
     return undefined
   }
 
-  async inject(_services, callback) {
+  inject(_services, callback) {
     events.push('mount-inject')
     callback({
       uiRenderer: {
@@ -106,6 +110,7 @@ export class Context {
         effect()
       },
     })
+    return { settle: async () => ({ state: 2 }) }
   }
 }
 

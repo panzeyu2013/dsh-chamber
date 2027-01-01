@@ -461,8 +461,8 @@ import { UnconfirmedDraft } from '@dsh-chamber/renderer/unconfirmed-draft'`,
   const editable = live && !locked && (!machineBusy || chamberTyping === true)`,
   ),
   edit(
-    '  gate.current = {\n    locked, machineBusy, canSteerQueue,',
-    '  gate.current = {\n    locked, machineBusy: machineBusy && !chamberTyping, canSteerQueue,',
+    '  gate.current = {\n    locked, machineBusy, expanded, canSteerQueue,',
+    '  gate.current = {\n    locked, machineBusy: machineBusy && !chamberTyping, expanded, canSteerQueue,',
   ),
   edit(
     '        <DraftEditor\n',

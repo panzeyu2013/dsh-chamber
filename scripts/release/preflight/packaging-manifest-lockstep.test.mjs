@@ -27,6 +27,8 @@ const rootPkg = JSON.parse(read('package.json'))
 const desktopPkg = JSON.parse(read('packages/desktop/package.json'))
 
 test('host 包清单五处同源：build-sidecar / control-plane 常量 / 构建链 / Electron 行集 / AppDelegate', () => {
+  // An incremental build can retain old copies under the broad dist/**/* glob.
+  assert.ok(desktopPkg.build.files.includes('!dist/host-archive-cleanup-package/**'))
   const names = HOST_PACKAGES.map((host) => host.name)
 
   // ② control-plane 缺省源常量（dev/CI 与打包态注入的同一批包）。W2 的 index
@@ -38,7 +40,7 @@ test('host 包清单五处同源：build-sidecar / control-plane 常量 / 构建
   assert.deepEqual(constants, [...names].sort(),
     'control-plane 的 DEFAULT_HOST_*_PACKAGE_SOURCE_DIR 必须与 HOST_PACKAGES 同集')
 
-  // ③ root build:host-packages 链：四个 build:host-* 脚本 → 四个包，顺序一致。
+  // ③ root build:host-packages 链：三个 build:host-* 脚本 → 三个包，顺序一致。
   const chain = [...(rootPkg.scripts['build:host-packages'] ?? '').matchAll(/pnpm run (build:host-[a-z-]+)/g)]
   const chainPackages = chain.map(([, script]) => {
     const match = /pnpm --filter (@dsh-chamber\/[a-z-]+) run build/.exec(rootPkg.scripts[script] ?? '')
@@ -46,17 +48,16 @@ test('host 包清单五处同源：build-sidecar / control-plane 常量 / 构建
     return match[1].replace('@dsh-chamber/', '')
   })
   assert.deepEqual(chainPackages, names,
-    'root build:host-packages 必须构建 HOST_PACKAGES 的全部四个包且顺序一致')
+    'root build:host-packages 必须构建 HOST_PACKAGES 的全部三个包且顺序一致')
 
   // ④ Electron 侧拷贝行集（含 main.ts 打包态读取的 label/outDir 形态；行集本身已由本锁步覆盖）。
   assert.deepEqual(HOST_PACKAGE_BUILD_ROWS.map((row) => path.basename(row.sourceDir)), names,
     'build-host-graph-package 的行集必须与 HOST_PACKAGES 同集且同序')
-  assert.deepEqual(HOST_PACKAGE_BUILD_ROWS.map((row) => row.label), ['host-graph', 'git-worktree', 'archive-cleanup', 'open-in'],
+  assert.deepEqual(HOST_PACKAGE_BUILD_ROWS.map((row) => row.label), ['host-graph', 'git-worktree', 'open-in'],
     '稳定行序：label 是 desktop seed 行名（row 1 的 host-graph ↔ insert id client-graph），不得重排')
   const outDirs = new Map([
     ['host-graph', 'host-graph-package'],
     ['git-worktree', 'host-git-worktree-package'],
-    ['archive-cleanup', 'host-archive-cleanup-package'],
     ['open-in', 'host-open-in-package'],
   ])
   for (const row of HOST_PACKAGE_BUILD_ROWS) {

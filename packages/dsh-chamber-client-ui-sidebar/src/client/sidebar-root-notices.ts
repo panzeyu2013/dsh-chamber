@@ -9,7 +9,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   retainConnectedNoticeSources,
-  SOURCE_NOTICE_TTL_MS,
+  noticeLifetime,
   type SourceNoticeKind,
   type SourceNotices,
 } from './sidebar-notices-model.ts'
@@ -55,7 +55,7 @@ export function useSidebarNotices(servers: readonly { id: string; connected: boo
           delete next[sourceId]
           return next
         })
-      }, SOURCE_NOTICE_TTL_MS),
+      }, noticeLifetime(kind)),
     )
   }, [])
   useEffect(() => {

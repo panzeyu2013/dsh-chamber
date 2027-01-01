@@ -100,6 +100,7 @@ const FILES = {
   reading: VENDOR + 'dsh-client-ui-chat/src/client/chat/use-chat-reading.ts',
   chatNavigation: VENDOR + 'dsh-client-ui-chat/src/client/chat/use-chat-navigation.ts',
   chatScroll: VENDOR + 'dsh-client-ui-chat/src/client/chat/use-chat-scroll.ts',
+  workspaceModel: VENDOR + 'dsh-api-workspace-controller/src/client/model.ts',
   workspaceNavigation: VENDOR + 'dsh-client-ui-workspace/src/client/navigation.ts',
   workspaceIndex: VENDOR + 'dsh-client-ui-workspace/src/client/index.ts',
   // ui-theme styles.ts is RETIRED at alpha.1 (upstream replaced the inline-import
@@ -172,6 +173,7 @@ const IDS = {
   exportController: '/x/vendor/harness-checkout/packages/session-query/session-log-export/src/client/controller.ts',
   exportIndex: '/x/vendor/harness-checkout/packages/session-query/session-log-export/src/client/index.ts',
   assembly: '/x/vendor/harness-checkout/packages/client/ui-conversation/src/client/conversation/assembly.ts',
+  workspaceModel: '/x/vendor/harness-checkout/packages/api/workspace-controller/src/client/model.ts',
   workspaceNavigation: '/x/vendor/harness-checkout/packages/client/ui-workspace/src/client/navigation.ts',
   workspaceIndex: '/x/vendor/harness-checkout/packages/client/ui-workspace/src/client/index.ts',
   readingReal: '/x/vendor/harness-checkout/packages/client/ui-chat/src/client/chat/use-chat-reading.ts',
@@ -306,6 +308,7 @@ test('settings.open targets the owning Chamber shell and defers modal dismissal 
       to: 'const disposeSlot =',
       binding: 'disposeCommand',
       params: {
+        ClientContext: {services: "reflect"},
         ctx: {
           reflect: { provide(name, value) { assert.equal(name, 'settingsNavigation'); navigation = value } },
           shortcuts: { register: command => command },
@@ -756,7 +759,7 @@ test('the chat view file images resolve from the per-entry base path (executed m
   assert.notEqual(patched, undefined)
   assert.deepEqual(patched.applied, ['dsh-client-ui-chat/src/client/chat/ChatView.tsx'])
   assert.ok(patched.code.includes('useInteractionIds, dispatchInteraction, t, fileDrag, chamberFileApiBase,'), 'the prop is destructured out of the composed props')
-  assert.ok(patched.code.includes('}), [chamberFileApiBase, directory, hostId, t, fileDrag, sessionId])'),
+  assert.ok(patched.code.includes('}), [chamberFileApiBase, directory, hostId, hostKnown, t, fileDrag, sessionId])'),
     'the memo depends on the base path (and keeps upstream\'s resolveWorkingDirectory dependency)')
 
   // Behaviour: evaluate the patched memo with a recording resolver; the base it
@@ -768,7 +771,7 @@ test('the chat view file images resolve from the per-entry base path (executed m
     assert.notEqual(start, -1)
     assert.notEqual(end, -1)
     const js = esbuild.transformSync(code.slice(start, end) + NL + '  ' + deps + NL + 'return fileImages', { loader: 'tsx' }).code
-    const makeFileImages = new Function('useMemo', 'fileMediaUrl', 'resolveWorkspacePath', 'sessionFileAddress', 'document', 'directory', 't', 'chamberFileApiBase', 'fileDrag', 'sessionId', 'hostId', js)
+    const makeFileImages = new Function('useMemo', 'fileMediaUrl', 'resolveWorkspacePath', 'sessionFileAddress', 'document', 'directory', 't', 'chamberFileApiBase', 'fileDrag', 'sessionId', 'hostId', 'hostKnown', js)
     let seen
     const images = makeFileImages(
       (factory) => factory(),
@@ -780,19 +783,19 @@ test('the chat view file images resolve from the per-entry base path (executed m
       (key) => key,
       prop,
       {},
-      'session-1',
+      'session-1', 'exec', true,
     )
     assert.equal(images.resolve('/tmp/a.png'), seen)
     return seen
   }
   // Upstream fallback: absent OR empty base keeps the document itself.
-  assert.equal(baseFor(patched.code, '}), [chamberFileApiBase, directory, hostId, t, fileDrag, sessionId])', undefined), 'http://127.0.0.1:30800/|/tmp/a.png')
-  assert.equal(baseFor(patched.code, '}), [chamberFileApiBase, directory, hostId, t, fileDrag, sessionId])', ''), 'http://127.0.0.1:30800/|/tmp/a.png',
+  assert.equal(baseFor(patched.code, '}), [chamberFileApiBase, directory, hostId, hostKnown, t, fileDrag, sessionId])', undefined), 'http://127.0.0.1:30800/|/tmp/a.png')
+  assert.equal(baseFor(patched.code, '}), [chamberFileApiBase, directory, hostId, hostKnown, t, fileDrag, sessionId])', ''), 'http://127.0.0.1:30800/|/tmp/a.png',
     'an empty chamber fact stays document-relative, not origin-root')
   // Chamber: the per-entry prefix becomes the resolver's directory.
-  assert.equal(baseFor(patched.code, '}), [chamberFileApiBase, directory, hostId, t, fileDrag, sessionId])', '/api/i/local'), 'http://127.0.0.1:30800/api/i/local/|/tmp/a.png')
+  assert.equal(baseFor(patched.code, '}), [chamberFileApiBase, directory, hostId, hostKnown, t, fileDrag, sessionId])', '/api/i/local'), 'http://127.0.0.1:30800/api/i/local/|/tmp/a.png')
   // Negative control: the unpatched memo ignores the prop entirely.
-  assert.equal(baseFor(source, '}), [directory, hostId, t, fileDrag, sessionId])', '/api/i/local'), 'http://127.0.0.1:30800/|/tmp/a.png')
+  assert.equal(baseFor(source, '}), [directory, hostId, hostKnown, t, fileDrag, sessionId])', '/api/i/local'), 'http://127.0.0.1:30800/|/tmp/a.png')
 })
 
 
@@ -3181,6 +3184,7 @@ test('each patch artifact marker matches its own bundled source, and no other (f
     { vendorFile: 'dsh-client-ui-attachment/src/client/drop-events.ts', key: 'attachmentDrop', real: IDS.attachmentDropReal, loader: 'ts', route: '' },
     { vendorFile: 'dsh-client-ui-subagent/src/client/sidebar-chat/index.tsx', key: 'sidebarChat', real: IDS.sidebarChatReal, loader: 'tsx', route: '' },
     { vendorFile: 'dsh-client-ui-attachment/src/client/ComposerAttachments.tsx', key: 'attachmentComponent', real: IDS.attachmentComponentReal, loader: 'tsx', route: '' },
+    { vendorFile: 'dsh-api-workspace-controller/src/client/model.ts', key: 'workspaceModel', real: IDS.workspaceModel, loader: 'ts', route: '' },
     { vendorFile: 'dsh-client-ui-workspace/src/client/navigation.ts', key: 'workspaceNavigation', real: IDS.workspaceNavigation, loader: 'ts', route: '' },
     { vendorFile: 'dsh-client-ui-workspace/src/client/index.ts', key: 'workspaceIndex', real: IDS.workspaceIndex, loader: 'ts', route: '' },
     { vendorFile: 'dsh-client-ui-theme/src/client/icon-sprite.ts', key: 'iconSprite', real: IDS.iconSpriteReal, loader: 'ts', route: '' },
@@ -6830,11 +6834,11 @@ test('official web account login closure keeps automatic onboarding local and us
   const accountPatched = applyVendorPatches(IDS.accountReal, readFileSync(FILES.account, 'utf8'))
   assert.ok(accountPatched, 'account patch applies at the real submodule id')
   for (const marker of [
-    `const chamberInstanceId = ctx.get('chamberInstanceId', false)`,
+    `const chamberInstanceId = ctx.get('chamberInstanceId')`,
     `const chamberAccountLocal = chamberInstanceId === 'local'`,
     `if (!chamberAccountLocal) {`,
     `if (chamberAccountLocal) ctx.remoteAccess.whenAccess('account/watch', () => ctx.slots.inject('settings.models.sign-in'`,
-    `ctx.get('chamberRemoteLogin', false)`,
+    `ctx.get('chamberRemoteLogin')`,
     `login?.observe(view.attempt)`,
     `const shareAuthorizeUrl = chamberAccountLocal || !attempt?.authorizeUrl ||`,
     `(login?.owns(attempt.id) && login.officialAuthorizeUrl(attempt.authorizeUrl))`,
@@ -6856,7 +6860,7 @@ test('official web account login closure keeps automatic onboarding local and us
     'exactOptionalPropertyTypes: the patch omits the key instead of assigning undefined')
   const newline = String.fromCharCode(10)
   const gateLines = accountPatched.code.split(newline).filter(line =>
-    line.includes(`const chamberInstanceId = ctx.get('chamberInstanceId', false)`) || line.includes(`const chamberAccountLocal =`))
+    line.includes(`const chamberInstanceId = ctx.get('chamberInstanceId')`) || line.includes(`const chamberAccountLocal =`))
   assert.equal(gateLines.length, 2, 'the account source gate is a two-line derivation')
   const gateOf = new Function('ctx', [...gateLines, 'return chamberAccountLocal'].join(newline))
   assert.equal(gateOf({ get: () => undefined }), false, 'a missing chamberInstanceId is non-local (fail-closed)')
@@ -7113,7 +7117,7 @@ test('F17 ui-file-drag adds the local sourceId only to native resource requests 
   assert.notEqual(patched, undefined, 'the ui-file-drag entry patch applies at the real submodule id')
   const linked = applyVendorPatches(IDS.fileDragIndexLinked, source)
   assert.equal(linked?.code, patched.code, 'the @deepseek-ai id form selects the same patch')
-  assert.ok(patched.code.includes(`const chamberInstanceId = ctx.get('chamberInstanceId', false)`),
+  assert.ok(patched.code.includes(`const chamberInstanceId = ctx.get('chamberInstanceId')`),
     'the plugin entry reads the per-entry chamberInstanceId from its own context')
   assert.ok(patched.code.includes('new FileTransfers(chamberFileDragDesktop(desktop, chamberInstanceId), reportFailure)'),
     'the transfer owner receives the sourceId-bound desktop bridge')
@@ -7319,4 +7323,20 @@ test('document key cancellation follows the active registry and skips stale revi
   assert.deepEqual(calls, ['reset', 'KeyJ'])
   dispatch({ kind: 'keyboard', code: 'KeyJ', revision: 'ok' })
   assert.deepEqual(calls, ['reset', 'KeyJ', 'reset'], 'native input bypassing the DOM still resets sequences once')
+})
+
+test('workspace baseline defaults missing host deletion capability to false, including after reconnect', () => {
+  const source = readFileSync(FILES.workspaceModel, 'utf8')
+  const { code } = applyVendorPatches(IDS.workspaceModel, source)
+  const start = code.indexOf('    const sessionDelete = baseline.capabilities')
+  const end = code.indexOf("    this.state = 'idle'", start)
+  assert.ok(start >= 0 && end > start)
+  const original = source.slice(source.indexOf('    if (baseline.capabilities.sessionDelete'), source.indexOf("    this.state = 'idle'", source.indexOf('    if (baseline.capabilities.sessionDelete')))
+  assert.throws(() => new Function('baseline', original).call({ capabilities: {} }, {}), TypeError)
+  const install = new Function('baseline', code.slice(start, end))
+  const model = { capabilities: { sessionDelete: false } }
+  for (const [baseline, expected] of [[{}, false], [{ capabilities: { sessionDelete: true } }, true], [{}, false]]) {
+    install.call(model, baseline)
+    assert.equal(model.capabilities.sessionDelete, expected)
+  }
 })

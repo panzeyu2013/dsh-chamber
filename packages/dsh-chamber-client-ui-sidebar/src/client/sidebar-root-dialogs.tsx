@@ -26,6 +26,7 @@ import { addWorkspaceSession } from './workspace-session.ts'
 import { getWorkspaceGitFlag } from '@dsh-chamber/dsh-chamber-client-core/workspace-git-flags'
 import { ArchiveManagerEntry } from './ArchiveManagerEntry.tsx'
 import { SessionArchiveConfirmDialog } from './SessionArchiveConfirmDialog.tsx'
+import type { SessionDeleteRequest } from './session-delete.ts'
 import { WorkspaceArchiveDialog } from './WorkspaceArchiveDialog.tsx'
 import type { WorkspaceArchiveRequest } from './workspace-archive.ts'
 import { actionErrorText } from './action-error-copy.ts'
@@ -83,8 +84,8 @@ export function useSidebarDialogs({
   } | null>(null)
   // chamber (design 24): per-source ARCHIVE MANAGER dialog。查看该来源的归档会话（元数据来自
   // ChamberServerAggregate.archivedSessions，对话框自身不发会话读），行/批量恢复（官方
-  // workspace/unarchiveSession）与逐行/多选 purge 都在对话框内。整集删除没有独立按钮：勾选
-  // select-all 再确认计数删除，purge 绝不覆盖对话框列不出的行；破坏性调用在对话框内确认。
+  // workspace/unarchiveSession）与逐行/多选删除 都在对话框内。整集删除没有独立按钮：勾选
+  // select-all 再确认计数删除，删除不覆盖对话框列不出的行；破坏性调用在对话框内确认。
   const [archiveOwner, setArchiveOwner] = useState<{
     client: ReturnType<typeof getInstanceClient>
     fingerprint: string
@@ -99,7 +100,7 @@ export function useSidebarDialogs({
         )
       : undefined
   const [sessionRename, setSessionRename] = useState<SessionRenameRequest | null>(null)
-  const [workspaceArchive, setWorkspaceArchive] = useState<WorkspaceArchiveRequest | null>(null)
+  const [workspaceArchive, setWorkspaceArchive] = useState<WorkspaceArchiveRequest | SessionDeleteRequest | null>(null)
   // Focus restore：对话框关闭时把焦点还给打开它的归档入口按钮，否则键盘用户会落到 <body>。
   const archiveManagerOpenerRef = useRef<HTMLElement | null>(null)
 
@@ -127,7 +128,7 @@ export function useSidebarDialogs({
     )
   }
 
-  const onArchiveWorkspace = (request: WorkspaceArchiveRequest): void => {
+  const onArchiveWorkspace = (request: WorkspaceArchiveRequest | SessionDeleteRequest): void => {
     if (!painted || openLayersRef.current.workspaceArchive || otherChamberDialogOpen('workspaceArchive')) return
     openLayersRef.current.workspaceArchive = true
     setWorkspaceArchive(request)
@@ -450,6 +451,7 @@ export function useSidebarDialogs({
     closeSessionRename,
     workspaceArchive,
     onArchiveWorkspace,
+    onDeleteSession: onArchiveWorkspace,
     closeWorkspaceArchive,
     openWorkspaceBrowser,
     onOpenArchiveManager,
@@ -503,7 +505,43 @@ export function SidebarRootDialogs({
   } = dialogs
   return (
     <>
-      {workspaceArchive !== null && (
+      {workspaceArchive !== null && workspaceArchive.kind === 'deleteSession' && (
+        <Modal
+          open
+          onClose={closeWorkspaceArchive}
+          closeLabel={t('action.cancel')}
+          title={t('deleteSession.confirm.title')}
+          description={t('archive.manager.confirmSingle', {
+            title: workspaceArchive.title,
+            source: workspaceArchive.sourceLabel,
+          })}
+          footer={
+            <>
+              <Button variant="outline" onClick={closeWorkspaceArchive}>
+                {t('action.cancel')}
+              </Button>
+              <Button
+                variant="outline"
+                className={cc.archiveManagerDanger}
+                onClick={() => {
+                  const request = workspaceArchive
+                  closeWorkspaceArchive()
+                  void request
+                    .confirm()
+                    .catch(() => 'unknown' as const)
+                    .then(result => {
+                      if (findConnectedSidebarSource(request.sourceId, request.sourceFingerprint))
+                        showNotice(request.sourceId, deletionNotices[result])
+                    })
+                }}
+              >
+                {t('menu.deleteSession')}
+              </Button>
+            </>
+          }
+        />
+      )}
+      {workspaceArchive !== null && workspaceArchive.kind === 'archiveWorkspace' && (
         <WorkspaceArchiveDialog
           request={workspaceArchive}
           t={t}
@@ -618,3 +656,11 @@ export function SidebarRootDialogs({
     </>
   )
 }
+
+const deletionNotices = {
+  deleted: 'deletionDeleted',
+  busy: 'deletionBusy',
+  failed: 'deletionFailed',
+  unknown: 'deletionUnknown',
+  changed: 'deletionChanged',
+} as const

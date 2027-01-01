@@ -25,12 +25,7 @@ import {
   type HostLocalSpawnGates,
 } from './host-assembly.ts'
 import { packageDirName } from './host-package-dirs.ts'
-import {
-  ARCHIVE_CLEANUP_PACKAGE_NAME,
-  CHAMBER_HOST_PACKAGES,
-  CLIENT_GRAPH_PACKAGE_NAME,
-  GIT_WORKTREE_PACKAGE_NAME,
-} from './plugin-sync.ts'
+import { CHAMBER_HOST_PACKAGES, CLIENT_GRAPH_PACKAGE_NAME, GIT_WORKTREE_PACKAGE_NAME } from './plugin-sync.ts'
 import { bundledPnpmEntryCandidates, firstExistingPnpmEntry } from './pnpm-launcher.ts'
 import { sanitizeErrorText } from './sanitize-error.ts'
 import { chamberSettingsFilePath } from './shell-core.ts'
@@ -128,7 +123,6 @@ export interface HeadlessCtxInputs {
   hostPackageDirs: {
     graph: string | null
     git: string | null
-    archive: string | null
     openIn: string | null
   }
   /** 原生更新器桥。缺省 = 无原生安装腿：更新控制器保持 blocked-available，且只有此时
@@ -143,8 +137,7 @@ export interface HeadlessCtxInputs {
 
 /**
  * Swift flavor 的 host 包源目录映射（键 = 注册表包名）：CHAMBER_HOST_PACKAGES 中每个
- * **非 localOnly** 行必须有一个显式目录解析分支（--host-graph-dir / --host-git-dir /
- * --host-archive-dir），否则 throw——缺键会在远端 seed 与 gateway 上传被静默跳过，绝不
+ * **非 localOnly** 行必须有一个显式目录解析分支（--host-graph-dir / --host-git-dir），否则 throw——缺键会在远端 seed 与 gateway 上传被静默跳过，绝不
  * 接受；localOnly 行（open-in）不进远端 seed 表，因此不在这里建键。
  *
  * 返回目录不保证存在：包未构建时由 seed 侧 existsSync 判定跳过——「没有 sourceDir 键」
@@ -158,7 +151,6 @@ export function chamberHostSourceDirsFor(
   const explicitByPackageName: Readonly<Record<string, string | null>> = {
     [CLIENT_GRAPH_PACKAGE_NAME]: dirs.graph,
     [GIT_WORKTREE_PACKAGE_NAME]: dirs.git,
-    [ARCHIVE_CLEANUP_PACKAGE_NAME]: dirs.archive,
   }
   const sourceDirs: Record<string, string> = {}
   for (const descriptor of registry) {
@@ -247,7 +239,7 @@ export async function buildHeadlessCtx(
   // （非 localOnly 注册表行缺解析分支直接 throw，绝不静默少 seed 一个域）。
   const moduleDir = path.dirname(fileURLToPath(import.meta.url))
   const hostPackageSourceDirs = chamberHostSourceDirsFor(
-    inputs.hostPackageDirs ?? { graph: null, git: null, archive: null, openIn: null },
+    inputs.hostPackageDirs ?? { graph: null, git: null, openIn: null },
     moduleDir,
   )
 

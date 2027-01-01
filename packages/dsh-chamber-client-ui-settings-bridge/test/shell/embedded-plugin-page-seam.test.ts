@@ -132,7 +132,7 @@ test('the chamber mounts the page as the plugin-manager settings section', () =>
   assert.doesNotMatch(index, /syncing: true/u, 'the fallback never claims a sync in flight')
   assert.match(
     index,
-    /ctx\.reflect\.provide\(\s*'pluginChanges',\s*\{\s*bundle:\s*\(packageName: string\) =>\s*controller\.observeChanges\(packageName\),/u,
+    /ctx\.provide\(\s*'pluginChanges',\s*\{\s*bundle:\s*\(packageName: string\) =>\s*controller\.observeChanges\(packageName\),/u,
     'pluginChanges is available on the same context independently of opening the settings section',
   )
   assert.match(pluginManagerIndex, /name: 'sidebar\.panellist',\s*id: PANEL_ID/u)

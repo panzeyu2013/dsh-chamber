@@ -18,6 +18,11 @@ export type SourceNoticeKind =
   | 'archivedNotOpenable'
   | 'sessionIdCopied'
   | 'sessionIdCopyFailed'
+  | 'deletionDeleted'
+  | 'deletionBusy'
+  | 'deletionFailed'
+  | 'deletionUnknown'
+  | 'deletionChanged'
   | 'workspaceSessionsArchived'
   | 'workspaceSessionsActive'
   | 'workspaceSessionsArchiveFailed'
@@ -29,11 +34,23 @@ export type SourceNotices = Readonly<Record<string, SourceNoticeKind>>
 /** 上游 Toast 的默认 hold（普通警示 3s）。 */
 export const SOURCE_NOTICE_TTL_MS = 3_000
 
+/** Workspace warnings stay visible for six seconds. */
+export function noticeLifetime(kind: SourceNoticeKind): number {
+  return kind === 'deletionBusy' || kind === 'deletionFailed' || kind === 'deletionUnknown'
+    ? 6_000
+    : SOURCE_NOTICE_TTL_MS
+}
+
 /** One locale key per notice kind; the exhaustive table is the single mapping source. */
 export const SOURCE_NOTICE_LOCALE_KEYS = {
   archivedNotOpenable: 'toast.archivedNotOpenable',
   sessionIdCopied: 'toast.sessionIdCopied',
   sessionIdCopyFailed: 'toast.sessionIdCopyFailed',
+  deletionDeleted: 'toast.deletionDeleted',
+  deletionBusy: 'toast.deletionBusy',
+  deletionFailed: 'toast.deletionFailed',
+  deletionUnknown: 'toast.deletionUnknown',
+  deletionChanged: 'toast.deletionChanged',
   workspaceSessionsArchived: 'toast.workspaceSessionsArchived',
   workspaceSessionsActive: 'toast.workspaceSessionsActive',
   workspaceSessionsArchiveFailed: 'toast.workspaceSessionsArchiveFailed',

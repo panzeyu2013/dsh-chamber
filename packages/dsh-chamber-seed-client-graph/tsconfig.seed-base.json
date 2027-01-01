@@ -1,5 +1,5 @@
 {
-  // Shared compiler + vendor-resolution base for the four seed host packages
+  // Shared compiler + vendor-resolution base for the three seed host packages
   // (design 08/20/24). Each seed's tsconfig.json extends this file and keeps
   // only its own "include" list, so the vendor seam exists exactly once.
   //

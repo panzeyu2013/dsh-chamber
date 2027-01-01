@@ -30,20 +30,11 @@ export const fr: Record<SidebarKey, string> = {
   'archive.manager.rowRestoreAria': 'Restaurer « {title} »',
   'archive.manager.rowUntitled': 'Session sans titre',
   'list.unnamed': 'Session sans titre',
-  'archive.manager.residentPurged': 'Contenu supprimé. Disparaîtra au redémarrage de l’instance',
-  'archive.manager.rowAriaResidentPurged': '« {title} » (supprimée, disparaîtra au redémarrage)',
   'archive.manager.deleteSelected.one': 'Supprimer la sélection ({count})',
   'archive.manager.deleteSelected.other': 'Supprimer la sélection ({count})',
   'archive.manager.restoreSelected.one': 'Restaurer la sélection ({count})',
   'archive.manager.restoreSelected.other': 'Restaurer la sélection ({count})',
-  'archive.manager.confirmSingle':
-    'La session archivée « {title} » et les données de ses sous-agents seront supprimées définitivement. Cette action est irréversible.',
-  'archive.manager.confirmSelected.one':
-    'La session archivée sélectionnée ({count}) et les données de ses sous-agents seront supprimées définitivement. Cette action est irréversible.',
-  'archive.manager.confirmSelected.other':
-    'Les {count} sessions archivées sélectionnées et les données de leurs sous-agents seront supprimées définitivement. Cette action est irréversible.',
   'archive.manager.confirmDelete': 'Confirmer la suppression',
-  'archive.manager.busyOther': 'Un autre nettoyage est en cours. Réessayez plus tard.',
   'action.notDispatched': 'Page occupée. Demande non envoyée. Réessayez',
   'action.outcomeUnknown': 'Résultat incertain. La modification a pu être appliquée. Actualisez avant de réessayer',
   'action.responseLost': 'Réponse perdue. Même si la demande est arrivée, vous pouvez la renvoyer',
@@ -56,26 +47,21 @@ export const fr: Record<SidebarKey, string> = {
   'archive.manager.restoring': 'Restauration…',
   'archive.manager.restored': 'Sessions restaurées : {count}.',
   'archive.manager.restoreFailed': 'Échec de restauration ({count}) : ',
+  'menu.deleteSession': 'Supprimer',
+  'deleteSession.confirm.title': 'Supprimer cette session ?',
+  'toast.deletionDeleted': 'Session supprimée',
+  'toast.deletionBusy': 'Session occupée. Réessayez plus tard.',
+  'toast.deletionFailed': 'Suppression incomplète. Des contenus ou tâches ont pu être supprimés.',
+  'toast.deletionUnknown': 'Résultat inconnu. Actualisez pour vérifier.',
+  'toast.deletionChanged': 'État ou droits modifiés. Aucune suppression demandée.',
+  'archive.manager.deleted': 'Sessions supprimées ou déjà absentes : {count}',
+  'archive.manager.confirmSingle':
+    'Supprimer définitivement “{title}” de « {source} » ? Les activités seront arrêtées et les sessions des sous-agents, conversations annexes et tâches planifiées seront supprimées. Cette action est irréversible.',
+  'archive.manager.confirmSelected.one':
+    'Supprimer définitivement la sélection ({count}) de « {source} » ? Les activités seront arrêtées et les sessions des sous-agents, conversations annexes et tâches planifiées seront supprimées. Cette action est irréversible.',
+  'archive.manager.confirmSelected.other':
+    'Supprimer définitivement la sélection ({count}) de « {source} » ? Les activités seront arrêtées et les sessions des sous-agents, conversations annexes et tâches planifiées seront supprimées. Cette action est irréversible.',
   'archive.manager.title': 'Sessions archivées',
-  'archive.manager.unprotected':
-    'Session affichée inconnue. Aucune exclusion à ce titre. Les sessions en cours ne sont jamais supprimées.',
-  'archive.purge.note.empty': 'Rien à supprimer. Les sessions sélectionnées ont disparu ou sont vides.',
-  'archive.purge.note.stopped': 'Sessions arrêtées au préalable : {count}.',
-  'archive.purge.note.protected':
-    'Arborescences conservées car elles contiennent la session affichée : {count}. Changez de session ou patientez avant de réessayer.',
-  'archive.purge.note.deleted':
-    'Nettoyage terminé. Sessions supprimées : {sessions}. Contenus de sous-agents : {subagents}.',
-  'archive.purge.note.orphanMembers': 'Autres éléments supprimés sans fiche ni contenu : {count}.',
-  'archive.purge.note.residentRetained':
-    'Sessions supprimées encore en mémoire : {count}. Elles restent masquées jusqu’au redémarrage.',
-  'archive.purge.note.forcedLoaded': 'Dont {count} sessions chargées, supprimées de force.',
-  'archive.purge.note.skippedRunning': 'Sessions encore actives ignorées : {count}. Réessayez plus tard.',
-  'archive.purge.note.skippedLoaded': 'Sessions chargées dans le processus et conservées : {count}.',
-  'archive.purge.note.stillRunning': 'Sessions toujours actives après la demande d’arrêt : {count}.',
-  'archive.purge.note.stopFailure': '· Échec de l’arrêt de {sessionId} : {message}',
-  'archive.purge.note.truncated': 'Seules les 1 000 premières erreurs sont affichées.',
-  'archive.purge.note.errors': 'Échecs : {count}. Vous pouvez réessayer sans risque.',
-  'archive.purge.note.errorSample': '· {message}',
   'action.menu.workspace': "Actions de l'espace de travail pour {name}",
   'action.menu.session': 'Actions de session pour {name}',
   'action.copy': 'Copier',

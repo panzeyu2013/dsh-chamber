@@ -129,6 +129,7 @@ async function mount(t, ui, { selectModel = assert.fail, selectPermission = asse
   const requests = {}
   const catalog = name => () => (requests[name] = Promise.withResolvers()).promise
   const ctx = {
+    connection: { generation },
     get: () => ({ generation }),
     remote: {
       $on: () => () => {},

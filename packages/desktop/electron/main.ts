@@ -76,7 +76,7 @@ import {
   APP_SESSION_ID_PATTERN,
   resolveAppSessionId,
 } from '../connection-intent.ts'
-import { ARCHIVE_CLEANUP_PACKAGE_NAME, CLIENT_GRAPH_PACKAGE_NAME, GIT_WORKTREE_PACKAGE_NAME } from '../plugin-sync.ts'
+import { CLIENT_GRAPH_PACKAGE_NAME, GIT_WORKTREE_PACKAGE_NAME } from '../plugin-sync.ts'
 import { createHostAssembly } from '../host-assembly.ts'
 import type { HostAssembly } from '../host-assembly.ts'
 import { disposeForwardService } from '../shell-ipc-open-in.ts'
@@ -884,9 +884,6 @@ if (!gotTheLock) {
       const gitWorktreeHostSourceDir = app.isPackaged
         ? path.join(pkgDir, 'dist', 'host-git-worktree-package')
         : path.join(repoRoot, 'packages', 'dsh-chamber-seed-git-worktree')
-      const archiveCleanupHostSourceDir = app.isPackaged
-        ? path.join(pkgDir, 'dist', 'host-archive-cleanup-package')
-        : path.join(repoRoot, 'packages', 'dsh-chamber-seed-archive-cleanup')
       // Per-package SOURCE DIRS are desktop-specific (packaged vs repo); insert
       // id/name come from the control-plane registry, so a registry rename can
       // never drift from the seed list. This ONE map feeds the remote ssh seed
@@ -894,7 +891,6 @@ if (!gotTheLock) {
       const chamberHostSourceDirs: Record<string, string> = {
         [CLIENT_GRAPH_PACKAGE_NAME]: clientGraphHostSourceDir,
         [GIT_WORKTREE_PACKAGE_NAME]: gitWorktreeHostSourceDir,
-        [ARCHIVE_CLEANUP_PACKAGE_NAME]: archiveCleanupHostSourceDir,
         // Registry rows marked `localOnly` are deliberately ABSENT: this map feeds
         // the two REMOTE consumers, and a local-shape-only domain must never reach
         // another machine (its dir is passed to the control plane separately).
@@ -1094,7 +1090,6 @@ if (!gotTheLock) {
           // Local and remote seeds use the same three package roots.
           hostGraphPackageSourceDir: clientGraphHostSourceDir,
           hostGitWorktreePackageSourceDir: gitWorktreeHostSourceDir,
-          hostArchiveCleanupPackageSourceDir: archiveCleanupHostSourceDir,
           // The open-in host domain is LOCAL-shape-only: the local profile is the
           // only target, so it is absent from `chamberHostSourceDirs` (the remote
           // seed list and the gateway upload both read that map).

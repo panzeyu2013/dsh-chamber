@@ -68,7 +68,7 @@ test('the plugin body provides the service, reads the seat, and flushes a queued
     'teardown must drop the arming hook and cancel the pending retry timer',
   )
   assert.ok(pmIndex.includes('seat.open(PLUGIN_SECTION_ID)'))
-  assert.ok(pmIndex.includes("ctx.reflect.provide('pluginNavigation', navigation.provider)"))
+  assert.ok(pmIndex.includes("ctx.provide('pluginNavigation', navigation.provider)"))
   assert.ok(pmIndex.includes('yield navigation.attach(applyNavigation)'))
   // The one-way provider (store only, never opens the dialog) must not come back.
   assert.doesNotMatch(pmIndex, /let openPackage/)
@@ -87,7 +87,7 @@ test('the seat is declared by module augmentation and read with the key-only ctx
 })
 
 test('the settings shell provides the per-ctx seat and consumes it with a forced source + ack', () => {
-  assert.ok(bridgeIndex.includes("ctx.reflect.provide('chamberSettingsNavigation', navigation)"))
+  assert.ok(bridgeIndex.includes("ctx.provide('chamberSettingsNavigation', navigation)"))
   assert.ok(bridgeIndex.includes('chamberInstanceId, navigation, shortcutCatalog'))
   assert.ok(shell.includes('settingsOpenCommand(navigation.getRequest(), lastOpenSeq.current)'))
   assert.ok(shell.includes('setSelectedId(chamberInstanceId)'))
@@ -132,7 +132,7 @@ test('the embedded bridge injects the standard-prop providers, provides the sect
     )
   }
   assert.ok(pmIndex.includes('const sectionLedger = createSectionLedger()'))
-  assert.ok(pmIndex.includes("ctx.reflect.provide('pluginSections', sectionLedger.registry)"))
+  assert.ok(pmIndex.includes("ctx.provide('pluginSections', sectionLedger.registry)"))
   assert.match(
     pmIndex,
     /hooks:\s*\{\s*\.\.\.face\.hooks,\s*sections:\s*sectionLedger\.source,\s*clientSync:\s*pluginRefresh\?\.clientSync \?\? CLIENT_SYNC_FALLBACK,?\s*\}/,

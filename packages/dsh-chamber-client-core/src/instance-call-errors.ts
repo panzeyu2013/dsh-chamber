@@ -29,7 +29,7 @@ export class MutationOutcomeUnknownError extends Error {
 /**
  * The request body reached the host but its answer was lost, and the endpoint is
  * NOT a non-idempotent mutation: retrying is safe, so callers keep their own
- * recovery wording (the archive purge reports "may still be running").
+ * recovery wording.
  */
 export class ResponseLostError extends Error {
   readonly code = 'response_lost'

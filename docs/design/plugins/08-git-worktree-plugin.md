@@ -214,7 +214,7 @@ fresh facts -> 客户端守卫 -> host remove（mutex 内复验）-> refresh
 - **live 嵌套 worktree 硬拒**。普通 Git 删除也会连带移除被父树忽略的嵌套 checkout。宿主在预检、重试和最终删除阶段核对同仓库 topology。执行删除前还扫描目标目录的实际内容，包括被忽略的目录，通过含 `commondir` 的 Git 指针识别其他仓库的 linked checkout。扫描不跟随目录符号链接。任一 live 嵌套工作树都返回确定性的 `nested-worktree`，显式丢弃修改也无法绕过。扫描读取失败或超出预算返回确定性的 `path-check-failed`。仅清理缺失记录时先确认目录确实不存在。与其他 Git 进程并发的边界见 §6.4。
 
 ### 5.2 running 判据（INERT）与 current
-- **判据（宿主侧 `assertNoRunningAtPath`；所有 mutation 腿共用）**：运行中的会话 **INERT** （不阻断）当且仅当 `workspaceRegistry.archivedSessionIds` 含其 id，**或**它经 **subagent-origin 边**链到的祖先在该集合中。lineage 只走 subagent-origin 边（与 design 24 的 purge tree 同构）；缺 `origin` 的边是 fork lineage，**fork 边终止链条**（照旧阻塞）；先判归档、后判成环；不含已归档成员的环永不 INERT；无法解析的链条绝不 INERT（fail closed）。
+- **判据（宿主侧 `assertNoRunningAtPath`；所有 mutation 腿共用）**：运行中的会话 **INERT** （不阻断）当且仅当 `workspaceRegistry.archivedSessionIds` 含其 id，**或**它经 **subagent-origin 边**链到的祖先在该集合中。lineage 只走 subagent-origin 边；缺 `origin` 的边是 fork lineage，**fork 边终止链条**（照旧阻塞）；先判归档、后判成环；不含已归档成员的环永不 INERT；无法解析的链条绝不 INERT（fail closed）。
 - [宿主状态读取](../../../packages/dsh-chamber-seed-git-worktree/src/core-source.ts)从归档集合沿委派关系查找后代，每条边最多访问一次。父会话和 `subagent` 来源必须来自同一条记录。同一会话的重复记录对父级或委派关系有冲突时，停止沿该边传递归档状态。
 - [目录占用检查](../../../packages/dsh-chamber-seed-git-worktree/src/core-occupancy.ts)在同一轮检查内复用相同工作目录的解析结果。预检和提交前各自重读状态并独立解析，后者能发现检查期间改变目标的目录别名。
 - **集合读取的响亮失败**：每次 `readWorktreeSource` 都重读归档集合。写操作在读取失败时抛出 `state-source-unavailable`，收到非法元素时抛出 `state-source-invalid`。快照将两者归为 `sourceError.code = state-source-unavailable`，保留具体错误信息。

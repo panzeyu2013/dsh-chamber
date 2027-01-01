@@ -649,18 +649,18 @@ export function runSelfTest() {
       failed += 1
       console.error('[self-test] ✗ 测试文件不得作为能力证据')
     }
-    // 真实登记的两条缺席探针覆盖面负控（子代理审计 finding）：真 delete wire 落在非 api 包
+    // 真实登记的两条缺席探针覆盖面负控（子代理审计 finding）：真批量 delete wire 落在非 api 包
     // （会话服务在 packages/session/**）也必须报落地，根不能只收 packages/api。
-    const deleteEntry = loadCapabilities().capabilities.find(entry => entry.id === 'sessions.delete(sessionId)')
+    const deleteEntry = loadCapabilities().capabilities.find(entry => entry.id === 'sessions.deleteMany/bulk')
     const nonApiRoot = join(root, 'non-api')
     const nonApiWire = join(nonApiRoot, 'packages/session/session-x/src/wire.ts')
     mkdirSync(dirname(nonApiWire), { recursive: true })
-    writeFileSync(nonApiWire, "export const id = '@deepseek-ai/dsh-api-session-controller#session/delete'\n")
+    writeFileSync(nonApiWire, "export const id = '@deepseek-ai/dsh-api-session-controller#session/deleteMany'\n")
     const landedRow = evaluateCapabilities({ capabilities: [deleteEntry] }, { vendorRoot: nonApiRoot }).rows[0]
     if (landedRow?.verdict !== VERDICT.landed) {
       failed += 1
       console.error(
-        '[self-test] ✗ 非 api 包里的真 delete wire 必须报 upstream-landed（got ' + landedRow?.verdict + '）',
+        '[self-test] ✗ 非 api 包里的真批量 delete wire 必须报 upstream-landed（got ' + landedRow?.verdict + '）',
       )
     }
     if (failed > 0) {

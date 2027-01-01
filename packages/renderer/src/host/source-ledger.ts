@@ -29,19 +29,7 @@ export interface SourceLedger {
    * (AGGREGATE_RECONNECT_BACKOFF_MS); reaped with the source so a same-id re-add
    * starts a fresh backoff window. */
   lastReconnectAt: RefBox<Record<string, number>>
-  /** Last session-list refresh request timestamp per source (design 24;
-   * floors the ghost-row re-request cadence: a refresh re-runs the OFFICIAL
-   * session.list of the mounted ctx). Reaped with the source. */
-  sessionListRefreshAt: RefBox<Record<string, number>>
-  /** Un-converged ghost-row ids per source (design 24): archived ids whose rows
-   * are still listed in the latest mounted push. Maintained by
-   * planSessionListRefresh; empty/absent = converged. */
-  sessionListRefreshPending: RefBox<Record<string, string[]>>
-  /** Last AUTHORITATIVE archive set per source (design 24): ids published by a
-   * mounted push with `archiveSetKnown: true`. It survives the aggregate being
-   * replaced by the degraded unary view, so a purge shrink stays detectable and
-   * a degraded commit keeps filtering archived rows. Never authoritative on its
-   * own. */
+  /** Preserve the mounted archive set while displaying a degraded unary result. */
   authoritativeArchiveSet: RefBox<Record<string, readonly string[]>>
   /** 蓝点机（未读边沿）的上一轮 running 投影。随来源生命周期收敛。 */
   prevRunning: RefBox<Record<string, Record<string, boolean>>>
@@ -61,8 +49,6 @@ export function createSourceLedger(): SourceLedger {
     snapshotAt: { current: {} },
     factsAt: { current: {} },
     lastReconnectAt: { current: {} },
-    sessionListRefreshAt: { current: {} },
-    sessionListRefreshPending: { current: {} },
     authoritativeArchiveSet: { current: {} },
     prevRunning: { current: {} },
     factsSeeded: { current: new Set() },
@@ -81,8 +67,6 @@ export function pruneSourceLedger(ledger: SourceLedger, live: ReadonlySet<string
     ledger.snapshotAt,
     ledger.factsAt,
     ledger.lastReconnectAt,
-    ledger.sessionListRefreshAt,
-    ledger.sessionListRefreshPending,
     ledger.authoritativeArchiveSet,
     ledger.prevRunning,
     ledger.refreshHintAt,

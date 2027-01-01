@@ -98,6 +98,8 @@ function createMainWindowInstance(preloadPath: string): BrowserWindow {
       // resume 的 IPC 推送驱动，不依赖隐藏期计时器。
     },
   })
+  // Electron has no confirmation UI for a renderer beforeunload veto.
+  win.webContents.on('will-prevent-unload', event => event.preventDefault())
   return win
 }
 

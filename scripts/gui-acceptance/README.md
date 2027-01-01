@@ -179,7 +179,7 @@ sidecar 生命周期可终止（attach 不启动、也不终止运行中的壳�
 **W-14b 本机端到端夹具（`--ssh-fixture`，仅 `--dev`）。** 真机 ssh 源不在工具箱里，夹具在本机搭出完整链路，全部状态在 `<--out>/ssh-fixture`（一次性、可清理）：
 
 1. 一次性 sshd（独立端口/临时 host key/config/authorized_keys，不写用户 `~/.ssh`）+ 一次性 ssh-agent（临时 client key；`SSH_AUTH_SOCK` 注入给 app 的 ssh 子进程，不写用户身份）；
-2. 一次性 remote dsh（`packages/desktop/vendor/dsh` CLI、temp `DSH_HOME`、127.0.0.1:<dshPort>）并**预置 chamber host-graph seed**（四件 host 包中的三件 + loader overlay；open-in 是 localOnly 不上远端），否则远端来源的 UI provider 全 PENDING；
+2. 一次性 remote dsh（`packages/desktop/vendor/dsh` CLI、temp `DSH_HOME`、127.0.0.1:<dshPort>）并**预置 chamber host-graph seed**（三个 host 包中的两个 + loader overlay；open-in 是 localOnly 不上远端），否则远端来源的 UI provider 全 PENDING；
 3. 回环 **cookie 注入代理**（127.0.0.1:<remotePort>）：dsh web profile 的 `/api` 与 `/` 被 spawn 期 browser-auth cookie 硬门挡住，夹具从 dsh 自身 stdout 捕获 launch token、换取签名 cookie，代理把 Host/Origin 归一到 dsh 自身 authority 并注入 cookie，app 的真实 SSH 隧道/verifyUp/前端链路因此照常工作；
 4. 远端回环 HTTP fixture 页（127.0.0.1:<fixturePort>，`postMessage` marker）——即 iframe 经 alias 拉取的页面；
 5. app 侧预置：dev userData 的 app-owned `ssh/known_hosts`（临时 host key 行）+ `ssh-instances.json`（dsh/ssh 源）+ forward namespace/port 预授权（不然首个转发会弹 main 原生确认框，无头运行无法应答）；

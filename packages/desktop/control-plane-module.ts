@@ -123,7 +123,6 @@ export const indexCordisPatch = controlPlaneModule.indexCordisPatch
 // seed, the remote seed writer and control-plane own seed can never drift.
 export const HOST_GRAPH_INSERT = controlPlaneModule.HOST_GRAPH_INSERT
 export const HOST_GIT_WORKTREE_INSERT = controlPlaneModule.HOST_GIT_WORKTREE_INSERT
-export const HOST_ARCHIVE_CLEANUP_INSERT = controlPlaneModule.HOST_ARCHIVE_CLEANUP_INSERT
 export const HOST_OPEN_IN_INSERT = controlPlaneModule.HOST_OPEN_IN_INSERT
 // The authoritative chamber host-package registry (name + insert id + liveness probe):
 // every desktop chamber row/probe derives from it, never a parallel list.

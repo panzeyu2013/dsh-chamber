@@ -769,7 +769,7 @@ test('lockstep: every Vite chamber alias target belongs to a declared dist/web i
 })
 
 test('the declared host package rows are exactly the directories the build publishes', () => {
-  assert.equal(HOST_PACKAGE_BUILD_ROWS.length, 4)
+  assert.equal(HOST_PACKAGE_BUILD_ROWS.length, 3)
   for (const row of HOST_PACKAGE_BUILD_ROWS) {
     assert.equal(hostPackageArtifactId(row.outDir), 'desktop/dist/' + row.outDir.split(/[\\/]/u).pop())
     assert.ok(existsSync(row.sourceDir), 'host package source dir missing: ' + row.sourceDir)

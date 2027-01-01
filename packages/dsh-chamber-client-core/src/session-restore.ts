@@ -1,7 +1,7 @@
 /**
  * I-1 恢复面（官方 `workspace/unarchiveSession`）的事实通道：wire 成功后，本页记录的归档
  * 墓碑必须同拍清除（完整契约见 session-echo.ts 的 `removePendingArchive`），且生产端的
- * purge 墓碑不得把这次归档集收缩误当 purge 完成（purged-tracker.ts 的 `release`）。
+ * 列表对账也要释放该会话的旧记录（purged-tracker.ts 的 `release`）。
  *
  * WHY 独立通道：事实形状与 chamberBridge 的 sessionCreated/sessionRemoved 同构
  * （sourceId + sessionId），但 aggregate-store.ts / instance-api.ts 都在 god-file 棘轮里
@@ -9,7 +9,7 @@
  * aggregate-store 的 `createChannel`（同一订阅快照与错误隔离语义）。
  *
  * 发布者 = session-mutations.ts 的 `unarchiveSessionForSource`（wire 成功之后）；
- * 订阅者 = renderer App（清墓碑）+ 侧栏生产者（释放 purge 墓碑）。
+ * 订阅者 = renderer App（清墓碑）+ 侧栏生产者（释放陈旧行抑制）。
  */
 import { assertSingletonModule } from './singleton.ts'
 import { createChannel } from './aggregate-store.ts'

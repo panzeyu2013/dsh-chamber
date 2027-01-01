@@ -145,7 +145,6 @@ const plane = module.createControlPlane({
   stateDir,
   hostGraphPackageSourceDir: stateDir,
   hostGitWorktreePackageSourceDir: stateDir,
-  hostArchiveCleanupPackageSourceDir: stateDir,
   hostOpenInPackageSourceDir: stateDir,
 })
 await plane.start()

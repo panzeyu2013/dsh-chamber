@@ -8,11 +8,11 @@
  */
 
 import { test } from 'node:test'
+const EXAMPLE_PACKAGE = "@dsh-chamber/example-seed"
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
-  ARCHIVE_CLEANUP_PACKAGE,
   GIT_WORKTREE_PACKAGE,
   HOST_GRAPH_PACKAGE,
   OPEN_IN_PACKAGE,
@@ -36,7 +36,7 @@ const HALF = { installed: true, patched: false, version: '1.2.3', live: null }
 const LOCAL_MANIFEST = [
   pkg(HOST_GRAPH_PACKAGE, INJECTED),
   pkg(GIT_WORKTREE_PACKAGE, { installed: true, patched: true, version: '1.2.3', live: false }),
-  pkg(ARCHIVE_CLEANUP_PACKAGE, HALF),
+  pkg(EXAMPLE_PACKAGE, HALF),
 ]
 /** A DIFFERENT read of the same registry: nothing installed, version 9.9.9.
  *  Proves which target reads which source. */
@@ -55,12 +55,12 @@ test('local: expected + local column + version all come from the instance own pr
     // The desktop-side projection is a DIFFERENT read: it must be ignored for
     // the local target (the invariant this file pins).
     localManifestChamber: POISON, remoteChamber: null, inventory: null, seedCache: null, localSideFailed: false })
-  assert.deepEqual(rows.map(row => row.name), [HOST_GRAPH_PACKAGE, GIT_WORKTREE_PACKAGE, ARCHIVE_CLEANUP_PACKAGE])
+  assert.deepEqual(rows.map(row => row.name), [HOST_GRAPH_PACKAGE, GIT_WORKTREE_PACKAGE, EXAMPLE_PACKAGE])
   assert.deepEqual(byName(rows, HOST_GRAPH_PACKAGE).localBadge, { labelKey: 'chamberBadgeInjected', tone: 'ok' })
   assert.equal(byName(rows, HOST_GRAPH_PACKAGE).versionText, 'v1.2.3', 'the poisoned 9.9.9 never leaks into a local row')
-  assert.deepEqual(byName(rows, ARCHIVE_CLEANUP_PACKAGE).localBadge, { labelKey: 'chamberBadgeNotInjected', tone: 'muted' },
+  assert.deepEqual(byName(rows, EXAMPLE_PACKAGE).localBadge, { labelKey: 'chamberBadgeNotInjected', tone: 'muted' },
     'installed without the patched boot row is not an injected claim')
-  assert.equal(byName(rows, ARCHIVE_CLEANUP_PACKAGE).versionText, 'v1.2.3')
+  assert.equal(byName(rows, EXAMPLE_PACKAGE).versionText, 'v1.2.3')
   // No remote surface, no gateway cache surface for the local target.
   for (const row of rows) {
     assert.equal(row.remoteBadge, null)
@@ -136,7 +136,7 @@ test('gateway: cache match / drift / per-row absent / whole-cache absent are fou
     seedCache: { items: [
       { name: HOST_GRAPH_PACKAGE, version: '1.2.3' },
       { name: GIT_WORKTREE_PACKAGE, version: '1.2.3' },
-      { name: ARCHIVE_CLEANUP_PACKAGE, version: '1.2.3' },
+      { name: EXAMPLE_PACKAGE, version: '1.2.3' },
     ] },
   }), HOST_GRAPH_PACKAGE)
   assert.equal(match.cacheVersionText, 'v1.2.3')
@@ -148,7 +148,7 @@ test('gateway: cache match / drift / per-row absent / whole-cache absent are fou
     seedCache: { items: [
       { name: HOST_GRAPH_PACKAGE, version: '1.2.4' },
       { name: GIT_WORKTREE_PACKAGE, version: '1.2.3' },
-      { name: ARCHIVE_CLEANUP_PACKAGE, version: '1.2.3' },
+      { name: EXAMPLE_PACKAGE, version: '1.2.3' },
     ] },
   }), HOST_GRAPH_PACKAGE)
   assert.equal(drift.cacheVersionText, 'v1.2.4')
@@ -162,7 +162,7 @@ test('gateway: cache match / drift / per-row absent / whole-cache absent are fou
       { name: GIT_WORKTREE_PACKAGE, version: '1.2.3' },
     ] },
   })
-  const absentRow = byName(partial, ARCHIVE_CLEANUP_PACKAGE)
+  const absentRow = byName(partial, EXAMPLE_PACKAGE)
   assert.equal(absentRow.cacheVersionText, null)
   assert.equal(absentRow.cacheNotSynced, true)
   assert.equal(absentRow.cacheAbsent, false)
@@ -186,7 +186,7 @@ test('gateway: an unknown LOCAL version beside a cached row is absent-local, nev
     localManifestChamber: [
       pkg(HOST_GRAPH_PACKAGE, { ...INJECTED, version: null }),
       pkg(GIT_WORKTREE_PACKAGE, INJECTED),
-      pkg(ARCHIVE_CLEANUP_PACKAGE, INJECTED),
+      pkg(EXAMPLE_PACKAGE, INJECTED),
     ],
     seedCache: { items: [{ name: HOST_GRAPH_PACKAGE, version: '1.2.3' }] },
   })
@@ -222,13 +222,13 @@ test('gateway: the remote badge comes from the Loader inventory when it is avail
       entries: [
         { moduleName: HOST_GRAPH_PACKAGE, enabled: true, fiberPhase: 'active' },
         { moduleName: GIT_WORKTREE_PACKAGE, enabled: true, fiberPhase: 'failed' },
-        { moduleName: ARCHIVE_CLEANUP_PACKAGE, enabled: false, fiberPhase: 'active' },
+        { moduleName: EXAMPLE_PACKAGE, enabled: false, fiberPhase: 'active' },
       ],
     },
   })
   assert.deepEqual(byName(rows, HOST_GRAPH_PACKAGE).remoteBadge, { labelKey: 'chamberBadgeLive', tone: 'ok' })
   assert.deepEqual(byName(rows, GIT_WORKTREE_PACKAGE).remoteBadge, { labelKey: 'chamberBadgeFailed', tone: 'danger' })
-  assert.deepEqual(byName(rows, ARCHIVE_CLEANUP_PACKAGE).remoteBadge, { labelKey: 'chamberBadgeInjected', tone: 'muted' },
+  assert.deepEqual(byName(rows, EXAMPLE_PACKAGE).remoteBadge, { labelKey: 'chamberBadgeInjected', tone: 'muted' },
     'a disabled entry claims presence only')
 })
 
@@ -291,7 +291,7 @@ test('http: the local column and version read the desktop projection; the remote
   const row = byName(rows, HOST_GRAPH_PACKAGE)
   assert.equal(row.versionText, 'v1.2.3')
   assert.deepEqual(row.remoteBadge, { labelKey: 'chamberBadgeLive', tone: 'ok' })
-  assert.deepEqual(byName(rows, ARCHIVE_CLEANUP_PACKAGE).remoteBadge, { labelKey: 'chamberBadgeNotInjected', tone: 'muted' })
+  assert.deepEqual(byName(rows, EXAMPLE_PACKAGE).remoteBadge, { labelKey: 'chamberBadgeNotInjected', tone: 'muted' })
   for (const candidate of rows) {
     assert.equal(candidate.cacheVersionText, null)
     assert.equal(candidate.cacheAbsent, false)
@@ -325,7 +325,7 @@ test('local: a localOnly registry row is an ORDINARY row there — its state is 
   const rows = deriveChamberRows({ target: 'local', expected: FOUR_ROWS, localManifestChamber: POISON,
     remoteChamber: null, inventory: null, seedCache: null, localSideFailed: false })
   assert.deepEqual(rows.map(row => row.name),
-    [HOST_GRAPH_PACKAGE, GIT_WORKTREE_PACKAGE, ARCHIVE_CLEANUP_PACKAGE, OPEN_IN_PACKAGE],
+    [HOST_GRAPH_PACKAGE, GIT_WORKTREE_PACKAGE, EXAMPLE_PACKAGE, OPEN_IN_PACKAGE],
     'the local target lists all four registry rows')
   assert.deepEqual(byName(rows, OPEN_IN_PACKAGE).localBadge, { labelKey: 'chamberBadgeInjected', tone: 'ok' })
   assert.equal(byName(rows, OPEN_IN_PACKAGE).versionText, 'v1.2.3')
@@ -342,7 +342,7 @@ test('ssh/gateway/http: a localOnly registry row is OMITTED, never badged — no
       inventory: null, seedCache: null, localSideFailed: false })
     const registryRows = rows.filter(row => row.name !== null)
     assert.deepEqual(registryRows.map(row => row.name),
-      [HOST_GRAPH_PACKAGE, GIT_WORKTREE_PACKAGE, ARCHIVE_CLEANUP_PACKAGE],
+      [HOST_GRAPH_PACKAGE, GIT_WORKTREE_PACKAGE, EXAMPLE_PACKAGE],
       `${target}: the applicable registry rows only (design 20 §6: 3)`)
     assert.equal(rows.some(row => row.name === OPEN_IN_PACKAGE), false,
       `${target}: a row that cannot exist here is not rendered as a state`)
@@ -368,7 +368,7 @@ test('gateway: the omitted localOnly row is outside the cache accounting too', (
     seedCache: { items: [
       { name: HOST_GRAPH_PACKAGE, version: '1.2.3' },
       { name: GIT_WORKTREE_PACKAGE, version: '1.2.3' },
-      { name: ARCHIVE_CLEANUP_PACKAGE, version: '1.2.3' },
+      { name: EXAMPLE_PACKAGE, version: '1.2.3' },
     ] },
   })
   assert.equal(rows.some(row => row.name === OPEN_IN_PACKAGE), false)
@@ -386,7 +386,7 @@ test('chamber package constants mirror the control-plane registry', () => {
   const declared = [...seed.matchAll(/export const HOST_[A-Z_]+_PACKAGE_NAME = '([^']+)'/gu)].map(match => match[1]!)
   assert.deepEqual(
     [...declared].sort(),
-    [HOST_GRAPH_PACKAGE, GIT_WORKTREE_PACKAGE, ARCHIVE_CLEANUP_PACKAGE, OPEN_IN_PACKAGE].sort(),
+    [HOST_GRAPH_PACKAGE, GIT_WORKTREE_PACKAGE, OPEN_IN_PACKAGE].sort(),
     'a NEW registry host package must be mirrored by the client constants',
   )
   for (const name of declared) {

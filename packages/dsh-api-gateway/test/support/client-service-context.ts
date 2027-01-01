@@ -90,6 +90,8 @@ export function createFakeContext(connection: unknown, inputs: Record<string, un
 
   Object.assign(fake, {
     reflect: { props: {}, provide },
+    [Symbol.for("test.cordis.services")]: { props: {}, provide },
+    connection,
     disposeAll,
     get: (name: string) => {
       if (Object.hasOwn(services, name)) return services[name]

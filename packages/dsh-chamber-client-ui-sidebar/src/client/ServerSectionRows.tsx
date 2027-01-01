@@ -53,6 +53,8 @@ import { findConnectedSidebarSource, sidebarRowMenu } from './sidebar-row-menu.t
 import { allowSessionDrop } from './session-drop.ts'
 import { findProjectedRow, rowHalf } from './server-section-model.ts'
 import { sessionRowPresentation } from './server-section-session-state.tsx'
+import { observeDeletion } from './workspace-archive.ts'
+import { sessionDeleteRequest } from './session-delete.ts'
 import { useSidebarRow } from './sidebar-context.ts'
 import { useNativeHoverLeave } from './use-native-hover-leave.ts'
 import cc from './sidebar-chamber.module.css'
@@ -163,6 +165,7 @@ const SessionRow = memo(function SessionRow({
     openSession,
     onForkSession,
     onArchiveSession,
+    onDeleteSession,
     onUnarchiveSession,
     onPinSession,
     showNotice,
@@ -232,77 +235,92 @@ const SessionRow = memo(function SessionRow({
   const rowMenu =
     session.blank === true
       ? undefined
-      : sidebarRowMenu(menuOpener, { id: sourceId, sourceFingerprint }, menuServer => {
-          const menuSession = findProjectedRow(menuServer, session.id)?.session
-          if (menuSession === undefined || menuSession.blank === true) return []
-          const archived = menuSession.archived === true
-          const pinned = menuSession.pinned === true
-          // Reading marks follow the merged bit even when the resting row shows activity instead.
-          const unread = menuServer.runtime?.sessions[menuSession.id]?.completed === true
-          const readingReady = readingReadyOf(menuServer.id)
-          const actions: MenuAction[] = []
-          if (!archived)
+      : sidebarRowMenu(
+          menuOpener,
+          { id: sourceId, sourceFingerprint },
+          menuServer => {
+            const menuSession = findProjectedRow(menuServer, session.id)?.session
+            if (menuSession === undefined || menuSession.blank === true) return []
+            const archived = menuSession.archived === true
+            const pinned = menuSession.pinned === true
+            // Reading marks follow the merged bit even when the resting row shows activity instead.
+            const unread = menuServer.runtime?.sessions[menuSession.id]?.completed === true
+            const readingReady = readingReadyOf(menuServer.id)
+            const actions: MenuAction[] = []
+            if (!archived)
+              actions.push({
+                id: 'pin',
+                label: t(pinned ? 'menu.unpinSession' : 'menu.pinSession'),
+                icon: { key: pinned ? 'workspace.unpin' : 'workspace.pin' },
+                run: () => {
+                  onPinSession(menuServer, menuSession.id, pinned)
+                },
+              })
             actions.push({
-              id: 'pin',
-              label: t(pinned ? 'menu.unpinSession' : 'menu.pinSession'),
-              icon: { key: pinned ? 'workspace.unpin' : 'workspace.pin' },
+              id: 'rename',
+              label: t('action.rename'),
+              commandId: 'session.rename',
+              icon: { key: 'workspace.rename' },
               run: () => {
-                onPinSession(menuServer, menuSession.id, pinned)
+                requestRename(menuSession)
               },
             })
-          actions.push({
-            id: 'rename',
-            label: t('action.rename'),
-            commandId: 'session.rename',
-            icon: { key: 'workspace.rename' },
-            run: () => {
-              requestRename(menuSession)
-            },
-          })
-          if (!archived)
-            actions.push({
-              id: 'mark',
-              label: t(unread ? 'menu.markRead' : 'menu.markUnread'),
-              commandId: 'session.toggleRead',
-              disabled: !readingReady,
-              icon: { key: unread ? 'workspace.markRead' : 'workspace.markUnread' },
-              run: () => {
-                onMarkSessionRead(menuServer, menuSession.id, !unread)
+            if (!archived)
+              actions.push({
+                id: 'mark',
+                label: t(unread ? 'menu.markRead' : 'menu.markUnread'),
+                commandId: 'session.toggleRead',
+                disabled: !readingReady,
+                icon: { key: unread ? 'workspace.markRead' : 'workspace.markUnread' },
+                run: () => {
+                  onMarkSessionRead(menuServer, menuSession.id, !unread)
+                },
+              })
+            actions.push(
+              {
+                id: 'fork',
+                label: t('menu.fork'),
+                commandId: 'session.fork',
+                icon: { key: 'workspace.fork' },
+                run: () => {
+                  onForkSession(menuServer, menuSession)
+                },
               },
-            })
-          actions.push(
-            {
-              id: 'fork',
-              label: t('menu.fork'),
-              commandId: 'session.fork',
-              icon: { key: 'workspace.fork' },
-              run: () => {
-                onForkSession(menuServer, menuSession)
+              {
+                id: 'copy',
+                label: t('menu.sessionId'),
+                icon: { key: 'workspace.copy' },
+                separatorBefore: true,
+                run: () => copySessionId(menuServer.id, menuSession.id),
               },
-            },
-            {
-              id: 'copy',
-              label: t('menu.sessionId'),
-              icon: { key: 'workspace.copy' },
-              separatorBefore: true,
-              run: () => copySessionId(menuServer.id, menuSession.id),
-            },
-            ...sessionOpenInMenu(menuServer.id, menuServer.sourceFingerprint, menuSession.id),
-            {
-              id: 'archive',
-              label: t(archived ? 'menu.unarchiveSession' : 'menu.archiveSession'),
-              ...(archived ? {} : { commandId: 'session.archive' }),
-              icon: { key: archived ? 'workspace.unarchive' : 'workspace.archive' },
-              separatorBefore: true,
-              afterContent: true,
-              run: () => {
-                if (archived) onUnarchiveSession(menuServer, menuSession.id)
-                else onArchiveSession(menuServer, menuSession.id, menuSession.displayTitle)
+              ...sessionOpenInMenu(menuServer.id, menuServer.sourceFingerprint, menuSession.id),
+              {
+                id: 'archive',
+                label: t(archived ? 'menu.unarchiveSession' : 'menu.archiveSession'),
+                ...(archived ? {} : { commandId: 'session.archive' }),
+                icon: { key: archived ? 'workspace.unarchive' : 'workspace.archive' },
+                separatorBefore: true,
+                afterContent: true,
+                run: () => {
+                  if (archived) onUnarchiveSession(menuServer, menuSession.id)
+                  else onArchiveSession(menuServer, menuSession.id, menuSession.displayTitle)
+                },
               },
-            },
-          )
-          return actions
-        })
+            )
+            const deletion = sessionDeleteRequest(menuServer, menuSession.id, menuSession.displayTitle)
+            if (deletion)
+              actions.push({
+                id: 'delete',
+                label: t('menu.deleteSession'),
+                icon: { key: 'workspace.delete' },
+                afterContent: true,
+                danger: true,
+                run: () => onDeleteSession(deletion),
+              })
+            return actions
+          },
+          observeDeletion(sourceId, sourceFingerprint, [session.id]),
+        )
   const activate = (): void => {
     if (session.archived === true) {
       showNotice(sourceId)

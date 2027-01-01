@@ -38,7 +38,7 @@ export function indexSearchRows(
     }
     return { title: workspace.title, sessionIds }
   })
-  const index = sessionSearchIndex({ ids, byId }, groups, archived, filter, previous)
+  const index = sessionSearchIndex({ ids, byId }, groups, archived, filter, [], previous)
   return { rows, index }
 }
 

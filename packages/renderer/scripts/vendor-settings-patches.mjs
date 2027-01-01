@@ -14,7 +14,7 @@ export const generalSettingsPatches = Object.freeze([
       Object.freeze({
         expect: '            else shellInstance.actions.open()',
         replace: `            else {
-              const navigation = ctx.get('chamberSettingsNavigation', false)
+              const navigation = ctx.get('chamberSettingsNavigation')
               if (navigation === undefined) shellInstance.actions.open()
               else navigation.open()
             }`,
@@ -22,7 +22,7 @@ export const generalSettingsPatches = Object.freeze([
       Object.freeze({
         expect: '        open: (target: SettingsTarget) => { shellInstance.actions.openSection(target.section) },',
         replace: `        open: (target: SettingsTarget) => {
-          const navigation = ctx.get('chamberSettingsNavigation', false)
+          const navigation = ctx.get('chamberSettingsNavigation')
           if (navigation === undefined) shellInstance.actions.openSection(target.section)
           else navigation.open(target.section)
         },`,
@@ -68,11 +68,11 @@ export const accountPatch = Object.freeze({
       replace: `  const desktop = 'dshDesktop' in globalThis
   // chamber patch: local login keeps its root callback. Remote login requires
   // the controller provided by this boot context and an explicit user gesture.
-  const chamberInstanceId = ctx.get('chamberInstanceId', false)
+  const chamberInstanceId = ctx.get('chamberInstanceId')
   const chamberAccountLocal = chamberInstanceId === 'local'
   let latestRemoteAttempt: AccountUpdate['state']['attempt'] | undefined
   const chamberRemoteLogin = () => desktop && !chamberAccountLocal && typeof chamberInstanceId === 'string'
-    ? ctx.get('chamberRemoteLogin', false) : undefined
+    ? ctx.get('chamberRemoteLogin') : undefined
   ctx.effect(() => ctx.locale.register('settings.account', { en, zh, ja, es, fr, de, ru, pt }), 'account: dictionaries')`,
     }),
     Object.freeze({
@@ -233,9 +233,9 @@ export const accountPatch = Object.freeze({
     }),
     Object.freeze({
       expect: `  ctx.remoteAccess.whenAccess('account/watch', () => {
-    const withdraw = ctx.reflect.provide('accountSignIn', { open: () => { void operations.start().catch((_shownInDialog: unknown) => {`,
+    const withdraw = ctx[Context.services].provide('accountSignIn', { open: () => { void operations.start().catch((_shownInDialog: unknown) => {`,
       replace: `  if (chamberAccountLocal) ctx.remoteAccess.whenAccess('account/watch', () => {
-    const withdraw = ctx.reflect.provide('accountSignIn', { open: () => { void operations.start().catch((_shownInDialog: unknown) => {`,
+    const withdraw = ctx[Context.services].provide('accountSignIn', { open: () => { void operations.start().catch((_shownInDialog: unknown) => {`,
     }),
   ]),
 })

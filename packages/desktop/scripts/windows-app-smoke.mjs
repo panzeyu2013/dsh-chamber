@@ -294,7 +294,6 @@ const RUNTIME_FAILURES = [
   'settings/describe',
   'data.settings',
   'gitWorktree/previewCreate',
-  'archiveCleanup/probe',
   'openInApp/probe',
   'commands/execute',
   'runtime current pointer',

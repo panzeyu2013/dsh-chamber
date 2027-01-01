@@ -81,8 +81,8 @@ const DOCUMENT_PREVIEW_FIXTURE = [
   'var module={exports:{}};var exports=module.exports;',
   'function markdownImageUrl(base,documentPath,destination){return new URL(`api/file?path=${encodeURIComponent(destination)}`,base).href}',
   'function MarkdownBody({content,resourceAddress,useResource,t}){',
-  'const absolutePath=useResource(resourceAddress).value?.absolutePath;',
-  'const pathImages=(0,react.useMemo)(()=>({resolve:value=>markdownImageUrl(document.baseURI,absolutePath,value)}),[absolutePath]);',
+  'const target=resourceAddress;const absolutePath=useResource(resourceAddress).value?.absolutePath;',
+  'const pathImages=(0,react.useMemo)(()=>({resolve:value=>markdownImageUrl(document.baseURI,absolutePath,value,target)}),[absolutePath]);',
   'return content.kind===`text`?pathImages:null}',
   'exports.apply=ctx=>{};return module.exports}});',
 ].join('')

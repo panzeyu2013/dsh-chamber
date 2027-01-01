@@ -129,14 +129,10 @@ export function sweepWarningReport(
   return `web boot: warning: ${String(optional.length)} ${entryNoun(optional.length)} did not activate\n${lines.join('\n')}`
 }
 
-/** A failed fiber's recorded activation error; cordis exposes it only through `await()`, which rethrows it. */
-export async function activationFailure(fiber: { await(): Promise<unknown> }): Promise<string> {
-  try {
-    await fiber.await()
-  } catch (error) {
-    return `failed: ${String(error)}`
-  }
-  return 'failed'
+/** Read the settled Cordis snapshot even when the failure reason is undefined. */
+export async function activationFailure(fiber: { settle(): Promise<object> }): Promise<string> {
+  const settled = await fiber.settle()
+  return 'reason' in settled ? `failed: ${String(settled.reason)}` : 'failed'
 }
 
 /** Singular or plural noun for an entry count in audit reports. */

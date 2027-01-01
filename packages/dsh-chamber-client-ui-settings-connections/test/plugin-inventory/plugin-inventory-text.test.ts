@@ -11,10 +11,10 @@
  */
 
 import { test } from 'node:test'
+const EXAMPLE_PACKAGE = "@dsh-chamber/example-seed"
 import assert from 'node:assert/strict'
 import type { PluginInventorySnapshot } from '../../src/client/plugin-inventory-api.ts'
 import {
-  ARCHIVE_CLEANUP_PACKAGE,
   GIT_WORKTREE_PACKAGE,
   HOST_GRAPH_PACKAGE,
   OPEN_IN_PACKAGE,
@@ -48,7 +48,6 @@ const CHAMBER_CLIENT = '@dsh-chamber/dsh-chamber-client-ui-sidebar'
 test('classifyInventoryEntry: plain module names map to their package class', () => {
   assert.equal(classifyInventoryEntry(HOST_GRAPH_PACKAGE), 'chamber-host-graph')
   assert.equal(classifyInventoryEntry(GIT_WORKTREE_PACKAGE), 'chamber-git-worktree')
-  assert.equal(classifyInventoryEntry(ARCHIVE_CLEANUP_PACKAGE), 'chamber-archive-cleanup')
   assert.equal(classifyInventoryEntry(OPEN_IN_PACKAGE), 'chamber-open-in')
   assert.equal(classifyInventoryEntry(CHAMBER_CLIENT), 'chamber-client')
   assert.equal(classifyInventoryEntry('@deepseek-ai/dsh-demo'), 'official')
@@ -60,7 +59,6 @@ test('classifyInventoryEntry: the raw cordis patch-insert prefix is stripped bef
   assert.equal(classifyInventoryEntry(`cordis:include ${CHAMBER_CLIENT}`), 'chamber-client')
   assert.equal(classifyInventoryEntry(`cordis:include ${HOST_GRAPH_PACKAGE}`), 'chamber-host-graph')
   assert.equal(classifyInventoryEntry(`cordis:include ${GIT_WORKTREE_PACKAGE}`), 'chamber-git-worktree')
-  assert.equal(classifyInventoryEntry(`cordis:include ${ARCHIVE_CLEANUP_PACKAGE}`), 'chamber-archive-cleanup')
   assert.equal(classifyInventoryEntry('cordis:include @deepseek-ai/dsh-demo'), 'official')
   assert.equal(classifyInventoryEntry('cordis:include my-third-party-plugin'), 'third-party')
   // The root include entry's own name carries no payload — without the
@@ -79,10 +77,6 @@ test('thirdPartyEntries: chamber host and chamber client entries are excluded in
       { entryId: 'p5', moduleName: 'cordis:include @deepseek-ai/dsh-demo', enabled: true, fiberPhase: 'active' },
       { entryId: 'p6', moduleName: '@dsh-chamber/user-tool', enabled: true, fiberPhase: 'loading' },
       { entryId: 'p7', moduleName: 'my-third-party-plugin', enabled: false, fiberPhase: 'failed' },
-      // The third chamber host package (design 24) is a chamber row in both
-      // report forms, never third-party.
-      { entryId: 'p8', moduleName: ARCHIVE_CLEANUP_PACKAGE, enabled: true, fiberPhase: 'active' },
-      { entryId: 'p9', moduleName: `cordis:include ${ARCHIVE_CLEANUP_PACKAGE}`, enabled: true, fiberPhase: 'active' },
       // The local-shape-only open-in row is not LISTED on a non-local target
       // (applicableChamberPackages), so this zone must exclude it by
       // CLASSIFICATION alone: an instance that somehow carries it (a legacy seed
@@ -268,14 +262,14 @@ test('sshChamberGates: the applicable rows decide both gates', () => {
   const injected = { installed: true, patched: true, live: true }
   const live = probePkg(HOST_GRAPH_PACKAGE, injected)
   const restartPending = probePkg(GIT_WORKTREE_PACKAGE, { installed: true, patched: true, live: false })
-  const half = probePkg(ARCHIVE_CLEANUP_PACKAGE, { installed: true, patched: false, live: null })
+  const half = probePkg(EXAMPLE_PACKAGE, { installed: true, patched: false, live: null })
   assert.deepEqual(sshChamberGates({ ok: true, packages: [live, restartPending, probePkg(OPEN_IN_PACKAGE, { localOnly: true })] }),
     { needsSeed: false, injectedNotLive: true },
     'all applicable rows injected + one not live = restart, never a re-seed')
   assert.deepEqual(sshChamberGates({ ok: true, packages: [live, restartPending, half] }),
     { needsSeed: true, injectedNotLive: false },
     'a half-injected applicable row is a seed request; the restart hint must NOT ride along (the pair is a partition)')
-  assert.deepEqual(sshChamberGates({ ok: true, packages: [live, probePkg(GIT_WORKTREE_PACKAGE, injected), probePkg(ARCHIVE_CLEANUP_PACKAGE, injected)] }),
+  assert.deepEqual(sshChamberGates({ ok: true, packages: [live, probePkg(GIT_WORKTREE_PACKAGE, injected), probePkg(EXAMPLE_PACKAGE, injected)] }),
     { needsSeed: false, injectedNotLive: false },
     'a fully seeded, fully live remote asks for nothing')
   assert.deepEqual(sshChamberGates({ ok: true, packages: [] }),
@@ -295,7 +289,7 @@ test('sshChamberGates: the synthesized localOnly row cannot pin 「注入」 tru
     packages: [
       probePkg(HOST_GRAPH_PACKAGE, injected),
       probePkg(GIT_WORKTREE_PACKAGE, injected),
-      probePkg(ARCHIVE_CLEANUP_PACKAGE, injected),
+      probePkg(EXAMPLE_PACKAGE, injected),
       probePkg(OPEN_IN_PACKAGE, { localOnly: true }),
     ],
   }
@@ -321,11 +315,11 @@ test('applicableChamberPackages: every remote target drops localOnly rows and ke
     { name: HOST_GRAPH_PACKAGE },
     { name: GIT_WORKTREE_PACKAGE },
     { name: OPEN_IN_PACKAGE, localOnly: true as const },
-    { name: ARCHIVE_CLEANUP_PACKAGE },
+    { name: EXAMPLE_PACKAGE },
   ]
   for (const target of ['ssh', 'gateway', 'http'] as const) {
     assert.deepEqual(applicableChamberPackages(target, rows).map(row => row.name),
-      [HOST_GRAPH_PACKAGE, GIT_WORKTREE_PACKAGE, ARCHIVE_CLEANUP_PACKAGE],
+      [HOST_GRAPH_PACKAGE, GIT_WORKTREE_PACKAGE, EXAMPLE_PACKAGE],
       `${target}: only the applicable registry rows`)
   }
 })

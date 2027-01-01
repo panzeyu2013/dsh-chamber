@@ -136,7 +136,7 @@ export const chamberBridge = {
   onRefresh: refreshChannel.subscribe,
 
   /** Only the matching mounted source refreshes its official list. A create
-   * may name the expected id. A tick without a reason is a purge-convergence
+   * may name the expected id. A tick without a reason is a reconciliation
    * signal and must not force a full host disk walk. */
   requestSessionListRefresh: sessionListRefreshChannel.emit,
 

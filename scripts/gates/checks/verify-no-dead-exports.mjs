@@ -244,8 +244,6 @@ export const RUNTIME_LOADED_PACKAGES = {
     'host-graph insert row: the dsh loader imports dist/index.js by package name and reads the default-exported gateway',
   'dsh-chamber-seed-git-worktree':
     'host-graph insert row: the dsh loader imports dist/index.js by package name and reads the default-exported gateway',
-  'dsh-chamber-seed-archive-cleanup':
-    'host-graph insert row: the dsh loader imports dist/index.js by package name and reads the default-exported gateway',
   'dsh-chamber-seed-open-in':
     'host-graph insert row: the dsh loader imports dist/index.js by package name and reads the default-exported gateway',
   'dsh-chamber-client-ui-browser':

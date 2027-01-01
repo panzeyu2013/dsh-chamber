@@ -8,7 +8,7 @@ import { bindDeliveryReadiness } from '../delivery-readiness.ts'
 import type { SourceLedger } from '../host/source-ledger.ts'
 import { useEffect, type Dispatch, type SetStateAction } from 'react'
 import type { SetLedgerView } from '@dsh-chamber/dsh-stream-state'
-import { planSessionListRefresh, retainSessionLabels, shouldRequestSessionListRefresh } from '../aggregate-refresh.ts'
+import { retainSessionLabels } from '../aggregate-refresh.ts'
 import {
   harvestPending,
   harvestSatisfied,
@@ -56,9 +56,6 @@ import type { EchoStore } from '../host/echo-store.ts'
 import type { FactsStore } from '../host/facts-store.ts'
 import type { MountedSourcesStore } from '../host/mounted-sources-store.ts'
 import type { RemotesStore } from '../host/remotes-store.ts'
-
-/** 会话列表刷新合并窗（唯一消费者在本 hook）。 */
-const SESSION_LIST_REFRESH_COALESCE_MS = 5_000
 
 // The two producers commit immutable objects. Cache only content (reportedAt
 // is a liveness stamp) and allow a retired generation to be garbage collected.
@@ -239,8 +236,6 @@ export interface BridgeSubscriptionsDeps {
   isRosterSettled: () => boolean
   echoStore: EchoStore
   factsStore: FactsStore
-  sessionListRefreshAtRef: { current: Record<string, number> }
-  sessionListRefreshPendingRef: { current: Record<string, string[]> }
   settingsTargetRef: { current: string | undefined }
   snapshotAtRef: SourceLedger['snapshotAt']
   mountedSources: MountedSourcesStore
@@ -291,8 +286,6 @@ export function useBridgeSubscriptions(deps: BridgeSubscriptionsDeps): void {
     isRosterSettled,
     echoStore,
     factsStore,
-    sessionListRefreshAtRef,
-    sessionListRefreshPendingRef,
     settingsTargetRef,
     snapshotAtRef,
     mountedSources,
@@ -550,38 +543,8 @@ export function useBridgeSubscriptions(deps: BridgeSubscriptionsDeps): void {
       // A mounted ctx can deliver a late notification after its transport died: keep
       // producer ownership, but never overwrite the authoritative row; next ready edge refreshes.
       if (!readyAggregateSourcesRef.current.has(sourceId)) return
-      // archive-cleanup convergence: an archived-set SHRINK in a mounted push is the
-      // client-observable "a purge completed" signal; purged rows can linger in this
-      // ctx's official summaries and would open with session/not-found once the set
-      // stops covering them. planSessionListRefresh runs on EVERY ready push:
-      // removed-but-listed ids become pending ghosts and the ctx re-runs its OFFICIAL
-      // session-list refresh (coalesced by SESSION_LIST_REFRESH_COALESCE_MS), whose
-      // push clears them. Remember the PRE-update authoritative archive set as the
-      // shrink baseline — ORDER IS LOAD-BEARING (updating first hides the shrink).
-      const rememberedArchiveSet = authoritativeArchiveSetRef.current[sourceId]
       if (snapshot.archiveSetKnown === true) {
         authoritativeArchiveSetRef.current[sourceId] = snapshot.archivedSessionIds
-      }
-      const decision = planSessionListRefresh(
-        watchdogAggregatesRef.current[sourceId],
-        snapshot,
-        sessionListRefreshPendingRef.current[sourceId],
-        rememberedArchiveSet,
-      )
-      if (decision.pending.length > 0) sessionListRefreshPendingRef.current[sourceId] = decision.pending
-      else delete sessionListRefreshPendingRef.current[sourceId]
-      if (decision.request) {
-        const now = Date.now()
-        if (
-          shouldRequestSessionListRefresh(
-            sessionListRefreshAtRef.current[sourceId],
-            now,
-            SESSION_LIST_REFRESH_COALESCE_MS,
-          )
-        ) {
-          sessionListRefreshAtRef.current[sourceId] = now
-          chamberBridge.requestSessionListRefresh(sourceId)
-        }
       }
       setAggregates(prev => {
         const current = prev[sourceId]
@@ -629,8 +592,6 @@ export function useBridgeSubscriptions(deps: BridgeSubscriptionsDeps): void {
     mountedSources,
     readyAggregateSourcesRef,
     reclaimViewRef,
-    sessionListRefreshAtRef,
-    sessionListRefreshPendingRef,
     setAggregates,
     setUnverified,
     snapshotAtRef,

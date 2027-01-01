@@ -19,7 +19,6 @@ import {
   HOST_PACKAGE_SEED_FILES as facadeSeedFiles,
   isPackagedElectronRuntime,
   renderCordisInserts as desktopRenderCordisInserts,
-  HOST_ARCHIVE_CLEANUP_INSERT,
   HOST_GIT_WORKTREE_INSERT,
   HOST_GRAPH_INSERT,
 } from '../../control-plane-module.ts'
@@ -33,7 +32,6 @@ import {
 } from '@dsh-chamber/control-plane'
 import {
 
-  ARCHIVE_CLEANUP_PACKAGE_NAME,
 
   CLIENT_GRAPH_PACKAGE_NAME,
   computeCordisPatchUpdate,
@@ -68,11 +66,9 @@ import { HOST_IDENTITY_ARMS, hostIdentityArm } from '@dsh-chamber/dsh-chamber-wi
 // Insert ids live in the authoritative seed registry (control-plane-module).
 const CLIENT_GRAPH_INSERT_ID = HOST_GRAPH_INSERT.id
 const GIT_WORKTREE_INSERT_ID = HOST_GIT_WORKTREE_INSERT.id
-const ARCHIVE_CLEANUP_INSERT_ID = HOST_ARCHIVE_CLEANUP_INSERT.id
 
 const CLIENT_GRAPH = { id: CLIENT_GRAPH_INSERT_ID, name: CLIENT_GRAPH_PACKAGE_NAME }
 const GIT_WORKTREE = { id: GIT_WORKTREE_INSERT_ID, name: GIT_WORKTREE_PACKAGE_NAME }
-const ARCHIVE_CLEANUP = { id: ARCHIVE_CLEANUP_INSERT_ID, name: ARCHIVE_CLEANUP_PACKAGE_NAME }
 // The local-shape-only row (design 20 §6) — part of the registry and of the
 // LOCAL profile's overlay, never of a remote seed (design 20 §6 sync points).
 const OPEN_IN = { id: HOST_OPEN_IN_INSERT.id, name: HOST_OPEN_IN_INSERT.name }
@@ -105,15 +101,13 @@ const GOLDEN_OVERLAY = `- insert:
       name: '@dsh-chamber/dsh-chamber-seed-client-graph'
     - id: git-worktree
       name: '@dsh-chamber/dsh-chamber-seed-git-worktree'
-    - id: archive-cleanup
-      name: '@dsh-chamber/dsh-chamber-seed-archive-cleanup'
     - id: open-in
       name: '@dsh-chamber/dsh-chamber-seed-open-in'
 `
 
 test('the desktop-consumed insert render is byte-identical to control-plane for the same input (A2)', () => {
-  const desktop = desktopRenderCordisInserts([CLIENT_GRAPH, GIT_WORKTREE, ARCHIVE_CLEANUP, OPEN_IN])
-  const plane = planeRenderCordisInserts([CLIENT_GRAPH, GIT_WORKTREE, ARCHIVE_CLEANUP, OPEN_IN])
+  const desktop = desktopRenderCordisInserts([CLIENT_GRAPH, GIT_WORKTREE, OPEN_IN])
+  const plane = planeRenderCordisInserts([CLIENT_GRAPH, GIT_WORKTREE, OPEN_IN])
   assert.equal(desktop, GOLDEN_OVERLAY, 'the desktop-consumed render drifted from the golden overlay bytes')
   assert.equal(plane, GOLDEN_OVERLAY, 'the control-plane render drifted from the golden overlay bytes')
   assert.equal(desktop, plane, 'the desktop and control-plane renders must be byte-identical for the same input')
@@ -123,7 +117,6 @@ test('computeCordisPatchUpdate embeds the shared render bytes verbatim (the fold
   const update = computeCordisPatchUpdate('# header\n[]\n', [
     { insertId: CLIENT_GRAPH_INSERT_ID, packageName: CLIENT_GRAPH_PACKAGE_NAME },
     { insertId: GIT_WORKTREE_INSERT_ID, packageName: GIT_WORKTREE_PACKAGE_NAME },
-    { insertId: ARCHIVE_CLEANUP_INSERT_ID, packageName: ARCHIVE_CLEANUP_PACKAGE_NAME },
     { insertId: HOST_OPEN_IN_INSERT.id, packageName: HOST_OPEN_IN_INSERT.name },
   ])
   assert.equal('error' in update, false)
@@ -279,7 +272,7 @@ test('the local `--patch` overlay filename comes from the control-plane export, 
     const projection = localPluginList(localDshHome)
     assert.equal(projection.chamber.ok, true)
     if (!projection.chamber.ok) return
-    assert.deepEqual(projection.chamber.packages.map(entry => entry.patched), [true, true, true, true],
+    assert.deepEqual(projection.chamber.packages.map(entry => entry.patched), [true, true, true],
       'the local overlay probe must resolve the overlay through the SHARED filename (control-plane HOST_GRAPH_PATCH_FILENAME)')
     // Renamed: a desktop that re-hardcoded its own filename would still report
     // "patched" here, so this half proves the filename really is shared.
@@ -287,7 +280,7 @@ test('the local `--patch` overlay filename comes from the control-plane export, 
     const renamed = localPluginList(localDshHome)
     assert.equal(renamed.chamber.ok, true)
     if (!renamed.chamber.ok) return
-    assert.deepEqual(renamed.chamber.packages.map(entry => entry.patched), [false, false, false, false],
+    assert.deepEqual(renamed.chamber.packages.map(entry => entry.patched), [false, false, false],
       'the overlay probe must read exactly the shared filename')
   } finally {
     rmSync(stateDir, { recursive: true, force: true })

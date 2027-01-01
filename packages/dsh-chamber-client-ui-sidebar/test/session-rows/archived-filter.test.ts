@@ -12,7 +12,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { deriveServerWorkspaces, serversProjectionSignature } from '@dsh-chamber/dsh-chamber-client-core/derive'
+import { deriveServerWorkspaces, projectInstanceSnapshot, serversProjectionSignature } from '@dsh-chamber/dsh-chamber-client-core/derive'
 import { stripComments } from '../../../../scripts/dev/test-support/source-text.ts'
 import { server as aggregate, session, snapshot, workspace } from '../support/derive-fixtures.ts'
 import { indexSearchRows, matchSearchRows, searchSnapshot } from '../support/search-fixtures.ts'
@@ -179,4 +179,13 @@ test('the search index uses the projected archive flags and source filter', () =
   const visible = indexSearchRows(agg.workspaces, 'default', only.index)
   assert.deepEqual([...visible.index.visible], ['a'])
   assert.deepEqual(matchSearchRows(visible.index, 'zeta'), {leading: [],trailing: []})
+})
+
+test('a pending deletion hides the row and a rejected deletion restores it from the same session baseline', () => {
+  const sessions = { phase: 'ready', ids: ['a', 'b'], byId: { a: { id: 'a' }, b: { id: 'b' } } }
+  const visible = (deletingSessionIds?: string[]) =>
+    projectInstanceSnapshot({ phase: 'ready', state: 'idle', deletingSessionIds }, sessions)?.sessions.map(row => row.sessionId)
+  assert.deepEqual(visible(), ['a', 'b'])
+  assert.deepEqual(visible(['a']), ['b'])
+  assert.deepEqual(visible([]), ['a', 'b'])
 })

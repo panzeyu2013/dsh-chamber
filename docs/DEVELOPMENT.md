@@ -50,7 +50,7 @@ pnpm run lint:swift macos/Sources
 
 ### 2.3 封装 dsh 运行时
 
-`build:desktop` 备齐构建期产物（dsh-runtime、四个 seed 宿主包、renderer、control-plane）并生成 `packages/desktop/vendor/dsh`；它不装配 sidecar、`.app` 或 Windows NSIS 安装包（见 §4）。只准备运行时时，从干净检出按下面两条命令构建。 [运行时锁文件](../packages/desktop/vendor/dsh/pnpm-lock.yaml) · [运行时设计](./design/runtime/18-dsh-runtime-version.md)
+`build:desktop` 备齐构建期产物（dsh-runtime、三个 seed 宿主包、renderer、control-plane）并生成 `packages/desktop/vendor/dsh`；它不装配 sidecar、`.app` 或 Windows NSIS 安装包（见 §4）。只准备运行时时，从干净检出按下面两条命令构建。 [运行时锁文件](../packages/desktop/vendor/dsh/pnpm-lock.yaml) · [运行时设计](./design/runtime/18-dsh-runtime-version.md)
 
 ```bash
 pnpm run build:dsh-runtime

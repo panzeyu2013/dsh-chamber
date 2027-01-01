@@ -237,8 +237,8 @@ test('electronPayloadEntries covers web dist, preload, control-plane and every h
   for (const fixed of ELECTRON_PAYLOAD_REQUIRED) {
     assert.ok(entries.includes(fixed), `${fixed} must be a required payload entry`);
   }
-  // Four host package rows × (package.json + dist/index.js).
-  assert.equal(entries.length, ELECTRON_PAYLOAD_REQUIRED.length + 8);
+  // Three host package rows × (package.json + dist/index.js).
+  assert.equal(entries.length, ELECTRON_PAYLOAD_REQUIRED.length + 6);
   assert.deepEqual([...new Set(entries)], entries, 'required entries must be unique');
   assert.ok(entries.includes('dist/host-graph-package/dist/index.js'));
   assert.ok(entries.includes('dist/host-open-in-package/package.json'));

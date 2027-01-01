@@ -345,7 +345,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                     let hostDirs: [(flag: String, name: String)] = [
                         ("--host-graph-dir", "dsh-chamber-seed-client-graph"),
                         ("--host-git-dir", "dsh-chamber-seed-git-worktree"),
-                        ("--host-archive-dir", "dsh-chamber-seed-archive-cleanup"),
                         ("--host-open-in-dir", "dsh-chamber-seed-open-in"),
                     ]
                     var missingHosts: [String] = []

@@ -377,7 +377,7 @@ async function main() {
       process.exitCode = 1
       return
     }
-    // The parent bootstraps the five build-time artifact groups; the RAM
+    // The parent bootstraps the four build-time artifact groups; the RAM
     // supervisor re-enters this entry point, so skip the idempotent bootstrap
     // there and keep the run's RAM scratch for the suites.
     const { inheritsTestRam } = await import('../../../scripts/lib/test-ram.mjs')

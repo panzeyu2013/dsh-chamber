@@ -35,34 +35,9 @@ import {
   MAX_LONG_UNARY_LEASE_MS,
 } from './http-budget.ts'
 import { readNotFoundBody } from './instance-not-found-body.ts'
-// The archiveCleanup host domain's wire contract is SINGLE-SOURCED in the
-// neutral @dsh-chamber/dsh-chamber-wire package, which the in-host seed gateway
-// imports too; both bundles inline it (zero dependencies). The seed package's
-// wire-lockstep test pins the host method signature and this call site.
-import {
-  ARCHIVE_CLEANUP_PURGE_METHOD,
-  archiveCleanupEndpoint,
-  archiveCleanupPurgeArgs,
-  mutationCallBudgetMs,
-  sourceBoundBasePath,
-} from '@dsh-chamber/dsh-chamber-wire'
+import { mutationCallBudgetMs, sourceBoundBasePath } from '@dsh-chamber/dsh-chamber-wire'
 export { basenameOf } from './session-display.ts'
 export { callAndThrow, type UnaryResult } from './instance-unary-result.ts'
-export {
-  purgeArchivedSessions,
-  type ArchiveCleanupPurgeItemError,
-  type ArchiveCleanupPurgeResult,
-} from './instance-archive-cleanup.ts'
-export {
-  cancelSession,
-  fetchSessionRunningLineage,
-  isSessionNotAttached,
-  sessionPurgeClosure,
-  stopSessionsForPurge,
-  upwardChainComplete,
-  type SessionRunningLineage,
-  type StopSessionsResult,
-} from './instance-session-stop.ts'
 export { InstanceRpcError } from './instance-rpc-error.ts'
 export { NotForwardedError } from './instance-call-errors.ts'
 // Archive confirmation exposes the refusal classifier and activity types.
@@ -77,11 +52,9 @@ export type { SessionRow, WorkspaceRow } from './instance-snapshot-rows.ts'
 export interface InstanceSnapshot {
   workspaces: WorkspaceRow[]
   sessions: SessionRow[]
+  deletingSessionIds?: readonly string[]
   archivedSessionIds: string[]
-  /**
-   * Whether `archivedSessionIds` is AUTHORITATIVE (true = the mounted
-   * workspace-follow baseline projected the registry archive set — an empty set
-   * is then a true "nothing archived" fact). The unary fallback has NO
+  /** Only a mounted workspace baseline can prove an empty archive. The unary fallback has NO
    * archive-set wire source, so it marks false; consumers must never claim "no
    * archived sessions" from an unknown set. Absent = unknown.
    */
@@ -143,8 +116,7 @@ const DEFAULT_TIMEOUT_MS = INSTANCE_UNARY_TIMEOUT_MS
  * Classification is OPT-IN, not exclusion-based: an endpoint absent here is a
  * READ by default (retrying is safe, so a lost response is not an unknown
  * mutation). Out-of-table mutating calls declare `options.mutation: true`
- * (the git host's write methods); idempotent destructive calls (archiveCleanup
- * purge) deliberately stay out and keep their own "may still be running" text.
+ * (the git host's write methods).
  */
 /** Answer codes that prove the proxy/host refused the request BEFORE forwarding
  *  it (or that the instance has no transport at all): a mutation carrying one of
@@ -164,7 +136,6 @@ const MUTATION_ENDPOINTS = new Set([
   'session/create',
   'session/fork',
   'session/rename',
-  'session/cancel',
   'workspace/create',
   'workspace/rename',
   'workspace/delete',
@@ -176,14 +147,6 @@ const MUTATION_ENDPOINTS = new Set([
   'workspace/unpinSession',
   'directoryPicker/createDirectory',
 ])
-
-/**
- * Purge call budget: deleting many archived subtrees can far exceed the 30s
- * unary default. The host keeps running when the client gives up (timeout ≠
- * failure), so a timed-out purge is re-verified by a later purge — repeated
- * execution is safe (idempotent per session).
- */
-const PURGE_CALL_TIMEOUT_MS = 5 * 60_000
 
 /** Per-call overrides for `call` (all optional: existing callers keep the 30s default). */
 export interface CallOptions {
@@ -380,10 +343,6 @@ class InstanceApiClient {
       this.call('session/fork', { args: { request: payload } }, signal),
     rename: (payload: unknown, signal?: AbortSignal): Promise<UnaryResult<any>> =>
       this.call('session/rename', { args: { request: payload } }, signal),
-    /** Official stop wire: aborts the session's running turn
-     *  (`agent.cancel({kind:'user'}, {keepInbox:true})`; a no-op on idle). */
-    cancel: (payload: unknown, signal?: AbortSignal): Promise<UnaryResult<any>> =>
-      this.call('session/cancel', { args: { request: payload } }, signal),
   }
 
   /** workspace-controller unary Remotes (`workspace/list` does not exist upstream — the face is the `workspace/follow` stream). */
@@ -414,34 +373,6 @@ class InstanceApiClient {
       this.call('directoryPicker/list', { args: path === undefined ? {} : { path } }, signal),
     createDirectory: (path: string, name: string): Promise<UnaryResult<any>> =>
       this.call('directoryPicker/createDirectory', { args: { path, name } }),
-  }
-
-  /**
-   * archiveCleanup unary Remotes (chamber host domain). The endpoint string and
-   * the purge argument keys/order come from the host domain's SINGLE-SOURCED
-   * wire descriptor (`wire.ts`, imported above). `purge` takes the explicit
-   * `sessionIds` deletion subset and `protectSessionIds` — ids a client may be
-   * DISPLAYING, which the host must never cut; a matching subtree is skipped
-   * whole and reported in `skippedProtected`. Protection is authoritative over
-   * `force`, which additionally deletes merely LOADED subtrees (a RUNNING member
-   * is still refused). The call carries the domain-missing 404 opt-in and rides
-   * the long call budget (rerun is idempotent).
-   */
-  readonly archiveCleanup = {
-    purge: (
-      sessionIds: readonly string[],
-      force: boolean,
-      protectSessionIds: readonly string[],
-    ): Promise<UnaryResult<any>> =>
-      this.call(
-        archiveCleanupEndpoint(ARCHIVE_CLEANUP_PURGE_METHOD),
-        { args: archiveCleanupPurgeArgs({ sessionIds, force, protectSessionIds }) },
-        undefined,
-        {
-          timeoutMs: PURGE_CALL_TIMEOUT_MS,
-          notFoundAsDomainMissing: true,
-        },
-      ),
   }
 }
 
@@ -573,7 +504,7 @@ export async function fetchInstanceSnapshot(
   const { value } = await callAndThrow<{ items?: readonly unknown[] }>(() => client.session.list({}, signal, options))
   const summaries = value?.items ?? []
   const sessions: SessionRow[] = summaries.flatMap((summary: any) => {
-    // 非字符串 id 的行不是会话行：String() 伪造的假 id 会被导航与归档清理（按 id 行动）当真，丢弃。
+    // 非字符串 id 的行不是会话行：String() 伪造的假 id 会被导航与会话删除（按 id 行动）当真，丢弃。
     if (isHiddenSessionOrigin(summary?.origin) || typeof summary?.sessionId !== 'string' || summary.sessionId === '')
       return []
     const row: SessionRow = {

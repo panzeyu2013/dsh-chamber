@@ -405,9 +405,7 @@ test('http: non-SSE timeout is idle-based and re-arms on every body chunk', asyn
 // Long-RPC window (design 03 §3.4): /api/commands/execute (the
 // single funnel for every upstream slash command — /compact LLM summarization,
 // dsh-command-compact → dsh-compaction-basic, a ~627k-token manual
-// compaction long enough to cross the ordinary idle window) and
-// /api/archiveCleanup/purge (chamber archived-session cleanup host domain,
-// design 24 — unbounded fs deletions, client budget 5 min) carry host business
+// compaction long enough to cross the ordinary idle window) carries host business
 // with NO upstream cap and out-of-band progress, so the ordinary idle window
 // must not fabricate a client disconnect for them. Exempted requests are POST
 // on one of the EXACT upstream paths and get LONG_RPC_UPSTREAM_TIMEOUT_MS as
@@ -418,9 +416,9 @@ test('http: non-SSE timeout is idle-based and re-arms on every body chunk', asyn
 // ---------------------------------------------------------------------------
 
 test('long-RPC predicate: decision table (0 timers)', () => {
-  const paths = ['/api/commands/execute', '/api/archiveCleanup/purge']
+  const paths = ['/api/commands/execute']
   assert.equal(matchesLongRpcPath('POST', '/api/commands/execute', paths), true)
-  assert.equal(matchesLongRpcPath('POST', '/api/archiveCleanup/purge', paths), true)
+  assert.equal(matchesLongRpcPath('POST', '/api/workspace/deleteSession', paths), false)
   assert.equal(matchesLongRpcPath('post', '/api/commands/execute', paths), true) // method is case-insensitive
   assert.equal(matchesLongRpcPath('GET', '/api/commands/execute', paths), false) // method-scoped
   assert.equal(matchesLongRpcPath('PUT', '/api/commands/execute', paths), false)
@@ -428,7 +426,6 @@ test('long-RPC predicate: decision table (0 timers)', () => {
   assert.equal(matchesLongRpcPath('POST', '/api/commands/execute/', paths), false) // exact — no trailing slash
   assert.equal(matchesLongRpcPath('POST', '/x/api/commands/execute', paths), false) // exact — no prefix nesting
   assert.equal(matchesLongRpcPath('POST', '/api/commands/execute/child', paths), false) // no nested sub-resource
-  assert.equal(matchesLongRpcPath('POST', '/api/ARCHIVECLEANUP/purge', paths), false) // case-sensitive
   assert.equal(matchesLongRpcPath('POST', '/api/commands/execute', []), false) // empty list disables the exemption
 })
 
@@ -547,17 +544,6 @@ test('long-RPC window: an explicit empty path list disables the exemption', asyn
   assert.equal(res.status, 504)
   assert.ok(res.body.includes('upstream_timeout'))
   assert.equal(proxy.getDiagnostics().longRpcRequests, 0)
-})
-
-test('long-RPC window: archiveCleanup/purge (chamber host domain) is exempted too', async () => {
-  const upstream = delayedHttpRequest(150)
-  const proxy = proxyFor(upstream.fn, { upstreamTimeoutMs: 40, longRpcUpstreamTimeoutMs: 400 })
-  const res = fakeResponse()
-  await proxy.handleHttp(fakeRequest('/api/i/local/api/archiveCleanup/purge', 'POST'), res)
-  assert.equal(res.status, null)
-  await sleep(240)
-  assert.equal(res.status, 200)
-  assert.equal(proxy.getDiagnostics().longRpcRequests, 1)
 })
 
 test('long-RPC window: after headers, a sparse non-SSE body idles across ordinary windows', async () => {

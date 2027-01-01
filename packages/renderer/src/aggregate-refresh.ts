@@ -158,6 +158,8 @@ export function commitAggregatePull(
 ): InstanceAggregate {
   const currentIsFallbackDerived = isFallbackDerivedView(current)
   if (mounted && current !== undefined && current.state === 'ok' && !currentIsFallbackDerived) {
+    // A unary read started before a deletion can arrive during or after it.
+    const deleting = new Set(current.deletingSessionIds)
     // Keeps every authoritative pushed field (workspaces + archivedSessionIds +
     // archive-set PROVENANCE) and only the unary's live session rows.
     // archiveSetKnown must ride along: it is the manager's tri-state input, and
@@ -165,7 +167,8 @@ export function commitAggregatePull(
     return {
       state: 'ok',
       workspaces: current.workspaces,
-      sessions: fallback.sessions,
+      sessions: deleting.size ? fallback.sessions.filter(row => !deleting.has(row.sessionId)) : fallback.sessions,
+      ...(deleting.size ? { deletingSessionIds: current.deletingSessionIds } : {}),
       archivedSessionIds: current.archivedSessionIds,
       archiveSetKnown: current.archiveSetKnown === true,
       // 置顶集与归档集同权：unary 回退没有该线源，丢掉会让标记在每次兜底拉取时闪没。
@@ -225,89 +228,6 @@ export function shouldDropUnverifiedRunningFacts(opts: {
   if (opts.factsAt === undefined) return false
   const budgetMs = opts.budgetMs ?? AGGREGATE_UNVERIFIED_FACTS_MS
   return opts.now - opts.factsAt >= budgetMs
-}
-/**
- * Detect an archived-set SHRINK between the last committed aggregate and an
- * incoming snapshot. A strict shrink is the client's observable "ids left the
- * archive set" signal — a completed purge, or an unarchive (0.1.7 added
- * `workspace/unarchiveSession`; the official undo/filter uses it). Both
- * legitimately mean the mounted list may need the source's official session-list
- * refresh, so the response is the same.
- * The baseline is the committed aggregate when archive-set-authoritative
- * (`state==='ok' && archiveSetKnown===true`), otherwise the caller's `remembered`
- * set (the last authoritative set seen for this source) — otherwise a shrink
- * completed during a degraded window is invisible forever. Returns [] for a
- * non-authoritative `next` and when neither side is authoritative: the unary
- * fallback's empty set is a known-degraded artifact, not a shrink fact.
- * Consumers respond by requesting the source's official session-list refresh:
- * purged rows may still linger in the mounted ctx's summaries and would
- * otherwise resurface as ordinary rows whose opening fails with session/not-found.
- */
-export function archiveSetShrink(
-  previous: InstanceAggregate | undefined,
-  next: Pick<InstanceSnapshot, 'archivedSessionIds' | 'archiveSetKnown'>,
-  remembered?: readonly string[],
-): string[] {
-  if (next.archiveSetKnown !== true) return []
-  // Lost provenance (degraded / not-connected / never pushed): fall back to the
-  // last AUTHORITATIVE set, or a purge during that window is invisible forever.
-  const previousSet =
-    previous !== undefined && previous.state === 'ok' && previous.archiveSetKnown === true
-      ? previous.archivedSessionIds
-      : remembered
-  if (previousSet === undefined) return []
-  const nextSet = new Set(next.archivedSessionIds)
-  return previousSet.filter(id => !nextSet.has(id))
-}
-
-/**
- * Bounded re-request floor for {@link planSessionListRefresh} consumers: a
- * request may go out when `lastRequestedAt` is `undefined` (never requested) or
- * older than the coalescing gap. `0` is an ancient stamp, NOT "never requested".
- */
-export function shouldRequestSessionListRefresh(
-  lastRequestedAt: number | undefined,
-  now: number,
-  coalesceMs: number,
-): boolean {
-  return lastRequestedAt === undefined || now - lastRequestedAt >= coalesceMs
-}
-
-/**
- * One plan step of the App-side ghost-row convergence state machine, evaluated
- * on EVERY ready mounted push BEFORE the aggregate commit (against the
- * last-committed aggregate):
- * - "removed" = the archived-set shrink of this push (the purge-completed signal);
- * - ghost candidates = removed ∪ pending ids STILL listed as session rows
- *   (already-gone ids are dropped and never requested);
- * - `request: true` = purged rows are still visible and the official session-list
- *   refresh is outstanding. The caller dispatches at most once per coalescing
- *   gap and re-evaluates on the next push, whose rows clear `pending` — the
- *   machine is self-terminating. Push-only evaluation is COMPLETE: mounted pulls
- *   preserve the archived set and fallback commits are provenance-gated, so a
- *   pull can never first observe a shrink.
- */
-export function planSessionListRefresh(
-  previous: InstanceAggregate | undefined,
-  next: Pick<InstanceSnapshot, 'archivedSessionIds' | 'archiveSetKnown' | 'sessions'>,
-  pending: readonly string[] | undefined,
-  remembered?: readonly string[],
-): { request: boolean; pending: string[] } {
-  const removed = archiveSetShrink(previous, next, remembered)
-  const rowIds = new Set<string>()
-  for (const session of next.sessions) rowIds.add(session.sessionId)
-  const kept: string[] = []
-  const seen = new Set<string>()
-  const consider = (id: string): void => {
-    if (seen.has(id) || !rowIds.has(id)) return
-    seen.add(id)
-    kept.push(id)
-  }
-  for (const id of removed) consider(id)
-  if (pending !== undefined) {
-    for (const id of pending) consider(id)
-  }
-  return { request: kept.length > 0, pending: kept }
 }
 
 export interface AggregateCoverage {

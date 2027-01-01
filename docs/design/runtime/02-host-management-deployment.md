@@ -2,7 +2,7 @@
 
 > **范围横幅（2026-12 用户裁决；窄横幅，不整篇归档）**：Windows Electron 腿现行（[design 23](../desktop/23-windows-support.md)、[ADR-0007](../decisions/0007-windows-electron-reactivation.md)）；macOS = Swift 原生壳（[design 25](../desktop/25-macos-swift-native-shell.md)），macOS Electron 支持已移除（[ADR-0008](../decisions/0008-remove-macos-electron-keep-linux.md)）；Linux Electron 已彻底移除（[ADR-0009](../decisions/0009-remove-linux-electron-windows-only.md)，Electron 仅支持 Windows；非 Electron 的 Linux 共享核心与服务器能力保留）。范围见 [electron-frozen](../../progress/electron-frozen.md)。本文中 **Electron/Chromium 专属段**（spawn-dsh 的 Electron 分支、运行期指纹、safeStorage、electron-updater 等）随 Windows Electron 腿现行；**control-plane 宿主生命周期契约（spawn / 就绪 / 健康 / reaper / 日志 / host 包 seed）**为双腿共用，Swift sidecar 与 Windows Electron 都按本文执行。**本地实例托管与部署形态**——控制面以 dsh 内置 web profile拉起本地宿主，并独占其生命周期（spawn → 就绪 → 健康 → 重启 → 优雅停止 →孤儿回收）；开放状态见 [TODO](../../progress/TODO.md)。
 > - **profile 形态**：`dsh --profile web --host 127.0.0.1
->   --port <port> --trusted-host 127.0.0.1:<port>`——不生成/维护自建 profile 目录、业务 patch  stack 或 glue 插件；端口固定（非随机），占用时按 port+1 有界退让。唯一例外是设计 08/09/20/24  的**宿主包 loader overlay**（见 §2.6），不接管宿主组装权威。
+>   --port <port> --trusted-host 127.0.0.1:<port>`——不生成/维护自建 profile 目录、业务 patch  stack 或 glue 插件；端口固定（非随机），占用时按 port+1 有界退让。唯一例外是设计 08/09/20  的**宿主包 loader overlay**（见 §2.6），不接管宿主组装权威。
 > - **契约范围**：spawn 生命周期、端口占用重试、pid 记录、instance-id 仲裁、readiness、健康七态状态机、
 >   reaper、host-logs 滚动日志、systemd 单元、优雅停止（字段见 §3.3）。
 > - **移出的旧体系（不得回流）**：slim profile 生成与维护、glue 插件、旧业务补丁层
@@ -53,8 +53,8 @@ web profile 的 `--port` 固定（非 0 随机）。起始端口本地默认 175
 ### 2.5 instance-id 仲裁（多控制面实例并存）
 控制面首启以 no-follow `O_EXCL` 在状态目录生成 `instance-id`（规范 UUID、0600），完整写入并 fsync 文件与父目录后才返回；读取固定小体积 single-link 普通文件 + UUID 校验（并发首启 loser 对 winner 空/部分 UUID 有界重读，完整长度非法值立即 fail-loud）；构造 local connection 时捕获该身份，pid 记录携带同一 `ownerInstanceId`（不在 spawn 后重读）。各自 spawn 互不干扰：每实例自己的起始端口 + P+1 重试天然错开、记录按 pid 隔离；reaper 不杀活人（owner 存活即永不回收，两实例并发 reaper 安全）；同端口先就绪者占住，后来者按 P+1 或报冲突，不杀进程。
 
-### 2.6 chamber host 包的 seed 与单一 loader overlay（设计 08/09/20/24；四个 host 包）
-官方 web profile 仍是宿主组装权威；chamber 只追加自身拥有、边界明确的 host package（loader id → package → 职责，领域语义见对应 design）：`client-graph`→`@dsh-chamber/dsh-chamber-seed-client-graph`（只读暴露 client module boot graph）；`git-worktree`→`seed-git-worktree`（实例内受限 Git worktree 操作，设计 08）；`archive-cleanup`→`seed-archive-cleanup`（`archiveCleanup/{probe,purge}` 清理归档会话内容，只删不读，设计 24）；`open-in`→`seed-open-in`（`openInApp/{probe,apps,icon,open}` 本机应用打开域，注册表标 `localOnly`——只进本地 profile，远端 seed 与 gateway 上传跳过，设计 20 §6）。
+### 2.6 chamber host 包的 seed 与单一 loader overlay（设计 08/09/20；三个 host 包）
+官方 web profile 仍是宿主组装权威；chamber 只追加自身拥有、边界明确的 host package（loader id → package → 职责，领域语义见对应 design）：`client-graph`→`@dsh-chamber/dsh-chamber-seed-client-graph`（只读暴露 client module boot graph）；`git-worktree`→`seed-git-worktree`（实例内受限 Git worktree 操作，设计 08）；`open-in`→`seed-open-in`（`openInApp/{probe,apps,icon,open}` 本机应用打开域，注册表标 `localOnly`——只进本地 profile，远端 seed 与 gateway 上传跳过，设计 20 §6）。
 本地托管实例接线（顺序固定）：① `createControlPlane` 接收各 `host*PackageSourceDir`（缺省 `DEFAULT_HOST_*_PACKAGE_SOURCE_DIR`；open-in 单独 seam），仅当该源 `dist/index.js` 存在时把 `package.json + dist/index.js` 按内容 hash 幂等复制到 `<DSH_HOME>/profiles/node_modules/@dsh-chamber/<package>/`（install-level fallback：pnpm 只管 `profiles/web/node_modules`）；② 生成**一个** `<stateDir>/dsh-chamber-graph.patch.yml`，`insert` 只含本次确有产物的 row，全缺时不传 `--patch`（保持原生 web profile 基线）；③ 复制先于 overlay，声明产物却缺必需文件属打包损坏、启动 fail-loud，文件与 overlay 原子写 + 0600；④ seed thunk 在每次 spawn（含自动重启）前重新求值（hash 一致跳过）：`dsh plugin` 重链只裁 pnpm 树，fallback 层的 seed 不受影响；每次解析同时把旧位置（`profiles/web/node_modules/@dsh-chamber/*`）的遗留副本先删除（随后按 fallback 层重种；它会 shadow fallback 副本，见 design 09 §3.5）；用户「重启 dsh」（design 18 §3.6 项 8）走同一 spawn 路径。这不是旧 slim profile/业务 patch stack 的回归：控制面不知道各域结果，只做受控文件分发与 loader 挂载。seed 注入以宿主代次为前提：本地仅在运行时激活事务的 compatibility floor（内建版本，18 §3.4）通过后、spawn 的 patchPath thunk 内落盘；宿主包 dist 的静态 import（如 `@deepseek-ai/dsh-session-store`）要求当前代次宿主，floor 拒绝时 spawn 不发生、也不写任何 seed。
 
 ---
@@ -349,7 +349,7 @@ systemd 单元完整示例（User/Group/PATH/Environment、gateway 单元形态�
 - **停止**：`systemctl stop` → SIGTERM → dsh profile-boot 优雅退出（exit 0）；
 - **崩溃**：`Restart=on-failure` + `RestartSec=3` 拉起（用户侧单元示例见docs/deploy/remote-dsh-instance.md）；常见崩溃原因：node → `status=127`（`/usr/bin/env: 'node': No such file or directory`），须显式`Environment=PATH=<node-bin-dir>:/usr/local/sbin:...`（整行字面赋值，无追加语法、无变量展开）；
 - **绑定面**：恒 `--host 127.0.0.1`（loopback）——chamber 隧道是唯一入口，不额外暴露面；绕过隧道直连（0.0.0.0）须配套鉴权（v1 实例匿名）或反代前置（dsh 目标匿名 loopback 直连须反代/TLS 前置；gateway 目标自带认证边界与公网请求策略，17 §5.1/§6）。
-- **远端 chamber host 包**：SSH transport 进入 `ready` 后，桌面主进程调用`seedRemoteChamberHostPackages`，把本次实际已构建的 host-graph + Git worktree + archive-cleanup三包写到 `<remoteDshHome>/profiles/node_modules/@dsh-chamber/<package>/`，并对`<remoteDshHome>/profiles/web/cordis.patch.yml` 做一次合并写。它复用受限 `cat/write-file` 通道，仅做分发，**不经 SSH 执行 Git**；已运行的远端 dsh 需重启后才加载新 row，完整原子顺序、去重与失败语义见设计 13 §3。注入只在 SSH transport 的 ready 边沿触发；代次门使上一代宿主永不 ready，因此自动 seed 不会发生。手动 seed IPC 对**已证** `hostArm==='previous'` 直接拒绝（`ok:false`，不调用任何 exec/write）；`hostArm` 未知（null）或 current 仍放行（unknown ≠ 已证 previous），未知时至少写一条 instance log warning。
+- **远端 chamber host 包**：SSH transport 进入 `ready` 后，桌面主进程调用`seedRemoteChamberHostPackages`，把本次实际已构建的 host-graph + Git worktree 两包写到 `<remoteDshHome>/profiles/node_modules/@dsh-chamber/<package>/`，并对`<remoteDshHome>/profiles/web/cordis.patch.yml` 做一次合并写。它复用受限 `cat/write-file` 通道，仅做分发，**不经 SSH 执行 Git**；已运行的远端 dsh 需重启后才加载新 row，完整原子顺序、去重与失败语义见设计 13 §3。注入只在 SSH transport 的 ready 边沿触发；代次门使上一代宿主永不 ready，因此自动 seed 不会发生。手动 seed IPC 对**已证** `hostArm==='previous'` 直接拒绝（`ok:false`，不调用任何 exec/write）；`hostArm` 未知（null）或 current 仍放行（unknown ≠ 已证 previous），未知时至少写一条 instance log warning。
 
 **gateway 目标单元形态（design 17，v2）**：远程 gateway 部署以`dsh-chamber-gateway.service` 单元持久化（`install-gateway.sh` 一键安装器生成，17 §5），默认监听远端 30801（gateway 目标 `remotePort` 缺省；dsh 目标 30800 不变，17 §2.2）：`ExecStart=<GATEWAY_BIN> serve --host 127.0.0.1 --port 30801 …`，服务账号 / `NoNewPrivileges` / `PrivateTmp` / PATH 环境要求同本单元；凭据经 owner-only systemd `EnvironmentFile` 注入（17 §5）。ssh transport 的 systemd exec 起停目标按 `serviceName` 在该单元与 `dsh.service` 间选择（03 §2.2 schema v2 注）。
 
@@ -367,7 +367,7 @@ systemd 单元完整示例（User/Group/PATH/Environment、gateway 单元形态�
 | 孤儿回收安全模型 | 参考实现 `managed-process-registry.js`（记录在案 → 重验 → owner 死才杀） | 移植 + 改造：命令串含 `--profile web`、lsof 端口归属校验（§3.4） |
 | 健康监控 / 重启 / 背压 | 参考实现 `lifecycle.js`（共享失败计数、节流、单飞行重启、端口释放） | 探活载荷换统一身份方法；删"忙会话宽限"（§2.4/§3.5） |
 | 优雅退出 | dsh profile-boot（SIGTERM dispose） | SIGTERM 进程组 → SIGKILL 兜底（§3.7） |
-| chamber host 包附着 | `@dsh-chamber/dsh-chamber-seed-client-graph` + `@dsh-chamber/dsh-chamber-seed-git-worktree` + `@dsh-chamber/dsh-chamber-seed-archive-cleanup`（design 24）+ `@dsh-chamber/dsh-chamber-seed-open-in`（design 20 §6，仅本地形态） | 按构建产物 seed + 单一 loader overlay；只分发，不消费 graph/Git/归档清理/open-in 业务（§2.6） |
+| chamber host 包附着 | `@dsh-chamber/dsh-chamber-seed-client-graph` + `@dsh-chamber/dsh-chamber-seed-git-worktree` + `@dsh-chamber/dsh-chamber-seed-open-in`（design 20 §6，仅本地形态） | 按构建产物 seed + 单一 loader overlay；只分发，不消费 graph/Git/open-in 业务（§2.6） |
 
 ---
 

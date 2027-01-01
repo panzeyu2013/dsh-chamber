@@ -33,9 +33,7 @@ import {
   buildPatchOverlay,
   ensureSeedPackage,
   missingHostPackageInserts,
-  HOST_ARCHIVE_CLEANUP_INSERT,
   HOST_GIT_WORKTREE_INSERT,
-  HOST_ARCHIVE_CLEANUP_PACKAGE_NAME,
   HOST_OPEN_IN_PACKAGE_NAME,
   HOST_GIT_WORKTREE_PACKAGE_NAME,
   HOST_GRAPH_INSERT,
@@ -988,7 +986,6 @@ test('seededProbeDomains 按实际 seed 派生（全/部分/空三态；2026-09 
   const partial = hostGraphPlane(dir, {
     hostGraphPackageSourceDir: graphSource,
     hostGitWorktreePackageSourceDir: join(dir, 'no-git'),
-    hostArchiveCleanupPackageSourceDir: join(dir, 'no-archive'),
     // open-in 是 localOnly 行，其源码包在仓库里真实存在：不显式指向缺失目录的话
     // 缺省目录会被播种，本用例就不再是"部分 seed"。
     hostOpenInPackageSourceDir: join(dir, 'no-open-in'),
@@ -1007,7 +1004,6 @@ test('seededProbeDomains 按实际 seed 派生（全/部分/空三态；2026-09 
   const empty = hostGraphPlane(emptyDir, {
     hostGraphPackageSourceDir: join(emptyDir, 'no-graph'),
     hostGitWorktreePackageSourceDir: join(emptyDir, 'no-git'),
-    hostArchiveCleanupPackageSourceDir: join(emptyDir, 'no-archive'),
     hostOpenInPackageSourceDir: join(emptyDir, 'no-open-in'),
   })
   try {
@@ -1021,11 +1017,9 @@ test('seededProbeDomains 按实际 seed 派生（全/部分/空三态；2026-09 
   // 三源齐备 → 全三域
   const fullDir = tempDir(t)
   const gitFull = stageSource(t, 'export const v = 3\n')
-  const archiveFull = stageSource(t, 'export const v = 4\n')
   const full = hostGraphPlane(fullDir, {
     hostGraphPackageSourceDir: stageSource(t, 'export const v = 5\n'),
     hostGitWorktreePackageSourceDir: gitFull,
-    hostArchiveCleanupPackageSourceDir: archiveFull,
     hostOpenInPackageSourceDir: stageSource(t, 'export const v = 6\n'),
   })
   try {
@@ -1065,17 +1059,13 @@ test('createControlPlane.startLocal() seeds the host package and materializes th
 })
 
 
-test('createControlPlane.startLocal() seeds ALL FOUR host packages behind one merged overlay (design 24 M3 / design 20 §6 lockstep leg)', async t => {
+test('createControlPlane.startLocal() seeds ALL THREE host packages behind one merged overlay (design 24 M3 / design 20 §6 lockstep leg)', async t => {
   const dir = tempDir(t)
   const graphSource = stageSource(t, 'export const graph = 1\n')
   const gitSource = tempDir(t)
   mkdirSync(join(gitSource, 'dist'), { recursive: true })
   writeFileSync(join(gitSource, 'package.json'), JSON.stringify({ name: HOST_GIT_WORKTREE_PACKAGE_NAME }))
   writeFileSync(join(gitSource, 'dist', 'index.js'), 'export const git = 1\n')
-  const archiveSource = tempDir(t)
-  mkdirSync(join(archiveSource, 'dist'), { recursive: true })
-  writeFileSync(join(archiveSource, 'package.json'), JSON.stringify({ name: HOST_ARCHIVE_CLEANUP_PACKAGE_NAME }))
-  writeFileSync(join(archiveSource, 'dist', 'index.js'), 'export const archiveCleanup = 1\n')
   const openInSource = tempDir(t)
   mkdirSync(join(openInSource, 'dist'), { recursive: true })
   writeFileSync(join(openInSource, 'package.json'), JSON.stringify({ name: HOST_OPEN_IN_PACKAGE_NAME }))
@@ -1083,7 +1073,6 @@ test('createControlPlane.startLocal() seeds ALL FOUR host packages behind one me
   const plane = hostGraphPlane(dir, {
     hostGraphPackageSourceDir: graphSource,
     hostGitWorktreePackageSourceDir: gitSource,
-    hostArchiveCleanupPackageSourceDir: archiveSource,
     hostOpenInPackageSourceDir: openInSource,
   })
   try {
@@ -1095,25 +1084,12 @@ test('createControlPlane.startLocal() seeds ALL FOUR host packages behind one me
       'export const git = 1\n',
       'the git-worktree host package is seeded too (merged from the two-package case)',
     )
-    assert.ok(overlay.includes(`- id: archive-cleanup`), 'third insert row present')
-    assert.ok(overlay.includes(`name: '${HOST_ARCHIVE_CLEANUP_PACKAGE_NAME}'`), 'third package named')
-    // probeDomains is documented pure metadata (never serialized into the
-    // overlay) — the activation-contract lockstep (the archiveCleanup probe
-    // domain drift) is asserted at the seed
-    // SOURCE. Since the seed rows DERIVE from the registry
-    // (CHAMBER_HOST_PACKAGES), the probe endpoint lives in the registry row
-    // and the call site must carry no parallel literal at all.
     const registrySource = readFileSync(join(process.cwd(), 'src', 'host-graph-seed.ts'), 'utf8')
-    assert.ok(registrySource.includes(`probe: { method: 'archiveCleanup/probe'`), 'registry row names the probe endpoint')
     const seedSource = readFileSync(join(process.cwd(), 'src', 'index.ts'), 'utf8')
     assert.ok(seedSource.includes('CHAMBER_HOST_PACKAGES'), 'the seed derives its rows from the registry, never a parallel row table')
     assert.ok(!/probeDomains: \['/.test(seedSource), 'the seed call site must not hand-write a probe domain literal')
-    assert.equal(
-      readFileSync(join(dir, 'dsh-home', 'profiles', 'node_modules', HOST_ARCHIVE_CLEANUP_PACKAGE_NAME, 'dist', 'index.js'), 'utf8'),
-      'export const archiveCleanup = 1\n',
-    )
     assert.ok(overlay.includes(`- id: open-in`), 'the local-shape-only open-in row is seeded into the local profile')
-    assert.ok(overlay.includes(`name: '${HOST_OPEN_IN_PACKAGE_NAME}'`), 'fourth package named')
+    assert.ok(overlay.includes(`name: '${HOST_OPEN_IN_PACKAGE_NAME}'`), 'third package named')
     assert.ok(registrySource.includes(`probe: { method: 'openInApp/probe'`), 'the open-in registry row names its probe endpoint')
     assert.ok(registrySource.includes('localOnly: true'), 'the open-in row is marked local-shape-only (design 20 §6)')
     // Audit arch-03 P2-3: the same overlay disables the official web-bundle
@@ -1359,7 +1335,7 @@ test('createControlPlane.startLocal() lets an extra seed entry shadow the base h
 
 test('assertHostSeedInsertNaming pins the canonical dsh-chamber-seed-<loader-id> namespace', () => {
   assert.doesNotThrow(
-    () => assertHostSeedInsertNaming([HOST_GRAPH_INSERT, HOST_GIT_WORKTREE_INSERT, HOST_ARCHIVE_CLEANUP_INSERT]),
+    () => assertHostSeedInsertNaming([HOST_GRAPH_INSERT, HOST_GIT_WORKTREE_INSERT]),
   )
   // A pre-rename name under the SAME loader id — the row shape an upgraded
   // remote profile carries. The registry must refuse to seed it, not resolve

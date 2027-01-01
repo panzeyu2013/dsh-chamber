@@ -3,13 +3,13 @@
   "files": [
     {
       "path": "packages/renderer/src/App.tsx",
-      "lines": 1538,
+      "lines": 1534,
       "target": 1600,
       "note": "App is the composition root: state containers + 28 named app-hooks + the view shell. Raised by 4 lines in the 2026-10-27 re-review to restore the missing withdrawSourceRef backfill (a text-locked INV-7 seam). Net 0 at the rebase onto the 0.4.3 line: +3 = the degraded-serviceability port (the isServiceableLocalStatus import and the note at the local link.ready arm, design 02 §3.5) −3 = the boot-effect docblock that no longer describes anything here became a two-line pointer (it moved with its hook). Target 1600 = after retireSources/refreshRemotes move; the JSX shell stays as the recorded boundary. +5 = retireSources 事件侧立即 pruneSourceLedger（同 id 换代不继承上一代 sessionListRefresh*/authoritativeArchiveSet；接线锁在 source-registry-wiring.test.ts）。refreshRemotes 已抽到 app-hooks/use-roster-commit.ts（净 -112 行）。；壳换届窄重挂的 sink 收窄与 boot 推迟集合（deferredBootIds）门（页面首连 effect 删除后净减）；目标 1600 保持不变，待 retireSources/refreshRemotes 后续搬迁；+13 = 2026-11 修复批：retireSources 同拍清 host facts（同 id 换代不显示上一代 dshVersion）与分叉标题预留账本退役；review-justified raise。；+3 = 2026-11 完成未读对齐批：运行中行不呈现完成点，运行中会话集由聚合投影派生（与行尾运行环同一位，facts-only 来源的合并行没有 running；design 06 §4.3；第 2 轮 review PASS 的 review-justified raise）；+24（2026-11-28 渲染性能批：painted layout 发布 + hotOpen 的壳已 settle 门 + 热开显式已读步进 + 相位恢复经 compensation 的 reconcile 注册）；review-justified raise；−89 = 2026-11-30 揭示门抽取（app-hooks/use-view-reveal.ts）与 painted 发布合并；review-justified lower（目标 1600 不变）"
     },
     {
       "path": "packages/desktop/plugin-sync.ts",
-      "lines": 1032,
+      "lines": 1030,
       "target": 1200,
       "note": "plugin mutation pipeline (three surfaces share one file): seed hash-skip batch cat with length alignment/per-file fallback, plus all-or-fallback per switch. Target 1200.",
       "kind": "ceiling"
@@ -61,7 +61,7 @@
     },
     {
       "path": "packages/dsh-chamber-client-core/src/derive.ts",
-      "lines": 1015,
+      "lines": 1009,
       "target": 1200,
       "note": "Snapshot, runtime, ordering and search derivations. Workspace rows and publication identities live in workspace-projection.ts and projection-signature.ts."
     },
@@ -85,7 +85,7 @@
     },
     {
       "path": "packages/dsh-chamber-client-core/src/instance-api.ts",
-      "lines": 780,
+      "lines": 711,
       "target": 900,
       "note": "per-instance unary api surface: session projection hints, mutation budgets/READ_ONLY exclusion, after-body classification, and the page unary lease sharing the caller deadline (design 26 §D7 / design 27 §3.5); snapshot-row types live in instance-snapshot-rows.ts."
     },
@@ -193,7 +193,7 @@
     },
     {
       "path": "packages/renderer/src/app-hooks/use-bridge-subscriptions.ts",
-      "lines": 791,
+      "lines": 752,
       "target": 984,
       "note": "Bridge subscriptions for navigation, mounted sources and runtime reports. Echo events are bound in host/echo-bridge.ts."
     },
@@ -283,13 +283,13 @@
     },
     {
       "path": "packages/control-plane/src/index.ts",
-      "lines": 1460,
+      "lines": 1444,
       "target": 1537,
       "note": "FROZEN, no adjudicated target (TODO D§1.5): composition root — createControlPlane assembles catalog + managed local host + management REST + instance proxy + page-channel + state-root lease in one call graph; tail is the package-wide type re-export facade. A target needs a module-boundary decision; the row locks growth only. +2 (alpha.4 identity chain wiring; review-justified raise). +54 = oxfmt formatting of host-identity/local-task re-export block. +23 (2026-12-16): local-only GET /oauth/callback root dispatch added before static/remote handling (fails closed without a local host) for the web account login closure. +2: oxfmt reflow after the account-login and formatting pass. +164 (2026-12-19): writerScanRan/localWriterDiagnosis/ensureLocalStartable/localExposureBlockedReason, writer-quiescence subscribe/reprove, state-root-lease exports, health blockedReason and API 409 cause/detail; review-justified raise. -4 (2026-12-19): oxfmt reflow ratchet down (total 1836). −18 (2026-12-19 round-2 cleanup): share health payload projection and startup cause table (total 1818); review-justified."
     },
     {
       "path": "packages/control-plane/src/proxy-forward.ts",
-      "lines": 861,
+      "lines": 860,
       "target": 1963,
       "note": "FROZEN, no adjudicated target (design 27 §6.17 recorded it as not yet ratcheted): shared reverse-proxy core for the instance and gateway legs — one request/body/upgrade/stream state machine with the header whitelists, counters and pending-upgrade leases. Design 26 §8 rejected merging it with the page-channel adapter; no extraction seam is adjudicated, so the row locks growth only."
     },
@@ -331,7 +331,7 @@
     },
     {
       "path": "packages/dsh-runtime/src/runtime-probes.ts",
-      "lines": 512,
+      "lines": 479,
       "target": 538,
       "note": "FROZEN, no adjudicated target: activation probe list + pinned wire (read-only, injectable). Probe semantics are pinned to the upstream tree shape; the row locks growth only. alpha.4 three-arm identity chain: 515 lines now vs the 538 target ceiling (−23, no raise; target kept as the ratchet ceiling)."
     },
@@ -367,7 +367,7 @@
     },
     {
       "path": "packages/desktop/electron/main.ts",
-      "lines": 1426,
+      "lines": 1421,
       "target": 1685,
       "note": "REVIVED (2026-12, ADR-0007/design 23): Windows Electron entry active (Electron is Windows-only; Linux Electron removed by ADR-0009, macOS Electron removed by ADR-0008). +291 = startup drift fixes, L2→L1 release, win32 chrome/theme/tray, browser guest wiring, ToastActivator CLSID; sharedTexture wiring in electron/shared-texture/; −78 = macOS Electron removal (ADR-0008). +986 = upstream Windows & Swift parity (design 23): 1280x820/min 520x600, windowsAppearance/windowsMenu/localeChanged/context-menu, caption Application/Edit menus (About/Check updates/Timed keep-awake), microphone permission, debug DevTools readback/replay, sessionTodo tray, keep-awake visibility gate, taskbar overlay badge, focus update nudge, quit task facts via local-task-protection, file-actions/file-drag handlers + joint will-download gate, crash-report write/prune. +261 = second parity round: update install task protection (authorizeInstall/prepare/refusals, update-pending before-quit), main-page downloads allowed while guest downloads stay denied, reveal receipts, Help menu, sessionTodo renderer-gone clear. +321 = recovery parity (Swift RecoveryDialog): crash report path receipt, diagnostic-report/disable-plugins recovery plan, local-profile-recovery Electron path, Help locate-report/open-logs, clean relaunch env. +220 = recovery task protection/timing (inspect(quit) for exit/restart/safe-mode/disable-plugins, update-pending refusal, before-quit post-await superseded rechecks, recovery/authorize mutual exclusion, visible dialog parents, guest editing bypass, drag cancel cleanup, mic null guards). +16 = verifier P0 fix: recoveryCleanupInProgress keeps dispose markQuitting from suppressing disable-plugins recovery; recovery exit with pending update uses quit(exit 0) so electron-updater installs. −62 = Linux Electron removal (ADR-0009): XDG autostart, Linux .desktop protocol helpers, powerMonitor shutdown, Linux tray/first-frame branches, Linux platform mapping. Review-justified raise/lower; target to be re-baselined after Windows leg stabilizes. +110 = audit fixes/P2 + performance low-risk: default application menu suppressed (Menu.setApplicationMenu(null)), host-root lease conflict already-running, visible-dialog helpers, main-frame did-fail-load/preload-error bounded recovery, crash report filtering, fileSave done cleanup, primary-runtime capabilities, silent main-page Downloads, updater focus/first-check, ACL duplicate pass removed, show:false+ready-to-show, explicit webSecurity/devTools, startup performance marks. +67 = Windows Electron sweep: bounded renderer failure context into fatal/crash report, Downloads directory creation, startup locale cache wiring, frame-probe visibility interval gate, startup mark placement/once, exit lease hardening, inspection-token cancel; review-justified raise. +120 = quit/recovery updatePending late-ready race re-sampling (quit-update-race.ts) and re-entry/block; setSavePath failure reservation cleanup; initial loadURL fatal phase startup; review-justified raise. +1 = Force quit-unavailable branch routed through finalizeAllowQuit late update re-sample. +52 (2026-12-16): task-102 background-notice wiring, sessionTodo documentId/generation, SIGTERM/SIGINT full before-quit, cold-start deep-link queue, pre-ready locale-cache, HostEdges wiring, preload failedOperation, main-frame did-start-loading. +99 (2026-12-16): task-117 recovery integration — wire-free observer and explicit source/phase, startup crash-report prune, operation-history append, timed frame probe, shared classification imports. +114 (2026-12-16): task-124 verification fixes — pending quit/signal replay through authorization and confirm paths, precise updateQuitExempt (installing only when authorized/prepared/armed), fatalMainError explicit origin/phase with planned-append abort, session-end hide/background-notice handling, eager preload sessionTodo document id. +36 (2026-12-16): task-136 quit-replay fixes — ordinary app.quit recorded during recovery and replayed after non-relaunch settlement, pending kept until updater arm/quit confirmation with abort microtask replay after arm failure, late-update block replay. +118 (2026-12-16): residual cleanup — shell.log wiring + startup/health probe (process-start marks, controlPlaneReady/pageReady/first-frame), early-window rationale comment, F23 injectable behavior tests; new electron-free shell-log module carries the logging helper. -51 (2026-12-16): task-159 review fixes — shell.log configure only after single-instance lock, first-frame once per app, health-probe helper moved to shell-log.ts, extra tests/comment fixes. +43 (2026-12-16): upstream alignment — native Windows application menu (windowsDevToolsShortcuts/F12), caption Application menu Settings/Toggle DevTools/dev Reload+Restart entries, upstream permission posture (non-media allowed). +49 (2026-12-16): F20 early hidden main-window precreation — precreatedMainWindow shell, createMainWindowInstance/attachMainWindowSessionEndExemption, precreate mark, takeover/rebuild paths, health probe/loadURL preserved. +72 (2026-12-16): F17 main wiring — localHostIpc resource borrow with sourceId=local gate, borrow/version recheck/start/release/dispose cleanup, bytes fallback preserved. -5 (2026-12-16): verifier follow-up — destroy precreated window on all early failures via startup-window slot, settings accelerator/available/focusWindow guards, F17 wire export cleanup, pure borrow/verify helpers and injectable tests. +62 (2026-12-19): G-08 quit-cleanup writer proof/writerScanRan/reprove and G-09 hostEnv resolved contract; review-justified raise. +3 (2026-12-19 acceptance-fix): G-08 reprove callback no longer requires lease release before step ④ (total 4495); review-justified. −3 (2026-12-19 round-2 cleanup): shared login-shell hostEnv provider (total 4492); review-justified."
     },
@@ -391,7 +391,7 @@
     },
     {
       "path": "macos/Sources/DSHChamber/AppDelegate.swift",
-      "lines": 1956,
+      "lines": 1955,
       "target": 2160,
       "note": "FROZEN, no adjudicated target: app lifecycle assembly (env/packaged-path resolution, BridgeClient creation, sidecar start, main window, tray, quit confirmation), including system-shutdown quit confirmation and the visibility-restore legs. The row locks growth only; DSH_CHAMBER_APP_SESSION_ID injection stays non-secret."
     },

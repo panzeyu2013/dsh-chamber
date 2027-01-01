@@ -14,7 +14,7 @@ import type { TransportManager } from '../../transport-manager.ts'
 import assert from 'node:assert/strict'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { ARCHIVE_CLEANUP_PACKAGE_NAME, classifyDependencyValue, classifyLocalDependency, CLIENT_GRAPH_PACKAGE_NAME, computeCordisPatchUpdate, GIT_WORKTREE_PACKAGE_NAME, localPluginList, MATERIALIZED_VALUE_MASK, parseRemoteManifest, PLUGIN_SPEC_PATTERN, PLUGIN_NAME_PATTERN, CHAMBER_HOST_PACKAGES, redactLocalPluginManifest, redactRemotePluginManifest, remotePluginList, seedRemoteChamberHostPackages, shouldPreferPinnedRuntimeLockfile } from '../../plugin-sync.ts'
+import { classifyDependencyValue, classifyLocalDependency, CLIENT_GRAPH_PACKAGE_NAME, computeCordisPatchUpdate, GIT_WORKTREE_PACKAGE_NAME, localPluginList, MATERIALIZED_VALUE_MASK, parseRemoteManifest, PLUGIN_SPEC_PATTERN, PLUGIN_NAME_PATTERN, CHAMBER_HOST_PACKAGES, redactLocalPluginManifest, redactRemotePluginManifest, remotePluginList, seedRemoteChamberHostPackages, shouldPreferPinnedRuntimeLockfile } from '../../plugin-sync.ts'
 import { hasXWildcard, HOST_GIT_WORKTREE_INSERT, HOST_GRAPH_INSERT, HOST_OPEN_IN_INSERT, isMaterializedValue, parsePluginManifest } from '../../control-plane-module.ts'
 import { hasXWildcard as wireHasXWildcard } from '../../../dsh-chamber-wire/src/plugin-manifest.ts'
 import type { ChamberHostPackageSeed, ExecFn } from '../../plugin-sync.ts'
@@ -230,7 +230,6 @@ test('localPluginList: the chamber projection is REGISTRY-DRIVEN — one row per
       'the projection must mirror the registry exactly (order included)',
     )
     assert.equal(manifest.chamber.packages.length, CHAMBER_HOST_PACKAGES.length)
-    assert.ok(manifest.chamber.packages.some(pkg => pkg.name === ARCHIVE_CLEANUP_PACKAGE_NAME), 'the third host package is projected')
   }
 })
 test('localPluginList: chamber host-graph state — installed + patched', () => {
@@ -656,7 +655,7 @@ test('remotePluginList: parses dependencies/bundles and projects the registry ro
       if (path.endsWith('/profiles/web/package.json')) {
         return ok(JSON.stringify({ dependencies: { foo: '^1.0.0' }, dsh: { profile: { bundles: ['foo'] } } }))
       }
-      if (path.includes(HOST_OPEN_IN_INSERT.name) || path.includes(ARCHIVE_CLEANUP_PACKAGE_NAME)) {
+      if (path.includes(HOST_OPEN_IN_INSERT.name)) {
         return err('run command failed (exit 1): cat: ' + path + ': No such file or directory')
       }
       if (path.includes(CLIENT_GRAPH_PACKAGE_NAME + '/dist/index.js')) return ok('export const graph = 1')
@@ -691,7 +690,6 @@ function remoteFace(distMissing: boolean, patch: 'single' | 'none' | 'dual' = 's
     if (action === 'run' && payload?.op === 'exec' && payload.command === 'cat') {
       const path = payload.argv?.[0] ?? ''
       if (path.endsWith('/profiles/web/package.json')) return ok('{}')
-      if (path.includes(ARCHIVE_CLEANUP_PACKAGE_NAME)) return err('run command failed (exit 1): cat: ' + path + ': No such file or directory')
       if (path.includes(GIT_WORKTREE_PACKAGE_NAME + '/dist/index.js')) return ok('export const git = 1')
       if (path.includes(GIT_WORKTREE_PACKAGE_NAME + '/package.json')) return ok('{"name":"' + GIT_WORKTREE_PACKAGE_NAME + '"}')
       if (path.includes(CLIENT_GRAPH_PACKAGE_NAME + '/package.json')) return ok(versioned)
@@ -980,4 +978,20 @@ test('SSH inventory drops stale live evidence and rejects a retired source with 
   assert.equal(chamberPackageOf(result.manifest.chamber, CLIENT_GRAPH_PACKAGE_NAME).live, null)
   retire = true
   assert.equal((await sshPackages.list(id)).ok, false)
+})
+
+test('SSH upgrade removes only the generated legacy cleanup insert and is idempotent', () => {
+  const old = "    - id: archive-cleanup\n      name: '@dsh-chamber/dsh-chamber-seed-archive-cleanup'\n"
+  const graph = computeCordisPatchUpdate('[]\n', GRAPH_INSERTS)
+  assert.ok('content' in graph)
+  const suffix = '- id: other\n  config: {}\n'
+  for (const text of [graph.content + old, graph.content + '- insert:\n' + old]) {
+    const update = computeCordisPatchUpdate(text + suffix, GRAPH_INSERTS)
+    assert.deepEqual(update, {write:true, content:graph.content + suffix})
+    assert.deepEqual(computeCordisPatchUpdate(graph.content + suffix, GRAPH_INSERTS), {write:false})
+  }
+  for (const tail of ['      config: {}\n', '\n      config: {}\n', "    - id: mine\n      name: '@dsh-chamber/mine'\n"]) {
+    const custom: string = graph.content + old + tail
+    assert.deepEqual(computeCordisPatchUpdate(custom, GRAPH_INSERTS), {write:false})
+  }
 })

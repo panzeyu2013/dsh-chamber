@@ -976,7 +976,7 @@ export const CHAT_VIEW_PREPEND_EDITS = Object.freeze([
   }),
   Object.freeze({
     expect:
-      "            <MarkdownDelegateProvider\n              selectionRef={textInteraction.selectionRef}\n              getTriggerProps={getMarkdownTriggerProps}\n              openFile={requestOpenFile}\n              openExternalLink={openExternalLink}\n              fileImages={fileImages}\n              renderCode={renderCode}\n            >\n              {renderSlot('conversation.chat.flow', {\n                entries, admittingInputs, pendingInputs, lastInputTurn, deferCollapse,\n                cwd, openFile: requestOpenFile, inspectCall, inspectRequest, forkAt, loadImage,\n              }, { hookContext: flowContext })}\n            </MarkdownDelegateProvider>",
+      "            <MarkdownDelegateProvider\n              selectionRef={textInteraction.selectionRef}\n              getTriggerProps={getMarkdownTriggerProps}\n              openFile={requestOpenFile}\n              openExternalLink={openExternalLink}\n              fileImages={fileImages}\n              renderCode={renderCode}\n            >\n              <UserMessageBubble.Group>\n                {renderSlot('conversation.chat.flow', {\n                  entries, admittingInputs, pendingInputs, lastInputTurn, deferCollapse,\n                  cwd, openFile: requestOpenFile, inspectCall, inspectRequest, forkAt, loadImage,\n                }, { hookContext: flowContext })}\n              </UserMessageBubble.Group>\n            </MarkdownDelegateProvider>",
     replace: `            <ChatPrependAnchor sessionId={sessionId} firstSeq={firstSeq} beforePrepend={scroll.beforePrepend}
               windowLayout={chamberTranscript} beforeWindowReflow={scroll.beforeWindowReflow}>
               <MarkdownSessionContext.Provider key={sessionId} value={sessionId}>
@@ -989,10 +989,12 @@ export const CHAT_VIEW_PREPEND_EDITS = Object.freeze([
                     fileImages={fileImages}
                     renderCode={renderCode}
                   >
+                    <UserMessageBubble.Group>
                     {renderSlot('conversation.chat.flow', {
                       entries, admittingInputs, pendingInputs, lastInputTurn, deferCollapse, chamberTranscript, chamberTranscriptGroups,
                       cwd, openFile: requestOpenFile, inspectCall, inspectRequest, forkAt, loadImage,
                     }, { hookContext: flowContext })}
+                    </UserMessageBubble.Group>
                   </MarkdownDelegateProvider>
                 </MarkdownCommitContext.Provider>
               </MarkdownSessionContext.Provider>

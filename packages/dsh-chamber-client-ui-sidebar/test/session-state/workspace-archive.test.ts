@@ -3,7 +3,8 @@ import { afterEach, test } from 'node:test'
 import type { Context } from '@deepseek-ai/cordis'
 import { chamberBridge, type ChamberServerAggregate } from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
 import { recordInstanceGraphRelease } from '@dsh-chamber/dsh-chamber-client-core/client-plugin-loader'
-import { bindWorkspaceArchive, type WorkspaceArchiveRequest } from '../../src/client/workspace-archive.ts'
+import { sessionDeleteRequest } from '../../src/client/session-delete.ts'
+import { deletionOwner, observeDeletion, bindWorkspaceArchive, type WorkspaceArchiveRequest } from '../../src/client/workspace-archive.ts'
 import { workspaceMenuActions } from '../../src/client/workspace-menu.ts'
 
 const id = 'ssh-dev'
@@ -22,31 +23,39 @@ afterEach(() => {
 
 function mount(generation = 1) {
   const calls: unknown[] = []
+  const listeners = new Set<() => void>()
+  const subscribe = (listener: () => void) => {
+    const invoke = () => listener()
+    listeners.add(invoke)
+    return () => listeners.delete(invoke)
+  }
   const state = {
+    capabilities: undefined as { sessionDelete: boolean } | undefined, deleting: [] as string[],
     allowed: true, phase: 'ready', ids: ['one', 'hidden', 'already'],
     archive: async (): Promise<readonly string[]> => ['one', 'hidden'],
   }
   const services: Record<string, unknown> = {
     chamberInstanceId: id, chamberSourceFingerprint: fingerprint, chamberBootGeneration: generation,
-    uiWorkspace: { archiveAllSessions: (...args: unknown[]) => { calls.push(args); return state.archive() } },
+    uiWorkspace: { deleteSession: async (id: string) => { calls.push(['delete',id]); return [id] }, archiveAllSessions: (...args: unknown[]) => { calls.push(args); return state.archive() } },
   }
   const ctx = {
     get: (key: string) => services[key],
     inject: (_deps: string[], apply: (scope: unknown) => void) => apply(ctx),
     effect: (effect: () => (() => void) | undefined) => { const retire = effect(); if (retire) cleanup.push(retire) },
-    workspaces: { list: { getSnapshot: () => ({
-      phase: state.phase, state: 'idle', archivedSessionIds: ['already'], items: [{ workspaceId: 'w', sessionIds: state.ids }],
+    workspaces: { list: { subscribe, getSnapshot: () => ({
+      capabilities: state.capabilities, deletingSessionIds: state.deleting, phase: state.phase, state: 'idle', archivedSessionIds: ['already'], items: [{ workspaceId: 'w', sessionIds: state.ids }],
     }) } },
     remoteAccess: { source: (...args: string[]) => {
-      assert.deepEqual(args, ['workspace', 'w', 'workspace/archiveAllSessions'])
-      return { getSnapshot: () => state.allowed }
+      if (args[0] === 'session') assert.deepEqual(args, ['session', args[1], 'workspace/deleteSession'])
+      else assert.deepEqual(args, ['workspace', 'w', 'workspace/archiveAllSessions'])
+      return { subscribe, getSnapshot: () => state.allowed }
     } },
     emit: (...args: unknown[]) => { calls.push(args) },
   }
   bindWorkspaceArchive(ctx as unknown as Context)
   chamberBridge.publish([server])
   recordInstanceGraphRelease(id, '0.2.3-alpha.4')
-  return { state, calls }
+  return { state, calls, listeners }
 }
 
 function action(source = server) {
@@ -149,4 +158,50 @@ test('an in-flight response from an obsolete source cannot update the replacemen
   await pending
   assert.deepEqual(calls, [['w']])
   assert.deepEqual(removed, [])
+})
+
+test('delete needs capability, session access and the same boot through confirmation', async () => {
+  const { state, calls } = mount()
+  const request = () => sessionDeleteRequest(server, 'one', 'One')
+  assert.equal(request(), undefined)
+  state.capabilities = { sessionDelete: true }
+  const owner = deletionOwner(server)!
+  assert.equal(owner.allowed('one', true), false)
+  assert.equal(owner.allowed('already', true), true)
+  const first = request()!
+  state.allowed = false
+  assert.equal(request(), undefined)
+  assert.equal(await first.confirm(), 'changed')
+  state.allowed = true
+  state.deleting.push('one')
+  assert.equal(request(), undefined)
+  state.deleting.length = 0
+  assert.equal(await request()!.confirm(), 'deleted')
+  const stale = request()!
+  const next = mount(2)
+  next.state.capabilities = { sessionDelete: true }
+  assert.equal(await stale.confirm(), 'changed')
+  assert.deepEqual(calls, [['delete', 'one']])
+  assert.deepEqual(next.calls, [])
+})
+
+test('deletion permission changes update open controls, rebind on reboot and detach on close', () => {
+  const first = mount()
+  first.state.capabilities = { sessionDelete: true }
+  const visible: boolean[] = []
+  const off = observeDeletion(id, fingerprint, ['one']).subscribe(() => {
+    visible.push(sessionDeleteRequest(server, 'one', 'One') !== undefined)
+  })
+  assert.equal(first.listeners.size, 2)
+  first.state.allowed = false
+  for (const refresh of first.listeners) refresh()
+  assert.equal(visible.at(-1), false)
+  const next = mount(2)
+  assert.equal(first.listeners.size, 0)
+  assert.equal(next.listeners.size, 2)
+  next.state.capabilities = { sessionDelete: true }
+  for (const refresh of next.listeners) refresh()
+  assert.equal(visible.at(-1), true)
+  off()
+  assert.equal(next.listeners.size, 0)
 })

@@ -233,16 +233,6 @@ function expectedGitValidationMiss(value: unknown): boolean {
   return (result.error as Record<string, unknown>).code === 'invalid-input'
 }
 
-/** archiveCleanup/probe accept predicate: a well-formed carrier with ok:false is
- *  present-but-abnormal and fails closed; a business answer on empty input is never a success. */
-function archiveCleanupProbeShape(value: unknown): 'ok' | 'business-failure' | 'malformed' {
-  if (!objectValue(value)) return 'malformed'
-  const domain = value as Record<string, unknown>
-  if (domain.ok === true) return objectValue(domain.value) ? 'ok' : 'malformed'
-  if (domain.ok === false) return objectValue(domain.error) ? 'business-failure' : 'malformed'
-  return 'malformed'
-}
-
 /** openInApp/probe accept predicate: ok:true with the platform object; a well-formed ok:false
  *  is present-but-abnormal and fails closed with a distinct message. */
 function openInAppProbeShape(value: unknown): 'ok' | 'business-failure' | 'malformed' {
@@ -325,7 +315,7 @@ export async function runRuntimeActivationProbes(opts: RuntimeProbeOptions): Pro
   // an empty list is the reduced shape, omitting the option keeps all domains.
   const hostDomainNames = opts.hostDomainNames ?? [...HOST_DOMAIN_PROBE_NAMES]
   const wantsDomain = (domain: string): boolean => hostDomainNames.includes(domain)
-  const [sessions, graph, settings, git, archiveCleanup, openInApp] = await Promise.all([
+  const [sessions, graph, settings, git, openInApp] = await Promise.all([
     // Both boolean arm values are healthy: only method presence, protocol correctness and
     // service assembly are under test. The wire leaf owns the arm order/payload/cap/accept
     // predicate; a 404 marks only ONE arm absent, any other carrier failure or malformed
@@ -399,25 +389,6 @@ export async function runRuntimeActivationProbes(opts: RuntimeProbeOptions): Pro
           { args: { input: {} } },
           expectedGitValidationMiss,
         )
-      : Promise.resolve(null),
-    // archiveCleanup/probe: zero-arg, no side effects. A well-formed business failure means the
-    // domain IS mounted but abnormal (binding-pending / registry-unreadable / busy) → fail-closed;
-    // a success without an object value is malformed. No legacy fallback.
-    wantsDomain('archiveCleanup/probe')
-      ? (async (): Promise<ProbeResult> => {
-          const name = 'archiveCleanup/probe'
-          try {
-            const response = await call(name, { args: {} })
-            const shape = archiveCleanupProbeShape(response.result?.value)
-            if (shape === 'ok') return { name, ok: true }
-            if (shape === 'business-failure') {
-              return { name, ok: false, error: 'archiveCleanup domain answered a business failure on empty input' }
-            }
-            return { name, ok: false, error: 'malformed probe response' }
-          } catch (error) {
-            return { name, ok: false, error: resultError(error, name) }
-          }
-        })()
       : Promise.resolve(null),
     // openInApp/probe: zero-arg and zero-cost (platform only — no detection, no spawn). A
     // well-formed business failure = mounted but abnormal → fail-closed; no legacy fallback
@@ -493,10 +464,6 @@ export async function runRuntimeActivationProbes(opts: RuntimeProbeOptions): Pro
   if (wantsDomain('gitWorktree/previewCreate')) {
     if (git === null) throw new Error('internal: chamber host-domain probes did not run')
     byKey.set(git.role ?? git.name, git)
-  }
-  if (wantsDomain('archiveCleanup/probe')) {
-    if (archiveCleanup === null) throw new Error('internal: chamber host-domain probes did not run')
-    byKey.set(archiveCleanup.role ?? archiveCleanup.name, archiveCleanup)
   }
   if (wantsDomain('openInApp/probe')) {
     if (openInApp === null) throw new Error('internal: chamber host-domain probes did not run')

@@ -531,13 +531,7 @@ export function projectInstanceSnapshot(
    *  rendered fact keeps the vendor's authority. Omitted = the row's own bit. */
   statusRunning?: SessionRunningStatus,
 ): InstanceSnapshot | undefined {
-  // Both arrival phases are sticky after their first success. The workspace store
-  // also projects its pull-activity `state` (loading/error while `phase` stays
-  // ready), so a loading/error workspace withdraws here — clearing the producer's
-  // content signature so an identical recovered baseline is emitted again instead
-  // of being suppressed forever. The session store projects only `phase`, and its
-  // baseline refreshes with the workspace one, so the workspace `state` is the
-  // single completeness authority (upstream has no `baselinesReady` field).
+  // A stale workspace phase can remain ready during reload. Require idle as well.
   if (workspaces.state !== 'idle' || workspaces.phase !== 'ready' || sessions.phase !== 'ready') return undefined
   const byId = sessions.byId ?? {}
   const items = (workspaces.items ?? []).map(item => ({
@@ -549,7 +543,9 @@ export function projectInstanceSnapshot(
     updatedAt: item.updatedAt,
   }))
   const projected: SessionRow[] = []
+  const deleting = new Set(workspaces.deletingSessionIds)
   for (const id of sessions.ids ?? []) {
+    if (deleting.has(id)) continue
     const row = byId[id]
     if (row === undefined || isHiddenSessionOrigin(row.origin)) continue
     const sessionId = String(row.id)
@@ -571,6 +567,7 @@ export function projectInstanceSnapshot(
   return {
     workspaces: items,
     sessions: projected,
+    ...(deleting.size ? { deletingSessionIds: [...deleting] } : {}),
     archivedSessionIds: (workspaces.archivedSessionIds ?? []).map(String),
     // The mounted ctx store's workspace baseline IS the authoritative
     // archive-set source — even an empty set is a true "nothing archived" fact.
@@ -921,7 +918,7 @@ export function mergeSearchResults(
  * authoritative membership gate: a row classifies as archived only when its id
  * is in snapshot.archivedSessionIds. Subagent rows never enter the snapshot,
  * so only top-level sessions are listed (their descendants are deleted with
- * the tree by host purge semantics). Rows sort by recency. The unary fallback
+ * the tree by Workspace deletion). Rows sort by recency. The unary fallback
  * has NO archive-set wire source (known degradation) and carries an empty set —
  * except when the App substitutes its remembered authoritative set on a
  * degraded commit, while `archiveSetKnown` stays false as the provenance gate.
@@ -953,9 +950,6 @@ export function deriveArchivedSessions(snapshot: InstanceSnapshot): ArchivedSess
       ...(session.cwd !== undefined ? { cwd: session.cwd } : {}),
       ...(session.updatedAt !== undefined ? { updatedAt: session.updatedAt } : {}),
       ...(workspace !== undefined ? { workspace } : {}),
-      // NOTE: the running bit is deliberately NOT carried — the host purge skips
-      // running subtrees whole (skippedRunning); a per-row delete of a running
-      // archived session is a safe post-hoc skip surfaced by the result note.
     }
   })
 }

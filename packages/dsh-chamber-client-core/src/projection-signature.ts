@@ -14,7 +14,13 @@ import type { GoalFact } from './session-row-state.ts'
 export function instanceSnapshotSignature(
   snapshot: Pick<
     InstanceSnapshot,
-    'workspaces' | 'sessions' | 'archivedSessionIds' | 'archiveSetKnown' | 'pinnedSessionIds' | 'pinSetKnown'
+    | 'workspaces'
+    | 'sessions'
+    | 'deletingSessionIds'
+    | 'archivedSessionIds'
+    | 'archiveSetKnown'
+    | 'pinnedSessionIds'
+    | 'pinSetKnown'
   >,
 ): string {
   return JSON.stringify({
@@ -48,6 +54,7 @@ export function instanceSnapshotSignature(
       wd: row.workingDirectory,
       p: row.parentSessionId,
     })),
+    d: snapshot.deletingSessionIds,
     a: snapshot.archivedSessionIds,
     k: snapshot.archiveSetKnown === true,
     // 置顶集必须参与签名：只变更置顶的推入否则字节相同，去重门会把标记冻住。
@@ -315,7 +322,7 @@ function serverProjection(server: ChamberServerAggregate) {
     // Archived rows ride the publish gate too (an open manager dialog derives
     // from them). Change detection needs only identity + recency: a row's
     // title/cwd/workspace cannot change through any UI surface, and every
-    // host-side archive/purge/content path also moves the workspace block. The
+    // host-side archive/deletion/content path also moves the workspace block. The
     // archive-set PROVENANCE flag rides along — a mounted↔fallback transition
     // must re-publish, since the dialog's degraded branch depends on it.
     archivedSessions:

@@ -86,6 +86,7 @@ declare module '@deepseek-ai/dsh-client-ui-workspace/src/client/tree.ts' {
     workspaces: readonly { title: string; sessionIds: readonly string[] }[],
     archived: readonly string[],
     filter: 'default' | 'show' | 'only',
+    deletingSessionIds: readonly string[],
     previous?: SidebarIndex,
   ): SidebarIndex
   export function matchSessionMetadata(index: SidebarIndex, query: string): {

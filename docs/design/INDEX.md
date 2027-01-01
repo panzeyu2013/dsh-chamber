@@ -55,7 +55,7 @@
 | ID | 文档 | 状态 | 主题 | Owner |
 |---|---|---|---|---|
 | 08 | [08-git-worktree-plugin.md](./plugins/08-git-worktree-plugin.md) | current（opt-in） | Git worktree 插件：seed host Remote + 打包客户端插件 + `sidebar.workspace.git` 座位 | client-ui-git |
-| 24 | [24-archived-session-cleanup.md](./plugins/24-archived-session-cleanup.md) | current | 已归档会话内容清理 `archiveCleanup/{probe,purge}` 与归档管理器 | seed-archive-cleanup |
+| 24 | [24-archived-session-cleanup.md](./plugins/24-archived-session-cleanup.md) | current | 官方会话删除与多来源归档管理器 | client-ui-sidebar |
 
 ## 决策记录
 

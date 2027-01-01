@@ -61,6 +61,7 @@
       "dist/**/*",
       "lib/native/**/*",
       "!dist/**/*.map",
+      "!dist/host-archive-cleanup-package/**",
       "package.json",
       "!node_modules/@dsh-chamber/control-plane/**",
       "!**/node_modules/pnpm/**",

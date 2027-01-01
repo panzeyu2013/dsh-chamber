@@ -1024,7 +1024,6 @@ test('root /oauth/callback forwards to the local host with Host+cookie preserved
     logger,
     hostGraphPackageSourceDir: join(stateDir, 'no-graph'),
     hostGitWorktreePackageSourceDir: join(stateDir, 'no-git'),
-    hostArchiveCleanupPackageSourceDir: join(stateDir, 'no-archive'),
     hostOpenInPackageSourceDir: join(stateDir, 'no-open-in'),
     localConnectionDeps: {
       spawnDsh: async () => ({ child: { on() {}, exitCode: null }, port: local.port, stop: async () => {} }),
@@ -1142,7 +1141,6 @@ test('root /oauth/callback fails closed without a local instance and never falls
     logger: silentLogger,
     hostGraphPackageSourceDir: join(stateDir, 'no-graph'),
     hostGitWorktreePackageSourceDir: join(stateDir, 'no-git'),
-    hostArchiveCleanupPackageSourceDir: join(stateDir, 'no-archive'),
     hostOpenInPackageSourceDir: join(stateDir, 'no-open-in'),
   })
   try {

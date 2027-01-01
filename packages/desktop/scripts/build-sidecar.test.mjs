@@ -647,7 +647,7 @@ test('⑥ 真实装配（--skip-node）：sidecar.js / package.json / control-pl
   try {
     // Isolate the control-plane and host-package fixture from prepared release payloads.
     // 默认路径（不传 --no-artifact-rebuild）：本用例是「build-sidecar 自己重建
-    // 五组构建期产物」的唯一执行级覆盖，不要加该开关。
+    // 四组构建期产物」的唯一执行级覆盖，不要加该开关。
     const logs = []
     await runBuildSidecar(parseBuildSidecarArgs([
       '--out', out, '--skip-node', '--skip-vendor', '--skip-python', '--skip-office-assets',
@@ -657,17 +657,16 @@ test('⑥ 真实装配（--skip-node）：sidecar.js / package.json / control-pl
     })
     // 期望列表绑定 ⑥ 当前开关（--skip-bundle=false、--skip-host-packages=false）。
     // 单一来源：build-sidecar.mjs 的 ARTIFACT_GROUPS × HOST_PACKAGES 过滤；
-    // 这条断言是「build-sidecar 自己重建五组产物」的唯一执行级锁。
+    // 这条断言是「build-sidecar 自己重建四组产物」的唯一执行级锁。
     assert.deepEqual(
       logs.filter((line) => line.startsWith('[build-artifacts] ')),
       [
         '[build-artifacts] dsh-runtime',
         '[build-artifacts] seed-client-graph',
         '[build-artifacts] seed-git-worktree',
-        '[build-artifacts] seed-archive-cleanup',
         '[build-artifacts] seed-open-in',
       ],
-      '默认路径必须真的重建五组构建期产物（不是复用既有产物）',
+      '默认路径必须真的重建四组构建期产物（不是复用既有产物）',
     )
     assert.ok(
       !logs.some((line) => line.startsWith('[build-sidecar] 跳过构建期产物重建')),
@@ -1191,7 +1190,7 @@ test('⑨ 装配目录重建：上一轮遗留的 host 包目录（T2 改名前�
     writeFileSync(path.join(stale, 'index.js'), 'stale\n')
     mkdirSync(path.join(out, 'dist', 'leftover-junk'), { recursive: true })
 
-    // 本次只验证「装配目录整目录重建」，不重复重建五组产物：先确保产物在场，
+    // 本次只验证「装配目录整目录重建」，不重复重建四组产物：先确保产物在场，
     // 再传 --no-artifact-rebuild（缺产物时该开关 fail-closed，不会静默复用旧包）。
     const verdict = ensureArtifacts({ build: true, log: () => {} })
     if (!verdict.ok) throw new Error('⑨ 需要构建期产物：先跑 pnpm run build:artifacts')
@@ -1212,7 +1211,7 @@ test('⑨ 装配目录重建：上一轮遗留的 host 包目录（T2 改名前�
     )
     assert.ok(
       !logs.some((line) => line.startsWith('[build-artifacts] ')),
-      '--no-artifact-rebuild 不得触发五组重建',
+      '--no-artifact-rebuild 不得触发四组重建',
     )
     const layout = sidecarLayout(out)
     // <out>/dist 由本脚本独家拥有 → 整目录重建，旧目录必须消失

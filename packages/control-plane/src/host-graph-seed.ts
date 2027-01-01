@@ -45,9 +45,6 @@ export const HOST_GRAPH_PACKAGE_NAME = '@dsh-chamber/dsh-chamber-seed-client-gra
 /** Chamber-owned host package that executes Git worktree operations in-host. */
 export const HOST_GIT_WORKTREE_PACKAGE_NAME = '@dsh-chamber/dsh-chamber-seed-git-worktree'
 
-/** Chamber-owned host package that purges archived session content in-host. */
-export const HOST_ARCHIVE_CLEANUP_PACKAGE_NAME = '@dsh-chamber/dsh-chamber-seed-archive-cleanup'
-
 /** Chamber-owned host package that serves the local open-in domain in-host
  *  (the fork of upstream's open-in host half). LOCAL shape only — see `localOnly`. */
 export const HOST_OPEN_IN_PACKAGE_NAME = '@dsh-chamber/dsh-chamber-seed-open-in'
@@ -55,7 +52,6 @@ export const HOST_OPEN_IN_PACKAGE_NAME = '@dsh-chamber/dsh-chamber-seed-open-in'
 /** Loader ids for the chamber-owned host packages. */
 export const HOST_GRAPH_INSERT_ID = 'client-graph'
 export const HOST_GIT_WORKTREE_INSERT_ID = 'git-worktree'
-export const HOST_ARCHIVE_CLEANUP_INSERT_ID = 'archive-cleanup'
 export const HOST_OPEN_IN_INSERT_ID = 'open-in'
 
 /** A host package row that can be rendered into the shared loader overlay. */
@@ -72,11 +68,6 @@ export const HOST_GRAPH_INSERT: HostPackageInsert = {
 export const HOST_GIT_WORKTREE_INSERT: HostPackageInsert = {
   id: HOST_GIT_WORKTREE_INSERT_ID,
   name: HOST_GIT_WORKTREE_PACKAGE_NAME,
-}
-
-export const HOST_ARCHIVE_CLEANUP_INSERT: HostPackageInsert = {
-  id: HOST_ARCHIVE_CLEANUP_INSERT_ID,
-  name: HOST_ARCHIVE_CLEANUP_PACKAGE_NAME,
 }
 
 export const HOST_OPEN_IN_INSERT: HostPackageInsert = {
@@ -142,7 +133,6 @@ export interface ChamberHostPackageDescriptor {
 export const CHAMBER_HOST_PACKAGES: readonly ChamberHostPackageDescriptor[] = [
   { insert: HOST_GRAPH_INSERT, probe: { method: 'clientGraph/graph', args: {} } },
   { insert: HOST_GIT_WORKTREE_INSERT, probe: { method: 'gitWorktree/previewCreate', args: { input: {} } } },
-  { insert: HOST_ARCHIVE_CLEANUP_INSERT, probe: { method: 'archiveCleanup/probe', args: {} } },
   { insert: HOST_OPEN_IN_INSERT, probe: { method: 'openInApp/probe', args: {} }, localOnly: true },
 ]
 
@@ -186,7 +176,7 @@ assertChamberHostRegistry()
  *
  * Consumers: the desktop control plane uses the host packages as base entries
  * (hostGraphPackageSourceDir / hostGitWorktreePackageSourceDir /
- * hostArchiveCleanupPackageSourceDir / hostOpenInPackageSourceDir); the gateway adds
+ * hostOpenInPackageSourceDir); the gateway adds
  * extraSeedEntries — a client kind entry is a stub whose absent sourceDir is a warned
  * skip, never an error, and `localOnly` rows are never synced (the same skip applies).
  */

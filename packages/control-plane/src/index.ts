@@ -54,13 +54,7 @@ import type { HostEnvProvider } from './login-shell-env.ts'
 import { hostLogs } from './host-logs.ts'
 import { createStaticServing } from './static-serving.ts'
 import { isSafeModeEnabled, SAFE_MODE_ENV } from './safe-mode.ts'
-import {
-  HOST_ARCHIVE_CLEANUP_INSERT,
-  HOST_GIT_WORKTREE_INSERT,
-  HOST_GRAPH_INSERT,
-  HOST_OPEN_IN_INSERT,
-  type SeedEntry,
-} from './host-graph-seed.ts'
+import { HOST_GIT_WORKTREE_INSERT, HOST_GRAPH_INSERT, HOST_OPEN_IN_INSERT, type SeedEntry } from './host-graph-seed.ts'
 import type { StartupPluginCapabilities } from './startup-plugin-rows.ts'
 import { withControlLogFile } from './log-file.ts'
 import type { Logger } from './types.ts'
@@ -98,9 +92,6 @@ const DEFAULT_HOST_GRAPH_PACKAGE_SOURCE_DIR = join(REPO_ROOT, 'packages', 'dsh-c
 
 /** Default source for the chamber in-host Git worktree service package. */
 const DEFAULT_HOST_GIT_WORKTREE_PACKAGE_SOURCE_DIR = join(REPO_ROOT, 'packages', 'dsh-chamber-seed-git-worktree')
-
-/** Default source for the chamber in-host archived-session cleanup domain package. */
-const DEFAULT_HOST_ARCHIVE_CLEANUP_PACKAGE_SOURCE_DIR = join(REPO_ROOT, 'packages', 'dsh-chamber-seed-archive-cleanup')
 
 /**
  * Default source for the chamber in-host open-in domain package (fork of
@@ -187,9 +178,6 @@ export interface ControlPlaneOptions extends LocalStartPolicy {
   hostGraphPackageSourceDir?: string
   /** Chamber in-host Git worktree package source; same built-artifact gate and profile seed lifecycle as hostGraphPackageSourceDir. */
   hostGitWorktreePackageSourceDir?: string
-  /** Chamber in-host archived-session cleanup domain package source; same
-   *  built-artifact gate and seed lifecycle (absent source or dist = skipped). */
-  hostArchiveCleanupPackageSourceDir?: string
   /** Chamber in-host open-in domain package source; same built-artifact gate and
    *  seed lifecycle. This row is `localOnly`: the local profile is the only shape
    *  that receives it. */
@@ -396,8 +384,6 @@ export function createControlPlane(options: ControlPlaneOptions = {}): PlaneHand
   const hostGraphPackageSourceDir = options.hostGraphPackageSourceDir ?? DEFAULT_HOST_GRAPH_PACKAGE_SOURCE_DIR
   const hostGitWorktreePackageSourceDir =
     options.hostGitWorktreePackageSourceDir ?? DEFAULT_HOST_GIT_WORKTREE_PACKAGE_SOURCE_DIR
-  const hostArchiveCleanupPackageSourceDir =
-    options.hostArchiveCleanupPackageSourceDir ?? DEFAULT_HOST_ARCHIVE_CLEANUP_PACKAGE_SOURCE_DIR
   const hostOpenInPackageSourceDir = options.hostOpenInPackageSourceDir ?? DEFAULT_HOST_OPEN_IN_PACKAGE_SOURCE_DIR
   // Seed registry: base chamber host packages are DERIVED from the authoritative
   // registry (CHAMBER_HOST_PACKAGES — insert row, package name and probe domain all
@@ -409,7 +395,6 @@ export function createControlPlane(options: ControlPlaneOptions = {}): PlaneHand
   const hostPackageSourceDirs: ReadonlyMap<string, string> = new Map([
     [HOST_GRAPH_INSERT.id, hostGraphPackageSourceDir],
     [HOST_GIT_WORKTREE_INSERT.id, hostGitWorktreePackageSourceDir],
-    [HOST_ARCHIVE_CLEANUP_INSERT.id, hostArchiveCleanupPackageSourceDir],
     [HOST_OPEN_IN_INSERT.id, hostOpenInPackageSourceDir],
   ])
   // Establish the durable plane identity before any other persisted module can
@@ -1224,7 +1209,6 @@ export {
   assertHostSeedEntryNaming,
   assertHostSeedInsertNaming,
   CHAMBER_HOST_PACKAGES,
-  HOST_ARCHIVE_CLEANUP_INSERT,
   HOST_GIT_WORKTREE_INSERT,
   HOST_GRAPH_INSERT,
   // Forwarded so each naming of the seeded file set/overlay filename derives from host-graph-seed.ts.

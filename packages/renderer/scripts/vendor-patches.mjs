@@ -544,9 +544,9 @@ export const VENDOR_PATCHES = Object.freeze([
           '}) {',
       }),
       Object.freeze({
-        expect: '    resolve: (path: string) => fileMediaUrl(document.baseURI, resolveWorkspacePath(directory, path)),',
+        expect: '      ? fileMediaUrl(document.baseURI, resolveWorkspacePath(directory, path), { sessionId, hostId })',
         replace:
-          "    resolve: (path: string) => fileMediaUrl(chamberFileApiBase === undefined || chamberFileApiBase === '' ? document.baseURI : new URL(`${chamberFileApiBase}/`, document.baseURI).href, resolveWorkspacePath(directory, path)),",
+          "      ? fileMediaUrl(chamberFileApiBase === undefined || chamberFileApiBase === '' ? document.baseURI : new URL(`${chamberFileApiBase}/`, document.baseURI).href, resolveWorkspacePath(directory, path), { sessionId, hostId })",
       }),
       Object.freeze({
         // The file-image memo must invalidate on both source and execution host changes.
@@ -555,13 +555,13 @@ export const VENDOR_PATCHES = Object.freeze([
           "      open: t('image.open'), loading: t('image.loading'), failed: t('image.failed'),\n" +
           "      dialog: t('image.dialog'), close: t('image.close'),\n" +
           '    },\n' +
-          '  }), [directory, hostId, t, fileDrag, sessionId])',
+          '  }), [directory, hostId, hostKnown, t, fileDrag, sessionId])',
         replace:
           '    labels: {\n' +
           "      open: t('image.open'), loading: t('image.loading'), failed: t('image.failed'),\n" +
           "      dialog: t('image.dialog'), close: t('image.close'),\n" +
           '    },\n' +
-          '  }), [chamberFileApiBase, directory, hostId, t, fileDrag, sessionId])',
+          '  }), [chamberFileApiBase, directory, hostId, hostKnown, t, fileDrag, sessionId])',
       }),
     ]),
   }),
@@ -592,7 +592,7 @@ export const VENDOR_PATCHES = Object.freeze([
   // source keeps upstream suppression, and a dshDesktop carrier without a bound
   // chamberInstanceId is suppressed too (fail-closed). Plain-web (no dshDesktop)
   // retains upstream automatic behaviour.
-  const chamberInstanceId = ctx.get('chamberInstanceId', false)
+  const chamberInstanceId = ctx.get('chamberInstanceId')
   const chamberLocalOnboarding = chamberInstanceId === 'local'
   // Whether the official-DeepSeek step opens on its own; the native shell owns its own onboarding.
   const automatic: ObservableSnapshot<boolean> = {
@@ -1028,7 +1028,7 @@ function chamberFileDragDesktop(
         expect: `  const desktop = bridge?.protocolVersion === 1 ? bridge.fileDrag : undefined
   const failure = createSnapshotStore<FileDragFailure | null>(null)`,
         replace: `  const desktop = bridge?.protocolVersion === 1 ? bridge.fileDrag : undefined
-  const chamberInstanceId = ctx.get('chamberInstanceId', false)
+  const chamberInstanceId = ctx.get('chamberInstanceId')
   const failure = createSnapshotStore<FileDragFailure | null>(null)`,
       }),
       Object.freeze({

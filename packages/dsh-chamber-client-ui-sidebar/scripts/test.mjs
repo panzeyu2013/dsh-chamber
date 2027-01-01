@@ -173,11 +173,11 @@ export const GROUPS = {
     'test/plugin-kernel/panel-select-pending.test.ts',
     'test/plugin-kernel/settings-shell.test.ts',
   ],
-  // archive-purge: the archive/purge flow, its tombstones and the producer/retention wiring
-  'archive-purge': [
-    'test/archive-purge/archive-purge.test.ts',
-    'test/archive-purge/purged-tracker.test.ts',
-    'test/archive-purge/purged-session-store.test.ts',
+  // Official session deletion and stale summary reconciliation.
+  'session-delete': [
+    'test/session-delete/session-delete.test.ts',
+    'test/session-delete/purged-tracker.test.ts',
+    'test/session-delete/purged-session-store.test.ts',
   ],
   // leading: the frame's window-chrome seat occupant that keeps the reopen control
   // reachable while the macOS collapse hides the whole column (design 05 §2): the

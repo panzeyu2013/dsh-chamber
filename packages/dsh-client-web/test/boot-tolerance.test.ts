@@ -128,11 +128,11 @@ test('report: a required failure rejects with every failure listed and required 
 
 // ── activationFailure ─────────────────────────────────────────────────────
 
-test('activationFailure: a settled failed fiber rethrows its recorded error through await()', async () => {
-  const failed = { await: async (): Promise<unknown> => { throw new Error('apply exploded') } }
+test('activationFailure: a settled failed fiber reports the reason returned by settle()', async () => {
+  const failed = { settle: async () => ({ reason: new Error('apply exploded') }) }
   assert.equal(await activationFailure(failed), 'failed: Error: apply exploded')
 })
 
 test('activationFailure: a fiber that settles without throwing reports the bare state', async () => {
-  assert.equal(await activationFailure({ await: async () => {} }), 'failed')
+  assert.equal(await activationFailure({ settle: async () => ({}) }), 'failed')
 })

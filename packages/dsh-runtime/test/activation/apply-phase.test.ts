@@ -90,8 +90,8 @@ test('validateTarget rejection is a loud target-invalid failure — no snapshot,
   assert.equal(fixture.switchCalls, 0)
 })
 
-const FULL_SEED_DOMAINS = ['clientGraph/graph', 'gitWorktree/previewCreate', 'archiveCleanup/probe', 'openInApp/probe'] as const
-const PARTIAL_SEED_DOMAINS = ['clientGraph/graph', 'archiveCleanup/probe'] as const
+const FULL_SEED_DOMAINS = ['clientGraph/graph', 'gitWorktree/previewCreate', 'openInApp/probe'] as const
+const PARTIAL_SEED_DOMAINS = ['clientGraph/graph'] as const
 
 /**
  * The verdict's expected name set must be resolved AFTER the

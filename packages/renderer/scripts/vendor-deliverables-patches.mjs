@@ -96,7 +96,7 @@ export const deliveryViewPatches = NO_RETIRE_FORM_ENTRY_BASE_API => [
       Object.freeze({
         expect:
           '      const source: FileActionSource = {\n' +
-          '        url: fileMediaUrl(document.baseURI, absolutePath ?? path) ?? path,',
+          '        url: fileMediaUrl(document.baseURI, absolutePath ?? path, { sessionId, hostId }) ?? path,',
         replace:
           '      // chamber patch: the page base is the control plane in the N-ctx shell, so the\n' +
           "      // file-action source URL must resolve from this entry's own base path.\n" +
@@ -107,7 +107,7 @@ export const deliveryViewPatches = NO_RETIRE_FORM_ENTRY_BASE_API => [
           chamberAbsoluteBase('chamberBasePath') +
           '\n' +
           '      const source: FileActionSource = {\n' +
-          '        url: fileMediaUrl(chamberBase, absolutePath ?? path) ?? path,',
+          '        url: fileMediaUrl(chamberBase, absolutePath ?? path, { sessionId, hostId }) ?? path,',
       }),
     ]),
   }),

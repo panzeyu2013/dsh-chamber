@@ -102,7 +102,7 @@ export const ARTIFACT_FRESHNESS_REGISTRY = Object.freeze([
   },
   {
     id: 'desktop/dist/host-*-package',
-    artifact: 'packages/desktop/dist/host-{graph,git-worktree,archive-cleanup,open-in}-package/**',
+    artifact: 'packages/desktop/dist/host-{graph,git-worktree,open-in}-package/**',
     generator: 'pnpm --filter @dsh-chamber/desktop run build:host-graph-package',
     guard: {
       kind: 'freshness',

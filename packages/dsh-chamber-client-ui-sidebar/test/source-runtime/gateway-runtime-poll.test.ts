@@ -100,14 +100,15 @@ test('pollGatewayReady: terminal connection states OUTRANK a stale/misreported r
   }
 })
 
-test('the poll kernel stops at the attempts budget and on a stop verdict (no extra rounds)', async () => {
-  // attempts mode: exactly N probes, then undefined — the caller owns the timeout wording.
+test('the deadline applies before the first probe and after each retry', async () => {
+  let now = 0
   let probes = 0
   const exhausted = await pollUntil<number>({
-    attempts: 3,
-    intervalMs: 0,
-    waitFirst: true,
-    probe: async () => { probes += 1; return probes },
+    now: () => now,
+    sleep: async ms => { now += ms },
+    deadline: 3,
+    intervalMs: 1,
+    probe: async () => ++probes,
     classify: () => ({ kind: 'retry' }),
   })
   assert.equal(exhausted, undefined)
@@ -125,17 +126,4 @@ test('the poll kernel stops at the attempts budget and on a stop verdict (no ext
   assert.equal(outOfTime, undefined)
   assert.equal(deadlineProbes, 0)
 
-  // A rejected probe mapped to 'stop' ends the loop immediately (the purge
-  // settle wait must keep the last observed running set, not fabricate one).
-  let failedProbes = 0
-  const stopped = await pollUntil<number>({
-    attempts: 5,
-    intervalMs: 0,
-    waitFirst: true,
-    probe: async () => { failedProbes += 1; throw new Error('running read failed') },
-    classify: () => ({ kind: 'retry' }),
-    onProbeError: () => ({ kind: 'stop' }),
-  })
-  assert.equal(stopped, undefined)
-  assert.equal(failedProbes, 1)
 })

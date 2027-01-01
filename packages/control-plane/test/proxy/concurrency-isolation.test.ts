@@ -63,7 +63,7 @@ test('default isolation budget: per-connection fair shares sit below the owner-w
   assert.equal(MAX_PENDING_WS_HANDSHAKES_PER_CONNECTION, 4)
   assert.equal(LOCAL_HTTP_RESERVED_SLOTS, 1)
   assert.equal(MAX_CONCURRENT_LONG_RPC_REQUESTS, 8)
-  assert.deepEqual(LONG_RPC_PATHS, ['/api/commands/execute', '/api/archiveCleanup/purge'])
+  assert.deepEqual(LONG_RPC_PATHS, ['/api/commands/execute'])
 })
 
 test('HTTP: a saturated instance (16) never 503s another instance; its 17th is refused', async () => {

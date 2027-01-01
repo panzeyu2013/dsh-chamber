@@ -356,8 +356,7 @@ export interface SessionPlacementFailedFact {
 /**
  * Per-instance runtime facts projected by the sidebar plugin of the source's
  * own ctx (design 06 §4): current session id plus per-session live rows. The
- * plugin projects the source's session-list snapshot (minus the ids it has
- * tombstoned as purged — design 24 §12) —
+ * plugin omits deleting sessions and verified stale summaries (design 24 §3).
  * every listed session carries its live `running` bit — the producer's
  * resolveSessionRunning result — while `completed` is the official
  * `sessionStatus.completionUnread` bit (channel-carried; the App only ORs its
@@ -440,4 +439,4 @@ export interface InstanceRuntimeReport {
   reportedAt?: number
 }
 
-export type SessionListRefreshReason = 'create' | 'enter'
+export type SessionListRefreshReason = 'create' | 'enter' | 'delete'

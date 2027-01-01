@@ -50,7 +50,7 @@ The scope covers Chamber client and server sources, shared desktop modules, Wind
 
 ### 2.3 Bundle the dsh runtime
 
-`build:desktop` prepares the build-time artifacts (dsh-runtime, the four seed host packages, renderer, control-plane) and generates `packages/desktop/vendor/dsh`; it does not assemble the sidecar, the .app, or the Windows NSIS installer (see §4). To prepare only the runtime from a clean checkout, run the two commands below. [Runtime lockfile](../packages/desktop/vendor/dsh/pnpm-lock.yaml) · [Runtime design](./design/runtime/18-dsh-runtime-version.md)
+`build:desktop` prepares the build-time artifacts (dsh-runtime, the three seed host packages, renderer, control-plane) and generates `packages/desktop/vendor/dsh`; it does not assemble the sidecar, the .app, or the Windows NSIS installer (see §4). To prepare only the runtime from a clean checkout, run the two commands below. [Runtime lockfile](../packages/desktop/vendor/dsh/pnpm-lock.yaml) · [Runtime design](./design/runtime/18-dsh-runtime-version.md)
 
 ```bash
 pnpm run build:dsh-runtime

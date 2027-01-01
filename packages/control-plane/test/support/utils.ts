@@ -142,7 +142,6 @@ export function hostGraphPlane(
     dshWorkspacePath: join(dir, 'dsh'),
     hostGraphPackageSourceDir: join(dir, 'no-graph-package'),
     hostGitWorktreePackageSourceDir: join(dir, 'no-git-package'),
-    hostArchiveCleanupPackageSourceDir: join(dir, 'no-archive-cleanup-package'),
     hostOpenInPackageSourceDir: join(dir, 'no-open-in-package'),
     logger: quietLogger,
     localConnectionDeps: healthyLocalConnectionDeps,

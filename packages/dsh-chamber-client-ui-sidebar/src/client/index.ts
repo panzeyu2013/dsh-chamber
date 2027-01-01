@@ -423,10 +423,7 @@ export function apply(ctx: ClientContext): void {
   // sessions store，本插件在每个 ctx 挂载、只上报本实例的事实（当前会话、pending 交互、
   // 完成、每会话 live `running`、按父 RUNNING 子代理数）；App 合并进多来源投影
   // （server.runtime）并自行派生完成未读点（它持有活动视图与全部开放请求），侧边栏从投影
-  // 渲染。组件不订阅 store：首次 report 前的 boot 帧不渲染高亮。zustand subscribe 不在挂载时
-  // 触发，故立即上报一次快照。生产端只保留一份自有状态：purged 行抑制集 + 校验式收敛链
-  // （purge 后官方 summaries 不刷新，故过滤掉已离开归档集合的行，运行时事实通道同样只过滤
-  // tombstoned id）；其余字段是源 store 的纯投影。
+  // 渲染。组件不订阅 store：首次 report 前的 boot 帧不渲染高亮。
   // 按官方状态优先级解析运行位。嵌套委派也计入祖先的运行数（design 06 §4.5）。
   ctx.effect(() => {
     const chamberInstanceId = (ctx as any).chamberInstanceId as string | undefined
@@ -447,15 +444,6 @@ export function apply(ctx: ClientContext): void {
       chamberInstanceId, chamberSourceFingerprint, bootGeneration)
     const snapshotProducer = chamberBridge.registerInstanceSnapshotProducer(
       chamberInstanceId, chamberSourceFingerprint, bootGeneration)
-    // design 24 §12（归档清理收敛）：purge 对官方运行时不可见（宿主 session 事件是 no-op），被删
-    // 会话的行滞留官方 summaries，并在 id 移出归档集后继续浮现，打开即 session/not-found。
-    // `refresh()` 让 summaries 与服务端语料对账并丢弃已删行；App 侧收敛机是一次性跃迁检测器
-    // （重新变脏的 push、提交态失去溯源的收缩都对它不可见），故生产端自担修复：
-    //   - F1 抑制：权威收缩给被移除 id 立墓碑（宿主 `clearIds` 只含内容删除成功的树与无记录孤儿，
-    //     故「离开归档集」⇔「内容已消失」）并滤出每个发出的快照，直到原始 summaries 不再列出它们；
-    //   - F2 校验式收敛：同一次收缩（及每个桥请求）跑官方 refresh 后有界重试校验 id 确已离开
-    //     summaries，并覆盖 refreshList 的单飞陈旧响应与瞬时错误；`refresh()` 是服务对象原型方法，
-    //     必须以方法调用（分离引用会抛错并让收敛 seam 静默失效）。
     /** One official session-list refresh. */
     const officialSessionRefresh = (): Promise<unknown> | undefined => {
       const service = ctx.sessions as unknown as { refresh?: () => Promise<unknown> }
@@ -610,11 +598,7 @@ export function apply(ctx: ClientContext): void {
       }
     }
 
-    /**
-     * per-source purged 行抑制 + 校验式收敛（状态机在 shared/purged-tracker.ts）：观察权威
-     * 归档集，给收缩移除的 id 立墓碑，滤出快照与运行时事实，并跑有界的官方 refresh 链。触发源
-     * 含桥通道（App 收敛机/归档管理器）与生产端自己观察到的收缩——广播无人收到的请求仍被本地覆盖。
-     */
+    // Reconcile stale persisted summaries with the authoritative host list.
     const durablePurgeState = createPurgedSessionStore(chamberInstanceId, chamberSourceFingerprint)
     const purgedRows = createPurgeTracker({
       refresh: officialSessionRefresh,
@@ -627,10 +611,6 @@ export function apply(ctx: ClientContext): void {
       onRelease: () => { sync() },
       warn: (message) => { console.warn(`[chamber] ${message} (${chamberInstanceId})`) },
     })
-    // I-1 恢复与 F1 墓碑的交叉口：官方 unarchive 让归档集收缩，但内容还在、行仍被官方
-    // summaries 列出——F1 的「收缩 ⇔ 内容已删」前提对它不成立。恢复事实一到就释放该 id 的
-    // 墓碑并重发两轨（release → onRelease → sync()，sync 末尾 queueSnapshot）。事实先于
-    // 收缩推送到达时由 tracker 的 restored 集兜住：那次收缩不为该 id 立碑。
     const unsubscribeRestored = onSessionRestored((fact) => {
       if (fact.sourceId !== chamberInstanceId) return
       purgedRows.release([fact.sessionId])
@@ -774,10 +754,15 @@ export function apply(ctx: ClientContext): void {
       }).on('connection/reset', listener),
     })
 
+    let deletingIds: readonly string[] | undefined
     const syncSnapshot = (): void => {
       snapshotQueued = false
       if (disposed) return
       const workspacesSnapshot = workspacesList.getSnapshot()
+      if (deletingIds !== workspacesSnapshot.deletingSessionIds) {
+        deletingIds = workspacesSnapshot.deletingSessionIds
+        sync()
+      }
       const sessionsSnapshot = sessionsList.getSnapshot()
       const projected = projectInstanceSnapshot(workspacesSnapshot, sessionsSnapshot, readStatusRunning())
       if (projected === undefined) {
@@ -785,17 +770,9 @@ export function apply(ctx: ClientContext): void {
         snapshotProducer.report(undefined)
         return
       }
-      // F1：权威归档集收缩是「purge 完成、这些 id 离开集合」的客户端可见信号；tracker 给被
-      // 移除 id 立墓碑（并跑校验式收敛链），这些 id 随后被滤出**发出的**快照，直到原始
-      // summaries 不再列出它们。
-      const armed = purgedRows.observeArchive(
-        (workspacesSnapshot as { archivedSessionIds?: unknown }).archivedSessionIds,
-      )
-      if (armed.length > 0) {
-        // 同一轮重报运行时事实（workspace 订阅不会调 sync()），被 purge 会话的
-        // pending/completed 事实不能比它的行活得更久。
-        sync()
-      }
+      // A restore in another window also shrinks the archive. Only the official
+      // deletion set and a verified host scan can suppress a session.
+      purgedRows.observeArchive(workspacesSnapshot.archivedSessionIds)
       if (purgedRows.suppressed().size > 0) {
         // 对**原始** summary id 对账（不是投影行：投影丢弃子代理行；墓碑要在官方 summaries
         // 不再列出该 id 时清除，而不是 chamber 投影恰好不渲染它时）。
@@ -874,7 +851,9 @@ export function apply(ctx: ClientContext): void {
         : { ...baseReport, sessionAuthority: authority }
       // F1 同纪律：tombstoned 会话不得进入运行时事实通道（否则完成未读蓝点/通知边沿/徽标
       // 计数会为一个已不存在的会话武装）；current 一并收敛，避免继续当成来源当前会话。
-      const suppressed = purgedRows.suppressed()
+      const suppressed = deletingIds?.length
+        ? new Set([...purgedRows.suppressed(), ...deletingIds])
+        : purgedRows.suppressed()
       if (suppressed.size > 0) {
         for (const id of suppressed) delete report.sessions[id]
         if (report.current !== undefined && suppressed.has(report.current)) delete report.current
@@ -957,26 +936,23 @@ export function apply(ctx: ClientContext): void {
         console.warn(`[chamber] session list refresh for ${chamberInstanceId} failed:`,
           error instanceof Error ? error.message : String(error))
       }
-      if (reason === 'enter' || (reason === 'create' && needsCreatedSession())) {
+      if (reason === 'delete' || reason === 'enter' || (reason === 'create' && needsCreatedSession())) {
         const refreshed = officialSessionRefresh()
         if (refreshed !== undefined) {
           void refreshed.catch(warnRefresh).then(() => {
             if (disposed) return
-            if (reason === 'enter' || (sessionId !== undefined && needsCreatedSession())) {
+            if (reason === 'delete' || reason === 'enter' || (sessionId !== undefined && needsCreatedSession())) {
               return officialSessionRefresh()
             }
           }).catch(warnRefresh)
         }
       }
-      // 本通道同时是 App 的 30s tick（真实 cadence 由执行端 ladder 决定）：reason 缺席的旧
-      // 路径逐字不变——归档收敛只在确有被抑制行时启动，否则每拍白跑一次官方 refresh（宿主
-      // disk walk）；收缩自身的 converge 在 `observeArchive` 内启动，不受本闸影响，无抑制集
-      // 时也没有可收敛对象。
+      // The periodic tick retries only previously verified stale summaries.
       if (purgedRows.suppressed().size > 0) purgedRows.converge()
       // L1 对账复用同一条广播通道（App 看不到官方 store，只能请求重跑官方 session.list）。
       sessionFacts?.request()
     })
-    // A renderer restart loses the page-lifetime archive-shrink edge. Compare the
+    // After a renderer restart compare the
     // official summaries with a fresh disk-backed list once ready. Remembered host
     // rows are always reconciled; on the first upgrade, old non-running summaries
     // are also vetted so legacy stale rows do not survive merely because this

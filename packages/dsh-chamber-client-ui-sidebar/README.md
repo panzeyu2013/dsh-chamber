@@ -148,9 +148,10 @@ The shell declares and renders the three holes the alpha.2 official
   archives out of the confirm family); the host refuses a session that still has
   running work (`workspace/session-active`), and only then does a "stop and
   archive" confirmation appear — confirming resends with `stopActivity` and the
-  host's own providers stop the work (design 24 §5). Failures surface inline,
+  host's own providers stop the work (design 24 §1). Failures surface inline,
   never silently; every success triggers `chamberBridge.requestRefresh(sourceId)` —
   the App layer re-pulls that source's snapshot immediately.
+- **Permanent deletion** uses the owning instance’s official `workspace/deleteSession`. The session menu and archive manager explain stopped work and cascading deletion before confirmation. The manager processes selected rows serially and reports individual failures. Unsupported or unauthorized actions stay hidden.
 - **Archive all sessions** requires a connected, mounted source whose Host
   supports `workspace/archiveAllSessions` and grants the workspace action.
   Confirmation includes hidden members. The sidebar checks membership and

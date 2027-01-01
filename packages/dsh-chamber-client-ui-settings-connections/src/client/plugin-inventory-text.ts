@@ -16,8 +16,6 @@ import { RESTARTABLE_RUNTIME_STATES, STARTABLE_RUNTIME_STATES } from './runtime-
  *  text (a new registry row must fail there, never be silently ignored). */
 export const HOST_GRAPH_PACKAGE = '@dsh-chamber/dsh-chamber-seed-client-graph'
 export const GIT_WORKTREE_PACKAGE = '@dsh-chamber/dsh-chamber-seed-git-worktree'
-/** Archived-session cleanup host domain. */
-export const ARCHIVE_CLEANUP_PACKAGE = '@dsh-chamber/dsh-chamber-seed-archive-cleanup'
 /** Open-in host domain — the fork of upstream's open-in host half. It is
  *  `localOnly` in the registry: it exists for the local instance shape alone, so every
  *  non-local target's chamber table omits its row outright — never a "not injected"
@@ -36,7 +34,6 @@ const CORDIS_INCLUDE_PREFIX = 'cordis:include '
 export type InventoryEntryKind =
   | 'chamber-host-graph'
   | 'chamber-git-worktree'
-  | 'chamber-archive-cleanup'
   | 'chamber-open-in'
   | 'chamber-client'
   | 'official'
@@ -70,7 +67,6 @@ export function classifyInventoryEntry(moduleName: string): InventoryEntryKind {
   if (clientKind !== null) return clientKind
   if (name === HOST_GRAPH_PACKAGE) return 'chamber-host-graph'
   if (name === GIT_WORKTREE_PACKAGE) return 'chamber-git-worktree'
-  if (name === ARCHIVE_CLEANUP_PACKAGE) return 'chamber-archive-cleanup'
   if (name === OPEN_IN_PACKAGE) return 'chamber-open-in'
   if (name.startsWith(OFFICIAL_SCOPE)) return 'official'
   return 'third-party'

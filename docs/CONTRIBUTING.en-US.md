@@ -91,7 +91,6 @@ One logical change per commit; split commits that bundle unrelated changes.
   - Design 18's shared dsh runtime-management core
   - Design 19's desktop native notification projection (Swift `UNUserNotificationCenter`; the Windows Electron notification edge is owned by design 23)
   - Design 20's trusted open-in edge capability (including its local-shape in-instance host domain `openInApp`, boundaries in design 20 §6.3)
-  - Design 24's in-instance archive-cleanup host domain `archiveCleanup/{probe,purge}` (delete-only, whole-subtree skip while running, idempotent; narrowest boundaries in design 24 §2)
   - Design 28's right-sidebar browser client plugin (remote-browser: desktop dual-flavor native guest carriers — one child `WKWebView` per tab on macOS Swift and one child `WebContentsView` per tab on Windows Electron; the only intentional difference is the SSH reverse-proxied alias and its lease lifecycle; narrowest boundaries in design 28 §1/§4/§5).
 
   None may introduce an execution surface, session consumer, notification history, or fact authority into `packages/control-plane` or the renderer.

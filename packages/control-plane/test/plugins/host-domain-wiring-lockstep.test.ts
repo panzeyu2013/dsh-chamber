@@ -72,7 +72,7 @@ const ALL_DOMAINS = CHAMBER_HOST_PACKAGES.map(descriptor => descriptor.probe.met
 const REMOTE_PACKAGES = CHAMBER_HOST_PACKAGES.filter(descriptor => descriptor.localOnly !== true)
 const LOCAL_ONLY_PACKAGES = CHAMBER_HOST_PACKAGES.filter(descriptor => descriptor.localOnly === true)
 /** The Swift flavor's explicit host dirs; null = the named default resolution. */
-const NO_EXPLICIT_DIRS = { graph: null, git: null, archive: null, openIn: null }
+const NO_EXPLICIT_DIRS = { graph: null, git: null, openIn: null }
 /** A synthetic next registry row: non-localOnly, no resolver, no sourceDir key. */
 const GHOST_DESCRIPTOR: ChamberHostPackageDescriptor = {
   insert: { id: 'ghost-domain', name: '@dsh-chamber/dsh-chamber-seed-ghost-domain' },
@@ -176,7 +176,6 @@ test('② dsh-runtime activation contract covers every registry probe domain', (
 const CANONICAL_DOMAIN_VALUE: Record<string, unknown> = {
   'clientGraph/graph': { rev: 1, entries: [] },
   'gitWorktree/previewCreate': { ok: false, error: { code: 'invalid-input', message: 'input.sourceWorkspaceId is required' } },
-  'archiveCleanup/probe': { ok: true, value: {} },
   'openInApp/probe': { ok: true, value: { platform: 'linux' } },
 }
 

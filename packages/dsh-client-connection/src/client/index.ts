@@ -246,7 +246,7 @@ interface ConnectionOwner {
 /** chamber patch: read the per-entry base path bound on the entry Context. */
 function chamberBasePathOf(ctx: Context): string | undefined {
   if (typeof ctx.get !== 'function') return (ctx as { readonly chamberBasePath?: string }).chamberBasePath
-  return (ctx.get('chamberSourceBoundBasePath', false) ?? ctx.get('chamberBasePath', false)) as string | undefined
+  return (ctx.get('chamberSourceBoundBasePath') ?? ctx.get('chamberBasePath')) as string | undefined
 }
 
 /**
@@ -260,7 +260,7 @@ function chamberBasePathOf(ctx: Context): string | undefined {
  */
 function chamberCarrierOf(ctx: Context): 'local' | 'remote' | undefined {
   const transport = typeof ctx.get === 'function'
-    ? ctx.get('chamberTransport', false)
+    ? ctx.get('chamberTransport')
     : (ctx as { readonly chamberTransport?: unknown }).chamberTransport
   if (transport === 'local') return 'local'
   if (transport === 'ssh' || transport === 'http') return 'remote'
@@ -431,7 +431,7 @@ export function apply(ctx: Context, config: SyncedConfig<ConnectionConfig>): voi
   const basePath = chamberBasePathOf(ctx)
   const carrier = chamberCarrierOf(ctx)
   const port: unknown = carrier === 'remote'
-    ? (typeof ctx.get === 'function' ? ctx.get('chamberRecovery', false) : (ctx as { chamberRecovery?: unknown }).chamberRecovery)
+    ? (typeof ctx.get === 'function' ? ctx.get('chamberRecovery') : (ctx as { chamberRecovery?: unknown }).chamberRecovery)
     : undefined
   const admission = port && typeof port === 'object' && 'attach' in port && typeof port.attach === 'function'
     && 'acquire' in port && typeof port.acquire === 'function' ? port as ChamberRecoveryPort : undefined

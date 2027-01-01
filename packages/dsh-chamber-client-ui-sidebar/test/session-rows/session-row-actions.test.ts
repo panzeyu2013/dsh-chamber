@@ -132,7 +132,7 @@ test('the pin surfaces are the upstream forms: menu order 100 first, hover butto
   assert.ok(menuStart !== -1 && menuEnd > menuStart)
   const menu = ROWS.slice(menuStart, menuEnd)
   assert.deepEqual([...menu.matchAll(/id: '([^']+)'/gu)].map(match => match[1]),
-    ['pin', 'rename', 'mark', 'fork', 'copy', 'archive'])
+    ['pin', 'rename', 'mark', 'fork', 'copy', 'archive', 'delete'])
   assert.ok(menu.includes("label: t(pinned ? 'menu.unpinSession' : 'menu.pinSession')"))
   assert.match(menu, /run: \(\) => \{\s*onPinSession\(menuServer, menuSession\.id, pinned\)/u,
     'the menu action keeps the owning source and uses the same pin funnel')

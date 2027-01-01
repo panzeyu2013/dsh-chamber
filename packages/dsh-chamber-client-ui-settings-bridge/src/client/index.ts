@@ -115,7 +115,7 @@ export function apply(ctx: ClientContext): void {
           )
     if (remoteLogin)
       ctx.effect(() => {
-        const withdraw = ctx.reflect.provide('chamberRemoteLogin', remoteLogin)
+        const withdraw = ctx.provide('chamberRemoteLogin', remoteLogin)
         return () => {
           remoteLogin.reset()
           void withdraw()
@@ -141,10 +141,7 @@ export function apply(ctx: ClientContext): void {
   // is provided before the shell registration so a request that lands later still finds
   // its consumer, and it stays alive across shell unmounts (the shell consumes on mount).
   const navigation = createSettingsNavigationSeat()
-  ctx.effect(
-    () => ctx.reflect.provide('chamberSettingsNavigation', navigation),
-    'dsh-chamber: settings navigation seat',
-  )
+  ctx.effect(() => ctx.provide('chamberSettingsNavigation', navigation), 'dsh-chamber: settings navigation seat')
 
   const shortcutCatalog = (
     ctx as ClientContext & {

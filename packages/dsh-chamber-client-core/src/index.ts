@@ -2,7 +2,7 @@
  * control-plane REST client, and the gateway dsh-runtime core.
  * The `.` face is the production-consumed surface list, not a barrel: a runtime value
  * only a test needs is not a public face (judged by `verify-no-dead-exports`), and a new production
- * consumer adds its face here in the same change. `archive-purge.ts` belongs to the sidebar. */
+ * consumer adds its face here in the same change. */
 
 export { sessionClosure } from './session-closure.ts'
 export type * from './instance-api.ts'
@@ -25,12 +25,10 @@ export {
   insertWorkspaceBefore,
   isInstanceUnavailable,
   listHostDirectory,
-  purgeArchivedSessions,
   releaseInstanceClient,
   renameSession,
   renameWorkspace,
   searchSessions,
-  stopSessionsForPurge,
 } from './instance-api.ts'
 export { readSessionWorkingDirectory } from './instance-api.ts'
 export type * from './workspace-mutations.ts'

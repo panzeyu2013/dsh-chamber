@@ -3,8 +3,7 @@
  * `ProbeResult[]`（commands/execute 冒烟 / 固定小体积身份链
  * `desktopFiles/canOpen` → `session/canOpenWorkspacePath`（零参 boolean Remote，绝不读
  * 会话数据；单臂 404 只表示该臂缺席，全部缺席才由 host 侧回退 legacy session/list）/ graph 通道 / settings RPC /
- * git-worktree 只读 / archive-cleanup 只读 / 数据可读性）；本模块只做裁决，
- * 不 spawn、不 fetch、不读盘。
+ * Git worktree / open-in / data.settings）。本模块不 spawn、不 fetch、不读盘。
  *
  *  1. `decideVerdict` —— 探针裁决（pass / observe / fail），含「有界窗口 + 延迟裁决」；
  *  2. `rollbackTarget` —— 自动回退目标选择（绝不在两棵坏树间交替）；
@@ -34,24 +33,18 @@ export const REQUIRED_ACTIVATION_PROBES = [
   'clientGraph/graph',
   'settings/describe',
   'gitWorktree/previewCreate',
-  'archiveCleanup/probe',
   'openInApp/probe',
   'data.settings',
 ] as const
 
 /** The chamber host domains (clientGraph/graph + gitWorktree/previewCreate +
- *  archiveCleanup/probe + openInApp/probe). A fresh gateway hosts a plain dsh whose
+ *  openInApp/probe). A fresh gateway hosts a plain dsh whose
  *  activation must pass without them; expected domains are derived per spawn from the
  *  actually seeded entries and the typed subtraction below keeps the reduced set in
  *  lockstep. `openInApp/probe` backs a LOCAL-shape-only registry row, so it is never
  *  part of a remote/gateway derived expectation, but stays listed here because the
  *  gateway's load-time pin compares this set wholesale. */
-export const HOST_DOMAIN_PROBE_NAMES = [
-  'clientGraph/graph',
-  'gitWorktree/previewCreate',
-  'archiveCleanup/probe',
-  'openInApp/probe',
-] as const
+export const HOST_DOMAIN_PROBE_NAMES = ['clientGraph/graph', 'gitWorktree/previewCreate', 'openInApp/probe'] as const
 
 // Typed subtraction keeps the literal-typed tuple elements, so a typo'd domain name
 // fails to subtract and is caught by the reduced-set exact-match checks.

@@ -9,7 +9,7 @@
  * （build:desktop / before-pack / verify-windows-pack 仍各自兜底）。
  * （design 21 §7 G2–G8）。
  *
- * 为什么需要：以下产物不是 C8（seed dist ×4 + dsh-runtime dist）的覆盖对象——
+ * 为什么需要：以下产物不是 C8（seed dist ×3 + dsh-runtime dist）的覆盖对象——
  * C8 独占 seed/runtime 的新鲜度判定，产物清单的单一来源 =
  * scripts/lib/build-artifacts.mjs；它们也没有各自的 freshness 测试，因此
  * 「改了 src 没重建产物」可以一路绿到用户手里：

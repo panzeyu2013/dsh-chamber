@@ -158,32 +158,33 @@ test('session-list refresh requests broadcast to every subscriber with the sourc
   assert.deepEqual(received, ['a:local', 'b:local', 'a:ssh-dev', 'b:ssh-dev', 'b:local'])
 })
 
-test('session-list refresh requests carry the optional reason through unchanged (create/enter vs the reason-less tick)', () => {
-  // reason 是 create/enter 收敛臂的开关（design 05 §2.2.1）：缺省 = 30s tick / 归档 purge
-  // 路径，行为与 reason-less tick 一致；两个显式 reason 才允许挂载壳调用官方 refresh。
+test('session-list refresh requests carry the optional reason through unchanged (create/enter/delete vs the reason-less tick)', () => {
+  // Creation, checkout entry and uncertain deletion request explicit refreshes.
   const received: unknown[][] = []
   const off = chamberBridge.onRequestSessionListRefresh((sourceId, reason, sessionId) => {
     received.push([sourceId, reason, sessionId])
   })
   chamberBridge.requestSessionListRefresh('local')
+  chamberBridge.requestSessionListRefresh('ssh-dev', 'delete')
   chamberBridge.requestSessionListRefresh('ssh-dev', 'create', 'new-session')
   chamberBridge.requestSessionListRefresh('gateway-west', 'enter')
   assert.deepEqual(received, [
     ['local', undefined, undefined],
+    ['ssh-dev', 'delete', undefined],
     ['ssh-dev', 'create', 'new-session'],
     ['gateway-west', 'enter', undefined],
   ])
   off()
 })
 
-test('the sidebar checks the exact created id and keeps enter and purge convergence', () => {
+test('the sidebar checks the exact created id and refreshes entered sessions and uncertain deletions', () => {
   const plugin = readFileSync(new URL('../../src/client/index.ts', import.meta.url), 'utf8')
   assert.match(plugin, /onRequestSessionListRefresh\(\(sourceId, reason, sessionId\) => \{/)
   assert.match(plugin, /sessionsList\.getSnapshot\(\)\.byId\[sessionId\] === undefined/)
-  assert.match(plugin, /reason === 'enter' \|\| \(reason === 'create' && needsCreatedSession\(\)\)/)
+  assert.match(plugin, /reason === 'delete' \|\| reason === 'enter' \|\| \(reason === 'create' && needsCreatedSession\(\)\)/)
   assert.match(plugin, /const refreshed = officialSessionRefresh\(\)/)
   assert.match(plugin, /refreshed\.catch\(warnRefresh\)\.then/)
-  assert.match(plugin, /reason === 'enter' \|\| \(sessionId !== undefined && needsCreatedSession\(\)\)/)
+  assert.match(plugin, /reason === 'delete' \|\| reason === 'enter' \|\| \(sessionId !== undefined && needsCreatedSession\(\)\)/)
   assert.equal((plugin.match(/officialSessionRefresh\(\)/gu) ?? []).length, 2)
   assert.match(plugin, /if \(purgedRows\.suppressed\(\)\.size > 0\) purgedRows\.converge\(\)/)
   assert.match(plugin, /sessionFacts\?\.request\(\)/)

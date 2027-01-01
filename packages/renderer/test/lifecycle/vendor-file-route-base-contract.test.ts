@@ -286,16 +286,17 @@ test('the markdown delegate provider outranks pathImages, so the chat fileImages
   // 0.2.2 拆分出 resolved 中间量并加了 freshImageUrl 的缓存 bust；委托优先级不变：
   // fileImages 解析成功即胜出，pathImages 只在委托缺席时兜底。
   assert.ok(
-    render.includes('const resolved = file === undefined ? undefined : fileImages?.resolve(file.path)'),
+    render.includes('const resolved = streaming || filePath === undefined ? undefined : fileImages?.resolve(filePath)'),
     'the delegate-provider precedence moved: re-check which chat resolver owns the image URL',
   )
 
   // Execute the precedence expression itself: the delegate provider must win when it
   // resolves, and the pathImages fallback must still serve when it does not.
-  const marker = 'const src = resolved === undefined ? imageSource(destination, pathImages, load) : freshImageUrl(resolved, load)'
+  const marker = 'const src = resolved === undefined ? imageSource(destination, fallbackPathImages, load) : freshImageUrl(resolved, load)'
   assert.notEqual(render.indexOf(marker), -1, 'the delegate-precedence expression moved; re-derive the executed check')
+  assert.ok(render.includes('const fallbackPathImages = fileImages === undefined ? pathImages : undefined'))
   const expression = marker.slice('const src = '.length)
-  const resolve = new Function('resolved', 'imageSource', 'freshImageUrl', 'destination', 'pathImages', 'load', 'return (' + expression + ')') as unknown as (...args: unknown[]) => unknown
+  const resolve = new Function('resolved', 'imageSource', 'freshImageUrl', 'destination', 'fallbackPathImages', 'load', 'return (' + expression + ')') as unknown as (...args: unknown[]) => unknown
   const fresh = (url: string): string => 'FRESH:' + url
   assert.equal(resolve('FILE:x.png', () => 'PATH', fresh, 'a.png', {}, 0), 'FRESH:FILE:x.png', 'the delegate provider must outrank pathImages')
   assert.equal(resolve(undefined, () => 'PATH', fresh, 'a.png', {}, 0), 'PATH', 'without a file result the pathImages fallback must still serve')
@@ -408,7 +409,7 @@ const ROUTE_SURFACE_REGISTRY: readonly RouteSurfaceRegistryEntry[] = [
       'files.ts: location.origin@1 new URL(@2 fetch(@1',
     ],
     evidence: [
-      { file: 'context-menus.tsx', token: 'fileMediaUrl(document.baseURI, absolutePath ?? path) ?? path' },
+      { file: 'context-menus.tsx', token: 'fileMediaUrl(document.baseURI, absolutePath ?? path, { sessionId, hostId }) ?? path' },
       { file: 'files.ts', token: 'fetch(source.url' },
     ],
   },
@@ -525,11 +526,11 @@ test('N-ctx route-surface registry: every loaded/optional package records its cl
   // N-3 build-patched: the file-action menu producer carries the per-entry base in build output.
   const fileActionsPatch = VENDOR_PATCHES.find(patch => patch.vendorFile === 'dsh-client-ui-file-actions/src/client/context-menus.tsx')
   assert.ok(fileActionsPatch !== undefined, 'ui-file-actions context-menus patch must stay registered')
-  assert.ok(fileActionsPatch.edits.some(edit => edit.expect.includes('fileMediaUrl(document.baseURI, absolutePath ?? path) ?? path')))
+  assert.ok(fileActionsPatch.edits.some(edit => edit.expect.includes('fileMediaUrl(document.baseURI, absolutePath ?? path, { sessionId, hostId }) ?? path')))
   const menusId = '/x/vendor/harness-checkout/' + (fileActionsPatch.idSuffixes.find(suffix => suffix.startsWith('packages/')) ?? fileActionsPatch.idSuffixes[0])
   const patchedMenus = applyVendorPatches(menusId, readFileSync(join(VENDOR_ROOT, fileActionsPatch.vendorFile), 'utf8')).code
-  assert.ok(patchedMenus.includes('fileMediaUrl(chamberBase, absolutePath ?? path) ?? path'), 'the built menu source URL must use the per-entry base')
-  assert.equal(patchedMenus.includes('fileMediaUrl(document.baseURI, absolutePath ?? path)'), false)
+  assert.ok(patchedMenus.includes('fileMediaUrl(chamberBase, absolutePath ?? path, { sessionId, hostId }) ?? path'), 'the built menu source URL must use the per-entry base')
+  assert.equal(patchedMenus.includes('fileMediaUrl(document.baseURI, absolutePath ?? path, { sessionId, hostId })'), false)
   assert.ok(patchedMenus.includes("ctx.get('chamberSourceBoundBasePath')"), 'the base read comes from the shared snippet')
   assert.ok(patchedMenus.includes('new URL(`${chamberBasePath}/`, document.baseURI).href'))
   assert.equal(CHAMBER_COVERED_IDS.includes('@deepseek-ai/dsh-client-ui-file-actions'), true)

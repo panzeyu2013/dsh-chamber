@@ -63,15 +63,6 @@ export const ARTIFACT_GROUPS = [
     reason: 'seeded host bundle for the git worktree insert row',
   },
   {
-    name: 'seed-archive-cleanup',
-    idPrefix: 'seed-archive-cleanup',
-    packageDir: 'packages/dsh-chamber-seed-archive-cleanup',
-    script: 'packages/dsh-chamber-seed-archive-cleanup/scripts/build.mjs',
-    build: 'pnpm run build:host-archive-cleanup',
-    outputs: ['dist/index.js'],
-    reason: 'seeded host bundle for the archive cleanup insert row',
-  },
-  {
     name: 'seed-open-in',
     idPrefix: 'seed-open-in',
     packageDir: 'packages/dsh-chamber-seed-open-in',

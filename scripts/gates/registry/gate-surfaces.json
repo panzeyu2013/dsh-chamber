@@ -678,20 +678,6 @@
       }
     },
     {
-      "id": "typecheck.host-archive-cleanup",
-      "title": "Type check (seed archive cleanup)",
-      "command": "typecheck:host-archive-cleanup",
-      "modes": [
-        "typecheck"
-      ],
-      "tier": "typecheck",
-      "surfaces": {
-        "local": true,
-        "ci": true,
-        "release": true
-      }
-    },
-    {
       "id": "typecheck.host-open-in",
       "title": "Type check (seed open-in)",
       "command": "typecheck:host-open-in",
@@ -863,20 +849,6 @@
       "id": "tests.host-git",
       "title": "Package tests: seed git-worktree",
       "command": "test:host-git",
-      "modes": [
-        "tests"
-      ],
-      "tier": "test",
-      "surfaces": {
-        "local": true,
-        "ci": true,
-        "release": true
-      }
-    },
-    {
-      "id": "tests.host-archive-cleanup",
-      "title": "Package tests: seed archive-cleanup",
-      "command": "test:host-archive-cleanup",
       "modes": [
         "tests"
       ],

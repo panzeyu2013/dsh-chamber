@@ -1,60 +1,7 @@
-/**
- * Purged-session row suppression + convergence bookkeeping.
- *
- * WHY: the cleanup purge deletes content and removes the id from the
- * registry-global archived set in ONE write, and the host emits no session-row
- * event. The set reaches the mounted ctx through the workspace follow stream, but
- * the official session summaries only update on a connection generation or an
- * explicit `ctx.sessions.refresh()`. The producer therefore publishes the SHRUNK
- * archive set with rows of sessions that no longer exist — they render as ordinary
- * rows (opening one fails with session/not-found).
- *
- * The App-side convergence machine requests that refresh, but it is a ONE-SHOT
- * transition detector: after a converged view a later re-dirtied push carries ids
- * that already left the set (no new shrink ⇒ no refresh ever again), and a shrink
- * without archive-set provenance is invisible to it. The producer's signature
- * dedupe only compares against its LAST EMITTED push, so every projected change
- * re-emits the stale rows.
- *
- * OWNED BY THE PRODUCER. SUPPRESSION: an id that left the set through a shrink is
- * tombstoned and filtered until the summaries stop listing it (or it is
- * re-archived); the shrink only contains trees whose content deletion SUCCEEDED
- * plus record-less orphan members, so "left the set" ⇔ content gone — EXCEPT for
- * the official unarchive (I-1), whose shrink leaves content and listed rows in
- * place. That path is released explicitly through the restore fact
- * (`createPurgeTracker.release`), never inferred from the set. CONVERGENCE:
- * the shrink triggers `ctx.sessions.refresh()` and VERIFIES the ids are gone,
- * retrying bounded times (the refresh MUST be invoked as a method on the service
- * object — `ClientSessions.refresh` reads `this.manager`).
- *
- * RELEASE RULE: an id is released when the summaries stop listing it, it
- * re-enters the set, or the producer reports an official restore for it. Deliberately NO "the refresh resolved" valve (`refreshList`
- * also resolves on a failed pull / a joined stale caller); a residual non-purge
- * shrink is released by the convergence probe's terminal state.
- */
-
-/** Bounded convergence attempts after one purge (the official refresh is
- *  single-flight: a colliding request resolves with the STALE response and
- *  schedules no trailing run, and a hung pull would be handed on forever). */
+/** Bound refreshes when a cached summary outlives its host record. */
 export const PURGED_REFRESH_MAX_ATTEMPTS = 3
 /** Spacing between convergence attempts (ms). */
 export const PURGED_REFRESH_RETRY_MS = 1500
-
-/**
- * One archive-set observation step. `previous` is the last AUTHORITATIVE set
- * observed by this producer (undefined = first observation — a fresh boot must
- * never arm tombstones). Returns the ids that left the set plus the set to
- * remember; `removed` = previous \ next.
- */
-export function trackArchiveSetShrink(
-  previous: readonly string[] | undefined,
-  next: readonly string[],
-): { archived: string[]; removed: string[] } {
-  const archived = next.map(String)
-  if (previous === undefined) return { archived, removed: [] }
-  const nextSet = new Set(archived)
-  return { archived, removed: previous.filter(id => !nextSet.has(id)) }
-}
 
 /**
  * Reconcile the tombstone set against the CURRENT raw projection: an id stays

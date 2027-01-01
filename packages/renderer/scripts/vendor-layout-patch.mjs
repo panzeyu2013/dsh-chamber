@@ -47,7 +47,7 @@ export const layoutPatch = Object.freeze({
         '    // the page-owned history reveal gate.\n' +
         '    type StageWarmHistory = (sessionId: string) => (HostObservable<boolean> & { start(): () => void }) | undefined\n' +
         '    const chamberBasePath = ' +
-        normalizeChamberBasePath({ strict: false }) +
+        normalizeChamberBasePath() +
         '\n' +
         "    const chamberFileApiBase = chamberBasePath === '' ? undefined : chamberBasePath\n" +
         "    const chamberStageWarmHistory = ctx.get('chamberStageWarmHistory') as StageWarmHistory | undefined\n" +

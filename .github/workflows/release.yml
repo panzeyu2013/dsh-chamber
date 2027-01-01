@@ -59,7 +59,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  DSH_CHAMBER_DSH_VERSION: 0.4.1-alpha.1
+  DSH_CHAMBER_DSH_VERSION: 0.4.1-alpha.2
 
 jobs:
   create-release:
@@ -324,7 +324,7 @@ jobs:
           DSH_CHAMBER_RELEASE: '1'
       - run: pnpm install --frozen-lockfile
       # 构建期产物不入 git：C8 默认模式先快照再就地重建-比对，clean checkout
-      # 必须在它之前自举这 5 组构建期产物（缺席会被判成 stale）。
+      # 必须在它之前自举这 4 组构建期产物（缺席会被判成 stale）。
       - name: Bootstrap untracked build-time artifacts (C8 input)
         run: pnpm run ensure:artifacts
       # C8 deterministic artifact gate (see the step above): rebuilds the
@@ -373,7 +373,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       # The exact-SHA CI proof requires package suites, remote-state acceptance and type checks.
       # Release validation builds and checks its own artifacts.
-      # The runtime core and the four seed host packages are exactly the five groups
+      # The runtime core and the three seed host packages are exactly the four groups
       # ensure:artifacts builds above (the C8 input) and the C8 gate above
       # rebuild-compares; a third identical build here would prove nothing new
       # (the EXEMPT entries in release-workflow-policy.test.mjs record that).
@@ -825,7 +825,7 @@ jobs:
           # build-time artifacts first. On a clean runner ensure:artifacts already
           # built every group, so the explicit rebuild is only needed when a reused
           # workspace already had artifacts and ensure:artifacts therefore did
-          # nothing. That rebuild must cover all five groups (not only the four
+          # nothing. That rebuild must cover all four groups (not only the three
           # seed packages): the sidecar then passes --no-artifact-rebuild, so a
           # stale dsh-runtime would otherwise be inlined into sidecar.js.
           # 已知边界：若复用工作区只有部分产物且已陈旧，ensure 只补缺件而不重建
@@ -1135,7 +1135,7 @@ jobs:
           codesign --verify --deep --strict --verbose=2 "$APP"
           # 装配面结构断言：primary-runtime 的 Node（sidecar.js 由它启动，Swift 单 Node）、
           # payload 元数据、sidecar 入口 + 装配 package.json、control-plane 相对入口、
-          # 四个 host 包、打包 shim、renderer dist（装配面少任何一个，.app 都能上传成功）。
+          # 三个 host 包、打包 shim、renderer dist（装配面少任何一个，.app 都能上传成功）。
           test -f "$APP/Contents/Resources/sidecar/primary-runtime/dependencies/node/bin/node"
           test -x "$APP/Contents/Resources/sidecar/primary-runtime/dependencies/node/bin/node"
           test -f "$APP/Contents/Resources/sidecar/primary-runtime/runtime.json"
@@ -1144,7 +1144,7 @@ jobs:
           test -f "$APP/Contents/Resources/sidecar/package.json"
           test -f "$APP/Contents/Resources/sidecar/dist/control-plane/index.js"
           for HOST in dsh-chamber-seed-client-graph dsh-chamber-seed-git-worktree \
-                      dsh-chamber-seed-archive-cleanup dsh-chamber-seed-open-in; do
+                      dsh-chamber-seed-open-in; do
             test -f "$APP/Contents/Resources/sidecar/dist/$HOST/dist/index.js"
           done
           test -f "$APP/Contents/Resources/DSHChamber_DSHChamber.bundle/bridge-shim.js"

@@ -1,6 +1,8 @@
 /** Remote profile reconciliation. The control plane owns the Cordis grammar.
  * A read-only inventory and a seed write must agree on every row and conflict. */
 import {
+  HOST_GRAPH_INSERT,
+  HOST_GIT_WORKTREE_INSERT,
   indexCordisPatch,
   renderCordisInserts,
   type CordisInsert,
@@ -37,7 +39,9 @@ export function inspectRemotePatch(existing: string) {
     if (result === 'present') return { patched: true }
     if (result !== 'missing') return { error: cordisConflictMessage(result, insert) }
     if (prefix === null) {
-      return { error: 'cordis.patch.yml is not a top-level YAML array — cannot seed chamber host inserts safely' }
+      return {
+        error: 'cordis.patch.yml is not a top-level YAML array — cannot seed chamber host inserts safely',
+      }
     }
     return { patched: false }
   }
@@ -50,9 +54,12 @@ export function computeCordisPatchUpdate(
   inserts: readonly ChamberHostInsert[],
 ): CordisPatchUpdate {
   if (existing === null) {
-    return { error: 'remote profile is not initialized (cordis.patch.yml missing) — run a plugin add first' }
+    return {
+      error: 'remote profile is not initialized (cordis.patch.yml missing) — run a plugin add first',
+    }
   }
-  const { inspect, prefix } = inspectRemotePatch(existing)
+  const migrated = retireArchiveInsert(existing)
+  const { inspect, prefix } = inspectRemotePatch(migrated)
   const missing: CordisInsert[] = []
   for (const { insertId: id, packageName: name } of inserts) {
     const insert = { id, name }
@@ -60,7 +67,34 @@ export function computeCordisPatchUpdate(
     if ('error' in result) return result
     if (!result.patched) missing.push(insert)
   }
-  if (!missing.length) return { write: false }
+  if (!missing.length) return migrated === existing ? { write: false } : { write: true, content: migrated || '[]\n' }
   const rendered = renderCordisInserts(missing)
   return { write: true, content: prefix ? `${prefix}\n${rendered}` : rendered }
+}
+
+/** Older SSH seeds appended a persistent loader row. Remove only the exact
+ * generated id/name pair in an unmodified Chamber insert block. Keep user
+ * overrides, mixed blocks, comments and unrelated profile bytes intact. */
+function retireArchiveInsert(existing: string): string {
+  const retired = { id: 'archive-cleanup', name: '@dsh-chamber/dsh-chamber-seed-archive-cleanup' }
+  if (!existing.includes(retired.name) || indexCordisPatch(existing).classify(retired) !== 'present') return existing
+  const row = renderCordisInserts([retired]).slice('- insert:\n'.length)
+  return existing.replace(
+    /^- insert:\r?\n(?:    - id: [\w.-]+\r?\n      name: '@dsh-chamber\/[\w.-]+'\r?\n)+(?=(?:(?:#[^\n]*)?\r?\n)*(?:- |(?![\s\S])))/gmu,
+    block => {
+      const ending = block.includes('\r\n') ? '\r\n' : '\n'
+      const known = [HOST_GRAPH_INSERT, HOST_GIT_WORKTREE_INSERT, retired]
+      const rows = block.split(/(?=^    - id: )/mu).slice(1)
+      if (
+        !rows.every(line =>
+          known.some(
+            entry => renderCordisInserts([entry]).slice('- insert:\n'.length).replaceAll('\n', ending) === line,
+          ),
+        )
+      )
+        return block
+      const next = block.replace(row.replaceAll('\n', ending), '')
+      return next.trim() === '- insert:' ? '' : next
+    },
+  )
 }

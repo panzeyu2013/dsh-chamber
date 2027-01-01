@@ -206,6 +206,7 @@ test('renderer ACK deliveries project and preload-validates the captured lifecyc
 test('window-open and navigation fences share the external-link allowlist', () => {
   const main = readSource(new URL('../../electron/main-window.ts', import.meta.url))
   assert.match(main, /setWindowOpenHandler\(\(\{ url \}\) => \{[\s\S]*?isExternalLinkUrl\(url, rendererOrigin\)[\s\S]*?return \{ action: 'deny' \};?$/m)
+  assert.match(main, /will-prevent-unload', event => event\.preventDefault\(\)/)
   assert.match(main, /will-navigate', \(event, url\) => \{[\s\S]*?handleUntrustedNavigation\(event, url, rendererOrigin\)/)
   assert.match(main, /will-redirect', details => \{[\s\S]*?if \(!details\.isMainFrame\) \{[\s\S]*?isAllowedBrowserFrameUrl\(details\.url, previewUrl\)[\s\S]*?details\.preventDefault\(\);?[\s\S]*?handleUntrustedNavigation\(details, details\.url, rendererOrigin\)/)
 })
