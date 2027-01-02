@@ -18,6 +18,7 @@ type Subscribe = (listener: () => void) => () => void
 
 interface ArchiveOwner {
   watchDeletion(ids: readonly string[], listener: () => void): () => void
+  watchArchive(workspaceId: string, listener: () => void): () => void
   canDelete(sessionId: string, archivedOnly: boolean): boolean
   deleteSession?(sessionId: string): Promise<readonly string[]>
   fingerprint: string
@@ -34,13 +35,30 @@ const ownerChanges = new Set<(id: string) => void>()
 /** Popup and manager subscriptions exist only while visible. Rebind on boot
  * replacement even if the source has the same id, fingerprint and rows. */
 export function observeDeletion(id: string, fingerprint: string, ids: readonly string[]): { subscribe: Subscribe } {
+  return observeOwner(id, fingerprint, (owner, listener) => owner.watchDeletion(ids, listener))
+}
+
+export function awaitingWorkspaceBaseline(id: string, fingerprint: string): boolean {
+  const owner = owners.get(id)
+  return owner?.fingerprint !== fingerprint || owner.snapshot().phase !== 'ready'
+}
+
+export function observeWorkspaceArchive(id: string, fingerprint: string, workspaceId: string) {
+  return observeOwner(id, fingerprint, (owner, listener) => owner.watchArchive(workspaceId, listener))
+}
+
+function observeOwner(
+  id: string,
+  fingerprint: string,
+  watch: (owner: ArchiveOwner, listener: () => void) => () => void,
+): { subscribe: Subscribe } {
   return {
     subscribe(listener) {
       let detach: (() => void) | undefined
       const bind = () => {
         detach?.()
         const owner = owners.get(id)
-        detach = owner?.fingerprint === fingerprint ? owner.watchDeletion(ids, listener) : undefined
+        detach = owner?.fingerprint === fingerprint ? watch(owner, listener) : undefined
       }
       const changed = (sourceId: string) => {
         if (sourceId !== id) return
@@ -49,7 +67,9 @@ export function observeDeletion(id: string, fingerprint: string, ids: readonly s
       }
       bind()
       ownerChanges.add(changed)
+      const release = chamberBridge.retainSource(id, fingerprint)
       return () => {
+        release()
         ownerChanges.delete(changed)
         detach?.()
       }
@@ -77,6 +97,16 @@ export function bindWorkspaceArchive(ctx: Context): void {
       const permission = (sessionId: string) =>
         scope.remoteAccess.source('session', sessionId, 'workspace/deleteSession')
       const owner: ArchiveOwner = {
+        watchArchive(workspaceId, listener) {
+          const offList = scope.workspaces.list.subscribe(listener)
+          const offAccess = scope.remoteAccess
+            .source('workspace', workspaceId, 'workspace/archiveAllSessions')
+            .subscribe(listener)
+          return () => {
+            offList()
+            offAccess()
+          }
+        },
         watchDeletion(ids, listener) {
           const off = [scope.workspaces.list.subscribe(listener)]
           for (const sessionId of ids) off.push(permission(sessionId).subscribe(listener))
@@ -176,29 +206,34 @@ export function workspaceArchiveRequest(
       const current = members()
       if (!current?.length || current.length !== expected.size || current.some(id => !expected.has(id)))
         return 'changed'
-      let archived: readonly string[]
+      const release = chamberBridge.retainSource(sourceId, sourceFingerprint)
       try {
-        archived = await archive(workspaceId)
-      } catch (error) {
+        let archived: readonly string[]
+        try {
+          archived = await archive(workspaceId)
+        } catch (error) {
+          if (!owns()) return 'changed'
+          // The generated command returns a structured RPC failure for a definite
+          // refusal. Missing transport replies can have applied. Never replay them.
+          const code = (error as { rpcError?: { code?: unknown } } | null)?.rpcError?.code
+          if (code === 'workspace/sessions-active') return 'active'
+          if (typeof code === 'string') return 'failed'
+          chamberBridge.requestRefresh(sourceId)
+          return 'unknown'
+        }
+        // An old completion must never remove rows or notify Forge in a replacement boot.
         if (!owns()) return 'changed'
-        // The generated command returns a structured RPC failure for a definite
-        // refusal. Missing transport replies can have applied. Never replay them.
-        const code = (error as { rpcError?: { code?: unknown } } | null)?.rpcError?.code
-        if (code === 'workspace/sessions-active') return 'active'
-        if (typeof code === 'string') return 'failed'
+        if (!Array.isArray(archived) || !archived.every(id => typeof id === 'string')) {
+          chamberBridge.requestRefresh(sourceId)
+          return 'unknown'
+        }
+        for (const sessionId of archived) chamberBridge.reportSessionRemoved({ sourceId, sessionId })
         chamberBridge.requestRefresh(sourceId)
-        return 'unknown'
+        if (archived.length) owner.announce(archived)
+        return 'archived'
+      } finally {
+        release()
       }
-      // An old completion must never remove rows or notify Forge in a replacement boot.
-      if (!owns()) return 'changed'
-      if (!Array.isArray(archived) || !archived.every(id => typeof id === 'string')) {
-        chamberBridge.requestRefresh(sourceId)
-        return 'unknown'
-      }
-      for (const sessionId of archived) chamberBridge.reportSessionRemoved({ sourceId, sessionId })
-      chamberBridge.requestRefresh(sourceId)
-      if (archived.length) owner.announce(archived)
-      return 'archived'
     },
   }
 }
@@ -213,6 +248,7 @@ export function deletionOwner({ id, sourceFingerprint }: ChamberServerAggregate)
   }
   return {
     allowed: (sessionId: string, archivedOnly: boolean) => current() && owner.canDelete(sessionId, archivedOnly),
+    retain: () => chamberBridge.retainSource(id, sourceFingerprint),
     remove: owner.deleteSession,
     publish(ids: readonly string[], reconcile: boolean) {
       if (!current()) return

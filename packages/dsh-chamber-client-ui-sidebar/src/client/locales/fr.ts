@@ -19,6 +19,8 @@ export const fr: Record<SidebarKey, string> = {
   'action.viewArchived': 'Voir les archives',
   'archive.manager.empty': 'Aucune session archivée sur cette source.',
   'archive.manager.loading': 'Chargement des sessions archivées…',
+  'archive.manager.checkingAccess': 'Vérification du droit de suppression…',
+  'archive.manager.accessSlow': 'Droit de suppression inconnu. Rouvrez cette fenêtre pour réessayer.',
   'archive.manager.degraded':
     'Les données des sessions manquent. Les archives et leur gestion seront disponibles automatiquement dès réception des données. Vous pourrez restaurer ou supprimer les sessions individuellement ou par lot.',
   'archive.manager.listUnavailable': 'Archives indisponibles : ',

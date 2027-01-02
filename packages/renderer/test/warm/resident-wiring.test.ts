@@ -7,6 +7,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
+import { reconcileSourceResidence } from '../../src/source-residence.ts'
 
 function read(relative: string): string {
   return readFileSync(fileURLToPath(new URL(relative, import.meta.url)), 'utf8')
@@ -59,4 +60,33 @@ test('panel wiring: opening the panel requests one refreshed snapshot', () => {
   assert.match(PANEL, /residentBridge\.requestRefresh\(/)
   assert.match(PANEL, /generalResidentSettingsTarget/, 'the settings-panel target row shows a hint instead of a release action')
   assert.match(PANEL, /setInterval\(/, 'the panel keeps one display-only clock for live hidden durations')
+})
+
+test('sidebar residence borrows cold and harvesting shells but preserves established and adopted views', () => {
+  const temporary = new Map<string, string>()
+  const mounted = new Set(['existing', 'harvesting'])
+  const adopted = new Set<string>()
+  const held = new Map(['existing', 'cold', 'harvesting', 'selected', 'replacement'].map(id => [id, 'first'] as const))
+  let replaced = false
+  const reconcile = () => reconcileSourceResidence(temporary, held, {
+    current: id => replaced && id === 'replacement' ? 'next' : 'first',
+    mounted: id => mounted.has(id),
+    adopted: id => adopted.has(id),
+    harvesting: id => id === 'harvesting',
+    mount: id => { assert.ok(!mounted.has(id)); mounted.add(id) },
+    release: id => { assert.ok(mounted.delete(id)) },
+  })
+  reconcile()
+  assert.deepEqual([...mounted], ['existing', 'harvesting', 'cold', 'selected', 'replacement'])
+  adopted.add('selected')
+  reconcile()
+  adopted.clear()
+  replaced = true
+  held.clear()
+  reconcile()
+  assert.deepEqual([...mounted], ['existing', 'selected', 'replacement'])
+  assert.equal(temporary.size, 0)
+  assert.match(APP, /useSourceResidence\(\{/)
+  assert.match(read('../../src/app-hooks/use-source-residence.ts'), /useSyncExternalStore\(chamberBridge.onSourceResidence, chamberBridge.sourceResidences\)/)
+  assert.match(SCHEDULER, /chamberBridge.sourceResidences\(\).has\(id\)/)
 })

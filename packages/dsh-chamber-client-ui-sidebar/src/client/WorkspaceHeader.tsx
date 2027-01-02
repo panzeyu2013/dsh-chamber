@@ -10,6 +10,7 @@ import {
 import { RowHoverCard } from './RowHoverCard.tsx'
 import { SidebarRowMenuButton } from './SidebarRowMenuButton.tsx'
 import { sidebarRowMenu } from './sidebar-row-menu.ts'
+import { observeWorkspaceArchive } from './workspace-archive.ts'
 import { workspaceMenuActions } from './workspace-menu.ts'
 import { clearPendingClick } from '@dsh-chamber/dsh-chamber-client-core/pending-click'
 import { checkoutFamilyMainOf, checkoutPathOf } from './checkout-row.ts'
@@ -66,13 +67,17 @@ export function renderWorkspaceHeader(section: SectionState, row: WorkspaceGroup
   const workspaceMenu =
     checkout || workspace.ungrouped || workspace.synthetic || isWorktree || renamingThisWorkspace
       ? undefined
-      : sidebarRowMenu(menuOpener, server, menuServer =>
-          workspaceMenuActions(menuServer, workspace.id, {
-            t,
-            armWorkspaceRename,
-            onArchiveWorkspace,
-            onDeleteWorkspace,
-          }),
+      : sidebarRowMenu(
+          menuOpener,
+          server,
+          menuServer =>
+            workspaceMenuActions(menuServer, workspace.id, {
+              t,
+              armWorkspaceRename,
+              onArchiveWorkspace,
+              onDeleteWorkspace,
+            }),
+          observeWorkspaceArchive(server.id, server.sourceFingerprint, workspace.id),
         )
   const toggleFold = (): void => {
     clearPendingClick()

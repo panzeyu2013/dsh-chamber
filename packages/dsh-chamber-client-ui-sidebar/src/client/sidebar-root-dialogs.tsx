@@ -128,12 +128,17 @@ export function useSidebarDialogs({
     )
   }
 
+  const confirmationRelease = useRef<(() => void) | undefined>(undefined)
+  useEffect(() => () => confirmationRelease.current?.(), [])
   const onArchiveWorkspace = (request: WorkspaceArchiveRequest | SessionDeleteRequest): void => {
     if (!painted || openLayersRef.current.workspaceArchive || otherChamberDialogOpen('workspaceArchive')) return
+    confirmationRelease.current = chamberBridge.retainSource(request.sourceId, request.sourceFingerprint)
     openLayersRef.current.workspaceArchive = true
     setWorkspaceArchive(request)
   }
   const closeWorkspaceArchive = useCallback(() => {
+    confirmationRelease.current?.()
+    confirmationRelease.current = undefined
     openLayersRef.current.workspaceArchive = false
     setWorkspaceArchive(null)
   }, [])

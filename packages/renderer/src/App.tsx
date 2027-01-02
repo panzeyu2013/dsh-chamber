@@ -117,7 +117,6 @@ import {
   withoutRemovedSourceKeys,
 } from './aggregate-refresh.ts'
 import { instanceBasePath, rawInstanceIdFromSourceId, sourceIdForInstance } from './transport-source.ts'
-import { shouldRunBackgroundPhase } from './background-phase.ts'
 import { bootDeferralReasonForSource, type BootDeferralReason } from './source-readiness.ts'
 import { harvestSatisfied } from './baseline-harvest.ts'
 import InstanceView from './components/InstanceView.tsx'
@@ -132,6 +131,7 @@ import { useSshBridgeProbe } from './app-hooks/use-ssh-bridge-probe.ts'
 
 import { useNotifications } from './app-hooks/use-notifications.ts'
 import { useAbandonedViewsView, useDegradedRetriedView } from './app-hooks/use-source-ledger-views.ts'
+import { useSourceResidence } from './app-hooks/use-source-residence.ts'
 import { useViewScheduler, type ViewReclaimReason } from './app-hooks/use-view-scheduler.ts'
 import { useResidentGuard } from './app-hooks/use-resident-guard.ts'
 import { ErrorBoundary } from './ErrorBoundary.tsx'
@@ -1014,16 +1014,7 @@ export default function App() {
 
   // settle 微任务先于 effect 到达时，预热读取最新资格以跳过已撤回或已采用的来源。
   const prewarmEligibleRef = useRef<Set<string>>(new Set())
-  const {
-    prewarmEligible,
-    drainPrewarm,
-    reclaimView,
-    handleInstanceSettled,
-    handleShellState,
-    watchdogNeeded,
-    reclaimHiddenViewsRef,
-    drainPrewarmRef,
-  } = useViewScheduler({
+  const schedulerDeps = {
     activeView,
     paintedView,
     managedRuntime,
@@ -1053,7 +1044,17 @@ export default function App() {
     settingsTargetRef,
     viewBootStartedAtRef,
     MAX_PREWARMED_REMOTE_VIEWS,
-  })
+  }
+  const {
+    prewarmEligible,
+    drainPrewarm,
+    reclaimView,
+    handleInstanceSettled,
+    handleShellState,
+    watchdogNeeded,
+    reclaimHiddenViewsRef,
+    drainPrewarmRef,
+  } = useViewScheduler(schedulerDeps)
   useResidentGuard({
     mountedViews,
     activeView,
@@ -1090,18 +1091,7 @@ export default function App() {
     watchdogActive: watchdogNeeded,
   })
 
-  // A speculative source that supplied its baseline can yield to another baseline request.
-  useEffect(() => {
-    if (!shouldRunBackgroundPhase(document.visibilityState) || harvestCandidatesRef.current.size === 0) return
-    const warm = mountedViews.find(
-      id =>
-        id !== LOCAL_INSTANCE_ID &&
-        id !== activeView &&
-        autoPrewarmedRef.current.has(id) &&
-        harvestStateRef.current[id]?.satisfied === true,
-    )
-    if (warm !== undefined) reclaimView(warm, 'harvest')
-  }, [mountedViews, activeView, prewarmEligible, reclaimView, autoPrewarmedRef, harvestCandidatesRef, harvestStateRef])
+  useSourceResidence({ ...schedulerDeps, sourceLifecyclesRef, reclaimView, prewarmEligible })
 
   usePrewarmQueue({
     drainPrewarm,

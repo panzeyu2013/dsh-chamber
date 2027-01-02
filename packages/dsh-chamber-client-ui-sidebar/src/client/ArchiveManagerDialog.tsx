@@ -37,7 +37,7 @@ import {
 } from '@dsh-chamber/dsh-chamber-client-core/derive'
 import { type getInstanceClient, isInstanceUnavailable } from '@dsh-chamber/dsh-chamber-client-core/instance-api'
 import { unarchiveSessionForSource } from '@dsh-chamber/dsh-chamber-client-core/session-mutations'
-import { deletionOwner, observeDeletion } from './workspace-archive.ts'
+import { awaitingWorkspaceBaseline, deletionOwner, observeDeletion } from './workspace-archive.ts'
 import { actionErrorKeyForState } from './action-error-copy.ts'
 import { deletionMessages, deleteSelection } from './session-delete.ts'
 import { getWorkspaceGitFlag, isSourceGitFlagsLoaded } from '@dsh-chamber/dsh-chamber-client-core/workspace-git-flags'
@@ -120,12 +120,22 @@ export function ArchiveManagerDialog({ server, client, t, onClose }: ArchiveMana
   const fingerprint = server?.sourceFingerprint
   const [, setAccessRevision] = useState(0)
   useEffect(() => {
-    if (sourceId === undefined || fingerprint === undefined || !rowIds.length) return
+    if (sourceId === undefined || fingerprint === undefined) return
     const refresh = () => setAccessRevision(value => value + 1)
     const detach = observeDeletion(sourceId, fingerprint, rowIds).subscribe(refresh)
     refresh()
     return detach
   }, [sourceId, fingerprint, rowIds])
+
+  const waiting =
+    sourceId !== undefined && fingerprint !== undefined && awaitingWorkspaceBaseline(sourceId, fingerprint)
+  const [slow, setSlow] = useState(false)
+  useEffect(() => {
+    setSlow(false)
+    if (!waiting) return
+    const timer = setTimeout(() => setSlow(true), 15_000)
+    return () => clearTimeout(timer)
+  }, [waiting, sourceId, fingerprint])
 
   // Grouped listing: pure derive-side grouping (order/attribution live in derive.ts).
   const groups = useMemo(() => (rows === undefined ? [] : groupArchivedRows(rows)), [rows])
@@ -427,7 +437,11 @@ export function ArchiveManagerDialog({ server, client, t, onClose }: ArchiveMana
       className={cc.archiveManagerDialog}
       footer={
         <div className={cc.archiveManagerFootBar}>
-          <span className={cc.archiveManagerFootStatus} role={busy ? 'status' : undefined}>
+          <span className={cc.archiveManagerFootStatus} role={busy || waiting ? 'status' : undefined}>
+            {!busy &&
+              waiting &&
+              listVisible &&
+              t(slow ? 'archive.manager.accessSlow' : 'archive.manager.checkingAccess')}
             {busy && (
               <>
                 <IconLoadingOutlineRegular className={cc.statusSpinner} size={13} />

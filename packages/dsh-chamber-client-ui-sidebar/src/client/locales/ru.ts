@@ -19,6 +19,8 @@ export const ru: Record<SidebarKey, string> = {
   'action.viewArchived': 'Открыть архив',
   'archive.manager.empty': 'В этом источнике нет архивных сеансов.',
   'archive.manager.loading': 'Загрузка архива…',
+  'archive.manager.checkingAccess': 'Проверка права на удаление…',
+  'archive.manager.accessSlow': 'Право на удаление не подтверждено. Откройте окно ещё раз.',
   'archive.manager.degraded':
     'Нет исходных данных сеансов. Просмотр, восстановление и очистка архива недоступны. Когда данные поступят, список появится автоматически. Сеансы можно будет восстановить или удалить по одному либо группой.',
   'archive.manager.listUnavailable': 'Архив недоступен: ',

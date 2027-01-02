@@ -19,6 +19,8 @@ export const ja: Record<SidebarKey, string> = {
   'action.viewArchived': 'アーカイブを表示',
   'archive.manager.empty': 'この接続先にアーカイブはありません。',
   'archive.manager.loading': 'アーカイブを読み込み中…',
+  'archive.manager.checkingAccess': '削除権限を確認中…',
+  'archive.manager.accessSlow': '削除権限を確認できません。この画面を開き直して再試行してください。',
   'archive.manager.degraded':
     'セッション情報を取得できないため、アーカイブの表示・復元・削除は利用できません。取得後に一覧が自動で表示され、個別または一括で操作できます。',
   'archive.manager.listUnavailable': 'アーカイブを表示できません：',

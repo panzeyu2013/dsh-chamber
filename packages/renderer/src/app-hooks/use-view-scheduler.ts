@@ -18,7 +18,7 @@ import { frameText, readDocumentLocale } from '../locales.ts'
 import { recordPrewarm } from '../prewarm-ledger.ts'
 import { disposeInstanceShell, hasRegisteredInstanceShell, isSettledShellState, type ShellState } from '../shell.ts'
 import { instanceBasePath } from '../transport-source.ts'
-import { intentPrewarmSpent, type IntentPrewarmBudget } from '@dsh-chamber/dsh-chamber-client-core'
+import { chamberBridge, intentPrewarmSpent, type IntentPrewarmBudget } from '@dsh-chamber/dsh-chamber-client-core'
 import type { MapLedgerView } from '@dsh-chamber/dsh-stream-state'
 import { useViewPrewarm, type ViewPrewarmDeps } from './use-view-prewarm.ts'
 
@@ -189,7 +189,7 @@ export function useViewScheduler(deps: ViewSchedulerDeps): ViewScheduler {
   /** Retire the view and its producers while the source remains registered. */
   const reclaimView = useCallback(
     (id: string, reason: ViewReclaimReason) => {
-      if (id === LOCAL_INSTANCE_ID || !mounted.has(id)) return false
+      if (id === LOCAL_INSTANCE_ID || !mounted.has(id) || chamberBridge.sourceResidences().has(id)) return false
       const { active, painted } = viewStore.getSnapshot()
       if (id === active || id === painted || id === pendingViewRef.current || id === settingsTargetRef.current)
         return false

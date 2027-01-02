@@ -19,6 +19,8 @@ export const pt: Record<SidebarKey, string> = {
   'action.viewArchived': 'Ver arquivo',
   'archive.manager.empty': 'Esta origem não tem sessões arquivadas.',
   'archive.manager.loading': 'A carregar sessões arquivadas…',
+  'archive.manager.checkingAccess': 'A verificar a permissão para eliminar…',
+  'archive.manager.accessSlow': 'Permissão por confirmar. Volte a abrir esta janela para tentar novamente.',
   'archive.manager.degraded':
     'Sem dados das sessões não é possível ver, restaurar ou limpar o arquivo. Assim que os dados chegarem, a lista aparecerá automaticamente para restaurar ou eliminar sessões individualmente ou em lote.',
   'archive.manager.listUnavailable': 'Arquivo indisponível: ',

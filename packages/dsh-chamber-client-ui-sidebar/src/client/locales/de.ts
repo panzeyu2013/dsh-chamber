@@ -19,6 +19,8 @@ export const de: Record<SidebarKey, string> = {
   'action.viewArchived': 'Archiv anzeigen',
   'archive.manager.empty': 'Keine archivierten Sitzungen in dieser Quelle.',
   'archive.manager.loading': 'Archivierte Sitzungen werden geladen…',
+  'archive.manager.checkingAccess': 'Löschberechtigung wird geprüft…',
+  'archive.manager.accessSlow': 'Löschberechtigung unklar. Öffnen Sie den Dialog erneut.',
   'archive.manager.degraded':
     'Sitzungsdaten fehlen. Archiv, Wiederherstellung und Bereinigung sind vorübergehend nicht verfügbar. Sobald die Liste erscheint, können Sie Sitzungen einzeln oder gesammelt wiederherstellen oder löschen.',
   'archive.manager.listUnavailable': 'Archiv nicht verfügbar: ',

@@ -8,6 +8,7 @@ test('the host decides the closure, one request per remaining selected root, ser
   let active = false
   const result = await deleteSelection(
     {
+      retain: () => () => {},
       allowed: (id, archivedOnly) => archivedOnly && id !== 'restored',
       async remove(id) {
         assert.equal(active, false)
@@ -32,6 +33,7 @@ test('partial failures, busy and missing are distinct, transport uncertainty nev
   const calls: string[] = []
   const result = await deleteSelection(
     {
+      retain: () => () => {},
       allowed: () => true,
       async remove(id) {
         calls.push(id)

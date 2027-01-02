@@ -7,6 +7,7 @@ import type { InstanceSnapshot } from './instance-api.ts'
 import { assertSingletonModule } from './singleton.ts'
 import { cancelPreparedSessionNavigation, cancelSessionNavigation } from './open-intent.ts'
 import { sessionCreationLedger, publishSessionCreationInstrument } from './session-create-ledger.ts'
+import { createSourceResidence } from './source-residence.ts'
 import { createChannel } from './bridge-channel.ts'
 import { createInstanceReports, createSourceReports } from './source-reports.ts'
 import type {
@@ -77,7 +78,12 @@ const runtime = createInstanceReports<InstanceRuntimeReport>('runtime-report')
 const snapshots = createInstanceReports<InstanceSnapshot>('snapshot-report')
 const diagnostics = createSourceReports<PluginGraphDiagnostic>('plugin-diagnostic')
 
+const residence = createSourceResidence((id, fingerprint) =>
+  servers.some(s => s.id === id && s.connected && s.sourceFingerprint === fingerprint),
+)
+
 export const chamberBridge = {
+  ...residence.bridge,
   /** Latest published projection (non-authoritative; renderer-owned store). */
   getServers(): ChamberServerAggregate[] {
     return servers
@@ -90,6 +96,7 @@ export const chamberBridge = {
   publish(next: ChamberServerAggregate[]): void {
     if (next === servers) return
     servers = next
+    residence.prune()
     serversChannel.emit()
   },
 
@@ -279,15 +286,8 @@ export const chamberBridge = {
   /** App-layer subscription to source-activation requests; returns the unsubscribe. */
   onActivateSource: activateSourceChannel.subscribe,
 
-  /**
-   * Settings-panel call: the source whose settings surface is on screen
-   * (`undefined` when the panel closed). The App layer answers by MOUNTING
-   * that source's shell if it is not mounted yet and by holding it out of the
-   * retention harvest while it stays the target — the panel renders that
-   * source's OWN boot-ctx ledger (design 05 §5), so the
-   * mounted shell IS the surface. Activation is deliberately not implied: the
-   * active view keeps following the user, not the dropdown.
-   */
+  /** Settings uses its target's own boot ledger (design 05 §5). Mount and
+   * protect the target without activating it. Undefined closes the panel. */
   setSettingsTarget: settingsTargetChannel.emit,
 
   /** App-layer subscription to settings-target changes; returns the unsubscribe. */

@@ -7,6 +7,15 @@ type Owner = NonNullable<ReturnType<typeof deletionOwner>>
 type Outcome = 'deleted' | 'busy' | 'failed' | 'unknown' | 'changed'
 
 export async function deleteSelection(owner: Owner, ids: readonly string[], archivedOnly: boolean) {
+  const release = owner.retain()
+  try {
+    return await dispatchSelection(owner, ids, archivedOnly)
+  } finally {
+    release()
+  }
+}
+
+async function dispatchSelection(owner: Owner, ids: readonly string[], archivedOnly: boolean) {
   const results = new Map<string, Outcome>()
   const removed = new Set<string>()
   let attempted = false

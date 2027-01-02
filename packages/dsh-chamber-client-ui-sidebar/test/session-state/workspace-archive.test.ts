@@ -4,7 +4,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { chamberBridge, type ChamberServerAggregate } from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
 import { recordInstanceGraphRelease } from '@dsh-chamber/dsh-chamber-client-core/client-plugin-loader'
 import { sessionDeleteRequest } from '../../src/client/session-delete.ts'
-import { deletionOwner, observeDeletion, bindWorkspaceArchive, type WorkspaceArchiveRequest } from '../../src/client/workspace-archive.ts'
+import { awaitingWorkspaceBaseline, observeWorkspaceArchive, deletionOwner, observeDeletion, bindWorkspaceArchive, type WorkspaceArchiveRequest } from '../../src/client/workspace-archive.ts'
 import { workspaceMenuActions } from '../../src/client/workspace-menu.ts'
 
 const id = 'ssh-dev'
@@ -239,4 +239,78 @@ test('deletion permission changes update open controls, rebind on reboot and det
   assert.equal(visible.at(-1), true)
   off()
   assert.equal(next.listeners.size, 0)
+})
+
+test('a cold popup borrows the projected source only when subscribed and updates on live baseline', async () => {
+  chamberBridge.publish([server])
+  const popup = observeDeletion(id, fingerprint, ['already'])
+  assert.equal(chamberBridge.sourceResidences().size, 0)
+  const visible: boolean[] = []
+  const off = popup.subscribe(() => visible.push(deletionOwner(server)?.allowed('already', true) === true))
+  assert.equal(chamberBridge.sourceResidences().get(id), fingerprint)
+  assert.equal(deletionOwner(server), undefined)
+  assert.equal(awaitingWorkspaceBaseline(id, fingerprint), true)
+  const { state, listeners } = mount()
+  state.phase = 'pending'
+  state.capabilities = { sessionDelete: true }
+  for (const refresh of listeners) refresh()
+  assert.equal(visible.at(-1), false)
+  state.phase = 'ready'
+  for (const refresh of listeners) refresh()
+  assert.equal(visible.at(-1), true)
+  assert.equal(awaitingWorkspaceBaseline(id, fingerprint), false)
+  const request = sessionDeleteRequest(server, 'already', 'Archived')!
+  off()
+  const close = chamberBridge.retainSource(id, fingerprint)
+  await Promise.resolve()
+  assert.ok(chamberBridge.sourceResidences().has(id))
+  close()
+  const pending = request.confirm()
+  await Promise.resolve()
+  assert.ok(chamberBridge.sourceResidences().has(id))
+  assert.equal(await pending, 'deleted')
+  assert.equal(chamberBridge.sourceResidences().size, 0)
+})
+
+test('workspace archive watches access on a cold owner and protects an outstanding command', async () => {
+  chamberBridge.publish([server])
+  const available: boolean[] = []
+  const off = observeWorkspaceArchive(id, fingerprint, 'w').subscribe(() => available.push(!!action().menu))
+  const { state, listeners } = mount()
+  state.allowed = false
+  for (const refresh of listeners) refresh()
+  assert.equal(available.at(-1), false)
+  state.allowed = true
+  for (const refresh of listeners) refresh()
+  assert.equal(available.at(-1), true)
+  let complete!: (ids: readonly string[]) => void
+  state.archive = () => new Promise(resolve => { complete = resolve })
+  const pending = action().request!.confirm()
+  off()
+  await Promise.resolve()
+  assert.ok(chamberBridge.sourceResidences().has(id))
+  complete(['one'])
+  assert.equal(await pending, 'archived')
+  assert.equal(chamberBridge.sourceResidences().size, 0)
+})
+
+test('independent releases and stale tokens cannot release a replacement source', async () => {
+  chamberBridge.publish([server])
+  const first = chamberBridge.retainSource(id, fingerprint)
+  const second = chamberBridge.retainSource(id, fingerprint)
+  first()
+  first()
+  await Promise.resolve()
+  assert.ok(chamberBridge.sourceResidences().has(id))
+  const next = 'b'.repeat(64)
+  chamberBridge.publish([{ ...server, sourceFingerprint: next }])
+  assert.equal(chamberBridge.sourceResidences().size, 0)
+  const release = chamberBridge.retainSource(id, next)
+  second()
+  chamberBridge.retainSource(id, fingerprint)()
+  await Promise.resolve()
+  assert.equal(chamberBridge.sourceResidences().get(id), next)
+  release()
+  await Promise.resolve()
+  assert.equal(chamberBridge.sourceResidences().size, 0)
 })
