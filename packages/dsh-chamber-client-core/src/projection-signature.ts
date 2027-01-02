@@ -21,6 +21,7 @@ export function instanceSnapshotSignature(
     | 'archiveSetKnown'
     | 'pinnedSessionIds'
     | 'pinSetKnown'
+    | 'capabilities'
   >,
 ): string {
   return JSON.stringify({
@@ -60,6 +61,8 @@ export function instanceSnapshotSignature(
     // 置顶集必须参与签名：只变更置顶的推入否则字节相同，去重门会把标记冻住。
     n: snapshot.pinnedSessionIds,
     nk: snapshot.pinSetKnown === true,
+    // Capability support alone must republish: the sidebar's deletion gate reads it.
+    c: snapshot.capabilities === undefined ? null : { sessionDelete: snapshot.capabilities.sessionDelete === true },
   })
 }
 
@@ -272,6 +275,11 @@ function serverProjection(server: ChamberServerAggregate) {
     // 置顶集（最新在前）与出处门：pin 分区的输入，集合或顺序变化必须重新发布。
     pinnedSessionIds: server.pinnedSessionIds ?? null,
     pinSetKnown: server.pinSetKnown === true,
+    // Deleting set and host capabilities are read by sidebar gates/search: a change
+    // alone must move the publish gate, unknown stays distinguishable from empty/false.
+    deletingSessionIds: server.deletingSessionIds ?? null,
+    capabilities:
+      server.capabilities === undefined ? null : { sessionDelete: server.capabilities.sessionDelete === true },
     runtime: runtime === '' ? null : runtime,
     workspaces: server.workspaces.map(w => ({
       id: w.id,

@@ -487,9 +487,9 @@ export function applyProfileAdapter(text: string, adapter: ProfilePluginAdapter)
   const outer: string[] = [
     '    };',
     '    const apply = (ctx, ...args) => {',
-    "      const chamberInstanceId = ctx.get('chamberInstanceId', false);",
-    "      const chamberBasePath = ctx.get('chamberBasePath', false);",
-    "      const sourceBoundBasePath = ctx.get('chamberSourceBoundBasePath', false);",
+    "      const chamberInstanceId = ctx.get('chamberInstanceId');",
+    "      const chamberBasePath = ctx.get('chamberBasePath');",
+    "      const sourceBoundBasePath = ctx.get('chamberSourceBoundBasePath');",
     '      if (chamberInstanceId !== undefined && chamberBasePath === undefined) {',
     '        throw new Error(' +
       JSON.stringify(
@@ -515,8 +515,8 @@ export function applyProfileAdapter(text: string, adapter: ProfilePluginAdapter)
       ) +
       ' + JSON.stringify(chamberBasePath));',
     '      }',
-    "      if (sourceBoundBasePath !== undefined || ctx.get('chamberRecovery', false) !== undefined) {",
-    "        const fingerprint = ctx.get('chamberSourceFingerprint', false);",
+    "      if (sourceBoundBasePath !== undefined || ctx.get('chamberRecovery') !== undefined) {",
+    "        const fingerprint = ctx.get('chamberSourceFingerprint');",
     "        if (chamberBasePath === undefined || chamberInstanceId === 'local' || typeof fingerprint !== 'string' || !/^[a-f0-9]{64}$/.test(fingerprint) || sourceBoundBasePath !== chamberBasePath + '/_source/' + fingerprint) {",
     '          throw new Error(' +
       JSON.stringify(

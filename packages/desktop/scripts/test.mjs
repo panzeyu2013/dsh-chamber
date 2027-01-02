@@ -293,6 +293,8 @@ export const GROUPS = {
     'scripts/before-pack.test.mjs',
     'scripts/electron-shared.test.mjs',
     'scripts/electron-dev.test.mjs',
+    // P1-2: Swift 源码壳 dev 态 renderer 新鲜度检查（脚本契约 + Swift 接线锁步）
+    'scripts/check-dev-web-dist.test.mjs',
     // Windows packaged-app verifier: positive/negative win-unpacked fixtures
     // (asar payload, extraResources payloads, update/publisher policy, CLI).
     'scripts/verify-windows-pack.test.mjs',

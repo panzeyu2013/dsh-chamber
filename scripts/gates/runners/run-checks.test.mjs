@@ -343,8 +343,14 @@ test('sharded tests omit the ordered renderer build while unsharded tests and fu
   assert.deepEqual(sharded.result.failed, [])
   assert.equal(sharded.spawnCalls.some(args => args.includes('build:renderer')), false,
     'sharded tests leave the renderer build to CI test-linux-build')
+  assert.ok(unsharded.spawnCalls.some(args => args.includes('verify-artifact-freshness.mjs')),
+    'unsharded tests run the built-artifact freshness gate after the renderer build')
+  assert.equal(sharded.spawnCalls.some(args => args.includes('verify-artifact-freshness.mjs')), false,
+    'sharded tests leave the freshness gate to CI test-linux-build too')
   assert.ok(sharded.logged.some(line => line.includes('sharded run omits') && line.includes('build:renderer')),
     'the sharded plan names the omitted build')
+  assert.ok(sharded.logged.some(line => line.includes('sharded run omits') && line.includes('verify-artifact-freshness')),
+    'the sharded plan names the omitted freshness gate')
   assert.equal(sharded.result.ran, packageSteps.length, 'the sharded summary counts only the steps it ran')
   const full = await run('full')
   assert.deepEqual(full.result.failed, [])

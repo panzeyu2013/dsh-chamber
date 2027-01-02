@@ -45,21 +45,43 @@ export const WORKFLOW_VIEWS = Object.freeze([
     job: 'validation',
     order: 'post',
   },
+  {
+    file: '.github/workflows/ci.yml',
+    marker: 'ci.test-linux-build.build',
+    placement: 'ciJob',
+    job: 'test-linux-build',
+    order: 'build',
+    classifier: true,
+  },
+  {
+    file: '.github/workflows/release.yml',
+    marker: 'release.validation.build',
+    placement: 'releaseJob',
+    job: 'validation',
+    order: 'build',
+  },
 ])
 
 /** YAML plain scalars the renderer refuses to guess at (quote-or-fail, never silent). */
 const UNSAFE = /: |(?:^|\s)#/u
 
-/** One step block (six-space indent) for one gate. */
-export function renderGateStep(gate, indent = '      ') {
-  if (gate.title.includes(String.fromCharCode(10)) || gate.command.includes(String.fromCharCode(10)))
+/**
+ * One step block (six-space indent) for one gate. In a classifier-gated view
+ * (ci.yml jobs behind the change classifier) the step carries the same
+ * `if: steps.classify.outputs.code == 'true'` guard as its hand-written
+ * neighbours, so a prose-only push never runs a build-dependent gate.
+ */
+export function renderGateStep(gate, indent = '      ', view = undefined) {
+  const command = gate.workflowCommand ?? gate.command
+  if (gate.title.includes(String.fromCharCode(10)) || command.includes(String.fromCharCode(10)))
     throw new Error('gate ' + gate.id + ' spans lines')
-  if (UNSAFE.test(gate.title) || UNSAFE.test(gate.command))
+  if (UNSAFE.test(gate.title) || UNSAFE.test(command))
     throw new Error('gate ' + gate.id + ' needs YAML quoting; add it to the renderer')
   const out = []
   if (typeof gate.note === 'string' && gate.note !== '') out.push(indent + '# ' + gate.note)
   out.push(indent + '- name: ' + gate.title)
-  out.push(indent + '  run: ' + gateInvocation(gate))
+  if (view?.classifier === true) out.push(indent + "  if: steps.classify.outputs.code == 'true'")
+  out.push(indent + '  run: ' + (gate.workflowCommand === undefined ? gateInvocation(gate) : command))
   return out
 }
 
@@ -77,7 +99,7 @@ export function gatesForView(registry, view) {
 export function renderViewBlock(registry, view) {
   const begin = '      # GENERATED:gates:' + view.marker + ':begin'
   const end = '      # GENERATED:gates:' + view.marker + ':end'
-  const body = gatesForView(registry, view).flatMap(gate => renderGateStep(gate))
+  const body = gatesForView(registry, view).flatMap(gate => renderGateStep(gate, '      ', view))
   return [begin, ...body, end].join(NL)
 }
 

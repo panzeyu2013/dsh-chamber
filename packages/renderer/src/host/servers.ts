@@ -473,6 +473,9 @@ export function deriveServers(
       ...(aggregate?.pinnedSessionIds === undefined
         ? {}
         : { pinnedSessionIds: aggregate.pinnedSessionIds.map(String), pinSetKnown: aggregate.pinSetKnown === true }),
+      // 删除中集合与宿主能力：稀疏透传，缺失（未知/未报）即不写键——消费方按未知/不宣称处理。
+      ...(aggregate?.deletingSessionIds === undefined ? {} : { deletingSessionIds: aggregate.deletingSessionIds }),
+      ...(aggregate?.capabilities === undefined ? {} : { capabilities: aggregate.capabilities }),
       ...(workspaceProjection === undefined
         ? {}
         : {

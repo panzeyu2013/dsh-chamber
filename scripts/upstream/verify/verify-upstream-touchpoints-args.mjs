@@ -31,9 +31,12 @@ export const VERIFY_USAGE = `verify-upstream-touchpoints — 上游触点保鲜�
   node scripts/upstream/verify/verify-upstream-touchpoints.mjs --help
 
 选项：
-  --no-artifact-rebuild   C8 退回 mtime advisory（**不写盘**）。CI 在 install
-                          前跑此模式；凡是不能承受就地重建-还原的环境都应显式
-                          带这个参数。
+  --no-artifact-rebuild   C8 降级档（CI 在 install 前跑此模式）：
+                          - 构建工具链不可解析（install 前）→ 退回 mtime advisory
+                            （advisory 不再声称已证明内容，只告警）；
+                          - 工具链可解析 → 仍在场做快照-就地重建-逐字节比对-还原
+                            （内容级判据；clean checkout 全缺 = 跳过）。
+                          陈旧产物在任何可行环境都不再靠 mtime 放行。
   --tags <old> <new>      额外输出 C2：上游两个 tag 间三 fork 面的重放差异
                           （advisory；需要 vendor/harness-checkout 子模块）。
   --help, -h              打印本用法并 exit 0（不跑任何门、不写盘）。

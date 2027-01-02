@@ -56,6 +56,12 @@ export interface ChamberServerAggregate {
   pinnedSessionIds?: readonly string[]
   /** 出处门：true 才可把 `pinnedSessionIds` 当权威集合（与 `archiveSetKnown` 同规矩）。 */
   pinSetKnown?: boolean
+  /** 该来源正在删除的会话（挂载 workspace baseline 的 `deletingSessionIds`），稀疏：
+   *  缺席 = 无已知删除在途/未知（老宿主、unary 兜底）；消费方按 undefined 处理。 */
+  deletingSessionIds?: readonly string[]
+  /** 宿主 workspace 能力（alpha.1 `WorkspaceBaseline.capabilities`），稀疏：缺席 = 未知
+   *  （老宿主未报）；消费方不得据此宣称支持，只有 `sessionDelete === true` 才开启删除。 */
+  capabilities?: { readonly sessionDelete: boolean }
   /** True when the per-instance aggregate has landed. Mounted snapshots take groups
    *  from the authoritative baseline (projectInstanceSnapshot, no cwd synthesis);
    *  unary-fallback synthetic cwd groups are display-only. Git rows wait. Absent = not ready. */

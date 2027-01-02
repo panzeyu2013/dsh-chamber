@@ -67,7 +67,7 @@ pnpm run dev:control-plane
 curl -fsS http://127.0.0.1:17500/health
 ```
 
-从仓库根目录运行 Swift 源码壳调试桌面界面。源码壳直接运行 Node sidecar 源码并读取工作区的 renderer 产物。修改 renderer 后重新运行 `build:renderer`。开发壳默认使用独立的 `dsh-chamber-dev` 数据目录，可用 `DSH_CHAMBER_SHELL_USER_DATA` 为各工作区指定目录，用 `DSH_CHAMBER_SHELL_DSH_PATH` 选择本地 dsh 工作区。 [Swift 启动入口](../macos/Sources/DSHChamber/AppDelegate.swift) · [路径解析](../macos/Sources/DSHChamber/ChamberResources.swift)
+从仓库根目录运行 Swift 源码壳调试桌面界面。源码壳直接运行 Node sidecar 源码并读取工作区的 renderer 产物；启动前会核对 renderer 构建清单与 typert 生成物，缺失或陈旧时拒绝启动并提示先运行 `build:renderer`。修改 renderer 后重新运行 `build:renderer`。开发壳默认使用独立的 `dsh-chamber-dev` 数据目录，可用 `DSH_CHAMBER_SHELL_USER_DATA` 为各工作区指定目录，用 `DSH_CHAMBER_SHELL_DSH_PATH` 选择本地 dsh 工作区。直接运行 `pnpm --filter @dsh-chamber/renderer run dev` 时会先重新生成 typert 远程客户端产物。 [Swift 启动入口](../macos/Sources/DSHChamber/AppDelegate.swift) · [路径解析](../macos/Sources/DSHChamber/ChamberResources.swift)
 
 ```bash
 pnpm run build:artifacts
@@ -75,7 +75,7 @@ pnpm run build:renderer
 swift run --package-path macos DSHChamber
 ```
 
-Windows 11 x64 上可从仓库根目录运行 `pnpm run dev:desktop`。启动器按需准备 Electron、共享运行时模块和种子包，补建缺失的 renderer 和 preload，使用独立的 `.dev-user-data`。用 `pnpm run dev:desktop --build` 强制重建 renderer 和 preload。首次开发若没有可运行的本地 dsh 工作区，可先运行 `pnpm run build:desktop` 准备内置工作区。[Windows Electron 开发与调试](../packages/desktop/README.md)
+Windows 11 x64 上可从仓库根目录运行 `pnpm run dev:desktop`。启动器按需准备 Electron、共享运行时模块和种子包，并按新鲜度重建缺失或陈旧的 renderer、preload 与 C8 构建产物，使用独立的 `.dev-user-data`。用 `pnpm run dev:desktop --build` 强制重建 renderer 和 preload。首次开发若没有可运行的本地 dsh 工作区，可先运行 `pnpm run build:desktop` 准备内置工作区。[Windows Electron 开发与调试](../packages/desktop/README.md)
 
 ```bash
 pnpm run dev:desktop

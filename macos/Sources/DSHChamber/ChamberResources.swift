@@ -246,3 +246,80 @@ public enum PackagedLayout {
         return nil
     }
 }
+
+/// 源码壳 dev 态 renderer 产物新鲜度（P1-2）。
+///
+/// 源码壳（非 .app、非装配 sidecar）直接服务仓库 `packages/desktop/dist/web`。
+/// 旧行为是「存在即用」——旧 dist/web（乃至烤进去的旧 typert 生成物）被静默复用，
+/// 正是 alpha2 用户可见问题的本地通道。这里把「检查什么 + 怎么判」收敛为纯函数，
+/// 由 AppDelegate 在启动 dev sidecar 前调用仓库检查脚本（构建清单 + typert 树）。
+/// 脚本非零退出即 fatalStartup：绝不静默复用旧产物。
+public enum DevWebDistFreshness {
+    /// 仓库检查脚本路径（相对仓库根）。
+    public static let scriptRelativePath = "packages/desktop/scripts/check-dev-web-dist.mjs"
+
+    public static func checkScriptPath(repoRoot: String) -> String {
+        repoRoot + "/" + scriptRelativePath
+    }
+
+    /// 检查脚本的参数（显式传 root 与 webDist，避免依赖子进程 CWD）。
+    public static func checkArguments(repoRoot: String, webDist: String) -> [String] {
+        [checkScriptPath(repoRoot: repoRoot), "--root", repoRoot, "--web-dist", webDist]
+    }
+
+    /// 启动前运行检查脚本并读回合并输出；返回致命文案，nil = 新鲜。
+    public static func devCheckFailure(repoRoot: String, webDist: String, nodePath: String) -> String? {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: nodePath)
+        process.arguments = checkArguments(repoRoot: repoRoot, webDist: webDist)
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = pipe
+        do {
+            try process.run()
+        } catch {
+            return "无法运行新鲜度检查脚本：\(error.localizedDescription)"
+        }
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        return failureMessage(exitCode: process.terminationStatus, output: String(data: data, encoding: .utf8) ?? "")
+    }
+
+    /// 退出码 0 = 新鲜；非 0 = 必须重建（绝不当作可用）。
+    public static func isFresh(exitCode: Int32) -> Bool {
+        exitCode == 0
+    }
+
+    /// 非零退出时的用户可见错误（含脚本输出；空输出也要有明确文案，并给出重建命令）。
+    public static func failureMessage(exitCode: Int32, output: String) -> String? {
+        if isFresh(exitCode: exitCode) { return nil }
+        let detail = output.trimmingCharacters(in: .whitespacesAndNewlines)
+        if detail.isEmpty {
+            return "源码壳 dev 态 renderer 产物未通过新鲜度检查（exit \(exitCode)）："
+                + "不静默复用旧 dist/web，先在仓库根运行 pnpm run build:renderer"
+        }
+        return "源码壳 dev 态 renderer 产物未通过新鲜度检查（不静默复用旧 dist/web）：\n\(detail)"
+            + "\n——先在仓库根运行 pnpm run build:renderer 后重试"
+    }
+}
+
+/// dev 态 sidecar 脚本定位（源码壳与测试同源）。
+public enum DevSidecarLocator {
+    /// dev 态 sidecar 脚本相对仓库根的位置（自当前工作目录向上查找）。
+    /// dev 缺省指向真实 sidecar-entry.ts，不做 sidecar-stub 桩回退
+    /// （桩不开 A 桥 gate、字段形状与 shim 矛盾，是「另一条矛盾路径」）。
+    public static let relativePath = "packages/desktop/sidecar-entry.ts"
+
+    /// 自当前工作目录向上（≤6 层）查找 dev 态 sidecar 脚本。
+    public static func findUpwards(maxLevels: Int = 6) -> String? {
+        var dir = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+        for _ in 0...maxLevels {
+            let candidate = dir.appendingPathComponent(relativePath)
+            if FileManager.default.fileExists(atPath: candidate.path) {
+                return candidate.path
+            }
+            dir = dir.deletingLastPathComponent()
+        }
+        return nil
+    }
+}

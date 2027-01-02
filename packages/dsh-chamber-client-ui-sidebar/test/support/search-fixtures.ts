@@ -7,6 +7,9 @@ export { indexSearchRows, matchSearchRows }
 
 export function searchSnapshot(snapshot: InstanceSnapshot, query: string, filter: ArchivedFilter = 'default') {
   const workspaces = deriveServerWorkspaces(snapshot, 'fixture', '', undefined, 1000, filter)
-  const { leading, trailing } = matchSearchRows(indexSearchRows(workspaces, filter).index, query)
+  const { leading, trailing } = matchSearchRows(
+    indexSearchRows(workspaces, filter, snapshot.deletingSessionIds ?? []).index,
+    query,
+  )
   return [...leading, ...trailing]
 }

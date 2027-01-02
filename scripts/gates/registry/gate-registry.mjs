@@ -21,8 +21,12 @@
  *   4. a gate with a missing surface MUST carry a reason, and release implies ci
  *      (a release-blocking gate must be proven on the push path).
  *   5. tier 'architecture' may never be local-only.
- *   6. a workflow placement names a known ci job, release validation and a pre|post order.
+ *   6. a workflow placement names a known ci job, release validation and a pre|post|build order
+ *      (build = after that job's build steps; only gates that compare built artifacts use it).
  *   7. a proof gate must be boolean, sit on both surfaces and be placed on release validation.
+ *   8. workflowCommand (optional) overrides the command rendered into the workflow steps
+ *      while the local mode keeps gate.command; it requires a workflow placement and must
+ *      resolve like any other command (explicit node script / bare root script / pnpm run).
  *
  * Everything here is pure: no fs reads at import time, no clock, no environment.
  */
@@ -137,8 +141,8 @@ export function validateGateRegistry(registry, { scripts = rootScripts(), exists
         else if (!CI_JOB_IDS.includes(workflow.ciJob))
           problems.push(at + '.workflow.ciJob must be one of ' + CI_JOB_IDS.join('/'))
         if (workflow.releaseJob !== 'validation') problems.push(at + '.workflow.releaseJob must be validation')
-        if (workflow.order !== 'pre' && workflow.order !== 'post')
-          problems.push(at + '.workflow.order must be pre or post')
+        if (workflow.order !== 'pre' && workflow.order !== 'post' && workflow.order !== 'build')
+          problems.push(at + '.workflow.order must be pre, post or build')
       }
     }
     // A static gate runs as its own CI step. Without a placement it is derived into
@@ -167,11 +171,22 @@ export function validateGateRegistry(registry, { scripts = rootScripts(), exists
         problems.push(at + ' proves a release but is not placed on release validation')
       }
     }
-    if (typeof gate.command === 'string' && gate.command.trim() !== '') {
-      const command = gate.command.trim()
+    if (gate.workflowCommand !== undefined) {
+      if (gate.workflow === undefined || gate.workflow === null)
+        problems.push(at + '.workflowCommand requires a workflow placement')
+      if (typeof gate.workflowCommand !== 'string' || gate.workflowCommand.trim() === '')
+        problems.push(at + '.workflowCommand must be a non-empty string')
+    }
+    for (const [label, command] of [
+      ['command', typeof gate.command === 'string' ? gate.command.trim() : ''],
+      ['workflowCommand', typeof gate.workflowCommand === 'string' ? gate.workflowCommand.trim() : ''],
+    ]) {
+      if (command === '') continue
+      const where = label === 'command' ? at : at + '.' + label
       if (command.startsWith('node ')) {
         const file = command.slice('node '.length).split(/\s+/u)[0]
-        if (!exists(new URL('../../../' + file, import.meta.url))) problems.push(at + ' command file missing: ' + file)
+        if (!exists(new URL('../../../' + file, import.meta.url)))
+          problems.push(where + ' command file missing: ' + file)
       } else if (command.startsWith('pnpm ')) {
         const filtered = /^pnpm --filter (\S+) run (\S+)/u.exec(command)
         const rootRun = /^pnpm run (\S+)/u.exec(command)
@@ -179,14 +194,14 @@ export function validateGateRegistry(registry, { scripts = rootScripts(), exists
           // A package script (build:control-plane) is resolved by the package manifest at
           // run time; the filter must name a workspace package, never a path.
           if (!/^[@a-z0-9][@a-z0-9/._-]*$/u.test(filtered[1]))
-            problems.push(at + ' pnpm --filter target invalid: ' + filtered[1])
+            problems.push(where + ' pnpm --filter target invalid: ' + filtered[1])
         } else if (rootRun === null) {
-          problems.push(at + ' pnpm command must be a run: ' + command)
+          problems.push(where + ' pnpm command must be a run: ' + command)
         } else if (typeof scripts[rootRun[1]] !== 'string') {
-          problems.push(at + ' pnpm command is not a root script: ' + rootRun[1])
+          problems.push(where + ' pnpm command is not a root script: ' + rootRun[1])
         }
       } else if (typeof scripts[command] !== 'string') {
-        problems.push(at + ' command is not a root script: ' + command)
+        problems.push(where + ' is not a root script: ' + command)
       }
     }
   }

@@ -21,7 +21,7 @@ afterEach(() => {
   recordInstanceGraphRelease(id, undefined)
 })
 
-function mount(generation = 1) {
+function mount(generation = 1, available: { archiveAllSessions?: boolean; deleteSession?: boolean } = {}) {
   const calls: unknown[] = []
   const listeners = new Set<() => void>()
   const subscribe = (listener: () => void) => {
@@ -34,9 +34,14 @@ function mount(generation = 1) {
     allowed: true, phase: 'ready', ids: ['one', 'hidden', 'already'],
     archive: async (): Promise<readonly string[]> => ['one', 'hidden'],
   }
+  const uiWorkspace: Record<string, unknown> = {}
+  if (available.deleteSession !== false)
+    uiWorkspace.deleteSession = async (id: string) => { calls.push(['delete',id]); return [id] }
+  if (available.archiveAllSessions !== false)
+    uiWorkspace.archiveAllSessions = (...args: unknown[]) => { calls.push(args); return state.archive() }
   const services: Record<string, unknown> = {
     chamberInstanceId: id, chamberSourceFingerprint: fingerprint, chamberBootGeneration: generation,
-    uiWorkspace: { deleteSession: async (id: string) => { calls.push(['delete',id]); return [id] }, archiveAllSessions: (...args: unknown[]) => { calls.push(args); return state.archive() } },
+    uiWorkspace,
   }
   const ctx = {
     get: (key: string) => services[key],
@@ -183,6 +188,36 @@ test('delete needs capability, session access and the same boot through confirma
   assert.equal(await stale.confirm(), 'changed')
   assert.deepEqual(calls, [['delete', 'one']])
   assert.deepEqual(next.calls, [])
+})
+
+test('a missing archiveAllSessions hides archive-all without blocking the deletion owner', async () => {
+  const { state, calls } = mount(1, { archiveAllSessions: false })
+  const { menu, request } = action()
+  assert.equal(menu, undefined, 'archive-all stays unavailable without its Host command')
+  assert.equal(request, undefined)
+  state.capabilities = { sessionDelete: true }
+  const owner = deletionOwner(server)
+  assert.ok(owner, 'the deletion owner is built without archiveAllSessions')
+  state.deleting.length = 0
+  const deleteRequest = sessionDeleteRequest(server, 'one', 'One')
+  assert.ok(deleteRequest, 'deletion controls stay available through the same owner')
+  assert.equal(await deleteRequest.confirm(), 'deleted')
+  assert.deepEqual(calls, [['delete', 'one']])
+  const next = mount(2, { archiveAllSessions: false })
+  next.state.capabilities = { sessionDelete: true }
+  assert.ok(deletionOwner(server), 'a replacement boot keeps deletion ownership')
+  assert.equal(action().menu, undefined, 'the replacement boot also hides archive-all')
+})
+
+test('archive-all remains available while a missing deleteSession only unbinds deletion', () => {
+  const { state, calls } = mount(1, { deleteSession: false })
+  const { menu, request } = action()
+  assert.ok(menu, 'archive-all does not depend on deleteSession')
+  assert.equal(request?.count, 2)
+  state.capabilities = { sessionDelete: true }
+  assert.equal(deletionOwner(server), undefined)
+  assert.equal(sessionDeleteRequest(server, 'one', 'One'), undefined)
+  assert.deepEqual(calls, [])
 })
 
 test('deletion permission changes update open controls, rebind on reboot and detach on close', () => {

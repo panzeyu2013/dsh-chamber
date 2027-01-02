@@ -596,24 +596,22 @@ test('openInstanceSession: a view owner that never registers fails loud with its
   assert.deepEqual(__testOpenedSessions(), [])
 })
 
-test('fixture reflect contract: only get(name, false) answers an absent service, and the direct property is a throwing alarm', () => {
+test('fixture reflect contract: get(name) answers an absent service as undefined, and the direct property is a throwing alarm', () => {
   // The production branch under test is shell.ts's reflect-only read. This pins
   // the fixture half of that lock: the direct `uiWorkspace` property must stay
   // hostile (a reinstated fallback in shell.ts explodes instead of silently
-  // passing), a typo'd service name must throw on the strict default (so the
-  // shell's explicit `false` argument is load-bearing), and the non-throwing
-  // form must answer undefined for the absent service (the transient arm).
+  // passing), the registered owner must be readable through the same lookup,
+  // and a typo'd service name must answer undefined for the absent service
+  // (the transient arm).
   const entry = new AppWebEntry({} as HTMLElement, {})
   const ctx = entry.runtimeCtx as unknown as {
     uiWorkspace?: unknown
-    reflect: { get(name: string, strict?: boolean): unknown }
+    reflect: { get(name: string): unknown }
   }
   assert.throws(() => ctx.uiWorkspace, /must not be read directly/,
     'a direct uiWorkspace read must stay impossible: shell.ts reads the service through reflect only')
-  assert.notEqual(ctx.reflect.get('uiWorkspace', false), undefined, 'the live fixture answers the view owner through reflect')
-  assert.throws(() => ctx.reflect.get('uiWorksapce'), /is not registered/,
-    'the strict form throws like the real cordis proxy — a typo cannot be read as the service')
-  assert.equal(ctx.reflect.get('uiWorksapce', false), undefined,
+  assert.notEqual(ctx.reflect.get('uiWorkspace'), undefined, 'the live fixture answers the view owner through reflect')
+  assert.equal(ctx.reflect.get('uiWorksapce'), undefined,
     'the non-throwing form answers undefined, which is the transient poll state')
 })
 

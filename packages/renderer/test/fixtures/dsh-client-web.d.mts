@@ -28,10 +28,10 @@ export class AppWebEntry {
     }
     /**
      * The cordis service-lookup face: the shell reads the official view owner
-     * (ui-workspace) through `get('uiWorkspace', false)` only — never a direct
+     * (ui-workspace) through `get('uiWorkspace')` only — never a direct
      * property (the fixture's direct getter throws).
      */
-    reflect?: { get(name: string, strict?: boolean): unknown }
+    reflect?: { get(name: string): unknown }
   }
 }
 

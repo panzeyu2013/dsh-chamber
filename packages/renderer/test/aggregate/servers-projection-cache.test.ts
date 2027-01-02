@@ -101,6 +101,30 @@ test('signature carries hasUnarchivedMember (archive-all disabled must republish
     'a hidden unarchived member flip must move the publish gate')
 })
 
+test('deriveServers forwards deletingSessionIds/capabilities sparsely and the publish gate follows them', () => {
+  const f = fixture()
+  const cache = createServerProjectionCache()
+  const before = derive(f, cache).find(server => server.id === REMOTE_SOURCE_ID)!
+  assert.equal(Object.hasOwn(before, 'deletingSessionIds'), false)
+  assert.equal(Object.hasOwn(before, 'capabilities'), false)
+  // A replaced aggregate carrying the alpha.1 facts must not stay frozen in the cache.
+  f.aggregates[REMOTE_SOURCE_ID] = {
+    ...f.aggregates[REMOTE_SOURCE_ID]!,
+    deletingSessionIds: ['s1'],
+    capabilities: { sessionDelete: true },
+  }
+  const after = derive(f, cache).find(server => server.id === REMOTE_SOURCE_ID)!
+  assert.deepEqual(after.deletingSessionIds, ['s1'])
+  assert.deepEqual(after.capabilities, { sessionDelete: true })
+  assert.notEqual(serversProjectionSignature([before]), serversProjectionSignature([after]))
+  // Unknown, explicit false and true are three distinguishable publish facts.
+  const denied = { ...after, capabilities: { sessionDelete: false } }
+  assert.notEqual(serversProjectionSignature([after]), serversProjectionSignature([denied]))
+  assert.notEqual(serversProjectionSignature([denied]), serversProjectionSignature([before]))
+  const emptied = { ...after, deletingSessionIds: [] }
+  assert.notEqual(serversProjectionSignature([after]), serversProjectionSignature([emptied]))
+})
+
 test('facts authority: a producer-owned source is not degraded by the no-shell observer', () => {
   const f = fixture()
   const facts = degradedFacts()

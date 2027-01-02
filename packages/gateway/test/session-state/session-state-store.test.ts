@@ -75,6 +75,26 @@ test('a false status without a running edge produces no edge', t => {
   assert.equal(store.snapshotFor('sse', store.host()).sessions[0].completedAt, null)
 })
 
+test('alpha.1 release: an added summary with running:false/agentAvailable:false clears the mirror running bit', t => {
+  const store = storeFor(t)
+  const deltas: Array<Array<{ sessionId: string; running: boolean }>> = []
+  store.subscribe(delta => deltas.push(delta.sessions.map(row => ({ sessionId: row.sessionId, running: row.running }))))
+  store.applyBaseline([baselineItem('s1', true, 5, { agentAvailable: true })], { at: 100 })
+  assert.equal(store.snapshotFor('sse', store.host()).sessions[0]?.running, true)
+  // The host re-lists the released Session with agentAvailable:false and running:false; a
+  // lost api-session/status edge must not leave the mirror stuck on running:true.
+  store.applyAdded(baselineItem('s1', false, 5, { agentAvailable: false }), 110)
+  assert.equal(store.snapshotFor('sse', store.host()).sessions[0]?.running, false)
+  assert.deepEqual(deltas.at(-1), [{ sessionId: 's1', running: false }],
+    'the release must publish its cleared running bit in the same delta')
+  // A live Agent summary still starts the run.
+  store.applyAdded(baselineItem('s1', true, 5, { agentAvailable: true }), 120)
+  assert.equal(store.snapshotFor('sse', store.host()).sessions[0]?.running, true)
+  // agentAvailable:false is an Agent release even when a stale running:true rides along.
+  store.applyAdded(baselineItem('s1', true, 5, { agentAvailable: false }), 130)
+  assert.equal(store.snapshotFor('sse', store.host()).sessions[0]?.running, false)
+})
+
 test('completed arms completedAt with the observed source', t => {
   const store = storeWithList(t)
   store.applyStatus('s1', true, 10)

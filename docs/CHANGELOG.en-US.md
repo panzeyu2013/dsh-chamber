@@ -10,6 +10,17 @@ Release artifacts and per-release notes also live on the GitHub Releases page
 
 > 中文版: [CHANGELOG.md](../CHANGELOG.md)
 
+## [0.4.9-beta.2] - 2027-01-02
+
+### Before upgrading
+
+- **The Windows installer remains unsigned.** SmartScreen may flag the publisher as unknown; the macOS app remains signed and notarized.
+
+### Fixed
+
+- **The Delete entry in the archive manager and session menu no longer disappears in some local builds.** After session deletion support was integrated, development launches could reuse stale frontend build outputs and treat the host as unable to delete. Development launches and local checks now detect and rebuild stale artifacts, and release verification enforces artifact freshness. Mounted hosts on the new version show Delete again; older remote hosts still hide it based on capability.
+- **Sessions being deleted no longer appear in sidebar search results.** Sidebar local search now uses the deleting-session set published by the host to hide sessions temporarily while they are being deleted, matching the list.
+- **Gateway read-only session state no longer stays Running after a session is released.** Under the new session event semantics, released sessions are relisted with an unavailable summary, and gateway session state clears the running mark accordingly.
 ## [0.4.9-beta.1] - 2027-01-02
 
 ### Before upgrading

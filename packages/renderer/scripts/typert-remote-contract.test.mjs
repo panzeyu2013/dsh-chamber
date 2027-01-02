@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import {
@@ -10,6 +13,7 @@ import {
 } from './typert-remote-contract.mjs'
 
 const VENDOR = fileURLToPath(new URL('../../../vendor/harness-packages/@deepseek-ai/', import.meta.url))
+const REPO_ROOT = fileURLToPath(new URL('../../../', import.meta.url))
 
 test('dsh-api-remotes assembly and renderer generation stay in lockstep', () => {
   const source = readFileSync(`${VENDOR}dsh-api-remotes/src/client/index.ts`, 'utf8')
@@ -114,4 +118,44 @@ test('remoteMountPackages reads the apply() mount array in order', () => {
     () => remoteMountPackages("import a from '@deepseek-ai/dsh-a/remote'"),
     /no .*mount array/,
   )
+})
+
+test('generated workspace Remote locks the capabilities schema and deleteSession fields', () => {
+  // The emitted typert directory is ignored: a clean checkout has no artifact to
+  // read before the generator runs. Emit into a throwaway scratch workspace so
+  // this contract stands on its own and never depends on a local build residue.
+  const scratch = mkdtempSync(join(tmpdir(), 'chamber-typert-contract-'))
+  try {
+    const generator = fileURLToPath(new URL('./gen-typert-remotes.mjs', import.meta.url))
+    execFileSync(process.execPath, [generator, '--scratch', scratch], {
+      cwd: REPO_ROOT,
+      stdio: 'pipe',
+      timeout: 120_000,
+    })
+    const artifact = join(scratch, 'typert', 'dsh-api-workspace-controller')
+    const runtime = readFileSync(join(artifact, 'typert.remote-client.js'), 'utf8')
+    const declaration = readFileSync(join(artifact, 'typert.remote-client.d.ts'), 'utf8')
+    // The workspace/follow baseline and replace frames carry the host capability
+    // that gates deletion. A pin that renames or drops it must be re-derived here
+    // (the vendor patch reads baseline.capabilities.sessionDelete).
+    assert.match(
+      runtime,
+      /['"]capabilities['"]\s*:\s*z\.object\(\{\s*['"]sessionDelete['"]\s*:\s*z\.boolean\(\)/u,
+      'the generated Workspace baseline schema must keep capabilities.sessionDelete',
+    )
+    // The deleteSession Remote, request/result schemas, and declared method stay
+    // present together; the sidebar deletion gate reads this capability, and the
+    // result shape is what the deletion flow consumes.
+    assert.match(runtime, /['"]workspace\/deleteSession['"]\s*:\s*\{/u,
+      'the generated Remote must keep workspace/deleteSession')
+    assert.match(runtime, /['"]deletedSessionIds['"]\s*:\s*z\.array\(z\.string\(\)\)/u,
+      'the generated deleteSession result schema must keep deletedSessionIds')
+    assert.match(
+      declaration,
+      /['"]workspace\/deleteSession['"]\s*:\s*\(request: WorkspaceDeleteSessionRequest\)\s*=>\s*Promise<RemoteResult<WorkspaceDeleteSessionValue>>/u,
+      'the generated declaration must keep the workspace/deleteSession method',
+    )
+  } finally {
+    rmSync(scratch, { recursive: true, force: true })
+  }
 })

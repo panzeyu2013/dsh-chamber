@@ -26,6 +26,13 @@ test('a skipped build is a hard failure (never a silent pass)', () => {
   assert.match(verdict.message, /--no-artifact-rebuild/)
 })
 
+test('--no-artifact-rebuild with a resolvable toolchain refuses the mtime fallback', () => {
+  const verdict = artifactGateVerdict({ stale: [], skipped: ['x/scripts/build.mjs（构建失败）'], noArtifactRebuild: true })
+  assert.equal(verdict.ok, false)
+  assert.match(verdict.message, /--no-artifact-rebuild 下工具链已可解析/)
+  assert.doesNotMatch(verdict.message, /先 pnpm install/)
+})
+
 test('stale outputs are a hard failure with the rebuild commands', () => {
   const verdict = artifactGateVerdict({ stale: ['a/dist/index.js'], skipped: [] })
   assert.equal(verdict.ok, false)

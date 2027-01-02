@@ -73,6 +73,7 @@ import { buildTextures } from './build-textures.mjs'
 import { verifyOfficeAssets } from './prepare-office-assets.mjs'
 import { assertPackArtifactsFresh } from './pack-input-guards.mjs'
 import { runBuildArtifacts } from '../../../scripts/dev/bootstrap/ensure-artifacts.mjs'
+import { verifyArtifactGroupContent } from '../../../scripts/dev/bootstrap/artifact-content.mjs'
 import { ARTIFACT_GROUPS } from '../../../scripts/lib/build-artifacts.mjs'
 import { isCliEntry, runCliTool } from '../../../scripts/lib/cli.mjs'
 import { payloadNodePath } from '../../../scripts/lib/sidecar-assembly.mjs'
@@ -123,7 +124,8 @@ export function assertHostPackageArtifacts(hostPackages, resolveSourceDir) {
  * Outputs of the selected artifact groups that are missing under root. Exported
  * so the fail-closed switch and its unit test share one implementation: the
  * Swift release leg runs no C8 rebuild gate, so `--no-artifact-rebuild` may only
- * skip the rebuild when the caller already proved every selected output exists.
+ * skip the rebuild when the caller already proved every selected output exists
+ * AND matches a fresh rebuild (assertArtifactOutputsFresh).
  * @param {string} root - repository root.
  * @param {{ packageDir: string, outputs: readonly string[] }[]} groups - selected groups.
  * @returns {string[]} repo-relative missing outputs (empty = every group is present).
@@ -153,6 +155,38 @@ export function assertArtifactOutputsPresent(root, groups) {
   if (missing.length > 0) {
     throw new Error(
       `--no-artifact-rebuild 但构建期产物缺失：${missing.join('、')}` +
+        '（先跑 pnpm run build:artifacts；或去掉该开关让 build-sidecar 重建）',
+    )
+  }
+}
+
+/**
+ * The fail-closed guard behind `--no-artifact-rebuild`, P2-18: existence alone is
+ * not freshness. Every selected group must be present AND equal to a fresh
+ * rebuild (verified in place then restored verbatim by artifact-content.mjs); a
+ * stale or unverifiable group refuses assembly instead of being inlined into
+ * sidecar.js. Exported so its negative controls ride build-sidecar.test.mjs.
+ * @param {string} root - repository root.
+ * @param {{ name?: string, packageDir: string, script: string, outputs: readonly string[] }[]} groups - selected groups.
+ * @param {{ runBuild?: Function }} [options] - test seam.
+ * @throws {Error} when a selected output is absent or not equal to a fresh rebuild.
+ */
+export function assertArtifactOutputsFresh(root, groups, { runBuild } = {}) {
+  assertArtifactOutputsPresent(root, groups)
+  const problems = []
+  for (const group of groups) {
+    const verdict = verifyArtifactGroupContent({
+      root,
+      group,
+      ...(runBuild === undefined ? {} : { runBuild }),
+    })
+    if (verdict.status !== 'fresh' && verdict.status !== 'absent') {
+      problems.push((group.name ?? group.packageDir) + '：' + verdict.detail)
+    }
+  }
+  if (problems.length > 0) {
+    throw new Error(
+      `--no-artifact-rebuild 但构建期产物内容陈旧或无法复验：${problems.join('；')}` +
         '（先跑 pnpm run build:artifacts；或去掉该开关让 build-sidecar 重建）',
     )
   }
@@ -873,11 +907,10 @@ export async function runBuildSidecar(options, io = {}) {
       : !options.skipHostPackages && hostPackageDirs.has(group.packageDir),
   )
   if (options.noArtifactRebuild) {
-    // Fail closed: the caller asserted it already built the selected groups. A
-    // missing output is a construction-order error, never a reason to reuse a
-    // stale bundle; an empty selection (both --skip-* set) proves nothing.
-    assertArtifactOutputsPresent(repoRoot, groups)
-    io.log('[build-sidecar] 跳过构建期产物重建（--no-artifact-rebuild：调用方已确保所选组产物存在）')
+    // Fail closed (P2-18): existence alone is not freshness — every selected
+    // group must equal a fresh rebuild before it is inlined into sidecar.js.
+    assertArtifactOutputsFresh(repoRoot, groups)
+    io.log('[build-sidecar] 跳过构建期产物重建（--no-artifact-rebuild：所选组产物存在且内容复验一致）')
   } else if (runBuildArtifacts({ groups, log: io.log }) !== 0) {
     throw new Error('无法准备 sidecar 的 runtime/host 构建期产物')
   }

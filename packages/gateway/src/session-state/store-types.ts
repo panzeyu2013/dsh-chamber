@@ -52,6 +52,9 @@ export interface SessionStateStore {
   applyBaseline(items: readonly SessionListBaselineItem[], opts: { at: number }): CompletionEdge[]
   applyStatus(sessionId: string, running: boolean, at: number): CompletionEdge[]
   applyActivity(sessionId: string, updatedAt: number | null, at: number): boolean
+  /** Apply one `api-session/added` list fact. An added summary with `running: false` /
+   *  `agentAvailable: false` describes a stopped/released Session (alpha.1 release),
+   *  so the mirror running bit is cleared — never left stale. */
   applyAdded(item: SessionListBaselineItem, at: number): boolean
   applyRemoved(sessionId: string, at: number): boolean
   /** Forwarded `goal/activation-changed` edge, bound to its exact goal id

@@ -418,15 +418,19 @@ export function createMuxLedger(
     lineage.forget(row.sessionId)
     missingBaselines.delete(row.sessionId)
     const previous = rows.get(row.sessionId)
-    if (row.running && previous?.running !== true) nextRunVersion(row.sessionId)
-    if (row.running) pendingTails.delete(row.sessionId)
-    runningBefore.set(row.sessionId, row.running)
+    // Alpha.1 release: an added summary reporting agentAvailable:false for a Session
+    // that previously owned a live Agent means the Agent is gone; running must not survive.
+    const released = row.agentAvailable === false && previous?.agentAvailable === true
+    const nextRunning = released ? false : row.running
+    if (nextRunning && previous?.running !== true) nextRunVersion(row.sessionId)
+    if (nextRunning) pendingTails.delete(row.sessionId)
+    runningBefore.set(row.sessionId, nextRunning)
     // added 是列表事实的增量形态：确认身份并同拍发布（门开即投递）。
     rows.set(row.sessionId, {
-      ...mergeActivationIntoRow(row.sessionId, mergeBaselineRow(previous, row, now())),
+      ...mergeActivationIntoRow(row.sessionId, mergeBaselineRow(previous, { ...row, running: nextRunning }, now())),
       identityConfirmed: true,
     })
-    if (previous !== undefined && !previous.running && !row.running && row.updatedAt > previous.updatedAt) {
+    if (previous !== undefined && !previous.running && !nextRunning && row.updatedAt > previous.updatedAt) {
       markPromptGap(row.sessionId, row.updatedAt)
     }
     emit()

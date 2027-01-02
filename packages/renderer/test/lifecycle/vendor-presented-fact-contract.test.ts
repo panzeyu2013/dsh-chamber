@@ -22,7 +22,7 @@
  *     byId[id].retainedBy.
  *
  * The source locks at the end pin the CHAMBER half of the same facts: the view
- * owner is read ONLY through reflect.get('uiWorkspace', false) (a direct
+ * owner is read ONLY through reflect.get('uiWorkspace') (a direct
  * property on the real cordis proxy throws while the row is still activating),
  * the dispatch still presents through navigation.openSession, and the core
  * runtime-report pass-through still declares the rc.2 row ownership field.
@@ -128,11 +128,11 @@ test('vendor presented fact: source counts ride the list row as retainedBy', { s
   )
 })
 
-test('chamber renderer lock: the view owner is read through reflect.get(uiWorkspace, false) only', () => {
+test('chamber renderer lock: the view owner is read through reflect.get(uiWorkspace) only', () => {
   const shell = repoSource('packages/renderer/src/shell.ts')
   assert.match(
     shell,
-    /const reflect = \(ctx as \{ reflect\?: \{ get\?\(name: string, strict\?: boolean\): unknown \} \}\)\.reflect/,
+    /const reflect = \(ctx as \{ reflect\?: \{ get\?\(name: string\): unknown \} \}\)\.reflect/,
     'shell.ts no longer reads the ctx reflect face - the service-lookup contract changed',
   )
   assert.match(
@@ -142,8 +142,8 @@ test('chamber renderer lock: the view owner is read through reflect.get(uiWorksp
   )
   assert.match(
     shell,
-    /const found = reflect\.get\('uiWorkspace', false\)/,
-    "shell.ts must read the view owner through reflect.get('uiWorkspace', false) - a renamed service or a dropped false argument breaks the transient arm",
+    /const found = reflect\.get\('uiWorkspace'\)/,
+    "shell.ts must read the view owner through reflect.get('uiWorkspace') - a renamed service or a second lookup argument breaks the transient arm",
   )
   assert.doesNotMatch(
     shell,
@@ -165,4 +165,3 @@ test('chamber renderer lock: the core runtime report still passes the rc.2 row o
     'projectRuntimeFacts no longer accepts the rc.2 retainedBy row field - the presentation pass-through must be re-derived',
   )
 })
-

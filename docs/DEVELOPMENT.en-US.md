@@ -67,7 +67,7 @@ pnpm run dev:control-plane
 curl -fsS http://127.0.0.1:17500/health
 ```
 
-Run the Swift shell from the repository root to debug the desktop UI. The shell runs the Node sidecar directly from source and reads the workspace's renderer artifacts. Rerun `build:renderer` after renderer changes. The development shell uses a separate `dsh-chamber-dev` data directory by default. Set `DSH_CHAMBER_SHELL_USER_DATA` to isolate individual workspaces and `DSH_CHAMBER_SHELL_DSH_PATH` to select the local dsh workspace. [Swift entry point](../macos/Sources/DSHChamber/AppDelegate.swift) · [Path resolution](../macos/Sources/DSHChamber/ChamberResources.swift)
+Run the Swift shell from the repository root to debug the desktop UI. The shell runs the Node sidecar directly from source and reads the workspace's renderer artifacts; before startup it checks the renderer build manifest and typert outputs and refuses to start with a rebuild prompt when they are stale or missing. Rerun `build:renderer` after renderer changes. The development shell uses a separate `dsh-chamber-dev` data directory by default. Set `DSH_CHAMBER_SHELL_USER_DATA` to isolate individual workspaces and `DSH_CHAMBER_SHELL_DSH_PATH` to select the local dsh workspace. Running `pnpm --filter @dsh-chamber/renderer run dev` directly regenerates the typert remote client artifacts first. [Swift entry point](../macos/Sources/DSHChamber/AppDelegate.swift) · [Path resolution](../macos/Sources/DSHChamber/ChamberResources.swift)
 
 ```bash
 pnpm run build:artifacts
@@ -75,7 +75,7 @@ pnpm run build:renderer
 swift run --package-path macos DSHChamber
 ```
 
-On Windows 11 x64, run `pnpm run dev:desktop` from the repository root. The launcher prepares Electron, the shared runtime modules and seed packages as needed, builds missing renderer and preload artifacts, and uses a separate `.dev-user-data` directory. Use `pnpm run dev:desktop --build` to rebuild both the renderer and preload. If no local dsh workspace is runnable, run `pnpm run build:desktop` first to prepare the bundled workspace. [Windows Electron development and debugging](../packages/desktop/README.md)
+On Windows 11 x64, run `pnpm run dev:desktop` from the repository root. The launcher prepares Electron, the shared runtime modules and seed packages as needed, rebuilds missing or stale renderer, preload and C8 build artifacts based on freshness, and uses a separate `.dev-user-data` directory. Use `pnpm run dev:desktop --build` to rebuild both the renderer and preload. If no local dsh workspace is runnable, run `pnpm run build:desktop` first to prepare the bundled workspace. [Windows Electron development and debugging](../packages/desktop/README.md)
 
 ```bash
 pnpm run dev:desktop

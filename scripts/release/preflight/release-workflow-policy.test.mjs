@@ -116,24 +116,28 @@ test('release workflow policy: commit-bound, published-immutable, beta-isolated,
     'macOS Electron was removed; no macOS electron-toolchain cache key may remain')
   assert.match(cacheKeys, /key: electron-toolchain-windows-\$\{\{ hashFiles\('packages\/desktop\/package\.json'\) \}\}/,
     'the Windows electron-toolchain cache key must hash desktop package.json')
-  // ensure:artifacts already builds every artifact group on a clean runner; the
-  // explicit rebuild is only for a reused workspace and must stay conditional.
-  // It covers all four groups (build:artifacts) because the sidecar skips its own
-  // rebuild (--no-artifact-rebuild): a stale dsh-runtime would be inlined.
-  assert.match(swiftBuild, /NEED_HOST_BUILD=0/,
-    'the release leg must not rebuild artifacts after ensure:artifacts already built them')
-  assert.match(swiftBuild, /if node scripts\/dev\/bootstrap\/ensure-artifacts\.mjs --check[\s\S]*?else\n\s+pnpm run ensure:artifacts\n\s+fi/,
-    'the missing-artifacts arm must run ensure:artifacts (which builds the host packages)')
-  assert.match(swiftBuild, /if \[\[ "\$NEED_HOST_BUILD" == "1" \]\]; then\n\s+pnpm run build:artifacts\n\s+fi/,
-    'the reused-workspace rebuild must be guarded by NEED_HOST_BUILD=1')
+  // P2-18: the Swift leg may not reuse C8 artifacts on presence alone. The
+  // ensure-artifacts --check pass verifies presence + CONTENT (rebuild-compare,
+  // restored) and any failure (missing OR stale) rebuilds ALL four groups via
+  // build:artifacts; the sidecar's --no-artifact-rebuild guard re-verifies the
+  // selected groups' bytes before inlining them.
+  assert.match(swiftBuild, /if node scripts\/dev\/bootstrap\/ensure-artifacts\.mjs --check[\s\S]*?else\n\s+pnpm run build:artifacts\n\s+fi/,
+    'the ensure-artifacts --check gate must drive build:artifacts (not a presence-only ensure)')
+  assert.doesNotMatch(swiftBuild, /NEED_HOST_BUILD/,
+    'the presence-only two-phase switch is gone: --check now verifies content')
   assert.equal(swiftBuild.split('pnpm run build:artifacts').length - 1, 1,
-    'build:artifacts must appear exactly once (inside the NEED_HOST_BUILD guard)')
+    'build:artifacts must appear exactly once (the check-failure arm)')
+  assert.equal(swiftBuild.split('pnpm run ensure:artifacts').length - 1, 0,
+    'a partial workspace must not fall back to ensure (which only fills missing groups)')
   assert.equal(swiftBuild.split('pnpm run build:host-packages').length - 1, 0,
-    'the reused-workspace rebuild must cover dsh-runtime too (build:artifacts), not only the seed packages')
-  const needRebuildAt = swiftBuild.search(/if \[\[ "\$NEED_HOST_BUILD" == "1" \]\]; then\n\s+pnpm run build:artifacts\n\s+fi/u)
+    'the rebuild must cover dsh-runtime too (build:artifacts), not only the seed packages')
+  const checkAt = swiftBuild.search(/if node scripts\/dev\/bootstrap\/ensure-artifacts\.mjs --check/u)
   const bundleAt = swiftBuild.indexOf('pnpm --filter @dsh-chamber/desktop run bundle:dsh &')
-  assert.ok(needRebuildAt !== -1 && bundleAt !== -1 && needRebuildAt < bundleAt,
-    'the reused-workspace rebuild must run before bundle:dsh starts importing the runtime dist')
+  assert.ok(checkAt !== -1 && bundleAt !== -1 && checkAt < bundleAt,
+    'the artifact freshness bootstrap must run before bundle:dsh starts importing the runtime dist')
+  const sidecarAt = swiftBuild.indexOf('--no-artifact-rebuild --out "$SIDECAR_STAGE"')
+  assert.ok(sidecarAt !== -1 && checkAt < sidecarAt,
+    'the content-verified artifact check must precede the sidecar --no-artifact-rebuild consumer')
   // The draft release needs only the fast metadata job; the heavy suite is
   // required by finalize-release instead, so the pack legs run in parallel with it
   // while publishing still cannot happen without a green validation.
@@ -935,7 +939,6 @@ test('release workflow policy: commit-bound, published-immutable, beta-isolated,
     ['node scripts/gates/registry/classify-ci-changes.mjs', 'The classifier selects push coverage. Release uses the completed CI proof for the tagged SHA.'],
     ['pnpm run build:artifacts', 'Release validation runs the same runtime and seed builders via ensure:artifacts and C8 rebuilds and byte-compares their outputs.'],
     ['node scripts/release/preflight/verify-pin-alignment.mjs', `release.yml runs the same source/runtime pairing arm in validation-metadata (Bootstrap vendor tree → Pin alignment (payload / pnpm / runtime)), which create-release and every build leg depend on; the push-path twin is the file-only pre-install gate.`],
-    ['pnpm --filter @dsh-chamber/desktop run build:preload', 'Windows Electron is active (design 23): the push path builds the preload to feed the compiled-artifact smoke gate; release validation runs only the shared desktop sub-steps, while release build-windows rebuilds the full build:desktop chain (which includes build:preload) and the CI proof requires the test-linux-build preload step to have succeeded.'],
     ['node scripts/gates/checks/verify-electron-artifacts.mjs', 'packaging.electron-artifacts is a local/push-path gate (surfaces.release=false): release validation does not compile Electron artifacts, and the release build-windows leg instead verifies the packaged payload with verify-windows-pack; the exact-SHA CI proof requires the test-linux-build smoke step to have succeeded.'],
     ...Object.keys(CI_PACKAGE_CHECK_STEPS).map(mode => [
       `node scripts/gates/runners/run-checks.mjs ${mode}${mode === 'tests' ? ' --remote-state' : ''}`,
@@ -1054,6 +1057,29 @@ test('release workflow policy: commit-bound, published-immutable, beta-isolated,
     'Windows Electron (design 23) compiles the preload on the push path')
   assert.match(ciLinuxBuild, /run: node scripts\/gates\/checks\/verify-electron-artifacts\.mjs/,
     'the restored packaging.electron-artifacts gate runs on the push path')
+  // P1-1/P2-17: the built-artifact freshness gate is an automatic step after all
+  // artifact builds on both the push path and release validation, in strict mode.
+  assert.match(ciBuildJob, /- name: Built artifact freshness \(preload \/ typert \/ gateway \/ dist-web \/ host packages\)/,
+    'the push path runs the artifact freshness gate')
+  assert.match(ciBuildJob, /verify-artifact-freshness\.mjs --require-compare/,
+    'the push path runs the freshness gate in strict (--require-compare) mode')
+  assert.match(validation, /verify-artifact-freshness\.mjs --require-compare/,
+    'release validation runs the freshness gate in strict mode too')
+  const freshnessAt = ciBuildJob.indexOf('Built artifact freshness (preload')
+  for (const build of ['pnpm run build:renderer', 'pnpm --filter @dsh-chamber/desktop run build:preload',
+    'pnpm --filter @dsh-chamber/desktop run build:host-graph-package', 'Gateway package build and installed CLI smoke']) {
+    assert.ok(freshnessAt > ciBuildJob.indexOf(build),
+      'the freshness gate must run after ' + build + ' produced its artifact class')
+  }
+  const validationFreshnessAt = validation.indexOf('verify-artifact-freshness.mjs --require-compare')
+  for (const build of ['pnpm run build:renderer', 'pnpm --filter @dsh-chamber/desktop run build:preload',
+    'pnpm run build:gateway', 'pnpm --filter @dsh-chamber/desktop run build:host-graph-package']) {
+    assert.ok(validationFreshnessAt > validation.indexOf(build),
+      'release validation must build ' + build + ' before the strict freshness gate')
+  }
+  assert.ok(REQUIRED_JOB_STEPS['test-linux-build'].includes('Built artifact freshness (preload / typert / gateway / dist-web / host packages)'),
+    'the release CI proof must require the freshness gate step on the released SHA')
+
   assert.match(ciWindowsPack, /verify-windows-pack\.mjs/, 'the Windows packaging rehearsal verifies the unpacked app')
   assert.doesNotMatch(workflow, /verify-electron-artifacts\.mjs/,
     'release validation does not compile Electron artifacts; the release build-windows leg uses verify-windows-pack')
@@ -1413,8 +1439,10 @@ test('release workflow policy: commit-bound, published-immutable, beta-isolated,
     'Windows Electron is active (design 23): the push path builds the preload so the compiled-artifact smoke gate has both inputs')
   assert.match(ciBuildJob, /Electron compiled artifacts smoke \(control-plane boot \+ preload surface\)/,
     'the push path must run the restored packaging.electron-artifacts gate')
-  assert.equal(validation.includes('build:preload'), false,
-    'release validation does not compile Electron artifacts; build-windows verifies its own package')
+  assert.match(validation, /- name: Desktop preload build\n\s+run: pnpm --filter @dsh-chamber\/desktop run build:preload/u,
+    'release validation builds the preload so the strict artifact-freshness gate compares every class')
+  assert.doesNotMatch(validation, /verify-electron-artifacts\.mjs/,
+    'release validation still does not run the Electron compiled-artifacts smoke; build-windows verifies its own package')
   for (const [jobName, steps] of Object.entries(REQUIRED_JOB_STEPS)) {
     const block = CI_PACKAGE_JOB_IDS.includes(jobName) ? ciPackageJob : jobBlock(ciWorkflow, jobName)
     for (const step of steps) {

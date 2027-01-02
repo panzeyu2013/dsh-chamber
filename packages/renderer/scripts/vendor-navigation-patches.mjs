@@ -318,7 +318,8 @@ export const navigationPatches = Object.freeze([
       'packages/api/workspace-controller/src/client/model.ts',
     ]),
     vendorFile: 'dsh-api-workspace-controller/src/client/model.ts',
-    reason: 'Older attached hosts omit capabilities on workspace/follow. Keep their baseline usable and deny deletion.',
+    reason:
+      'Older attached hosts omit capabilities on workspace/follow. Keep their baseline usable, deny deletion, and preserve every other capability field the client already holds or the baseline carries.',
     noRetireForm:
       'Retire when every supported host supplies WorkspaceCapabilities or the upstream client defaults missing capabilities.',
     edits: Object.freeze([
@@ -328,8 +329,8 @@ export const navigationPatches = Object.freeze([
           '      this.capabilities = { ...baseline.capabilities }',
         replace:
           '    const sessionDelete = baseline.capabilities?.sessionDelete === true\n' +
-          '    if (sessionDelete !== this.capabilities.sessionDelete) {\n' +
-          '      this.capabilities = { sessionDelete }',
+          '    if (sessionDelete !== this.capabilities.sessionDelete || baseline.capabilities !== undefined) {\n' +
+          '      this.capabilities = { ...this.capabilities, ...baseline.capabilities, sessionDelete }',
       }),
     ]),
   }),

@@ -33,10 +33,10 @@ interface InputReadFace {
 }
 
 /** Positive evidence that a source can cold-start without interrupting its UI state. */
-export function canReleaseIdleView(context: { get(key: string, required: false): unknown }): boolean {
+export function canReleaseIdleView(context: { get(key: string): unknown }): boolean {
   try {
-    const savedReading = context.get('chamberHasAnySavedReadingPosition', false) as (() => boolean) | undefined
-    const sidebar = context.get('sidebarRight', false) as
+    const savedReading = context.get('chamberHasAnySavedReadingPosition') as (() => boolean) | undefined
+    const sidebar = context.get('sidebarRight') as
       | {
           openTabs: { getSnapshot(): readonly { sessionId: string }[] }
         }
@@ -44,7 +44,7 @@ export function canReleaseIdleView(context: { get(key: string, required: false):
     const tabs = sidebar?.openTabs.getSnapshot()
     if (savedReading?.() !== false || tabs === undefined) return false
 
-    const sessions = context.get('sessions', false) as SessionReadFace | undefined
+    const sessions = context.get('sessions') as SessionReadFace | undefined
     const catalog = sessions?.list.getSnapshot()
     if (sessions === undefined || catalog?.phase !== 'ready') return false
     // The inventory starts from page storage, which can include other sources.
@@ -57,7 +57,7 @@ export function canReleaseIdleView(context: { get(key: string, required: false):
       )
     )
       return false
-    const conversation = context.get('conversation', false) as InputReadFace | undefined
+    const conversation = context.get('conversation') as InputReadFace | undefined
     return Object.values(catalog.byId).every(row => {
       if (row.running) return false
       const retainers = Object.keys(row.retainedBy)

@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { ensureArtifacts } from '../../../scripts/dev/bootstrap/ensure-artifacts.mjs'
 import { isCliEntry } from '../../../scripts/lib/cli.mjs'
 import { RENDERER_DIST_RELATIVE, ensureSharedElectronDist, platformExecutableName } from './electron-shared.mjs'
+import { inspectPreload, inspectRendererFreshness } from './pack-input-guards.mjs'
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url))
 const desktopDir = path.resolve(scriptDir, '..')
@@ -28,14 +29,25 @@ function fail(message) {
   process.exit(1)
 }
 
-export function prepareDevArtifacts({ root = repoRoot, forceBuild = false, runBuild = spawnSync } = {}) {
-  if (!ensureArtifacts({ repoRoot: root }).ok) {
+export function prepareDevArtifacts({
+  root = repoRoot,
+  forceBuild = false,
+  runBuild = spawnSync,
+  inspectRenderer = inspectRendererFreshness,
+  inspectPreloadArtifact = inspectPreload,
+} = {}) {
+  // P1-2: dev must not silently reuse stale build-time artifacts either: the
+  // content check rebuilds stale/missing runtime+seed groups before launch.
+  if (!ensureArtifacts({ repoRoot: root, verifyContent: true }).ok) {
     throw new Error('构建期产物准备失败，请检查上方输出或运行 pnpm run build:artifacts')
   }
   const appDir = path.join(root, 'packages', 'desktop')
-  const rendererIndex = path.join(appDir, ...RENDERER_DIST_RELATIVE)
-  if (forceBuild || !existsSync(rendererIndex)) {
-    console.log('[electron:dev] 执行 build:renderer')
+  // Freshness, not existence (P1-2): a warm launch used to reuse dist/web just
+  // because index.html existed, baking stale typert inputs until the user ran
+  // --build. The check covers the build manifest AND the generated typert tree.
+  const renderer = inspectRenderer({ root })
+  if (forceBuild || renderer.status !== 'fresh') {
+    console.log('[electron:dev] 执行 build:renderer（' + renderer.status + '：' + renderer.detail + '）')
     const result = runBuild('npm', ['run', 'build:renderer'], {
       cwd: root,
       stdio: 'inherit',
@@ -44,12 +56,14 @@ export function prepareDevArtifacts({ root = repoRoot, forceBuild = false, runBu
     if (result.error || result.status !== 0) {
       throw new Error(`渲染层构建失败（exit ${result.status ?? 'null'}）`, { cause: result.error })
     }
+  } else {
+    console.log('[electron:dev] 复用已校验的 renderer 产物（' + renderer.detail + '）')
   }
-  // The sandbox requires a compiled CJS preload. Rebuild it along with the
-  // renderer on --build so a bridge change takes effect on the next launch.
-  const preload = path.join(appDir, 'dist', 'preload.cjs')
-  if (forceBuild || !existsSync(preload)) {
-    console.log('[electron:dev] 执行 build:preload')
+  // The sandbox requires a compiled CJS preload. Rebuild it on --build OR when
+  // the compiled artifact is older than its compile inputs / absent.
+  const preload = inspectPreloadArtifact({ root, desktopDir: appDir })
+  if (forceBuild || preload.status !== 'fresh') {
+    console.log('[electron:dev] 执行 build:preload（' + preload.status + '：' + preload.detail + '）')
     const result = runBuild(process.execPath, ['scripts/build-preload.mjs'], {
       cwd: appDir,
       stdio: 'inherit',

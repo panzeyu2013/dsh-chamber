@@ -26,8 +26,9 @@
  *       dsh-runtime HOST_DOMAIN_PROBE_NAMES 列表（文本双门；运行时已有 fail-loud）
  *   C8  构建期生成物 == src（确定性重建-比对，硬失败）：host dist ×3 +
  *       dsh-runtime dist（4 组）；重建后字节不同 = 产物陈旧。
- *       写后原样还原，`--no-artifact-rebuild` 退回 mtime advisory（fresh checkout
- *       会误报）
+ *       写后原样还原；`--no-artifact-rebuild` 在工具链可解析时仍做内容级
+ *       重建-比对（clean checkout 全缺 = 跳过），只有 esbuild 不可解析的
+ *       install 前环境才退回 mtime advisory 并告警（fresh checkout 会误报）
  *   C9  vendor 源码补丁锚（硬失败）：`packages/renderer/scripts/vendor-patches.mjs`
  *       注册的每处 expect 必须在 pin 住的上游文件里恰好命中一次——重锚后
  *       上游文本一漂移即红，避免「补丁静默失效」
@@ -322,7 +323,10 @@ const DATA_ONLY_DROPPED_PREFIXES = ['locale/']
 /** 代码/类型文件（含 ESM/CJS 与 TS 的 .mts/.cts）：出现在纯数据面即需重裁。 */
 const CODE_FILE_RE = /\.(?:[cm]?[jt]sx?)$/u
 
-/** C8 advisory 模式：绝不写盘（CI install 前那段就是靠它）。 */
+/**
+ * C8 降级档（CI install 前的调用）：工具链不可解析时退回 mtime advisory（不写盘）；
+ * 工具链可用时仍做快照-重建-比对-还原的内容级验证（P2-18），绝不只信 mtime。
+ */
 const noArtifactRebuild = args.noArtifactRebuild
 /** C2 的 tag 区间（advisory），由守卫保证「恰好两个值」。 */
 const tagRange = args.tags
@@ -555,15 +559,20 @@ for (const fork of FORKS) {
 // group in place and byte-compares against the bytes captured first, then
 // restores them verbatim — the repo is left unchanged, and the only observable
 // effect is the artifact mtime. A mismatch is a hard failure: the working-tree
-// artifact no longer matches its source. `--no-artifact-rebuild` keeps the
-// advisory mtime behavior for environments without esbuild.
+// artifact no longer matches its source. `--no-artifact-rebuild` (P2-18) still
+// content-compares when the esbuild toolchain resolves (snapshot → rebuild →
+// byte-compare → restore; a clean checkout with every output absent is skipped)
+// and only falls back to the mtime advisory when esbuild is unavailable (the
+// pre-install CI pass).
 {
   // Single source: scripts/lib/build-artifacts.mjs — the same manifest
   // ensure-artifacts.mjs bootstraps and docs/checklists/upgrade/upstream-touchpoints.md
   // §5 registers. C8 re-runs each group's own build script.
   const groups = ARTIFACT_REBUILD_GROUPS
-  if (noArtifactRebuild) {
-    // Advisory fallback: mtime is unreliable on fresh checkouts — say so.
+  const c8ToolchainAvailable = resolveEsbuildPath(ROOT) !== undefined
+  if (noArtifactRebuild && !c8ToolchainAvailable) {
+    // Advisory fallback (install 前 esbuild 不可解析): mtime is unreliable on
+    // fresh checkouts — say so, and never treat it as content proof.
     const stale = []
     for (const group of groups) {
       for (const artifact of group.outputs) {
@@ -669,7 +678,10 @@ for (const fork of FORKS) {
       const BUILD_TIMEOUT_MS = 300_000
       const runBuild = script =>
         new Promise(resolve => {
-          const proc = spawn(process.execPath, [script], { cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'] })
+          const proc = spawn(process.execPath, [script], {
+            cwd: ROOT,
+            stdio: ['ignore', 'pipe', 'pipe'],
+          })
           child = proc
           let stderr = ''
           let timedOut = false
@@ -700,10 +712,19 @@ for (const fork of FORKS) {
         })
       const stale = []
       const skipped = []
+      const absent = []
       try {
         for (const group of groups) {
           const paths = group.outputs.map(output => join(ROOT, output))
           const missing = group.outputs.filter((_, index) => !existsSync(paths[index]))
+          if (noArtifactRebuild && missing.length === group.outputs.length) {
+            // Clean checkout: nothing built yet. This is the documented pre-install
+            // skip; it proves nothing about freshness, so it is never a green claim
+            // about built artifacts.
+            absent.push(group.id)
+            console.log(`✓ C8 ${group.id}: 产物缺失（clean checkout）——--no-artifact-rebuild 跳过`)
+            continue
+          }
           if (missing.length > 0) {
             stale.push(...missing.map(output => `${output}（缺失）`))
             continue
@@ -739,9 +760,15 @@ for (const fork of FORKS) {
         rmSync(lockPath, { force: true })
       }
       for (const note of skipped) warn(`C8 跳过：${note}`)
-      const verdict = artifactGateVerdict({ stale, skipped })
+      const verdict = artifactGateVerdict({ stale, skipped, noArtifactRebuild })
       if (!verdict.ok) fail(verdict.message)
-      else console.log(`✓ C8 构建期生成物与 src 一致（重建-比对，${groups.length} 组）`)
+      else
+        console.log(
+          noArtifactRebuild
+            ? `✓ C8 --no-artifact-rebuild：${groups.length - absent.length} 组内容复验一致` +
+                (absent.length > 0 ? `，${absent.length} 组未构建跳过（${absent.join(', ')}）` : '')
+            : `✓ C8 构建期生成物与 src 一致（重建-比对，${groups.length} 组）`,
+        )
     }
   }
 }
@@ -847,7 +874,10 @@ for (const fork of FORKS) {
       ...anchorFacts.allowed,
       [
         'packages/dsh-chamber-client-ui-sidebar/src/client/workspace-archive.ts',
-        { anchor: false, reason: '首个提供 workspace/archiveAllSessions 的宿主版本，供跨版本来源判定' },
+        {
+          anchor: false,
+          reason: '首个提供 workspace/archiveAllSessions 的宿主版本，供跨版本来源判定',
+        },
       ],
     ])
     const REQUIRED = anchorFacts.required
@@ -1247,7 +1277,11 @@ for (const fork of FORKS) {
     const full = join(ROOT, entry.vendorFile)
     vendorSources[entry.vendorFile] = existsSync(full) ? readFileSync(full, 'utf8') : null
   }
-  const verdict = vendorSourceVerdict({ entries: vendorConsumers, imports: vendorImports, vendorSources })
+  const verdict = vendorSourceVerdict({
+    entries: vendorConsumers,
+    imports: vendorImports,
+    vendorSources,
+  })
   if (verdict.ok) console.log(verdict.summary)
   else for (const failure of verdict.failures) fail(failure)
 }

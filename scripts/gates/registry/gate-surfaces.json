@@ -1031,6 +1031,28 @@
       },
       "reason": "Windows Electron is active (design 23): the compiled-artifact smoke runs on the push path on both the generic Linux build leg (ci.yml test-linux-build after build:preload + build:control-plane) and the Windows packaging leg (test-windows-pack after build:desktop), and locally; release validation does not build these artifacts (the release build-windows leg verifies its own package with verify-windows-pack), so the release surface is omitted. The CLI requires both artifacts on CI. Local checks skip an entirely absent build. Partial, stale or unverifiable builds fail before startup.",
       "coveredBy": "ci.yml test-linux-build and test-windows-pack: Electron compiled artifacts smoke (control-plane boot + preload surface)"
+    },
+    {
+      "id": "packaging.artifact-freshness",
+      "title": "Built artifact freshness (preload / typert / gateway / dist-web / host packages)",
+      "command": "node scripts/gates/checks/verify-artifact-freshness.mjs",
+      "workflowCommand": "node scripts/gates/checks/verify-artifact-freshness.mjs --require-compare",
+      "modes": [
+        "tests"
+      ],
+      "tier": "assembly",
+      "surfaces": {
+        "local": true,
+        "ci": true,
+        "release": true
+      },
+      "proof": true,
+      "workflow": {
+        "ciJob": "test-linux-build",
+        "releaseJob": "validation",
+        "order": "build"
+      },
+      "note": "Built artifact freshness (P1-1 / P2-17): recompiles preload, re-runs gen-typert-remotes, rebuilds gateway, reads the G3 dist-web/host build manifests and verifies the host package copies. CI test-linux-build and release validation build every artifact class then run the rendered step with --require-compare (all five classes must compare; any SKIP is red). Local check:tests/check:full run the default mode after the renderer build (present artifacts compare, absent ones loud-SKIP)."
     }
   ]
 }

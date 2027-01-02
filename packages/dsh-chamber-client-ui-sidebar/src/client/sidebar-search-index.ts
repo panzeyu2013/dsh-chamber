@@ -9,10 +9,12 @@ import type { ArchivedFilter } from '@dsh-chamber/dsh-chamber-client-core/derive
 import type { ProjectedRowHit } from './server-section-model.ts'
 
 /** One source projection supplies both row targets and the official metadata index.
- * A session can appear in several groups. The first visible row owns its label and actions. */
+ * A session can appear in several groups. The first visible row owns its label and actions.
+ * Sessions being permanently deleted are hidden from search until the aggregate republishes. */
 export function indexSearchRows(
   workspaces: ChamberServerAggregate['workspaces'],
   filter: ArchivedFilter,
+  deletingSessionIds: readonly string[],
   previous?: SidebarIndex,
 ) {
   const rows = new Map<string, ProjectedRowHit>()
@@ -38,7 +40,7 @@ export function indexSearchRows(
     }
     return { title: workspace.title, sessionIds }
   })
-  const index = sessionSearchIndex({ ids, byId }, groups, archived, filter, [], previous)
+  const index = sessionSearchIndex({ ids, byId }, groups, archived, filter, deletingSessionIds, previous)
   return { rows, index }
 }
 

@@ -24,7 +24,7 @@ interface ArchiveOwner {
   generation: number
   allowed(workspaceId: string): boolean
   snapshot(): Pick<WorkspaceSnapshot, 'phase' | 'state' | 'items' | 'archivedSessionIds'>
-  archive(workspaceId: string): Promise<readonly string[]>
+  archive?(workspaceId: string): Promise<readonly string[]>
   announce(ids: readonly string[]): void
 }
 
@@ -69,7 +69,6 @@ export function bindWorkspaceArchive(ctx: Context): void {
     }>('uiWorkspace')
     const archive = navigation.archiveAllSessions?.bind(navigation)
     const remove = navigation.deleteSession?.bind(navigation)
-    if (!archive) return
     scope.effect(() => {
       // A delayed older boot cannot replace the currently mounted source.
       if ((owners.get(id)?.generation ?? 0) > generation) return
@@ -139,7 +138,10 @@ export function workspaceArchiveRequest(
   title: string,
 ): WorkspaceArchiveRequest | undefined {
   const owner = owners.get(sourceId)
-  if (owner?.fingerprint !== sourceFingerprint) return
+  // Archive-all stays unavailable without its Host command; deletion ownership
+  // is independent and remains published on the same owner.
+  if (owner?.fingerprint !== sourceFingerprint || owner.archive === undefined) return
+  const archive = owner.archive
   const owns = () =>
     owners.get(sourceId) === owner && findConnectedSidebarSource(sourceId, sourceFingerprint) !== undefined
   const members = () => {
@@ -176,7 +178,7 @@ export function workspaceArchiveRequest(
         return 'changed'
       let archived: readonly string[]
       try {
-        archived = await owner.archive(workspaceId)
+        archived = await archive(workspaceId)
       } catch (error) {
         if (!owns()) return 'changed'
         // The generated command returns a structured RPC failure for a definite

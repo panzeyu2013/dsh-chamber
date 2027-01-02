@@ -278,9 +278,9 @@ export const VENDOR_PATCH_MARKERS = [
   },
   {
     vendorFile: 'dsh-api-workspace-controller/src/client/model.ts',
-    what: 'Workspace baseline denies deletion when the host omits capabilities',
+    what: 'Workspace baseline denies deletion when the host omits capabilities and preserves other capability fields',
     present:
-      /\.capabilities(?:\?\.|\)==null\?void 0:[\w$]+\.)sessionDelete\)?\s*===\s*(?:true|!0)[\s\S]{0,90}?this\.capabilities=\{sessionDelete:/u,
+      /\.capabilities(?:\?\.|\)==null\?void 0:[\w$]+\.)sessionDelete\)?\s*===\s*(?:true|!0)[\s\S]{0,160}?this\.capabilities\s*=\s*\{\s*\.\.\.this\.capabilities\s*,\s*\.\.\.[\w$]+\.capabilities\s*,\s*sessionDelete\s*(?::\s*[\w$]+\s*)?\}/u,
   },
   {
     vendorFile: 'dsh-client-ui-workspace/src/client/navigation.ts',

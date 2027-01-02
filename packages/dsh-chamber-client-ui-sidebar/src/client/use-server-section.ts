@@ -197,11 +197,14 @@ export function useServerSection(server: ChamberServerAggregate) {
   }, [searchCapsuleMounted, server.connected])
   // Index the visible projection once. Streaming batches only repeat the bounded merge.
   const searchActive = query !== ''
-  const { workspaces } = server
+  const { workspaces, deletingSessionIds } = server
   const previousIndex = useRef<ReturnType<typeof indexSearchRows>['index'] | undefined>(undefined)
   const indexed = useMemo(
-    () => (searchActive ? indexSearchRows(workspaces, archivedFilter, previousIndex.current) : undefined),
-    [workspaces, archivedFilter, searchActive],
+    () =>
+      searchActive
+        ? indexSearchRows(workspaces, archivedFilter, deletingSessionIds ?? [], previousIndex.current)
+        : undefined,
+    [workspaces, archivedFilter, deletingSessionIds, searchActive],
   )
   useEffect(() => {
     previousIndex.current = indexed?.index

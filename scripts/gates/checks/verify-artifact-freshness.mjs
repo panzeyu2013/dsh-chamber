@@ -1,8 +1,13 @@
 /**
  * verify-artifact-freshness.mjs —— 已提交/打包产物的「陈旧即红」守卫
  *
- * 非注册门（不在 gate-surfaces.json）：tests/CI 在构建前跑，没有产物可比；
- * 发布 checklist §4 在 `build:renderer` / `build:desktop` 之后用 `--require-compare` 手动跑。
+ * 注册门（gate-surfaces.json: packaging.artifact-freshness）：
+ *   - 本地 `check:tests`/`check:full` 在 ordered 步骤里跑（默认档：缺产物 SKIP、
+ *     在场即逐字节比对）；
+ *   - CI 的 test-linux-build 与 release validation 在**所有类别的构建之后**用
+ *     `--require-compare` 严格档跑（任何一类无法比较即红），并由 release 的
+ *     CI proof 要求该步骤在发布 SHA 的 main push 上成功。
+ * 发布 checklist §4 的手动命令因此与自动门同一脚本、同一判据。
  * **Windows Electron（2026-12 激活）**：第 1 类 `dist/preload.cjs` 与第 5 类
  * `dist/host-*-package` 属 Windows Electron 打包输入；两者都默认逐行比对。
  * host 包目录缺失（clean checkout / 未构建）仍是 loud SKIP，present 即严格比对
@@ -38,11 +43,11 @@
  *   - 产物在但与「从当前 src 重建/重算」的结果不一致 ⇒ **FAIL（陈旧）**，
  *     绝不自动修复（自动重建会让操作者以为产物被检查过，见
  *     build-smoke.test.ts:110-134）。
- * 退出码：0 无陈旧 / 1 有陈旧 / 2 用法错误。
+ * 退出码：0 无陈旧 / 1 有陈旧或严格档有 SKIP / 2 用法错误。
  *   --self-test       负控：证明比对能抓到人为差异（仪表必须能失败）。
- *   --require-compare 严格档：一类产物都比不了（全 SKIP）即红；默认档下
- *                     clean checkout 的 SKIP 只 loud 打印、不判红。发布前用
- *                     严格档证明「确实比过」，不用 SKIP 冒充通过。
+ *   --require-compare 严格档：**任何一类**产物无法比较（SKIP）即红，不只全 SKIP；
+ *                     默认档下 clean checkout 的 SKIP 只 loud 打印、不判红。
+ *                     发布前用严格档证明「每一类都确实比过」，不用 SKIP 冒充通过。
  *   --include-electron 兼容旧命令的别名：dist/host-*-package 现已默认逐行比对。
  *   --help            打印用法（exit 0）；未知参数 exit 2（拼错的开关绝不
  *                     静默退化成普通检查）。
@@ -53,7 +58,6 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
-  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -64,14 +68,10 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { isCliEntry } from '../../lib/cli.mjs'
-// The C4 mount-order table is the single source for the generated artifact set
-// (shared with the upgrade touchpoint gate); the freshness gate imports it and
-// never re-types the roster names.
-import {
-  EXPECTED_GENERATED_REMOTES,
-  REMOTE_CLIENT_ARTIFACTS,
-} from '../../../packages/renderer/scripts/typert-remote-contract.mjs'
 import { HOST_PACKAGE_BUILD_ROWS } from '../../../packages/desktop/scripts/build-host-graph-package.mjs'
+// The C4 roster set/byte comparison lives in packages/desktop/scripts/typert-freshness.mjs
+// so the pack-input guard verifies the same generated tree with the same rules.
+import { compareGeneratedTree, generatedTreeVerdict } from '../../../packages/desktop/scripts/typert-freshness.mjs'
 import {
   HOST_PACKAGE_REBUILD_COMMAND,
   WEB_DIST_ARTIFACT_ID,
@@ -153,7 +153,10 @@ export function inspectPreloadArtifact(dist, compile = execFileSync) {
     }
     return { status: 'fresh', detail: '与 preload.cts 编译结果逐字节一致' }
   } catch (error) {
-    return { status: 'unverified', detail: 'tsc 无法复验：' + String(error.message ?? error).split('\n')[0] }
+    return {
+      status: 'unverified',
+      detail: 'tsc 无法复验：' + String(error.message ?? error).split('\n')[0],
+    }
   } finally {
     rmSync(work, { recursive: true, force: true })
   }
@@ -165,60 +168,9 @@ function checkPreload() {
   note('desktop/preload.cjs', statuses[result.status], result.detail)
 }
 
-/**
- * Pure set verdict for the generated tree:
- *  - the relative complements BOTH ways must be empty (a stale artifact the
- *    rerun did not produce is a removal; an artifact the snapshot never had is
- *    an addition),
- *  - each C4 roster entry must emit its runtime and declaration files at the
- *    expected paths.
- * @param {readonly string[]} before - relative paths in the pre-rerun snapshot.
- * @param {readonly string[]} after - relative paths after the rerun.
- * @param {readonly string[]} roster - package names of the C4 contract.
- */
-function generatedTreeVerdict(before, after, roster = EXPECTED_GENERATED_REMOTES) {
-  const beforeSet = new Set(before)
-  const afterSet = new Set(after)
-  const expected = new Set(
-    roster.flatMap(name =>
-      Object.values(REMOTE_CLIENT_ARTIFACTS).map(file => name.slice('@deepseek-ai/'.length) + '/' + file),
-    ),
-  )
-  const added = after.filter(file => !beforeSet.has(file))
-  const removed = before.filter(file => !afterSet.has(file))
-  const missing = [...expected].filter(file => !afterSet.has(file))
-  const unexpected = after.filter(file => !expected.has(file))
-  const stale = added.length > 0 || removed.length > 0 || missing.length > 0 || unexpected.length > 0
-  return { added, removed, missing, unexpected, stale }
-}
-
-/** Generate in a private tree. A second verifier or a concurrent Vite reader
- * must never see its inputs removed, even if the generator is interrupted. */
-export function compareGeneratedTree(tree, generator, roster = EXPECTED_GENERATED_REMOTES) {
-  const work = mkdtempSync(join(tmpdir(), 'dsh-typert-fresh-'))
-  try {
-    execFileSync(process.execPath, [generator, '--scratch', work], { cwd: ROOT, stdio: 'pipe' })
-    const staged = join(work, 'typert')
-    const files = dir =>
-      readdirSync(dir, { recursive: true, withFileTypes: true })
-        .filter(entry => !entry.isDirectory())
-        .map(entry => relative(dir, join(entry.parentPath, entry.name)).replaceAll('\\', '/'))
-        .sort()
-    const before = files(tree)
-    const now = files(staged)
-    const verdict = generatedTreeVerdict(before, now, roster)
-    const changed = now.filter(file => !sameBytes(join(tree, file), join(staged, file)))
-    const details = []
-    if (verdict.added.length > 0) details.push('重跑多出：' + verdict.added.slice(0, 5).join(', '))
-    if (verdict.removed.length > 0) details.push('重跑未产出（旧残留）：' + verdict.removed.slice(0, 5).join(', '))
-    if (verdict.missing.length > 0) details.push('缺少清单中的产物：' + verdict.missing.slice(0, 5).join(', '))
-    if (verdict.unexpected.length > 0) details.push('生成了清单外产物：' + verdict.unexpected.slice(0, 5).join(', '))
-    if (changed.length > 0) details.push('内容不一致：' + changed.slice(0, 5).join(', '))
-    return { count: before.length, details }
-  } finally {
-    rmSync(work, { recursive: true, force: true })
-  }
-}
+// The generated-tree comparison lives in packages/desktop/scripts/typert-freshness.mjs
+// (shared with the pack-input guard); re-exported because the scripts suite imports it here.
+export { compareGeneratedTree }
 
 function checkGenerated() {
   const tree = join(ROOT, 'packages', 'renderer', 'src', 'generated', 'typert')
@@ -425,8 +377,8 @@ const USAGE = [
   '',
   '  无参数           比对已构建的 preload / typert / gateway dist / dist-web 与',
   '                    dist/host-*-package 构建清单（Windows Electron 打包输入）。',
-  '  --require-compare 严格档：一类产物都比不了（全 SKIP，例如 clean checkout）即红；',
-  '                    用于必须证明「比过」的场合；默认档下 SKIP 只 loud 打印、不判红。',
+  '  --require-compare 严格档：任何一类产物无法比较（SKIP，例如 clean checkout）即红；',
+  '                    用于必须证明「每一类都比过」的场合；默认档下 SKIP 只 loud 打印、不判红。',
   '  --include-electron 兼容旧命令的别名（host 包副本现已默认逐行比对）。',
   '  --self-test       负控：证明比对能抓到人为差异，exit 0/1。',
   '  --help            打印本用法，exit 0。',
@@ -435,9 +387,10 @@ const USAGE = [
 
 /**
  * 汇总判定（纯函数，main 与负控共用）：比较过几类（ok/stale 都算比过）、跳过
- * 几类、陈旧几类、严格档是否失败。--require-compare 的语义是「一类都比不了即
- * 红」：全 SKIP 常见于 clean checkout / 未 build 的环境，默认档 loud SKIP 不判
- * 红；发布前的严格档必须证明「比过」，不能拿 SKIP 冒充通过。
+ * 几类、陈旧几类、严格档是否失败。--require-compare 的语义是「**任何一类**
+ * 都无法比较即红」（不只是全 SKIP）：某个类 SKIP 意味着无法证明它不陈旧，
+ * 严格档不允许用 SKIP 冒充通过；默认档下 clean checkout 的 SKIP loud 打印、
+ * 不判红。
  * @param {readonly { status: string }[]} results - note() 收集的判定。
  * @param {{ requireCompare?: boolean }} [options] - 严格档开关。
  * @returns {{ compared: number, skipped: number, stale: number, strictFailure: boolean }}
@@ -446,7 +399,8 @@ export function summarizeResults(results, { requireCompare = false } = {}) {
   const compared = results.filter(result => result.status === 'ok' || result.status === 'stale').length
   const skipped = results.filter(result => result.status === 'skip').length
   const stale = results.filter(result => result.status === 'stale').length
-  return { compared, skipped, stale, strictFailure: requireCompare && compared === 0 }
+  const strictFailure = requireCompare && (skipped > 0 || compared === 0)
+  return { compared, skipped, stale, strictFailure }
 }
 
 function main(argv) {
@@ -511,11 +465,12 @@ function main(argv) {
       wrongName.stale &&
       wrongName.missing.length === 1 &&
       wrongName.unexpected.length === 1
-    // Strict arm (the --require-compare instrument): an all-SKIP result set must
-    // read as a failure, one compared class must not.
+    // Strict arm (the --require-compare instrument): an all-SKIP set AND a mixed
+    // set with ANY SKIP must read as a failure; only an all-compared set passes.
     const strictArm =
       summarizeResults([{ status: 'skip' }, { status: 'skip' }], { requireCompare: true }).strictFailure &&
-      !summarizeResults([{ status: 'ok' }], { requireCompare: true }).strictFailure
+      summarizeResults([{ status: 'ok' }, { status: 'skip' }], { requireCompare: true }).strictFailure &&
+      !summarizeResults([{ status: 'ok' }, { status: 'stale' }], { requireCompare: true }).strictFailure
     // G3 arm (the build-manifest instrument): a manifest written for a fixture
     // artifact must read ok; a mutated output OR a mutated input must read
     // stale. Same negative-control discipline as the arms above: the new
@@ -564,7 +519,7 @@ function main(argv) {
     console.log(
       'artifact-freshness self-test: ' +
         (selfTestOk
-          ? 'ok（同内容=一致，追加一字节=陈旧，多余/缺失/错名产物=陈旧，全 SKIP 严格档=红，构建清单输出/输入漂移=陈旧，host 包默认逐行比对）'
+          ? 'ok（同内容=一致，追加一字节=陈旧，多余/缺失/错名产物=陈旧，全 SKIP 与混合 SKIP 严格档=红，构建清单输出/输入漂移=陈旧，host 包默认逐行比对）'
           : 'FAIL'),
     )
     process.exit(selfTestOk ? 0 : 1)
@@ -610,10 +565,13 @@ function main(argv) {
     process.exit(1)
   }
   if (summary.strictFailure) {
+    const skippedIds = results.filter(result => result.status === 'skip').map(result => result.id)
     console.error(
-      'artifact freshness: --require-compare 要求至少比较一类产物，但全部 ' +
+      'artifact freshness: --require-compare 要求每一类产物都比过，但有 ' +
         summary.skipped +
-        ' 类都 SKIP（未 build 的环境——先跑 pnpm run build:artifacts）',
+        ' 类 SKIP（' +
+        skippedIds.join(', ') +
+        '）——未 build 的环境先跑 pnpm run build:artifacts（或对应类别的窄构建）',
     )
     process.exit(1)
   }

@@ -349,6 +349,22 @@ test('parseSessionListBaselineItems: privacy whitelist projection (goal sub-whit
   assert.equal(parseSessionListBaselineItems({ items: [{ sessionId: 's1', running: false, updatedAt: 42 }, 'junk'] }), null)
 })
 
+test('agentAvailable rides the whitelist on baseline and added frames (alpha.1 release fact)', () => {
+  const items = parseSessionListBaselineItems({
+    items: [
+      { sessionId: 's1', running: true, updatedAt: 9, agentAvailable: true },
+      { sessionId: 's2', running: false, updatedAt: 8, agentAvailable: false },
+      { sessionId: 's3', running: false, updatedAt: 7, agentAvailable: 'yes' },
+      { sessionId: 's4', running: false, updatedAt: 6 },
+    ],
+  })
+  assert.ok(items !== null)
+  assert.equal(items[0]?.agentAvailable, true)
+  assert.equal(items[1]?.agentAvailable, false, 'an explicit false (released Agent) is a fact')
+  assert.equal(Object.hasOwn(items[2]!, 'agentAvailable'), false, 'malformed agentAvailable stays unknown')
+  assert.equal(Object.hasOwn(items[3]!, 'agentAvailable'), false, 'missing agentAvailable stays unknown')
+})
+
 // ---------------------------------------------------------------------------
 // 连接 / 基线
 // ---------------------------------------------------------------------------
@@ -461,7 +477,7 @@ test('emit routing: status/activity/added/removed routed, error text and unknown
   h.sockets[0].deliver({ type: 'emit', event: 'api-session/activity', args: ['s1', 1234] })
   h.sockets[0].deliver({
     type: 'emit', event: 'api-session/added',
-    args: [{ sessionId: 's2', running: false, updatedAt: 9, title: 'SECRET' }],
+    args: [{ sessionId: 's2', running: false, updatedAt: 9, title: 'SECRET', agentAvailable: false }],
   })
   h.sockets[0].deliver({ type: 'emit', event: 'api-session/removed', args: ['s3'] })
   h.sockets[0].deliver({ type: 'emit', event: 'api-session/error', args: ['s1', { message: 'SECRET-ERROR-CHAIN' }] })
@@ -471,7 +487,7 @@ test('emit routing: status/activity/added/removed routed, error text and unknown
   assert.deepEqual(h.statuses.map(entry => [entry.sessionId, entry.running]), [['s1', true], ['s1', false]])
   assert.deepEqual(h.activities.map(entry => [entry.sessionId, entry.updatedAt]), [['s1', 1234]])
   assert.deepEqual(h.added.map(entry => entry.item), [
-    { sessionId: 's2', running: false, updatedAt: 9, parentSessionId: null, origin: null },
+    { sessionId: 's2', running: false, updatedAt: 9, parentSessionId: null, origin: null, agentAvailable: false },
   ])
   assert.deepEqual(h.removed.map(entry => entry.sessionId), ['s3'])
   assert.equal(JSON.stringify([h.warnings, h.order, h.statuses, h.activities]).includes('SECRET'), false)

@@ -139,6 +139,11 @@ export interface SourceMuxRow extends SessionFactsRow {
    * 绝不臆造「无 goal」）；`null` = 宿主明确报告当前无 goal；对象 = 当前 goal 事实。
    */
   goal?: SourceMuxGoalFact | null
+  /**
+   * Alpha.1 `SessionSummary.agentAvailable`：该会话此刻是否持有 live Agent。缺席 = 未知；
+   * `added` 摘要的 `agentAvailable: false` 表示 Agent 已释放（running 位不得残留）。
+   */
+  agentAvailable?: boolean
 }
 
 /**
@@ -293,6 +298,7 @@ export function rowFromListItem(item: unknown): SourceMuxRow | null {
   // become false: that would forge a true→false completion during a baseline.
   if (typeof item.running !== 'boolean' || !isWatermark(item.updatedAt)) return null
   const row = emptyRow(sessionId, item.running, item.updatedAt)
+  if (typeof item.agentAvailable === 'boolean') row.agentAvailable = item.agentAvailable
   // 三值：unknown 时**不写** goal 键（`goal: undefined` 与缺席在快照里无法区分）。
   const goal = parseProjectedGoalFact(item)
   if (goal !== undefined) row.goal = goal
@@ -481,10 +487,13 @@ export function mergeBaselineRow(previous: SourceMuxRow | undefined, row: Source
   if (previous === undefined) return { ...row, factAt: at }
   const goal = mergeGoalFact(previous.goal, row.goal)
   const goalPatch: { goal?: SourceMuxGoalFact | null } = goal === undefined ? {} : { goal }
+  const agentPatch: { agentAvailable?: boolean } =
+    row.agentAvailable === undefined ? {} : { agentAvailable: row.agentAvailable }
   if (row.running) {
     return {
       ...previous,
       ...goalPatch,
+      ...agentPatch,
       running: true,
       updatedAt: Math.max(previous.updatedAt, row.updatedAt),
       completedAt: null,
@@ -496,6 +505,7 @@ export function mergeBaselineRow(previous: SourceMuxRow | undefined, row: Source
   return {
     ...previous,
     ...goalPatch,
+    ...agentPatch,
     running: false,
     updatedAt: Math.max(previous.updatedAt, row.updatedAt),
     // updatedAt 是宿主列表项的派生水位（vendor list.js: max(header.createdAt,

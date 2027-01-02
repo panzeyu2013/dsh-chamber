@@ -48,15 +48,16 @@ const LADDER_MEMORY = 64
  * Resolve the instance's session face LAZILY, one call at a time. This plugin
  * deliberately does not inject `sessions`, so the service can be absent; reading
  * an ABSENT service off the ctx PROXY throws in cordis, which would escape into
- * React's slot error boundary — `reflect.get(name, false)` is the non-throwing
- * form, and the try/catch covers a context with no reflect face at all. Nothing
- * is cached across calls, so a re-provided service under HMR is picked up.
+ * React's slot error boundary — `reflect.get(name)` is the non-throwing lookup
+ * that answers an absent service as undefined, and the try/catch covers a
+ * context with no reflect face at all. Nothing is cached across calls, so a
+ * re-provided service under HMR is picked up.
  */
 function readSessions(ctx: ClientContext): SessionsLoose | undefined {
   try {
-    const reflect = (ctx as { reflect?: { get?(name: string, strict?: boolean): unknown } }).reflect
+    const reflect = (ctx as { reflect?: { get?(name: string): unknown } }).reflect
     if (reflect?.get !== undefined) {
-      const found = reflect.get('sessions', false)
+      const found = reflect.get('sessions')
       return found === null || found === undefined ? undefined : (found as SessionsLoose)
     }
     return (ctx as { sessions?: SessionsLoose }).sessions

@@ -86,18 +86,22 @@ export function compareOutputs(outputs, root, snapshots, toRelative) {
  * Decide the gate outcome from its observations. A skipped build is a HARD
  * failure: the gate cannot prove freshness without running the build, and a
  * silent pass (e.g. when the gate runs before `pnpm install` and every group
- * skips) must never report success.
- * @param {{ stale: string[], skipped: string[] }} observations
+ * skips) must never report success. In the `--no-artifact-rebuild` mode the
+ * toolchain check happens before the loop, so reaching this verdict with a
+ * skipped build is a real build failure, not an install-order matter.
+ * @param {{ stale: string[], skipped: string[], noArtifactRebuild?: boolean }} observations
  * @returns {{ ok: boolean, message?: string }}
  */
-export function artifactGateVerdict({ stale, skipped }) {
+export function artifactGateVerdict({ stale, skipped, noArtifactRebuild = false }) {
   if (skipped.length > 0) {
     return {
       ok: false,
       message:
         `C8 无法重建产物（不能证明新鲜度）: ${skipped.join('; ')}` +
-        ' — 先 pnpm install（esbuild 经 renderer 的 vite 树解析）；' +
-        '确实无法构建时用 --no-artifact-rebuild 显式降级为 mtime advisory',
+        (noArtifactRebuild
+          ? ' — --no-artifact-rebuild 下工具链已可解析，构建失败即拒绝复用（不退回 mtime advisory）'
+          : ' — 先 pnpm install（esbuild 经 renderer 的 vite 树解析）；' +
+            '确实无法构建时用 --no-artifact-rebuild 显式降级为 mtime advisory'),
     }
   }
   if (stale.length > 0) {

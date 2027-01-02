@@ -3184,7 +3184,8 @@ test('each patch artifact marker matches its own bundled source, and no other (f
     { vendorFile: 'dsh-client-ui-attachment/src/client/drop-events.ts', key: 'attachmentDrop', real: IDS.attachmentDropReal, loader: 'ts', route: '' },
     { vendorFile: 'dsh-client-ui-subagent/src/client/sidebar-chat/index.tsx', key: 'sidebarChat', real: IDS.sidebarChatReal, loader: 'tsx', route: '' },
     { vendorFile: 'dsh-client-ui-attachment/src/client/ComposerAttachments.tsx', key: 'attachmentComponent', real: IDS.attachmentComponentReal, loader: 'tsx', route: '' },
-    { vendorFile: 'dsh-api-workspace-controller/src/client/model.ts', key: 'workspaceModel', real: IDS.workspaceModel, loader: 'ts', route: '' },
+    // The production target list lowers the optional-chain capability read to a null check; keep the marker fixture on that shape.
+    { vendorFile: 'dsh-api-workspace-controller/src/client/model.ts', key: 'workspaceModel', real: IDS.workspaceModel, loader: 'ts', route: '', target: 'es2019' },
     { vendorFile: 'dsh-client-ui-workspace/src/client/navigation.ts', key: 'workspaceNavigation', real: IDS.workspaceNavigation, loader: 'ts', route: '' },
     { vendorFile: 'dsh-client-ui-workspace/src/client/index.ts', key: 'workspaceIndex', real: IDS.workspaceIndex, loader: 'ts', route: '' },
     { vendorFile: 'dsh-client-ui-theme/src/client/icon-sprite.ts', key: 'iconSprite', real: IDS.iconSpriteReal, loader: 'ts', route: '' },
@@ -7325,7 +7326,7 @@ test('document key cancellation follows the active registry and skips stale revi
   assert.deepEqual(calls, ['reset', 'KeyJ', 'reset'], 'native input bypassing the DOM still resets sequences once')
 })
 
-test('workspace baseline defaults missing host deletion capability to false, including after reconnect', () => {
+test('workspace baseline defaults missing host deletion capability to false and preserves future capabilities', () => {
   const source = readFileSync(FILES.workspaceModel, 'utf8')
   const { code } = applyVendorPatches(IDS.workspaceModel, source)
   const start = code.indexOf('    const sessionDelete = baseline.capabilities')
@@ -7339,4 +7340,77 @@ test('workspace baseline defaults missing host deletion capability to false, inc
     install.call(model, baseline)
     assert.equal(model.capabilities.sessionDelete, expected)
   }
+  // An old host omits capabilities on the baseline; the reconnect degrades only
+  // deletion and keeps every other capability field the client already holds.
+  model.capabilities = { sessionDelete: true, futureCapability: true }
+  install.call(model, {})
+  assert.deepEqual(model.capabilities, { sessionDelete: false, futureCapability: true })
+  // A host that carries a future capability field keeps it, and the next
+  // old-host baseline retains it instead of collapsing to {sessionDelete}.
+  install.call(model, { capabilities: { sessionDelete: true, futureCapability: false, nextCapability: 'enabled' } })
+  assert.deepEqual(model.capabilities, { sessionDelete: true, futureCapability: false, nextCapability: 'enabled' })
+  install.call(model, {})
+  assert.deepEqual(model.capabilities, { sessionDelete: false, futureCapability: false, nextCapability: 'enabled' })
+})
+
+/**
+ * Bundle the real patched workspace model class with stubbed runtime imports and
+ * import it, so an old-host baseline exercises the actual replaceBaseline method.
+ */
+async function loadWorkspaceModel(code, label) {
+  const scratch = mkdtempSync(join(tmpdir(), `chamber-workspace-model-${label}-`))
+  try {
+    const result = await esbuild.build({
+      stdin: { contents: code, resolveDir: dirname(FILES.workspaceModel), sourcefile: 'model.ts', loader: 'ts' },
+      bundle: true,
+      write: false,
+      format: 'esm',
+      platform: 'node',
+      target: 'es2022',
+      logLevel: 'silent',
+      plugins: [
+        {
+          name: 'chamber-workspace-model-stubs',
+          setup(build) {
+            build.onResolve({ filter: /^@deepseek-ai\/dsh-client-store$/u }, () => ({ path: 'store', namespace: 'stub' }))
+            build.onResolve({ filter: /^@deepseek-ai\/dsh-api-gateway\/client$/u }, () => ({ path: 'gateway', namespace: 'stub' }))
+            build.onLoad({ filter: /.*/u, namespace: 'stub' }, args => ({
+              contents:
+                args.path === 'store'
+                  ? 'export function notifySubscribers(listeners){ for (const listener of listeners) listener() }'
+                  : 'export function isRemoteFailure(){ return false }',
+              loader: 'js',
+            }))
+          },
+        },
+      ],
+    })
+    const file = join(scratch, 'model.mjs')
+    writeFileSync(file, result.outputFiles[0].text)
+    return await import(pathToFileURL(file).href)
+  } finally {
+    rmSync(scratch, { recursive: true, force: true })
+  }
+}
+
+test('the patched workspace model accepts an old-host baseline without capabilities (executed class)', async () => {
+  const source = readFileSync(FILES.workspaceModel, 'utf8')
+  const patched = applyVendorPatches(IDS.workspaceModel, source)
+  const oldHostBaseline = { items: [], environments: [], archivedSessionIds: [], pinnedSessionIds: [] }
+  const raw = await loadWorkspaceModel(source, 'raw')
+  assert.throws(
+    () => new raw.ClientWorkspaceModel({}).replaceBaseline(oldHostBaseline),
+    TypeError,
+    'the unpatched model rejects an old host that omits capabilities',
+  )
+  const model = new (await loadWorkspaceModel(patched.code, 'patched')).ClientWorkspaceModel({})
+  model.replaceBaseline(oldHostBaseline)
+  assert.deepEqual(model.getSnapshot().capabilities, { sessionDelete: false },
+    'an old host without capabilities loads and denies deletion')
+  model.replaceBaseline({ ...oldHostBaseline, capabilities: { sessionDelete: true, futureCapability: true } })
+  assert.deepEqual(model.getSnapshot().capabilities, { sessionDelete: true, futureCapability: true },
+    'a baseline capability field outside WorkspaceCapabilities is retained')
+  model.replaceBaseline(oldHostBaseline)
+  assert.deepEqual(model.getSnapshot().capabilities, { sessionDelete: false, futureCapability: true },
+    'the next old-host baseline degrades deletion without dropping the future capability')
 })

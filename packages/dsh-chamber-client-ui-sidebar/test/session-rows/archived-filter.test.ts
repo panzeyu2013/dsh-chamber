@@ -172,11 +172,11 @@ test('the search index uses the projected archive flags and source filter', () =
       ],
     }],
   })
-  const only = indexSearchRows(agg.workspaces, 'only')
+  const only = indexSearchRows(agg.workspaces, 'only', [])
   assert.deepEqual([...only.index.visible], ['z'])
   assert.equal(only.rows.get('z')?.session.archived, true)
   assert.deepEqual(matchSearchRows(only.index, 'zeta').leading.map(row => row.sessionId), ['z'])
-  const visible = indexSearchRows(agg.workspaces, 'default', only.index)
+  const visible = indexSearchRows(agg.workspaces, 'default', [], only.index)
   assert.deepEqual([...visible.index.visible], ['a'])
   assert.deepEqual(matchSearchRows(visible.index, 'zeta'), {leading: [],trailing: []})
 })

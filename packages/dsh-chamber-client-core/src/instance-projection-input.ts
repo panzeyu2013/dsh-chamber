@@ -20,6 +20,9 @@ export interface ProjectionWorkspaceBaseline {
   /** 宿主 `WorkspaceBaseline.pinnedSessionIds`（最新置顶在前）；缺字段（老宿主 / 手搓快照）
    *  = 宿主没给该面，投影层不得把它当成"真无置顶"（见 `InstanceSnapshot.pinSetKnown`）。 */
   pinnedSessionIds?: readonly string[]
+  /** 宿主 `WorkspaceBaseline.capabilities`（alpha.1）；缺字段（老宿主 / 手搓快照）= 未知，
+   *  投影层保持缺席，绝不臆造 "支持/不支持" 的宣称。 */
+  capabilities?: { readonly sessionDelete: boolean }
   state?: string
   phase?: string
   error?: unknown
@@ -47,4 +50,20 @@ export interface ProjectionSessionBaseline {
     }
   >
   phase?: string
+}
+
+/**
+ * Sparse snapshot extras from the mounted workspace baseline: the deleting set and the
+ * reported capabilities. Unknown/absent stays absent — the projection never fabricates a
+ * capability claim.
+ */
+export function projectWorkspaceSnapshotExtras(
+  workspaces: ProjectionWorkspaceBaseline,
+  deleting: ReadonlySet<string>,
+): { deletingSessionIds?: readonly string[]; capabilities?: { readonly sessionDelete: boolean } } {
+  const capabilities = workspaces.capabilities
+  return {
+    ...(deleting.size ? { deletingSessionIds: [...deleting] } : {}),
+    ...(capabilities === undefined ? {} : { capabilities: { sessionDelete: capabilities.sessionDelete === true } }),
+  }
 }

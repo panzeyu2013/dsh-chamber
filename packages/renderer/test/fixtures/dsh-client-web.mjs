@@ -43,8 +43,8 @@ let sessionsAvailable = true
 // Models the ui-workspace service activating after the session controller:
 // while false the entry has a sessions face but no view owner yet.
 let navigationAvailable = true
-// Thrown by reflect.get itself — the throwing cordis proxy arm, distinct from an
-// absent service (which the non-throwing `reflect.get(name, false)` form answers
+// Thrown by reflect.get itself — the hostile lookup arm, distinct from an
+// absent service (which the non-throwing `reflect.get(name)` lookup answers
 // as undefined). Mirrors sessionsReadError one level down the lookup.
 let navigationReadError = undefined
 // While false the runtimeCtx exposes NO reflect face at all (a ctx without the
@@ -209,17 +209,14 @@ export class AppWebEntry {
       },
     }
     if (reflectAvailable) {
-      // The real cordis service lookup face. `reflect.get(name, false)` is the
-      // non-throwing form the shell must use for an absent service; the strict
-      // default throws on a miss like the real proxy, so dropping the `false`
-      // argument (or asking for another name) turns the absent-service tests red.
+      // The real cordis service lookup face. `reflect.get(name)` is the
+      // non-throwing lookup: an absent service answers undefined, like the real
+      // service registry. Asking for another name keeps that absent-service arm
+      // reachable; the throwing proxy is the direct uiWorkspace getter above.
       ctx.reflect = {
-        get(name, strict = true) {
+        get(name) {
           if (navigationReadError !== undefined) throw navigationReadError
-          if (name !== 'uiWorkspace' || !navigationAvailable) {
-            if (strict) throw new Error(`fixture: service ${String(name)} is not registered`)
-            return undefined
-          }
+          if (name !== 'uiWorkspace' || !navigationAvailable) return undefined
           return viewOwnerFace(label)
         },
       }

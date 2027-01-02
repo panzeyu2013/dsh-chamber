@@ -235,6 +235,17 @@ jobs:
             npm install --ignore-scripts --cache "$TMPDIR/npm-cache" --prefix "$TMPDIR/install" "$TMPDIR"/pack/*.tgz
             "$TMPDIR/install/node_modules/.bin/gateway" --help
           '
+      # The built-artifact freshness gate compares every artifact class, including
+      # the Windows Electron host package copies; build them on the push path too.
+      - name: Desktop host package copies
+        if: steps.classify.outputs.code == 'true'
+        run: pnpm --filter @dsh-chamber/desktop run build:host-graph-package
+      # GENERATED:gates:ci.test-linux-build.build:begin
+      # Built artifact freshness (P1-1 / P2-17): recompiles preload, re-runs gen-typert-remotes, rebuilds gateway, reads the G3 dist-web/host build manifests and verifies the host package copies. CI test-linux-build and release validation build every artifact class then run the rendered step with --require-compare (all five classes must compare; any SKIP is red). Local check:tests/check:full run the default mode after the renderer build (present artifacts compare, absent ones loud-SKIP).
+      - name: Built artifact freshness (preload / typert / gateway / dist-web / host packages)
+        if: steps.classify.outputs.code == 'true'
+        run: node scripts/gates/checks/verify-artifact-freshness.mjs --require-compare
+      # GENERATED:gates:ci.test-linux-build.build:end
 
   test-packages:
     name: test-packages-${{ matrix.shard }}

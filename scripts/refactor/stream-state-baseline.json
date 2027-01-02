@@ -1,26 +1,25 @@
 {
   "$comment": "B7 closure baseline. Regenerate with: node scripts/refactor/stream-state-metrics.mjs --write",
   "modules": {
-    "packages/dsh-api-gateway/src/client/stream-client.ts": 1265,
-    "packages/dsh-api-gateway/src/client/remote-retry-policy.ts": 137,
-    "packages/dsh-api-gateway/src/client/journal-stream.ts": 789,
-    "packages/dsh-api-gateway/src/client/remote-stream.ts": 339,
-    "packages/dsh-stream-state/src/session-authority.ts": 322,
-    "packages/dsh-chamber-client-core/src/session-fact-reconcile.ts": 437,
-    "packages/dsh-chamber-client-ui-open-in/src/client/session-stream-health.ts": 435,
-    "packages/dsh-chamber-client-ui-open-in/src/client/session-stream-health-probe.ts": 244,
-    "packages/dsh-chamber-client-ui-open-in/src/client/session-stream-health-seat.ts": 143,
-    "packages/renderer/src/components/InstanceView.tsx": 648
+    "packages/dsh-api-gateway/src/client/stream-client.ts": 1340,
+    "packages/dsh-api-gateway/src/client/remote-retry-policy.ts": 135,
+    "packages/dsh-api-gateway/src/client/journal-stream.ts": 954,
+    "packages/dsh-api-gateway/src/client/remote-stream.ts": 394,
+    "packages/dsh-stream-state/src/session-authority.ts": 324,
+    "packages/dsh-chamber-client-core/src/session-fact-reconcile.ts": 484,
+    "packages/dsh-chamber-client-ui-open-in/src/client/session-stream-health.ts": 437,
+    "packages/dsh-chamber-client-ui-open-in/src/client/session-stream-health-probe.ts": 249,
+    "packages/dsh-chamber-client-ui-open-in/src/client/session-stream-health-seat.ts": 146,
+    "packages/renderer/src/components/InstanceView.tsx": 849
   },
   "moduleCount": 10,
-  "moduleLinesTotal": 4759,
+  "moduleLinesTotal": 5312,
   "thresholdNames": [
     "AUTHORITY_READ_DEADLINE_MS",
     "BUSY_DRESS_DELAY_MS",
     "ERROR_DECAY_MS",
     "FORCED_REBUILD_MIN_INTERVAL_MS",
     "HANDSHAKE_TIMEOUT_MS",
-    "INPUT_GRACE_MS",
     "INSTANCE_TAIL_WAIT_CAP_MS",
     "IN_FLIGHT_GRACE_MS",
     "MAX_STREAM_STALL_PROBE_INTERVAL_MS",
@@ -37,6 +36,7 @@
     "REMOTE_STREAM_STABLE_CARRIER_MIN_MS",
     "REVEAL_HOLD_MAX_MS",
     "SERVING_TERMINAL_GRACE_MS",
+    "SESSION_LOADING_HOLD_MS",
     "SILENT_TEARDOWN_MIN_MS",
     "SOURCE_CANCEL_DRAIN_MS",
     "SURFACE_SAMPLE_MIN_INTERVAL_MS",
@@ -44,7 +44,7 @@
     "TICK_MS"
   ],
   "thresholdCount": 27,
-  "dependantFileCount": 24,
-  "appLifecycleMarkerHits": 76,
+  "dependantFileCount": 34,
+  "appLifecycleMarkerHits": 77,
   "swiftShellMarkerHits": 39
 }

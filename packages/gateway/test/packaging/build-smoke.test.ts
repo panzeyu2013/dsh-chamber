@@ -16,11 +16,9 @@ const distIndex = join(packageDir, 'dist', 'index.js')
 const bundles = new Map<string, string>()
 
 before(async () => {
-  // Bootstrap a clean checkout once. Never rebuild a partially packaged
-  // gateway between assertions: every test must see the same two outputs.
-  if (!existsSync(join(packageDir, 'dist'))) {
-    execFileSync(process.execPath, ['scripts/build.mjs'], { cwd: packageDir, stdio: 'pipe' })
-  }
+  // Rebuild once from current src: a stale dist/ must never satisfy the smoke.
+  // Never rebuild between assertions: every test must see the same two outputs.
+  execFileSync(process.execPath, ['scripts/build.mjs'], { cwd: packageDir, stdio: 'pipe' })
   for (const file of [distIndex, join(packageDir, 'dist', 'cli.js')]) {
     bundles.set(file, await readFile(file, 'utf8'))
   }

@@ -28,6 +28,7 @@ import {
   openEventsFrame,
   parseMuxFrame,
   publishSourceMuxInstrument,
+  mergeBaselineRow,
   rowFromListItem,
   type MuxSocket,
 } from '../../src/source-mux/facts.ts'
@@ -1841,6 +1842,50 @@ test('B4: an unconfirmed status row stays out of the snapshot until a list fact 
     last = snapshots.at(-1) as { rows: Record<string, Record<string, unknown>> }
     assert.equal(last.rows['s1'], undefined, 'removed must prune the row')
     assert.equal(last.rows['s2']?.running, true)
+  } finally {
+    facts.stop()
+  }
+})
+
+test('alpha.1: agentAvailable rides baseline/added rows and an added release clears running', async () => {
+  // Parse: only a real boolean is carried; absence/malformed stays unknown (no key).
+  const owned = rowFromListItem({ sessionId: 'a', running: true, updatedAt: 5, agentAvailable: true })
+  assert.equal(owned?.agentAvailable, true)
+  const released = rowFromListItem({ sessionId: 'a', running: false, updatedAt: 5, agentAvailable: false })
+  assert.equal(released?.agentAvailable, false)
+  for (const item of [
+    { sessionId: 'a', running: false, updatedAt: 5 },
+    { sessionId: 'a', running: false, updatedAt: 5, agentAvailable: 'no' },
+  ]) {
+    const row = rowFromListItem(item)
+    assert.equal(Object.hasOwn(row!, 'agentAvailable'), false, 'unknown agentAvailable must stay absent')
+  }
+  // Merge: absent incoming keeps the known value; a boolean replaces it.
+  const kept = mergeBaselineRow(owned!, rowFromListItem({ sessionId: 'a', running: true, updatedAt: 6 })!, 10)
+  assert.equal(kept.agentAvailable, true)
+  const cleared = mergeBaselineRow(owned!, released!, 11)
+  assert.equal(cleared.agentAvailable, false)
+
+  // Added release: the row owned an Agent and was running; the host then re-lists it
+  // with agentAvailable:false/running:false. The running bit must not survive.
+  const socket = new FakeSocket()
+  const snapshots: Array<{ rows: Record<string, { running?: boolean; agentAvailable?: boolean }> }> = []
+  let items: unknown[] = [{ sessionId: 's1', running: true, updatedAt: 1, agentAvailable: true }]
+  const facts = createSourceMuxFacts({
+    sourceId: 'agent-release', origin: 'http://cp', now: () => 400, onSnapshot: s => snapshots.push(s),
+    openSocket: () => socket, fetchImpl: rpcFetch({ 'session/list': () => ({ items }) }) as never,
+  })
+  try {
+    socket.onFollowOpen = streamId => socket.followItem(streamId, followSnapshot({ kind: 'completed' }))
+    facts.start()
+    socket.open()
+    socket.item({ type: 'ready', clientId: 'c' })
+    await waitFor(() => snapshots.at(-1)?.rows.s1?.running === true, 'baseline running row missing')
+    socket.item({ type: 'emit', event: 'api-session/added', args: [
+      { sessionId: 's1', running: false, updatedAt: 1, agentAvailable: false },
+    ] })
+    await waitFor(() => snapshots.at(-1)?.rows.s1?.running === false, 'added release did not clear running')
+    assert.equal(snapshots.at(-1)?.rows.s1?.agentAvailable, false)
   } finally {
     facts.stop()
   }

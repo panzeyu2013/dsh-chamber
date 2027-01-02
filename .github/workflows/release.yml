@@ -391,6 +391,21 @@ jobs:
       - name: Desktop build sub-steps
         run: |
           pnpm --filter @dsh-chamber/desktop run build:control-plane
+      # P1-1/P2-17: the built-artifact freshness gate runs in strict mode (every
+      # artifact class must compare; any SKIP is red), so release validation
+      # builds the classes it does not produce above: preload, gateway dist and
+      # the Windows Electron host package copies.
+      - name: Desktop preload build
+        run: pnpm --filter @dsh-chamber/desktop run build:preload
+      - name: Gateway package build
+        run: pnpm run build:gateway
+      - name: Desktop host package copies
+        run: pnpm --filter @dsh-chamber/desktop run build:host-graph-package
+      # GENERATED:gates:release.validation.build:begin
+      # Built artifact freshness (P1-1 / P2-17): recompiles preload, re-runs gen-typert-remotes, rebuilds gateway, reads the G3 dist-web/host build manifests and verifies the host package copies. CI test-linux-build and release validation build every artifact class then run the rendered step with --require-compare (all five classes must compare; any SKIP is red). Local check:tests/check:full run the default mode after the renderer build (present artifacts compare, absent ones loud-SKIP).
+      - name: Built artifact freshness (preload / typert / gateway / dist-web / host packages)
+        run: node scripts/gates/checks/verify-artifact-freshness.mjs --require-compare
+      # GENERATED:gates:release.validation.build:end
       # Release CI proof: the release must prove its commit passed the Linux CI
       # chain, the macOS Swift XCTest + bridge checks and the Windows Electron
       # contract/packaging legs on main. It
@@ -822,22 +837,16 @@ jobs:
           PAYLOAD_PID=$!
           # bundle:dsh below imports @dsh-chamber/dsh-runtime (dist), which the
           # build:sidecar line would only ensure later; bootstrap the untracked
-          # build-time artifacts first. On a clean runner ensure:artifacts already
-          # built every group, so the explicit rebuild is only needed when a reused
-          # workspace already had artifacts and ensure:artifacts therefore did
-          # nothing. That rebuild must cover all four groups (not only the three
-          # seed packages): the sidecar then passes --no-artifact-rebuild, so a
-          # stale dsh-runtime would otherwise be inlined into sidecar.js.
-          # 已知边界：若复用工作区只有部分产物且已陈旧，ensure 只补缺件而不重建
-          # 在场组；受支持的 release runner 是 clean checkout（全缺失→ensure 全建）。
-          # 自建复用工作区请先跑 pnpm run build:artifacts。
-          NEED_HOST_BUILD=0
+          # build-time artifacts first. ensure-artifacts --check now verifies
+          # PRESENCE + CONTENT (rebuild-and-compare in place, restored verbatim): a
+          # reused workspace with stale or partially missing groups fails the
+          # check, and the failure arm rebuilds ALL four groups (not only the
+          # missing ones). The sidecar then passes --no-artifact-rebuild; its own
+          # guard re-verifies the selected groups' bytes before inlining them, so a
+          # stale dsh-runtime can never be reused into sidecar.js.
           if node scripts/dev/bootstrap/ensure-artifacts.mjs --check >/dev/null 2>&1; then
-            NEED_HOST_BUILD=1
+            echo "[release] build-time artifacts present and content-verified"
           else
-            pnpm run ensure:artifacts
-          fi
-          if [[ "$NEED_HOST_BUILD" == "1" ]]; then
             pnpm run build:artifacts
           fi
           # 内置 dsh 工作区必须先物化（.gitignore 只提交 vendor/dsh/pnpm-lock.yaml，

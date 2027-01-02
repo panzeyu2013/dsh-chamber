@@ -93,8 +93,12 @@ test('the source section itself is memo-wrapped', () => {
 })
 
 test('empty query and empty rowErrors short-circuit at the call site', () => {
-  assert.match(SECTION, /searchActive \? indexSearchRows\(workspaces, archivedFilter, previousIndex\.current\) : undefined/,
+  assert.match(
+    SECTION,
+    /searchActive\s+\?\s+indexSearchRows\(workspaces, archivedFilter, deletingSessionIds \?\? \[\], previousIndex\.current\)\s+:\s+undefined/,
     'no index is built while browsing')
+  assert.match(SECTION, /\[workspaces, archivedFilter, deletingSessionIds, searchActive\]/,
+    'a deletion-set change rebuilds the search index')
   assert.match(SECTION, /matchSearchRows\(indexed\.index, query\),\s*\[indexed, query\]/,
     'streaming batches reuse the local ranking')
   assert.match(SECTION, /\{merged !== undefined && search !== undefined \? \(/)

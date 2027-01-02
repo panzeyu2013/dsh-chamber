@@ -20,6 +20,42 @@ final class PackagedLayoutTests: XCTestCase {
         return url
     }
 
+    /// P1-2: 源码壳 dev 态读仓库 dist/web 时必须先过新鲜度检查脚本——纯函数部分
+    /// （路径 / 参数 / 退出码映射 / 文案）与仓库脚本的在场性一起钉住。
+    func testDevWebDistFreshnessContract() {
+        let root = repoRoot().path
+        XCTAssertEqual(
+            DevWebDistFreshness.scriptRelativePath,
+            "packages/desktop/scripts/check-dev-web-dist.mjs")
+        XCTAssertEqual(
+            DevWebDistFreshness.checkScriptPath(repoRoot: root),
+            root + "/packages/desktop/scripts/check-dev-web-dist.mjs")
+        XCTAssertEqual(
+            DevWebDistFreshness.checkArguments(
+                repoRoot: root, webDist: root + "/packages/desktop/dist/web"),
+            [
+                root + "/packages/desktop/scripts/check-dev-web-dist.mjs",
+                "--root", root,
+                "--web-dist", root + "/packages/desktop/dist/web",
+            ])
+        XCTAssertTrue(DevWebDistFreshness.isFresh(exitCode: 0))
+        XCTAssertFalse(DevWebDistFreshness.isFresh(exitCode: 1))
+        XCTAssertNil(DevWebDistFreshness.failureMessage(exitCode: 0, output: "OK"))
+        let stale = DevWebDistFreshness.failureMessage(exitCode: 1, output: "STALE dist/web\n")
+        XCTAssertNotNil(stale)
+        XCTAssertTrue(stale?.contains("STALE dist/web") ?? false)
+        XCTAssertTrue(
+            stale?.contains("pnpm run build:renderer") ?? false,
+            "the dev failure must name the rebuild command")
+        let silent = DevWebDistFreshness.failureMessage(exitCode: 2, output: "  \n")
+        XCTAssertNotNil(silent)
+        XCTAssertTrue(silent?.contains("不静默复用旧 dist/web") ?? false)
+        XCTAssertTrue(
+            FileManager.default.fileExists(
+                atPath: DevWebDistFreshness.checkScriptPath(repoRoot: root)),
+            "the check script the Swift dev path spawns must exist in the repo")
+    }
+
     func testIsAppBundle() {
         XCTAssertTrue(
             PackagedLayout.isAppBundle(

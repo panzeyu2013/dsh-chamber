@@ -56,8 +56,8 @@ test('the shipped registry resolves to the documented per-mode counts', () => {
   // static includes payload.bridge-manifest (emit-bridge-manifest --check): keep the counts golden in sync.
   // renderer.build is cross-platform (the macOS-only platform filter was removed):
   // it runs locally on Linux and in ci.yml test-linux-build / release validation.
-  assert.deepEqual(counts('linux'), [25, 17, 22, 64], 'linux mode counts drifted: a gate was added/removed without updating this golden')
-  assert.deepEqual(counts('darwin'), [25, 17, 23, 65], 'darwin mode counts drifted')
+  assert.deepEqual(counts('linux'), [25, 17, 23, 65], 'linux mode counts drifted: a gate was added/removed without updating this golden')
+  assert.deepEqual(counts('darwin'), [25, 17, 24, 66], 'darwin mode counts drifted')
   const linux = deriveModes(registry, { platform: 'linux' })
   assert.deepEqual(linux.full, [...linux.static, ...linux.typecheck, ...linux.tests], 'full must be exactly static+typecheck+tests')
 })
@@ -72,8 +72,8 @@ test('the gate identity surface is a golden (id -> command, and the proof set)',
   const registry = loadGateRegistry()
   const pairs = registry.gates.map(gate => gate.id + ' ' + gate.command)
   const hash = createHash('sha256').update(JSON.stringify(pairs)).digest('hex').slice(0, 16)
-  assert.equal(hash, '7f0784ee85e92bd3', 'the gate identity or declaration order changed: update this golden in the same change')
-  assert.deepEqual(proofGateIds(registry), ['policy.workflow-pins', 'upstream.registry', 'upstream.anchors', 'quality.test-wiring'],
+  assert.equal(hash, 'ef73fc3e29570d29', 'the gate identity or declaration order changed: update this golden in the same change')
+  assert.deepEqual(proofGateIds(registry), ['policy.workflow-pins', 'upstream.registry', 'upstream.anchors', 'quality.test-wiring', 'packaging.artifact-freshness'],
     'the proof set is a release contract; changing it must be a deliberate edit of this assertion')
 })
 
@@ -108,6 +108,30 @@ test('a proof gate must be placed on release validation, on a legal ci job and o
   assert.ok(check({ ...base, workflow: { ciJob: 'test', order: 'post' } }).length > 0, 'a workflow without releaseJob must be rejected')
   assert.ok(check({ ...base, workflow: { ciJob: 'test', releaseJob: 'validation', order: 'late' } }).length > 0, 'an invalid order must be rejected')
   assert.deepEqual(check({ ...base, proof: true, workflow: { ciJob: 'test', releaseJob: 'validation', order: 'post' } }), [])
+})
+
+test('the build workflow order and workflowCommand override are validated', () => {
+  const base = {
+    id: 'arch.fresh', title: 'Fresh', command: 'node scripts/gates/checks/verify-artifact-freshness.mjs',
+    modes: ['tests'], tier: 'assembly', surfaces: { local: true, ci: true, release: true }, proof: true,
+  }
+  const check = gate => validateGateRegistry({ gates: [gate] }, { scripts, exists })
+  const withBuild = {
+    ...base,
+    workflowCommand: 'node scripts/gates/checks/verify-artifact-freshness.mjs --require-compare',
+    workflow: { ciJob: 'test-linux-build', releaseJob: 'validation', order: 'build' },
+  }
+  assert.deepEqual(check(withBuild), [], 'build order + workflowCommand on a real node script is valid')
+  assert.match(check({ ...base, workflow: { ciJob: 'test-linux-build', releaseJob: 'validation', order: 'after-build' } }).join(';'),
+    /order must be pre, post or build/)
+  assert.match(
+    validateGateRegistry({ gates: [{ ...base, workflowCommand: 'node scripts/nope.mjs', workflow: withBuild.workflow }] }, { scripts, exists: () => false }).join(';'),
+    /workflowCommand command file missing/,
+  )
+  assert.match(check({ ...base, workflowCommand: 'verify:import-cycles' }).join(';'),
+    /workflowCommand requires a workflow placement/)
+  assert.match(check({ ...base, workflowCommand: '  ', workflow: withBuild.workflow }).join(';'),
+    /workflowCommand must be a non-empty string/)
 })
 
 test('a static gate on the ci surface must name its placement', () => {

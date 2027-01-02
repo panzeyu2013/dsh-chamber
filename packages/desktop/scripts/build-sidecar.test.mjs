@@ -55,6 +55,7 @@ import {
   copyPnpm,
   copyTree,
   copyVendorDsh,
+  assertArtifactOutputsFresh,
   assertArtifactOutputsPresent,
   missingArtifactOutputs,
   normalizeSymlinks,
@@ -1206,7 +1207,7 @@ test('⑨ 装配目录重建：上一轮遗留的 host 包目录（T2 改名前�
     // [3f] 计划行在任何 --no-artifact-rebuild 运行里都会打印，删掉执行分支仍会假绿。
     // 必须锁执行分支的逐字日志（build-sidecar.mjs 的 noArtifactRebuild 分支）。
     assert.ok(
-      logs.includes('[build-sidecar] 跳过构建期产物重建（--no-artifact-rebuild：调用方已确保所选组产物存在）'),
+      logs.includes('[build-sidecar] 跳过构建期产物重建（--no-artifact-rebuild：所选组产物存在且内容复验一致）'),
       '⑨ 必须真的走 --no-artifact-rebuild 执行分支',
     )
     assert.ok(
@@ -1240,6 +1241,40 @@ test('⑩ missingArtifactOutputs：缺产物返回路径，补齐后为空', () 
     writeFileSync(path.join(root, 'packages', 'x', 'dist', 'index.js'), 'export {}\n')
     assert.deepEqual(missingArtifactOutputs(root, groups), [])
     assert.deepEqual(missingArtifactOutputs(root, []), [], 'no selected group = nothing to prove')
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+// ⑩c P2-18 内容级守卫：--no-artifact-rebuild 不得只凭存在性复用（陈旧/无法复验即抛）。
+test('⑩c assertArtifactOutputsFresh：内容一致的产物放行，陈旧/无法复验即抛', () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'dsh-sidecar-fresh-'))
+  const group = { name: 'fixture', packageDir: 'packages/x', script: 'packages/x/scripts/build.mjs', outputs: ['dist/index.js'] }
+  const artifact = path.join(root, 'packages', 'x', 'dist', 'index.js')
+  const script = path.join(root, 'packages', 'x', 'scripts', 'build.mjs')
+  try {
+    assert.throws(() => assertArtifactOutputsFresh(root, [group]),
+      /--no-artifact-rebuild 但构建期产物缺失/, 'missing output still fails closed first')
+    mkdirSync(path.dirname(artifact), { recursive: true })
+    mkdirSync(path.dirname(script), { recursive: true })
+    writeFileSync(artifact, 'export const fresh = 1\n')
+    writeFileSync(script, "import { writeFileSync } from 'node:fs'\nwriteFileSync('packages/x/dist/index.js', 'export const fresh = 1\\n')\n")
+    assert.doesNotThrow(() => assertArtifactOutputsFresh(root, [group]),
+      'a group equal to a fresh rebuild passes')
+    writeFileSync(artifact, 'export const stale = 1\n')
+    assert.throws(() => assertArtifactOutputsFresh(root, [group]),
+      (error) => error instanceof Error
+        && /内容陈旧或无法复验/.test(error.message)
+        && /fixture/.test(error.message)
+        && /packages\/x\/dist\/index\.js/.test(error.message)
+        && /pnpm run build:artifacts/.test(error.message),
+      'a stale group must refuse --no-artifact-rebuild reuse')
+    assert.equal(readFileSync(artifact, 'utf8'), 'export const stale = 1\n',
+      'the verification must restore the original bytes verbatim')
+    writeFileSync(script, 'process.exit(2)\n')
+    assert.throws(() => assertArtifactOutputsFresh(root, [group]),
+      /内容陈旧或无法复验.*构建脚本失败|内容陈旧或无法复验.*exit 2/,
+      'a builder that cannot run is fail-closed, never a silent reuse')
   } finally {
     rmSync(root, { recursive: true, force: true })
   }

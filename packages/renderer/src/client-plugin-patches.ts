@@ -274,7 +274,7 @@ export function applyForgeReviewStoragePatch(text: string): string | null {
   // state through finish(false). Recover that guard without importing legacy text.
   const storage = [
     'function chamberForgeStoragePrefix(ctx,prefix){',
-    '  const id=ctx.get("chamberInstanceId",false),proof=ctx.get("chamberSourceFingerprint",false);',
+    '  const id=ctx.get("chamberInstanceId"),proof=ctx.get("chamberSourceFingerprint");',
     '  if(typeof id!=="string"||!id||typeof proof!=="string"||!proof)throw new Error("Forge source storage scope unavailable");',
     '  return "dsh-chamber."+JSON.stringify([id,proof])+"."+prefix;',
     '}',

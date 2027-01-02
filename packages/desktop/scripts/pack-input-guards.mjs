@@ -2,8 +2,10 @@
 /**
  * Check built inputs at their consumer before replacing an assembly (design 21 §7).
  * Sidecar verifies the compiled control plane, and the Swift app verifies its
- * served Web tree. The Electron-pack mode (Windows Electron release) also
- * covers preload and host copies.
+ * served Web tree AND the generated typert tree (P2-16: the Swift --web-dist
+ * path must not bypass the build-manifest / typert guard). The Electron-pack
+ * mode (Windows Electron release) also covers preload, the generated typert
+ * tree and host copies.
  */
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
@@ -30,6 +32,7 @@ import {
   WINDOWS_NATIVE_TEXTURE_FILES,
   inspectNativeTextureDirectory,
 } from './native-texture-records.mjs'
+import { compareGeneratedTree } from './typert-freshness.mjs'
 
 export { WINDOWS_NATIVE_TEXTURE_DIR, WINDOWS_NATIVE_TEXTURE_FILES }
 
@@ -42,6 +45,7 @@ const MTIME_TOLERANCE_MS = 1000
 /** Rebuild command per guarded artifact (single source of every failure message). */
 export const PACK_INPUT_REBUILD_COMMANDS = Object.freeze({
   web: WEB_DIST_REBUILD_COMMAND,
+  typert: 'pnpm run build:renderer（gen-typert-remotes）',
   preload: 'pnpm --filter @dsh-chamber/desktop run build:preload',
   controlPlane: CONTROL_PLANE_REBUILD_COMMAND,
   hostPackages: HOST_PACKAGE_REBUILD_COMMAND,
@@ -152,6 +156,64 @@ export function inspectWebDist({
       rebuild,
     )
   }
+}
+
+/**
+ * renderer/src/generated/typert: regenerate in a private scratch tree and compare
+ * the C4 roster set + every same-named file byte-for-byte (P2-16: the pack guard
+ * judges the generated tree itself, not only the dist/web manifest that baked it).
+ * @param {{ root?: string, tree?: string, generator?: string }} [options]
+ */
+export function inspectTypert({
+  root = REPO_ROOT,
+  tree = join(root, 'packages', 'renderer', 'src', 'generated', 'typert'),
+  generator = join(root, 'packages', 'renderer', 'scripts', 'gen-typert-remotes.mjs'),
+} = {}) {
+  const rebuild = PACK_INPUT_REBUILD_COMMANDS.typert
+  const id = 'renderer/src/generated/typert'
+  if (!existsSync(tree)) {
+    return verdict(id, 'missing', '未生成（缺 src/generated/typert；先跑 gen-typert-remotes）', rebuild)
+  }
+  try {
+    const { count, details } = compareGeneratedTree(tree, generator)
+    if (details.length > 0) return verdict(id, 'stale', details.join('；'), rebuild)
+    return verdict(id, 'fresh', count + ' 个生成文件与重跑结果一致（集合与 C4 roster 一致）', rebuild)
+  } catch (error) {
+    return verdict(
+      id,
+      'stale',
+      '无法复验 typert 生成物：' + (error instanceof Error ? error.message : String(error)),
+      rebuild,
+    )
+  }
+}
+
+/**
+ * The renderer dev/reuse decision: dist/web (build manifest) AND the generated
+ * typert tree must both be fresh. A self-consistent old dist/web manifest can
+ * still bake a stale typert tree; the manifest alone cannot prove the generated
+ * inputs, so the generator is re-run (P1-2).
+ * @param {{ desktopDir?: string, webDistDir?: string, root?: string, tree?: string, generator?: string }} [options]
+ */
+export function inspectRendererFreshness(options = {}) {
+  const web = inspectWebDist(options)
+  const typert = inspectTypert(options)
+  const parts = []
+  for (const item of [web, typert]) {
+    if (item.detail !== '') parts.push(item.id + '：' + item.detail)
+  }
+  const status =
+    web.status === 'fresh' && typert.status === 'fresh'
+      ? 'fresh'
+      : web.status === 'stale' || typert.status === 'stale'
+        ? 'stale'
+        : 'missing'
+  return verdict(
+    'dist/web+typert',
+    status,
+    parts.join('；') || '构建清单与 typert 生成物一致',
+    PACK_INPUT_REBUILD_COMMANDS.web,
+  )
 }
 
 /**
@@ -384,11 +446,12 @@ export function inspectPackArtifacts(options = {}) {
   const { mode = 'electron-pack', platform = 'win32' } = options
   if (!PACK_INPUT_MODES.includes(mode)) throw new Error('pack-input-guards: 未知 mode ' + JSON.stringify(mode))
   if (mode === 'sidecar') return [inspectControlPlane(options)]
-  if (mode === 'swift-app') return [inspectWebDist(options)]
+  if (mode === 'swift-app') return [inspectWebDist(options), inspectTypert(options)]
   if (platform !== 'win32')
     throw new Error('pack-input-guards: Electron packaging supports Windows (win32) only; got ' + String(platform))
   return [
     inspectWebDist(options),
+    inspectTypert(options),
     inspectPreload(options),
     inspectControlPlane(options),
     inspectHostPackages(options),

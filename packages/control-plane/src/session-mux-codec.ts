@@ -15,6 +15,10 @@ import { isRecord, isWatermark } from '@dsh-chamber/dsh-chamber-wire/json-guards
 export interface SessionListBaselineItem {
   sessionId: string
   running: boolean
+  /** Alpha.1 `SessionSummary.agentAvailable`: whether the Session currently owns
+   *  a live Agent. ABSENT = unknown (older host / malformed) — never fabricated;
+   *  an `added` summary with `agentAvailable: false` reports a released Agent. */
+  agentAvailable?: boolean
   updatedAt: number
   parentSessionId: string | null
   origin: 'subagent' | null
@@ -126,6 +130,8 @@ export function parseSessionListBaselineItem(value: unknown): SessionListBaselin
     parentSessionId,
     origin: value.origin === 'subagent' ? 'subagent' : null,
   }
+  // Alpha.1 agent availability: only a real boolean is a fact; absence stays unknown.
+  if (typeof value.agentAvailable === 'boolean') item.agentAvailable = value.agentAvailable
   // The key stays ABSENT for unknown (never `goal: undefined`), so "unknown"
   // and "explicitly no goal" remain distinguishable downstream.
   const goal = parseProjectedGoalFact(value)

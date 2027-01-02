@@ -1414,7 +1414,7 @@ test('search ranks exact words before Host content and partial or fuzzy titles a
       session('d', 1, { title: 'Other' }),
     ],
   )
-  const { index } = indexSearchRows(deriveServerWorkspaces(rows, 'srv-a', ''), 'default')
+  const { index } = indexSearchRows(deriveServerWorkspaces(rows, 'srv-a', ''), 'default', [])
   const { leading, trailing } = matchSearchRows(index, 'uber')
   assert.deepEqual(
     leading.map(row => row.sessionId),
@@ -1437,6 +1437,39 @@ test('search ranks exact words before Host content and partial or fuzzy titles a
     ['a', 'd', 'b', 'c'],
   )
   assert.equal(merged.items[0]?.snippet, 'excerpt')
+})
+
+test('sessions being deleted leave local search and Host hits until the deletion clears', () => {
+  const workspaces = [
+    {
+      id: 'w',
+      title: 'Work',
+      sessions: [
+        { id: 'a', title: 'Alpha', displayTitle: 'Alpha', running: false, updatedAt: 2 },
+        { id: 'b', title: 'Beta', displayTitle: 'Beta', running: false, updatedAt: 1 },
+      ],
+    },
+  ]
+  const deleting = indexSearchRows(workspaces, 'default', ['a'])
+  assert.deepEqual([...deleting.index.visible], ['b'])
+  assert.deepEqual(matchSearchRows(deleting.index, 'alpha'), { leading: [], trailing: [] })
+  assert.deepEqual(matchSearchRows(deleting.index, 'beta').leading.map(row => row.sessionId), ['b'])
+  const merged = mergeSearchResults(
+    [],
+    { items: [{ sessionId: 'a', snippet: 'alpha' }, { sessionId: 'b', snippet: 'beta' }], hasMore: false },
+    20,
+    deleting.index.visible,
+    true,
+  )
+  assert.deepEqual(merged.items.map(row => row.sessionId), ['b'], 'host hits for deleting sessions are filtered too')
+  const restored = indexSearchRows(workspaces, 'default', [])
+  assert.deepEqual([...restored.index.visible].sort(), ['a', 'b'])
+  const snap = {
+    ...snapshot([workspace('w', 'Work', ['a', 'b'])], [session('a', 2, { title: 'Alpha' }), session('b', 1, { title: 'Beta' })]),
+    deletingSessionIds: ['a'],
+  }
+  assert.deepEqual(searchSnapshot(snap, 'alpha'), [], 'the snapshot deletion set reaches the search index')
+  assert.deepEqual(searchSnapshot(snap, 'beta').map(row => row.sessionId), ['b'])
 })
 
 test('search excerpts preserve UTF-16 marks through JSON escapes, whitespace, and long leads', () => {

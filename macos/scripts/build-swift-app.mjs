@@ -694,17 +694,21 @@ export function assertWebDistCarriesScoper(webDistDir) {
   return report.installer
 }
 
-/** Verify the actual input, including checkout aliases, before replacing an app. */
-export function verifyWebDistInput(source, { checkout = checkoutWebDistDir, log = console.log } = {}) {
+/** Verify the actual input before replacing an app.
+ * P2-16: EVERY --web-dist input goes through the build-manifest + typert guard
+ * (the old implementation only checked when the resolved path equalled the
+ * checkout's packages/desktop/dist/web, so pointing --web-dist at a copy or an
+ * alias silently bypassed the freshness proof). The scoper check runs first so
+ * a hand-made fixture without page entry markers still reports its real defect;
+ * the manifest guard then rejects any unmanifested or stale tree. */
+export function verifyWebDistInput(source, { log = console.log } = {}) {
   if (!existsSync(path.join(source, 'index.html'))) {
     throw new Error(`renderer dist/web 缺失或不完整：${path.join(source, 'index.html')}`
       + '——先跑 pnpm run build:renderer；仅局部装配可显式 --skip-web-dist')
   }
   const dir = realpathSync(source)
-  if (existsSync(checkout) && dir === realpathSync(checkout)) {
-    assertPackArtifactsFresh({ mode: 'swift-app', webDistDir: dir, requirePresence: true, log })
-  }
   assertWebDistCarriesScoper(dir)
+  assertPackArtifactsFresh({ mode: 'swift-app', webDistDir: dir, requirePresence: true, log })
   return dir
 }
 

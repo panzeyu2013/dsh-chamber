@@ -614,15 +614,15 @@ export function createSessionStateStore(deps: SessionStateStoreDeps): SessionSta
       const previousUpdatedAt = row.updatedAt
       row.updatedAt = Math.max(row.updatedAt, item.updatedAt)
       mergeGoalFact(row, item.goal)
-      // An added frame can be the first projection that carries the new goal:
-      // the retained activation edge lands with the row itself.
+      // An added frame can carry the new goal first: its retained activation edge lands with it.
       applyRetainedGoalActivation(row, at)
-      if (item.running) {
+      if (item.running && item.agentAvailable !== false) {
         row.running = true
         row.lastRunningAt = at
         clearConclusion(row)
         pendingEdges.delete(item.sessionId)
-      } else if (row.updatedAt > previousUpdatedAt && !row.running) {
+      } else if (row.running || row.updatedAt > previousUpdatedAt) {
+        row.running = false
         clearConclusion(row)
         pendingEdges.delete(item.sessionId)
       }

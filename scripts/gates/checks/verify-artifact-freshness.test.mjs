@@ -77,13 +77,20 @@ test('canonRungs：只收敛模块注释行的上跳层级，代码里的 ../ �
   )
 })
 
-test('summarizeResults：默认档 SKIP 不判红，--require-compare 下全 SKIP 必须红', () => {
+test('summarizeResults：默认档 SKIP 不判红，--require-compare 下全 SKIP 与任何混合 SKIP 都必须红', () => {
   const allSkip = [{ status: 'skip' }, { status: 'skip' }]
   assert.deepEqual(summarizeResults(allSkip), { compared: 0, skipped: 2, stale: 0, strictFailure: false })
   assert.equal(summarizeResults(allSkip, { requireCompare: true }).strictFailure, true)
+  // P2-17: a single SKIP class means that class was never compared; the strict
+  // switch must not be satisfiable by the other classes passing.
   const mixed = [{ status: 'ok' }, { status: 'skip' }, { status: 'stale' }]
   assert.deepEqual(summarizeResults(mixed, { requireCompare: true }),
-    { compared: 2, skipped: 1, stale: 1, strictFailure: false })
+    { compared: 2, skipped: 1, stale: 1, strictFailure: true })
+  assert.equal(summarizeResults([{ status: 'ok' }, { status: 'skip' }], { requireCompare: true }).strictFailure, true)
+  assert.equal(summarizeResults([{ status: 'ok' }, { status: 'ok' }], { requireCompare: true }).strictFailure, false,
+    'every class compared (ok or stale) is the only passing strict outcome')
+  assert.equal(summarizeResults([], { requireCompare: true }).strictFailure, true,
+    'an empty observation set proves nothing')
 })
 
 test('main：--help 打印用法（exit 0），未知参数 exit 2 且不跑任何检查', () => {
@@ -97,6 +104,35 @@ test('main：--help 打印用法（exit 0），未知参数 exit 2 且不跑任�
   assert.match(typo.stderr, /未知参数 --mobil-rebuild/)
   assert.match(typo.stderr, /用法: node/)
   assert.equal(typo.stdout.trim(), '', '未知参数不得静默退化成普通检查（一个产物状态字符都不许打）')
+})
+
+test('P1-1: the freshness gate is a registered automatic gate that runs after builds on CI and release', () => {
+  const registry = JSON.parse(readFileSync(new URL('../registry/gate-surfaces.json', import.meta.url), 'utf8'))
+  const gate = registry.gates.find(entry => entry.id === 'packaging.artifact-freshness')
+  assert.ok(gate, 'verify-artifact-freshness must be a registered gate, not a manual checklist item')
+  assert.equal(gate.command, 'node scripts/gates/checks/verify-artifact-freshness.mjs')
+  assert.equal(gate.workflowCommand, 'node scripts/gates/checks/verify-artifact-freshness.mjs --require-compare')
+  assert.deepEqual(gate.modes, ['tests'])
+  assert.equal(gate.surfaces.local, true)
+  assert.equal(gate.surfaces.ci, true)
+  assert.equal(gate.surfaces.release, true)
+  assert.equal(gate.proof, true, 'the release CI proof must require the gate on the released SHA')
+  assert.deepEqual(gate.workflow, { ciJob: 'test-linux-build', releaseJob: 'validation', order: 'build' })
+  const ci = readFileSync(new URL('../../../.github/workflows/ci.yml', import.meta.url), 'utf8')
+  const release = readFileSync(new URL('../../../.github/workflows/release.yml', import.meta.url), 'utf8')
+  for (const [name, text] of [['ci.yml', ci], ['release.yml', release]]) {
+    assert.ok(text.includes('- name: ' + gate.title), name + ' must render the freshness gate step')
+    assert.ok(text.includes('run: node scripts/gates/checks/verify-artifact-freshness.mjs --require-compare'),
+      name + ' must run the strict (--require-compare) mode after the builds')
+    assert.ok(text.includes('GENERATED:gates:' + (name === 'ci.yml' ? 'ci.test-linux-build.build' : 'release.validation.build') + ':begin'),
+      name + ' must carry the generated build-order block markers')
+  }
+  const ciFreshness = ci.indexOf('run: node scripts/gates/checks/verify-artifact-freshness.mjs --require-compare')
+  assert.ok(ciFreshness > ci.indexOf('run: pnpm --filter @dsh-chamber/desktop run build:host-graph-package'),
+    'the CI gate runs after the host package copies it compares')
+  const releaseFreshness = release.indexOf('run: node scripts/gates/checks/verify-artifact-freshness.mjs --require-compare')
+  assert.ok(releaseFreshness > release.indexOf('run: pnpm run build:gateway'),
+    'release validation builds the gateway bundle before the strict gate')
 })
 
 test('G3 Windows Electron host packages compare by default; --include-electron stays a compatible alias', () => {

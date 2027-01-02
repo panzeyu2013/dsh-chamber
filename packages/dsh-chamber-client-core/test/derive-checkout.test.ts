@@ -192,3 +192,50 @@ test('mounted projection extracts the sparse workingDirectory fact from the proj
   assert.equal(project({})?.sessions[0]?.workingDirectory, undefined)
   assert.equal(project()?.sessions[0]?.cwd, MAIN, 'cwd stays the header fact')
 })
+
+test('mounted projection forwards deletingSessionIds and capabilities sparsely (alpha.1)', () => {
+  const sessions = {
+    ids: ['s1', 's2'],
+    phase: 'ready',
+    byId: {
+      s1: { id: 's1', running: false, blank: false },
+      s2: { id: 's2', running: false, blank: false },
+    },
+  }
+  const base = {
+    items: [workspace('m1', MAIN, ['s1', 's2'])],
+    archivedSessionIds: [],
+    deletingSessionIds: ['s2'],
+    state: 'idle',
+    phase: 'ready',
+  }
+  // Missing capabilities = unknown: the field stays absent, never fabricated.
+  const unknown = projectInstanceSnapshot(base, sessions)
+  assert.deepEqual(unknown?.deletingSessionIds, ['s2'])
+  assert.equal(Object.hasOwn(unknown!, 'capabilities'), false, 'missing capabilities stay unknown')
+  assert.deepEqual(unknown?.sessions.map(row => row.sessionId), ['s1'], 'deleting rows stay hidden')
+  // A reported boolean is forwarded; an explicit false is a host fact, not a support claim.
+  const denied = projectInstanceSnapshot({ ...base, capabilities: { sessionDelete: false } }, sessions)
+  assert.deepEqual(denied?.capabilities, { sessionDelete: false })
+  const allowed = projectInstanceSnapshot({ ...base, capabilities: { sessionDelete: true } }, sessions)
+  assert.deepEqual(allowed?.capabilities, { sessionDelete: true })
+  // A capability-only change must move the snapshot signature (dedupe gate).
+  assert.notEqual(instanceSnapshotSignature(unknown!), instanceSnapshotSignature(denied!))
+  assert.notEqual(instanceSnapshotSignature(denied!), instanceSnapshotSignature(allowed!))
+  assert.equal(instanceSnapshotSignature(allowed!), instanceSnapshotSignature({ ...allowed! }))
+  // The server publish gate moves with capabilities and deletingSessionIds too.
+  const plain = aggregateOf([])
+  assert.notEqual(
+    serversProjectionSignature([{ ...plain, capabilities: { sessionDelete: false } }]),
+    serversProjectionSignature([{ ...plain, capabilities: { sessionDelete: true } }]),
+  )
+  assert.notEqual(
+    serversProjectionSignature([{ ...plain, deletingSessionIds: ['s2'] }]),
+    serversProjectionSignature([plain]),
+  )
+  assert.notEqual(
+    serversProjectionSignature([{ ...plain, capabilities: { sessionDelete: false } }]),
+    serversProjectionSignature([plain]),
+    'unknown and explicit false are distinguishable publish facts',
+  )
+})

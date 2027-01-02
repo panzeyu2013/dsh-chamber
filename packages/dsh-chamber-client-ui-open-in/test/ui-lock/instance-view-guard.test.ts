@@ -237,7 +237,7 @@ test('stream-health seat: registered before the open-in gates, ladder state in t
   assert.match(seat, /const ladders = new Map<string, SessionStreamHealthState>\(\)/)
   assert.match(seat, /const storeLadder = \(sessionId: string, state: SessionStreamHealthState\): void => \{/,
     'per-session state must survive a chip remount through one shared store')
-  assert.match(seat, /reflect\.get\('sessions', false\)/, 'an absent cordis service must not throw through the ctx proxy')
+  assert.match(seat, /reflect\.get\('sessions'\)/, 'an absent cordis service must not throw through the ctx proxy')
 })
 
 test('stream-health seat: the page delivery owner owns every rebuild', () => {

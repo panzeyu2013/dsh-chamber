@@ -50,7 +50,7 @@ import { delimiter, dirname, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { isCliEntry } from '../../lib/cli.mjs'
 import { WEB_DIST_REBUILD_COMMAND } from '../../../packages/desktop/scripts/build-manifest.mjs'
-import { inspectWebDist } from '../../../packages/desktop/scripts/pack-input-guards.mjs'
+import { inspectRendererFreshness } from '../../../packages/desktop/scripts/pack-input-guards.mjs'
 import { ensureArtifacts } from '../../dev/bootstrap/ensure-artifacts.mjs'
 import { ARTIFACT_GROUPS } from '../../lib/build-artifacts.mjs'
 import { deriveModes, loadGateRegistry, validateGateRegistry } from '../registry/gate-registry.mjs'
@@ -188,6 +188,17 @@ export function requestedJobs(argv) {
   }
   return { jobs: parsed }
 }
+
+/**
+ * Steps a sharded `tests` run never executes: the assembly-tier build/verify
+ * steps (renderer build + built-artifact freshness gate). CI's test-linux-build
+ * job owns both for the push path; the shards only run package files.
+ */
+const SHARD_OMITTED_STEPS = new Set(
+  GATE_REGISTRY.gates
+    .filter(gate => gate.tier === 'assembly' && gate.platform === undefined && gate.modes.includes('tests'))
+    .map(gate => gate.command),
+)
 
 /** Repository root, derived from this file's location (never the caller cwd). */
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
@@ -515,7 +526,7 @@ export function stepInvocation(step, pnpm = pnpmInvocation()) {
  * Prepare inputs, run the independent verification lanes, then assemble and
  * test the produced artifacts in dependency order.
  * @param {string} mode - mode name present in {@link MODES}.
- * @param {{ list?: boolean, keepGoing?: boolean, fresh?: boolean, remoteState?: boolean, shard?: { index: number, total: number }, jobs?: number, platform?: string, log?: (line: string) => void, ensureArtifacts?: typeof ensureArtifacts, inspectRenderer?: typeof inspectWebDist, spawn?: Function, runner?: (entry: object) => { promise: Promise<object>, kill: () => void }, launchStep?: (step: string) => Promise<object>, resolveTimeoutMs?: number, writeStdout?: (text: string) => void, writeStderr?: (text: string) => void }} [options] - behaviour overrides.
+ * @param {{ list?: boolean, keepGoing?: boolean, fresh?: boolean, remoteState?: boolean, shard?: { index: number, total: number }, jobs?: number, platform?: string, log?: (line: string) => void, ensureArtifacts?: typeof ensureArtifacts, inspectRenderer?: typeof inspectRendererFreshness, spawn?: Function, runner?: (entry: object) => { promise: Promise<object>, kill: () => void }, launchStep?: (step: string) => Promise<object>, resolveTimeoutMs?: number, writeStdout?: (text: string) => void, writeStderr?: (text: string) => void }} [options] - behaviour overrides.
  * @returns {Promise<{ failed: string[], ran: number }>} outcome.
  */
 export async function runMode(mode, options = {}) {
@@ -533,10 +544,15 @@ export async function runMode(mode, options = {}) {
   const remoteState = options.remoteState === true
   if (remoteState && mode !== 'tests') return { failed: ['--remote-state requires tests mode'], ran: 0 }
   // CI builds the renderer once in test-linux-build. List and run the same shard plan.
-  const steps = shard === undefined ? registered : registered.filter(step => step !== WEB_DIST_REBUILD_COMMAND)
+  // Sharded runs are test execution only: every assembly-tier step (the renderer
+  // build, the built-artifact freshness gate) belongs to test-linux-build, which
+  // owns the push-path builds. Leaving them in a shard would re-run verification
+  // against a workspace no shard built.
   const pnpm = pnpmInvocation()
-  if (steps.length !== registered.length) {
-    log(`[plan] sharded run omits ${stepInvocation(WEB_DIST_REBUILD_COMMAND, pnpm).display} (CI test-linux-build)`)
+  const omittedInShard = shard === undefined ? [] : registered.filter(step => SHARD_OMITTED_STEPS.has(step))
+  const steps = shard === undefined ? registered : registered.filter(step => !SHARD_OMITTED_STEPS.has(step))
+  for (const omitted of omittedInShard) {
+    log(`[plan] sharded run omits ${stepInvocation(omitted, pnpm).display} (CI test-linux-build)`)
   }
   if (options.list === true) {
     log(`run-checks ${mode}: ${steps.length + Number(remoteState)} step(s)`)
@@ -576,6 +592,11 @@ export async function runMode(mode, options = {}) {
     const ensure = options.ensureArtifacts ?? ensureArtifacts
     const verdict = ensure({
       build: mode !== 'static',
+      // static is the read-only gate set (the C8 gate inside it content-verifies
+      // with --no-artifact-rebuild); every mode that may write also verifies the
+      // present artifacts' content and rebuilds stale groups instead of reusing
+      // them (P2-18).
+      verifyContent: mode !== 'static',
       groups: mode === 'tests' ? TEST_ARTIFACT_GROUPS : undefined,
       log,
     })
@@ -669,7 +690,9 @@ export async function runMode(mode, options = {}) {
       if (failed.length > 0 && !keepGoing) break
       const startedAt = performance.now()
       if (step === WEB_DIST_REBUILD_COMMAND && options.fresh !== true && !process.env.CI) {
-        const renderer = (options.inspectRenderer ?? inspectWebDist)()
+        // Freshness = dist/web build manifest AND the generated typert tree; a
+        // self-consistent old manifest can still bake a stale typert (P1-2).
+        const renderer = (options.inspectRenderer ?? inspectRendererFreshness)({ root: REPO_ROOT })
         if (renderer.status === 'fresh') {
           log(`\n=== ${step} ===\n[renderer] reused verified inputs and outputs (${renderer.detail})`)
           recordPhase(step, startedAt, { reused: true })

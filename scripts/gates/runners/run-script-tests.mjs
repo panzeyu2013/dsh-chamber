@@ -84,6 +84,9 @@ export const GROUPS = {
     'scripts/lib/test-manifest.test.mjs',
     'scripts/lib/test-ram.test.mjs',
     'scripts/dev/bootstrap/doctor.test.mjs',
+    // P2-18: ensure-artifacts content freshness (stale present groups are rebuilt,
+    // never silently reused; verification restores bytes verbatim).
+    'scripts/dev/bootstrap/ensure-artifacts.test.mjs',
     'scripts/dev/quality/check.test.mjs',
     // The shared SDK-copy typecheck engine (the two gate entry points are
     // run-checks typecheck steps; the engine's path/diagnostic split is where a

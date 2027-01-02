@@ -9,6 +9,7 @@ import type { ChamberServerAggregate, InstanceRuntimeReport } from './aggregate-
 import { assertSingletonModule } from './singleton.ts'
 import type { ArchivedSessionMetaRow } from './aggregate-types.ts'
 import type { ProjectionSessionBaseline, ProjectionWorkspaceBaseline } from './instance-projection-input.ts'
+import { projectWorkspaceSnapshotExtras } from './instance-projection-input.ts'
 import { compareRecency, isHiddenSessionOrigin, sessionDisplayTitle, workingDirectoryOf } from './session-display.ts'
 import { UNGROUPED_WORKSPACE_ID } from './workspace-projection.ts'
 export { deriveServerWorkspaces, findReusableBlankSession, UNGROUPED_WORKSPACE_ID } from './workspace-projection.ts'
@@ -567,10 +568,9 @@ export function projectInstanceSnapshot(
   return {
     workspaces: items,
     sessions: projected,
-    ...(deleting.size ? { deletingSessionIds: [...deleting] } : {}),
+    ...projectWorkspaceSnapshotExtras(workspaces, deleting),
     archivedSessionIds: (workspaces.archivedSessionIds ?? []).map(String),
-    // The mounted ctx store's workspace baseline IS the authoritative
-    // archive-set source — even an empty set is a true "nothing archived" fact.
+    // The mounted baseline IS the archive-set authority: even [] means "nothing archived".
     archiveSetKnown: true,
     pinnedSessionIds: (workspaces.pinnedSessionIds ?? []).map(String),
     // 与归档集同址的权威来源；字段缺失 = 老宿主形状，绝不把它当成"真无置顶"。

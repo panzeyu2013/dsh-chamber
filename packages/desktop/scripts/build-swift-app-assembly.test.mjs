@@ -34,6 +34,7 @@ import {
 } from '../../../macos/scripts/build-swift-app.mjs'
 import { PAYLOAD_NODE_RELATIVE, payloadNodePath } from '../../../scripts/lib/sidecar-assembly.mjs'
 import { OFFICE_SKILL_FILES } from './prepare-office-assets.mjs'
+import { writeWebDistBuildManifest } from './build-manifest.mjs'
 import { desktopDir, macosDir, shellVersion, tempOut, runFixtureBuildSwiftApp, writeFakeSidecar, writeFakeSwiftBuild, removeSwiftAppTestOutput } from '../test/support/build-swift-app-fixtures.mjs'
 
 test('--skip-build rejects a stale SwiftPM bridge before replacing an existing app', async () => {
@@ -439,7 +440,16 @@ test('⑭ 缺 renderer dist/web 又要产出归档 → fail-closed；--skip-web-
     writeFileSync(path.join(goodDist, 'assets', 'scope-x.js'), scoperChunk)
     const webAlias = path.join(out, 'web-alias')
     symlinkSync(goodDist, webAlias)
-    assert.throws(() => verifyWebDistInput(webAlias, { checkout: goodDist, log: () => {} }), /打包前输入断言失败/)
+    // P2-16: --web-dist must not bypass the build-manifest guard — an
+    // unmanifested tree (even a valid scoper fixture) is refused…
+    assert.throws(() => verifyWebDistInput(webAlias, { log: () => {} }), /打包前输入断言失败/)
+    // …and any path (alias/another copy) with a manifest for the current source
+    // inputs passes; the guard is no longer conditional on the checkout path.
+    writeWebDistBuildManifest({
+      webDistDir: goodDist,
+      root: path.resolve(desktopDir, '..', '..'),
+    })
+    assert.doesNotThrow(() => verifyWebDistInput(webAlias, { log: () => {} }))
     await runFixtureBuildSwiftApp(parseBuildSwiftAppArgs([
       '--out', out, '--web-dist', webAlias,
       '--skip-build', '--skip-sidecar', '--no-sign', '--no-zip', '--no-dmg',
@@ -566,6 +576,10 @@ test('㉑ G40 dist/web 过滤：*.map 与 .vite/ 不进 .app（与 Electron buil
     writeFileSync(path.join(dist, 'assets', 'app.js.map'), '{"version":3}')
     writeFileSync(path.join(dist, '.vite', 'manifest.json'), '{"a":1}')
     writeFileSync(path.join(dist, 'assets', '.vite', 'manifest.json'), '{"b":2}')
+    // P2-16: every --web-dist goes through the build-manifest + typert guard;
+    // the fixture's manifest is written for the real source inputs so the test
+    // still exercises the copy filter (the guard runs before the copy).
+    writeWebDistBuildManifest({ webDistDir: dist, root: path.resolve(desktopDir, '..', '..') })
     await runFixtureBuildSwiftApp(parseBuildSwiftAppArgs([
       '--out', out, '--web-dist', dist,
       '--skip-build', '--skip-sidecar', '--no-sign', '--no-zip', '--no-dmg',

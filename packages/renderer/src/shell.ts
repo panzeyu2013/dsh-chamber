@@ -1525,7 +1525,7 @@ export function openInstanceSession(instanceId: string, sessionId: string, signa
 export function currentSessionFace(instanceId: string, fingerprint?: string): SessionsLoose | undefined {
   try {
     const ctx = entries.get(instanceId)?.entry.runtimeCtx
-    if (fingerprint !== undefined && ctx?.get('chamberSourceFingerprint', false) !== fingerprint) return undefined
+    if (fingerprint !== undefined && ctx?.get('chamberSourceFingerprint') !== fingerprint) return undefined
     return ctx?.sessions as unknown as SessionsLoose | undefined
   } catch {
     return undefined
@@ -1553,7 +1553,7 @@ export function sourceRetainsOpenSession(instanceId: string, fingerprint: string
   try {
     const ctx = holder.entry.runtimeCtx
     return (
-      ctx?.get('chamberSourceFingerprint', false) === fingerprint &&
+      ctx?.get('chamberSourceFingerprint') === fingerprint &&
       sessionOpenState(ctx.sessions as unknown as SessionsLoose, sessionId) === 'open'
     )
   } catch {
@@ -1645,11 +1645,12 @@ function readSessionViewNavigation(ctx: object): SessionViewNavigation | undefin
   // REFLECT-ONLY, never the direct property: the real cordis service lookup is a
   // throwing proxy for an absent service, so a direct `ctx.uiWorkspace` read can
   // blow up while the ui-workspace row is still activating. The non-throwing
-  // `reflect.get(name, false)` form is the one supported read; a ctx that exposes
-  // no reflect face has no readable service and stays on the transient poll path.
-  const reflect = (ctx as { reflect?: { get?(name: string, strict?: boolean): unknown } }).reflect
+  // `reflect.get(name)` lookup (an absent service answers undefined) is the one
+  // supported read; a ctx that exposes no reflect face has no readable service and
+  // stays on the transient poll path.
+  const reflect = (ctx as { reflect?: { get?(name: string): unknown } }).reflect
   if (reflect?.get === undefined) return undefined
-  const found = reflect.get('uiWorkspace', false)
+  const found = reflect.get('uiWorkspace')
   if (found === null || found === undefined || typeof found !== 'object') return undefined
   const candidate = found as { openSession?: unknown }
   return typeof candidate.openSession === 'function' ? (candidate as SessionViewNavigation) : undefined

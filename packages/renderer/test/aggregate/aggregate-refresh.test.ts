@@ -116,6 +116,28 @@ test('commitAggregatePull: the mounted merge preserves archive-set provenance (a
   assert.equal(mergedLegacy.archiveSetKnown, false)
 })
 
+test('commitAggregatePull: the mounted merge keeps authoritative capabilities/deletingSessionIds and never invents them', () => {
+  const authoritative: InstanceAggregate = {
+    ...mountedAggregate,
+    deletingSessionIds: ['s1'],
+    capabilities: { sessionDelete: true },
+  }
+  const merged = commitAggregatePull(authoritative, fallbackSnapshot, true)
+  assert.deepEqual(merged.capabilities, { sessionDelete: true })
+  assert.deepEqual(merged.deletingSessionIds, ['s1'])
+  // An explicit false is a host fact too and must survive the merge.
+  const denied = commitAggregatePull({ ...mountedAggregate, capabilities: { sessionDelete: false } }, fallbackSnapshot, true)
+  assert.deepEqual(denied.capabilities, { sessionDelete: false })
+  // A current without capabilities keeps the field absent (unknown is never a claim).
+  const legacy = commitAggregatePull(mountedAggregate, fallbackSnapshot, true)
+  assert.equal(Object.hasOwn(legacy, 'capabilities'), false)
+  assert.equal(Object.hasOwn(legacy, 'deletingSessionIds'), false)
+  // The unary fallback has no capability/deleting wire source: it publishes neither key.
+  const fallback = commitAggregatePull(undefined, fallbackSnapshot, false)
+  assert.equal(Object.hasOwn(fallback, 'capabilities'), false)
+  assert.equal(Object.hasOwn(fallback, 'deletingSessionIds'), false)
+})
+
 test('commitAggregatePull: the full fallback commit carries the unary\'s unknown archive-set provenance', () => {
   const committed = commitAggregatePull(undefined, { ...fallbackSnapshot, archiveSetKnown: false }, false)
   assert.equal(committed.archiveSetKnown, false)

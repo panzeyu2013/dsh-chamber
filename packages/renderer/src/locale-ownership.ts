@@ -140,10 +140,11 @@ function installLocaleOwnership(ctx: Context): void {
 
 /**
  * The entry's locale face, two doors in contract order: the vendor-provided service
- * (`ctx.provide('locale')`, read NON-strictly) and the slot-service installed face.
+ * (`ctx.provide('locale')`, read through `ctx.get` so an absent service answers undefined)
+ * and the slot-service installed face.
  */
 function resolveLocaleFace(ctx: Context): LocaleFace | undefined {
-  const viaService = ctx.get('locale', false)
+  const viaService = ctx.get('locale')
   if (isLocaleFace(viaService)) return viaService
   const viaSlots = (ctx.slots as unknown as LocaleHostSlots | undefined)?.hostFace?.()?.locale
   return isLocaleFace(viaSlots) ? viaSlots : undefined

@@ -53,11 +53,11 @@ export interface InstanceSnapshot {
   workspaces: WorkspaceRow[]
   sessions: SessionRow[]
   deletingSessionIds?: readonly string[]
+  /** Host workspace capabilities (alpha.1); absent = unknown, never support. */
+  capabilities?: { readonly sessionDelete: boolean }
   archivedSessionIds: string[]
-  /** Only a mounted workspace baseline can prove an empty archive. The unary fallback has NO
-   * archive-set wire source, so it marks false; consumers must never claim "no
-   * archived sessions" from an unknown set. Absent = unknown.
-   */
+  /** Only a mounted workspace baseline proves an empty archive; the unary fallback
+   *  marks false — never claim "no archived sessions" from an unknown set. */
   archiveSetKnown?: boolean
   /** 置顶集（宿主 registry 级 rowState，最新置顶在前）。与 `archiveSetKnown` 同规矩：
    *  `pinSetKnown === true` 才可断言——空集才是「真无置顶」；未知的实际来路是单列表 unary

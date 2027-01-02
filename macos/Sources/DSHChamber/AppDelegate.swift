@@ -16,10 +16,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     /// 打包态路径解析集中在 `PackagedLayout`（纯函数、可单测）：装配态
     /// node/sidecar/userData/vendor-dsh 都按 `<App>/Contents/Resources/...`
     /// 与 Windows Electron 同根 userData 解析，`DSH_CHAMBER_SHELL_*` 环境变量始终优先。
-    /// dev 态 sidecar 脚本相对仓库根的位置（自当前工作目录向上查找）。
-    /// dev 缺省指向真实 sidecar-entry.ts，不做 sidecar-stub 桩回退
-    /// （桩不开 A 桥 gate、字段形状与 shim 矛盾，是「另一条矛盾路径」）。
-    private static let sidecarRelativePath = "packages/desktop/sidecar-entry.ts"
     /// 退出清理硬顶（design 25 §3.3(4)：Swift terminate 超时 = 强制放行退出）。
     /// 与 BridgeClient.quitCleanupGracePeriod（SIGTERM 宽限）和 shell-core
     /// 的 QUIT_CLEANUP_TIMEOUT_MS = 5_000 同一预算，单源常量化。
@@ -222,7 +218,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         //    sidecar-entry.ts。找不到一律 fatal（绝不 spawn 一个没有脚本的 node）。
         let resolvedSidecar = PackagedLayout.resolveSidecar(
             env: env, resourcesDir: resourcesDir, isPackaged: isPackaged, exists: fileExists)
-        guard let sidecarPath = resolvedSidecar ?? Self.findSidecarUpwards(),
+        guard let sidecarPath = resolvedSidecar ?? DevSidecarLocator.findUpwards(),
             fileExists(sidecarPath)
         else {
             return fatalStartup(
@@ -294,6 +290,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                     }
                 } else {
                     webDir = repoRoot + "/packages/desktop/dist/web"
+                    if let message = DevWebDistFreshness.devCheckFailure(
+                        repoRoot: repoRoot, webDist: webDir, nodePath: nodePath)
+                    {
+                        return fatalStartup(message)
+                    }
                 }
                 // sidecar 监听端口必须与控制面 URL 同源（否则端口错配、白窗）。解析结果
                 // 与缺省/降级语义单源 = ② 之后的 cpPortResolution：非法显式端口 /
@@ -1295,19 +1296,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
     // MARK: - 启动辅助
 
-    /// 自当前工作目录向上（≤6 层）查找 dev 态 sidecar 脚本
-    static func findSidecarUpwards(maxLevels: Int = 6) -> String? {
-        var dir = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
-        for _ in 0...maxLevels {
-            let candidate = dir.appendingPathComponent(sidecarRelativePath)
-            if FileManager.default.fileExists(atPath: candidate.path) {
-                return candidate.path
-            }
-            dir = dir.deletingLastPathComponent()
-        }
-        return nil
-    }
-
     /// 二次启动深链转发通知名（本壳私有，Windows Electron 的 second-instance
     /// 事件对偶）。
     static let secondaryDeepLinkNotification = Notification.Name("com.dshchamber.native.deep-link")
@@ -1693,7 +1681,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         }
         return NativeText.format(
             .fatalSidecarScriptMissingDev,
-            FileManager.default.currentDirectoryPath, sidecarRelativePath)
+            FileManager.default.currentDirectoryPath, DevSidecarLocator.relativePath)
     }
 
     /// ready 帧端口 vs 壳即将加载的控制面 URL 端口（纯函数，单测直测）。

@@ -37,17 +37,30 @@ test('dev bootstraps runtime and seed artifacts before building the missing rend
     )
   }
 
+  // Freshness is injected: the production inspector re-runs the typert generator
+  // (needs the full workspace tree). The markers model "fresh"; keeping the files
+  // without the marker models the stale-present case P1-2 is about.
+  const rendererMarker = join(appDir, '.dev-renderer-fresh')
+  const preloadMarker = join(appDir, '.dev-preload-fresh')
+  const freshness = (marker, presence) => () =>
+    existsSync(marker)
+      ? { status: 'fresh', detail: 'fixture fresh' }
+      : { status: existsSync(presence) ? 'stale' : 'missing', detail: 'fixture not verified' }
   const options = {
     root,
+    inspectRenderer: freshness(rendererMarker, join(appDir, ...RENDERER_DIST_RELATIVE)),
+    inspectPreloadArtifact: freshness(preloadMarker, join(appDir, 'dist', 'preload.cjs')),
     runBuild: t.mock.fn((_command, args, { cwd }) => {
       assert.ok(outputs.every(existsSync), 'all runtime and seed outputs exist before renderer/preload builds')
       if (args.includes('build:renderer')) {
         assert.equal(cwd, root)
         put(join(appDir, ...RENDERER_DIST_RELATIVE))
+        put(rendererMarker)
       } else {
         assert.deepEqual(args, ['scripts/build-preload.mjs'])
         assert.equal(cwd, appDir)
         put(join(appDir, 'dist', 'preload.cjs'))
+        put(preloadMarker)
       }
       return { status: 0 }
     }),
@@ -59,11 +72,22 @@ test('dev bootstraps runtime and seed artifacts before building the missing rend
     ['build:renderer', 'scripts/build-preload.mjs'],
   )
   prepareDevArtifacts(options)
-  assert.equal(options.runBuild.mock.callCount(), 2, 'a warm launch reuses both outputs')
-  prepareDevArtifacts({ ...options, forceBuild: true })
+  assert.equal(options.runBuild.mock.callCount(), 2, 'a warm launch reuses verified outputs')
+  // Stale-present (P1-2): both artifacts still exist, but the freshness check
+  // fails -> the dev launcher must rebuild instead of reusing on existence.
+  rmSync(rendererMarker)
+  rmSync(preloadMarker)
+  prepareDevArtifacts(options)
   assert.deepEqual(
     options.runBuild.mock.calls.slice(2).map(({ arguments: [, args] }) => args.at(-1)),
     ['build:renderer', 'scripts/build-preload.mjs'],
+    'a stale-present renderer/preload must rebuild (existence alone is not freshness)',
+  )
+  prepareDevArtifacts({ ...options, forceBuild: true })
+  assert.deepEqual(
+    options.runBuild.mock.calls.slice(4).map(({ arguments: [, args] }) => args.at(-1)),
+    ['build:renderer', 'scripts/build-preload.mjs'],
+    '--build keeps forcing both builds',
   )
 })
 

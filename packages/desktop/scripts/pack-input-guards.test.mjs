@@ -15,10 +15,13 @@ import {
   runtimeTreeRootsForResources,
   writePackagedRuntimeDescriptor,
 } from './runtime-tree-descriptor.mjs'
+import { EXPECTED_GENERATED_REMOTES, REMOTE_CLIENT_ARTIFACTS } from '../../../packages/renderer/scripts/typert-remote-contract.mjs'
 import {
   PACK_INPUT_REBUILD_COMMANDS,
   assertPackArtifactsFresh,
   inspectPackArtifacts,
+  inspectRendererFreshness,
+  inspectTypert,
 } from './pack-input-guards.mjs'
 import {
   CONTROL_PLANE_ARTIFACT_ID,
@@ -128,6 +131,24 @@ function fixture() {
     'scripts/lib/esbuild.mjs',
     'tsconfig.json',
   ]) put(root, file, '// fixture\n')
+  // ---- generated typert tree + generator ----
+  // The fixture generator copies a GOLDEN tree (independent of the live tree),
+  // so mutating the live tree is a real staleness signal instead of a no-op.
+  for (const name of EXPECTED_GENERATED_REMOTES) {
+    for (const file of Object.values(REMOTE_CLIENT_ARTIFACTS)) {
+      const content = '// ' + name + ' ' + file + '\n'
+      put(root, join('packages/renderer/src/generated/typert', name.slice('@deepseek-ai/'.length), file), content)
+      put(root, join('packages/renderer/scripts/fixture-typert', name.slice('@deepseek-ai/'.length), file), content)
+    }
+  }
+  put(root, 'packages/renderer/scripts/gen-typert-remotes.mjs', [
+    "import { cpSync } from 'node:fs'",
+    "import { join } from 'node:path'",
+    "import { fileURLToPath } from 'node:url'",
+    "const index = process.argv.indexOf('--scratch')",
+    "const work = process.argv[index + 1]",
+    "cpSync(fileURLToPath(new URL('./fixture-typert', import.meta.url)), join(work, 'typert'), { recursive: true })",
+  ].join('\n'))
   // ---- artifacts, written after their inputs ----
   put(root, 'packages/desktop/dist/web/index.html', '<!doctype html><title>fixture</title>\n')
   put(root, 'packages/desktop/dist/web/assets/main.js', 'export const main = 1\n')
@@ -167,12 +188,13 @@ function fixture() {
 
 const guardOptions = (fixtureValue, extra = {}) => ({ root: fixtureValue.root, desktopDir: fixtureValue.desktopDir, rows: fixtureValue.rows, ...extra })
 
-test('electron-pack mode: all six artifact groups fresh', () => {
+test('electron-pack mode: all seven artifact groups fresh', () => {
   const f = fixture()
   try {
     const verdicts = inspectPackArtifacts(guardOptions(f, { mode: 'electron-pack' }))
     assert.deepEqual(verdicts.map((verdict) => verdict.id), [
       'dist/web',
+      'renderer/src/generated/typert',
       'dist/preload.cjs',
       'dist/control-plane',
       'desktop/dist/host-*-package',
@@ -210,7 +232,7 @@ test('each native assembly judges the artifacts it consumes', () => {
     const verdicts = inspectPackArtifacts(guardOptions(f, { mode: 'sidecar' }))
     assert.deepEqual(verdicts.map((verdict) => verdict.id), ['dist/control-plane'])
     const web = inspectPackArtifacts(guardOptions(f, { mode: 'swift-app' }))
-    assert.deepEqual(web.map(verdict => verdict.id), ['dist/web'])
+    assert.deepEqual(web.map(verdict => verdict.id), ['dist/web', 'renderer/src/generated/typert'])
     // an Electron-only artifact being stale must not block the Swift leg
     setMtime(join(f.desktopDir, 'dist', 'preload.cjs'), Date.now() - 7 * 24 * 3600 * 1000)
     put(f.root, 'packages/dsh-chamber-seed-fixture/dist/index.js', 'export const host = 2\n')
@@ -329,14 +351,15 @@ test('fresh-checkout absence: default is a loud SKIP, requirePresence turns it i
   try {
     rmSync(join(f.desktopDir, 'dist'), { recursive: true, force: true })
     rmSync(join(f.desktopDir, 'lib'), { recursive: true, force: true })
+    rmSync(join(f.root, 'packages/renderer/src/generated/typert'), { recursive: true, force: true })
     const verdicts = inspectPackArtifacts(guardOptions(f, { mode: 'electron-pack' }))
-    assert.deepEqual(verdicts.map((verdict) => verdict.status), ['missing', 'missing', 'missing', 'missing', 'missing', 'missing'])
+    assert.deepEqual(verdicts.map((verdict) => verdict.status), ['missing', 'missing', 'missing', 'missing', 'missing', 'missing', 'missing'])
     assert.doesNotThrow(() => assertPackArtifactsFresh(guardOptions(f, { mode: 'electron-pack', log: (line) => logs.push(line) })))
-    assert.ok(logs.filter((line) => /SKIP/.test(line)).length === 6, logs.join('\n'))
+    assert.ok(logs.filter((line) => /SKIP/.test(line)).length === 7, logs.join('\n'))
     assert.ok(logs.every((line) => /重建：/.test(line)), 'every SKIP names the rebuild command')
     assert.throws(
       () => assertPackArtifactsFresh(guardOptions(f, { mode: 'electron-pack', requirePresence: true, log: () => {} })),
-      /打包前输入断言失败（6 项）/,
+      /打包前输入断言失败（7 项）/,
     )
   } finally {
     rmSync(f.root, { recursive: true, force: true })
@@ -376,6 +399,51 @@ test('electron-pack mode enforces sharedTexture addons, frame-forwarding record 
         && error.message.includes('dist/local-host-launcher.js')
         && error.message.includes(PACK_INPUT_REBUILD_COMMANDS.hostLauncher),
     )
+  } finally {
+    rmSync(f.root, { recursive: true, force: true })
+  }
+})
+
+test('P2-16: the Swift leg verifies the generated typert tree, not only the dist/web manifest', () => {
+  const f = fixture()
+  try {
+    const typertFile = join(f.root, 'packages/renderer/src/generated/typert', 'dsh-agent-preset-registry', 'typert.remote-client.js')
+    const original = readFileSync(typertFile)
+    writeFileSync(typertFile, '// stale generated remote\n')
+    // The dist/web manifest is rewritten on top of the stale tree: the
+    // manifest-only check can no longer prove the generated tree (the audit
+    // failure mode), so the independent typert verification must catch it.
+    writeWebDistBuildManifest({ webDistDir: join(f.desktopDir, 'dist', 'web'), root: f.root })
+    const web = inspectPackArtifacts(guardOptions(f, { mode: 'swift-app' })).find((entry) => entry.id === 'dist/web')
+    assert.equal(web.status, 'fresh', 'the manifest matches its inputs again')
+    const renderer = inspectRendererFreshness(guardOptions(f))
+    assert.equal(renderer.status, 'stale', 'the reuse decision must not trust a self-consistent old manifest')
+    assert.match(renderer.detail, /typert/)
+    assert.throws(
+      () => assertPackArtifactsFresh(guardOptions(f, { mode: 'swift-app', log: () => {} })),
+      (error) => error instanceof Error
+        && /renderer\/src\/generated\/typert/.test(error.message)
+        && error.message.includes(PACK_INPUT_REBUILD_COMMANDS.typert)
+        && /内容不一致/.test(error.message)
+        && !/dist\/web/.test(error.message),
+      'a changed generated remote must fail the Swift input guard with the rebuild command',
+    )
+    writeFileSync(typertFile, original)
+    writeWebDistBuildManifest({ webDistDir: join(f.desktopDir, 'dist', 'web'), root: f.root })
+    assert.equal(inspectRendererFreshness(guardOptions(f)).status, 'fresh')
+
+    // A missing generated artifact (old remote tree, roster shrink) is stale too.
+    rmSync(typertFile)
+    const verdict = inspectTypert({ root: f.root })
+    assert.equal(verdict.status, 'stale')
+    assert.match(verdict.detail, /重跑多出/)
+    writeFileSync(typertFile, original)
+
+    // A generator that cannot run is fail-closed, never "no evidence = fresh".
+    writeFileSync(join(f.root, 'packages/renderer/scripts/gen-typert-remotes.mjs'), 'process.exit(3)\n')
+    const broken = inspectTypert({ root: f.root })
+    assert.equal(broken.status, 'stale')
+    assert.match(broken.detail, /无法复验 typert 生成物/)
   } finally {
     rmSync(f.root, { recursive: true, force: true })
   }

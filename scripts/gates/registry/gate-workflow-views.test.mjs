@@ -86,8 +86,44 @@ test('every declared workflow placement is renderable, and the view set is a gol
     }
   }
   assert.deepEqual(WORKFLOW_VIEWS.map(view => view.marker),
-    ['ci.test-linux-checks.pre', 'ci.test-linux-checks.post', 'release.validation.pre', 'release.validation.post'],
+    ['ci.test-linux-checks.pre', 'ci.test-linux-checks.post', 'release.validation.pre', 'release.validation.post',
+      'ci.test-linux-build.build', 'release.validation.build'],
     'the generated-block set is a contract: adding/removing a view must be a deliberate edit here')
+})
+
+test('a classifier-gated build view adds the classifier guard; workflowCommand overrides only the rendered run', () => {
+  const gate = {
+    id: 'x.fresh', title: 'Fresh', command: 'node scripts/gates/checks/verify-artifact-freshness.mjs',
+    workflowCommand: 'node scripts/gates/checks/verify-artifact-freshness.mjs --require-compare',
+  }
+  const ciView = WORKFLOW_VIEWS.find(view => view.marker === 'ci.test-linux-build.build')
+  const releaseView = WORKFLOW_VIEWS.find(view => view.marker === 'release.validation.build')
+  assert.ok(ciView?.classifier === true, 'ci test-linux-build steps run behind the change classifier')
+  assert.ok(releaseView !== undefined && releaseView.classifier === undefined)
+  assert.deepEqual(renderGateStep(gate, '      ', ciView), [
+    '      - name: Fresh',
+    "        if: steps.classify.outputs.code == 'true'",
+    '        run: node scripts/gates/checks/verify-artifact-freshness.mjs --require-compare',
+  ])
+  assert.deepEqual(renderGateStep(gate, '      ', releaseView), [
+    '      - name: Fresh',
+    '        run: node scripts/gates/checks/verify-artifact-freshness.mjs --require-compare',
+  ])
+  // Without workflowCommand the local command is rendered and still quoted-checked.
+  assert.deepEqual(renderGateStep({ id: 'x.plain', title: 'Plain', command: 'node a.mjs' }, '      ', ciView), [
+    '      - name: Plain',
+    "        if: steps.classify.outputs.code == 'true'",
+    '        run: node a.mjs',
+  ])
+  assert.throws(() => renderGateStep({ id: 'x.bad', title: 'Bad', command: 'node a.mjs', workflowCommand: 'node a.mjs # c' }),
+    /quoting/u, 'workflowCommand passes through the same YAML quoting guard')
+  const registry = loadGateRegistry()
+  const freshness = registry.gates.find(entry => entry.id === 'packaging.artifact-freshness')
+  assert.ok(freshness, 'the built-artifact freshness gate must be registered')
+  assert.equal(freshness.command, 'node scripts/gates/checks/verify-artifact-freshness.mjs')
+  assert.equal(freshness.workflowCommand, 'node scripts/gates/checks/verify-artifact-freshness.mjs --require-compare')
+  assert.equal(freshness.workflow.order, 'build')
+  assert.equal(freshness.workflow.ciJob, 'test-linux-build')
 })
 
 test('a hand-edited block, a stale block and missing markers are all reported', () => {

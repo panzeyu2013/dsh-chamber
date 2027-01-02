@@ -179,6 +179,9 @@ export function commitAggregatePull(
       ...(current.pinnedSessionIds === undefined
         ? {}
         : { pinnedSessionIds: current.pinnedSessionIds, pinSetKnown: current.pinSetKnown === true }),
+      // 宿主能力与删除中集合同属挂载来源的权威事实：unary 回退没有这两条线源，
+      // 丢掉会让能力门/搜索竞态在每次兜底拉取后闪回未知。
+      ...(current.capabilities === undefined ? {} : { capabilities: current.capabilities }),
       error: null,
     }
   }
