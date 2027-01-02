@@ -5,8 +5,8 @@ import { join } from 'node:path'
 import { replaceOnce, reviewedEntry } from './packaged-module.mjs'
 
 const helper = 'profile-startup-inputs.mjs'
-const bootDigest = '6bfdebcc69e5c09b86737efa131786af555d04837a717f487d7c34c0d84eee21'
-const hmrDigest = '067aafed2716743368eeaac72350e56b8dae78c7bdf4bdc7add2ee362f506c99'
+const bootDigest = 'fa904619310efc77ad1e22942f54f33fc98b044c72ac7e3c022f5c124e83484c'
+const hmrDigest = 'ab4cfa15ab1f0376646f54f9c2c8620c6da6c96a79e1170cf903c6d03f905b4a'
 
 function adaptBoot(source) {
   let code = replaceOnce(

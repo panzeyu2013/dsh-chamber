@@ -362,7 +362,7 @@ test('packaged profile adaptation is confined to a reviewed, complete pair of st
   const watcher = readFileSync(staged(hmr), 'utf8')
   assert.match(watcher, /initial\?\.\(manifest, inputs\)/u)
   assert.ok(watcher.includes('await this.reconcileProfile()'))
-  assert.ok(watcher.includes('this.watchConfig(manifestPath'))
+  assert.ok(watcher.includes('this.watchInScope(ctx, manifestPath'))
 })
 
 test('copied skill preset defaults preserve provider roots and explicit intervals', t => {
