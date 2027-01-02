@@ -10,6 +10,16 @@ Release artifacts and per-release notes also live on the GitHub Releases page
 
 > 中文版: [CHANGELOG.md](../CHANGELOG.md)
 
+## [0.4.9-beta.3] - 2027-01-02
+
+### Before upgrading
+
+- **The Windows installer remains unsigned.** SmartScreen may flag the publisher as unknown; the macOS app remains signed and notarized.
+
+### Fixed
+
+- **The Delete entry for remote sessions in the archive manager and session and workspace menus could disappear.** Opening these surfaces now temporarily mounts a reclaimed remote source in the background and shows Delete once the source is ready; the archive manager shows a checking status while it waits. The temporary mount is released on close, while resident or user-opened sources stay mounted.
+
 ## [0.4.9-beta.2] - 2027-01-02
 
 ### Before upgrading
