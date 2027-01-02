@@ -10,6 +10,38 @@ Release artifacts and per-release notes also live on the GitHub Releases page
 
 > 中文版: [CHANGELOG.md](../CHANGELOG.md)
 
+## [0.4.9-beta.1] - 2027-01-02
+
+### Before upgrading
+
+- **Bundled dsh updated to `0.4.1-alpha.2`.** This upgrade adds no new data migration steps. If you are upgrading directly from a version that uses dsh 0.3, stop the instance and back up the entire `DSH_HOME` directory and any external storage first; the first launch migrates workspace and scheduled task data, which older versions may not be able to read.
+- **The Windows installer remains unsigned.** SmartScreen may flag the publisher as unknown; the macOS app remains signed and notarized.
+- **The bundled model catalog has changed.** It removes 22 older chat model entries, lowers the capacity of 11 models and makes one OpenCode model text-only. If a default model, preset, saved model override or existing session references a removed model ID, replace it manually; DSH does not replace models automatically.
+- **Older plugins may need an update.** dsh 0.4.1 includes several breaking plugin-facing changes; upgrading the app does not replace installed plugins. If a plugin fails to load or behaves unexpectedly, update it to a version compatible with dsh 0.4.1.
+- **Custom presets need `@deepseek-ai/dsh-tool-cua` explicitly for computer use.** The built-in Agent, Legacy and `cua-mcp` presets include it; custom or previously saved presets must be updated manually, and Minimal mode no longer provides `cua_run_code` by default. If you customized `cordis` presets or tool permissions, back up your profile and external bundles first, then follow the upstream migration guide to review and restore tool restrictions.
+- **Older remote dsh hosts do not offer session deletion.** Upgrade the remote instance before the delete entry appears. After upgrading Chamber, connecting to a remote instance removes the standard archive-cleanup loader row previously written to remote profiles; running remote processes need a configuration reload or restart to take effect.
+
+### Added
+
+- **Sessions can be permanently deleted.** The session row menu offers Delete after Archive or Restore, and both regular and archived sessions can be deleted, including the session you are viewing. Deletion is performed by the session's owning host, stops related work and removes subagent sessions, side conversations and bound scheduled tasks. It cannot be undone (regular forks, existing shares and other independent copies may remain). Deleting the current session exits it in the interface.
+- **The archive manager supports batch deletion.** View archived content in the source header supports browsing by workspace, single, multiple and select-all selection, restore and delete. Results list each deleted or already absent, busy, failed and unknown item; one failed item does not block the others.
+- **Windows installation-directory protection.** When the installed Windows app creates a workspace or adds a folder to one and the chosen folder is inside the app installation directory, it explains that the directory is replaced on app updates and asks for confirmation first. Canceling or selecting another folder issues no write.
+
+### Changed
+
+- **Session modes and presets have changed.** New sessions use Agent mode (`ptc`) by default; Standard mode is renamed Legacy mode and is off by default, Minimal mode is hidden, and the built-in Creator mode is removed. Existing Standard and Creator sessions and scheduled tasks continue in Legacy mode and keep their original log IDs. Using Chat mode or opening an imported DeepSeek conversation with no mode set turns Chat mode on unless you turned it off manually. Switching presets is rejected while a turn is running or a turn has started under the recorded preset.
+- **Web search uses the DeepSeek Search API by default.** With no saved search provider choice, all model routes use it and are billed per successful search instead of as token-billed auxiliary model requests; select DeepSeek server-side search under Web search and fetch to switch back. Gateway deployments must serve `/v1/tools/search`.
+- **Plain-text and source-file previews now use the code viewer.** It shows line numbers and supports find and copy; the built-in Plain text preview option is gone; if the viewer is missing or fails to load, the preview shows an error. Custom client plugin lists must enable both document preview and the code viewer.
+- **The temporary draft box while a new session opens is gone.** Creating a session opens the target session directly, and you can type as soon as the editor binds without waiting for history; quick creation no longer flashes a box or steals focus.
+- **The Windows title bar layout has changed.** The sidebar toggle stays at the top left; when the sidebar is collapsed, the New Session button stays in the title bar next to the toggle. Instances share one title bar menu.
+- **Auto permission mode (optional plugin, off by default) now reviews each whole model reply.** If any call is denied, the whole reply does not run; a review failure asks the user once. When the plugin is not loaded, calls in Auto permission mode sessions are denied; removing the plugin at runtime switches those sessions to Workspace Write (or Full access when open persistent terminals prevent tightening the sandbox).
+
+### Fixed
+
+- **Composer readings stay stable during reconnects on slow networks.** Model, permission, usage and context controls keep their last confirmed display, so changes in the input bar height no longer shift bottom-pinned text; new values update when they arrive. While refreshing, model and permission pickers are disabled and close their menus, and pending permission choices affect only the connection that made the request.
+- **MCP servers with instructions over the limit no longer fail to connect.** The server connects and registers its tools as usual; oversized instructions are truncated and a warning is logged.
+- **Closing the window or shutting down on Windows is no longer silently blocked by the page.** The main window ignores page unload confirmations and exits through the app's own quit and update flows.
+
 ## [0.4.8] - 2026-12-27
 
 ### Before upgrading
